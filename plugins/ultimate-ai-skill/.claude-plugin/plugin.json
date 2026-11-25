@@ -1,0 +1,6 @@
+{
+  "name": "ultimate-ai-skill",
+  "version": "0.1.0",
+  "description": "Find, security-scan and install agent skills and plugins for Claude Code and OpenAI Codex.",
+  "license": "MIT"
+}

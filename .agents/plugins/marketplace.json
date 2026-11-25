@@ -1,0 +1,17 @@
+{
+  "name": "ultimateaiskill",
+  "plugins": [
+    {
+      "name": "ultimate-ai-skill",
+      "source": {
+        "source": "local",
+        "path": "./plugins/ultimate-ai-skill"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "NONE"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

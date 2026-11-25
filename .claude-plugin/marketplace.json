@@ -1,0 +1,13 @@
+{
+  "name": "ultimateaiskill",
+  "owner": {
+    "name": "UltimateAISkill"
+  },
+  "plugins": [
+    {
+      "name": "ultimate-ai-skill",
+      "source": "./plugins/ultimate-ai-skill",
+      "description": "Find, security-scan and install agent skills and plugins for Claude Code and OpenAI Codex."
+    }
+  ]
+}

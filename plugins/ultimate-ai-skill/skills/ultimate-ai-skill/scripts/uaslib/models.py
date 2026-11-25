@@ -1,0 +1,103 @@
+"""Shared data types used across UltimateAISkill modules."""
+from dataclasses import dataclass, field, fields, is_dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+
+class Severity(str, Enum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class Verdict(str, Enum):
+    OFFICIAL = "official"
+    GREEN = "green"
+    YELLOW = "yellow"
+    RED = "red"
+
+
+@dataclass
+class Finding:
+    rule: str  # "UAS-EXEC-001"
+    severity: Severity
+    category: str
+    message: str  # English, one line
+    file: str | None = None  # relative path, "/" separator
+    line: int | None = None
+    evidence: str = ""  # <= 160 chars, invisible characters shown as \u{XXXX}
+
+
+@dataclass
+class Capabilities:
+    network: list[str] = field(default_factory=list)  # hosts
+    runs_programs: list[str] = field(default_factory=list)
+    reads_outside_project: list[str] = field(default_factory=list)
+    autorun: list[dict] = field(default_factory=list)  # {"type","name","command"}
+
+
+@dataclass
+class RepoRef:
+    owner: str
+    repo: str
+    ref: str | None = None  # branch/tag/sha from the link
+    subpath: str = ""  # "skills/xlsx"
+
+    @property
+    def full(self) -> str:
+        return f"{self.owner}/{self.repo}"
+
+
+@dataclass
+class Target:
+    kind: str  # "repo" | "plugin_ref" | "local" | "unknown"
+    repo: RepoRef | None = None
+    plugin: str | None = None  # for "name@marketplace"
+    marketplace: str | None = None
+    path: str | None = None  # for "local"
+    raw: str = ""
+
+
+@dataclass
+class ScanReport:
+    verdict: Verdict
+    findings: list[Finding]
+    capabilities: Capabilities
+    text_only: bool
+    stats: dict  # {"files": int, "bytes": int}
+
+
+@dataclass
+class Candidate:
+    name: str
+    kind: str  # "skill" | "plugin"
+    repo: str  # "owner/repo"
+    subpath: str = ""
+    url: str = ""
+    description: str = ""
+    sources: list[str] = field(default_factory=list)
+    installs: int | None = None
+    stars: int | None = None
+    updated_at: str | None = None  # ISO 8601
+    official: bool = False
+    categories: list[str] = field(default_factory=list)
+    # "curated": [...], "community_marketplace": "...", "third_party_risk": [...], "archived": bool
+    flags: dict = field(default_factory=dict)
+    quick_check: dict | None = None  # result of meta: {"mark","reason"}
+
+
+def to_jsonable(obj: Any) -> Any:
+    """Convert dataclasses / Enums / Paths (recursively) into JSON-compatible values."""
+    if isinstance(obj, Enum):
+        return obj.value
+    if is_dataclass(obj) and not isinstance(obj, type):
+        return {f.name: to_jsonable(getattr(obj, f.name)) for f in fields(obj)}
+    if isinstance(obj, Path):
+        return str(obj)
+    if isinstance(obj, dict):
+        return {str(k): to_jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple, set, frozenset)):
+        return [to_jsonable(v) for v in obj]
+    return obj
