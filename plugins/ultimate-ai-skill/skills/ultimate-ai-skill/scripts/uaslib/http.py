@@ -51,9 +51,12 @@ def _int_or_none(value: str | None) -> int | None:
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
     """Never carry the Authorization header to a different host."""
 
+    def __init__(self, github_host: str = GITHUB_API_HOST):
+        self.github_host = github_host
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and _host(newurl) != GITHUB_API_HOST:
+        if new is not None and _host(newurl) != self.github_host:
             for name in list(new.headers):
                 if name.lower() == "authorization":
                     del new.headers[name]
@@ -66,10 +69,12 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
 class Http:
     def __init__(self, *, cache_dir: Path | None, user_agent: str, github_token: str | None,
                  min_interval: dict[str, float], timeout: float = 20.0, ttl: int = 86400,
-                 monotonic=time.monotonic, sleep=time.sleep, now=time.time):
+                 monotonic=time.monotonic, sleep=time.sleep, now=time.time,
+                 github_host: str = GITHUB_API_HOST):
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
         self.user_agent = user_agent
         self.github_token = github_token
+        self.github_host = github_host
         self.min_interval = dict(min_interval)
         self.timeout = timeout
         self.ttl = ttl
@@ -78,11 +83,11 @@ class Http:
         self._sleep = sleep
         self._now = now
         self._last: dict[str, float] = {}
-        self._opener = urllib.request.build_opener(_SafeRedirect)
+        self._opener = urllib.request.build_opener(_SafeRedirect(github_host))
 
     def _headers_for(self, url: str) -> dict[str, str]:
         headers = {"User-Agent": self.user_agent, "Accept": "*/*"}
-        if self.github_token and _host(url) == GITHUB_API_HOST:
+        if self.github_token and _host(url) == self.github_host:
             headers["Authorization"] = "Bearer " + self.github_token
         return headers
 
@@ -128,7 +133,9 @@ class Http:
                     self._sleep(wait)
         self._last[host] = self._monotonic()
 
-    def _note_headers(self, headers) -> None:
+    def _note_headers(self, host: str, headers) -> None:
+        if host != self.github_host:
+            return
         remaining = _int_or_none(headers.get("X-RateLimit-Remaining"))
         if remaining is not None:
             self.github_remaining = remaining
@@ -143,15 +150,15 @@ class Http:
         request = urllib.request.Request(url, headers=self._headers_for(url))
         try:
             with self._opener.open(request, timeout=self.timeout) as resp:
-                self._note_headers(resp.headers)
+                self._note_headers(host, resp.headers)
                 length = _int_or_none(resp.headers.get("Content-Length"))
                 if length is not None and length > max_bytes:
                     raise HttpError("response too large", resp.status, url)
                 data = resp.read(max_bytes + 1)
         except urllib.error.HTTPError as e:
-            self._note_headers(e.headers)
+            self._note_headers(host, e.headers)
             remaining = _int_or_none(e.headers.get("X-RateLimit-Remaining"))
-            if e.code in (403, 429) and remaining == 0:
+            if host == self.github_host and e.code in (403, 429) and remaining == 0:
                 raise RateLimited("rate limit exceeded", e.code, url,
                                   _int_or_none(e.headers.get("X-RateLimit-Reset"))) from None
             raise HttpError("HTTP %d" % e.code, e.code, url) from None

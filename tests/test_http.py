@@ -4,6 +4,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
@@ -111,13 +112,43 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(cm.exception.status, 404)
 
     def test_403_with_zero_remaining_raises_rate_limited(self):
+        h = self.make(github_host="127.0.0.1")
         with self.assertRaises(RateLimited) as cm:
-            self.http.get_json(self.url("/ratelimited"))
+            h.get_json(self.url("/ratelimited"))
         self.assertEqual(cm.exception.reset_at, 1700000000)
+        self.assertEqual(h.github_remaining, 0)
 
     def test_github_remaining_tracked(self):
+        h = self.make(github_host="127.0.0.1")
+        h.get_text(self.url("/remaining"))
+        self.assertEqual(h.github_remaining, 42)
+
+    def test_non_github_host_does_not_affect_rate_limit_state(self):
+        with self.assertRaises(HttpError) as cm:
+            self.http.get_json(self.url("/ratelimited"))
+        self.assertNotIsInstance(cm.exception, RateLimited)
+        self.assertIsNone(self.http.github_remaining)
         self.http.get_text(self.url("/remaining"))
-        self.assertEqual(self.http.github_remaining, 42)
+        self.assertIsNone(self.http.github_remaining)
+
+    def _redirect(self, handler, newurl):
+        req = urllib.request.Request("https://api.github.com/repos/a/b/tarball",
+                                     headers={"User-Agent": "x"})
+        req.add_header("Authorization", "Bearer SECRET")
+        req.add_unredirected_header("Authorization", "Bearer SECRET")
+        return handler.redirect_request(req, None, 302, "Found", {}, newurl)
+
+    def test_redirect_to_other_host_strips_authorization(self):
+        new = self._redirect(uhttp._SafeRedirect(), "https://codeload.github.com/a/b/tar.gz/x")
+        self.assertIsNotNone(new)
+        self.assertNotIn("authorization", [k.lower() for k in new.headers])
+        self.assertNotIn("authorization", [k.lower() for k in new.unredirected_hdrs])
+        self.assertIn("user-agent", [k.lower() for k in new.headers])
+
+    def test_redirect_to_api_github_keeps_authorization(self):
+        new = self._redirect(uhttp._SafeRedirect(), "https://api.github.com/other")
+        keys = [k.lower() for k in list(new.headers) + list(new.unredirected_hdrs)]
+        self.assertIn("authorization", keys)
 
     def test_max_bytes_enforced(self):
         with self.assertRaises(HttpError):
