@@ -1,7 +1,9 @@
+import io
 import json
 import os
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,6 +43,31 @@ def make_tree(root, files):
         else:
             p.write_text(content, encoding="utf-8")
     return root
+
+
+def make_tar(files, *, symlinks=None, hardlinks=None, fifo=None):
+    """Build an in-memory .tar.gz; entry names are written exactly as given."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, content in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            tf.addfile(info, io.BytesIO(content))
+        for name, target in (symlinks or {}).items():
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.SYMTYPE
+            info.linkname = target
+            tf.addfile(info)
+        for name, target in (hardlinks or {}).items():
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.LNKTYPE
+            info.linkname = target
+            tf.addfile(info)
+        for name in fifo or []:
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.FIFOTYPE
+            tf.addfile(info)
+    return buf.getvalue()
 
 
 class FakeHttp:
