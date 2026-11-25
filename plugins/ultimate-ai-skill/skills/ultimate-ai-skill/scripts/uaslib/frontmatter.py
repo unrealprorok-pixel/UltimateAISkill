@@ -38,7 +38,7 @@ def _block(lines: list[str], folded: bool) -> str:
 
 def parse(text: str) -> tuple[dict, str]:
     """Return (fields, body). Without front matter: ({}, text)."""
-    src = text[1:] if text.startswith("﻿") else text
+    src = text[1:] if text.startswith("\ufeff") else text
     lines = src.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if not lines or lines[0].rstrip() != "---":
         return {}, text

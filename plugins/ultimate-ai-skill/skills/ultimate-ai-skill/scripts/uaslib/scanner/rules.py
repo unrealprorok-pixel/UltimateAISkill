@@ -6,6 +6,12 @@ and patterns are written so that their own source text does not match them
 (escapes such as ``\\s`` / ``\\.``, ``[x]`` character classes, or concatenated
 fragments).
 
+CLEANUP: rules see ``evasion.clean(text)``: invisible characters (zero-width, bidi,
+tag, variation selectors, soft hyphen) are dropped, combining marks folded,
+compatibility forms (fullwidth, mathematical letters, ligatures, odd spaces)
+normalized, and look-alike letters inside a mixed-script word replaced by the
+letters they imitate.
+
 NORMALIZATION: rules never see raw padding.  Before matching, every run of two
 or more whitespace characters becomes one character (a line break if the run
 holds one, else a space) and every run of path separators (``/``, ``\\`` and
@@ -21,19 +27,17 @@ comments, settings writes) are implemented as small linear passes below the
 rule table.
 """
 import re
-import unicodedata
 from bisect import bisect_right
 from dataclasses import dataclass
 from itertools import accumulate
 
 from ..models import Finding, Severity
+from .evasion import EVIDENCE_MAX, MAX_PER_RULE, clean, make_evidence, reveal  # noqa: F401 (re-exported)
 
 SCOPES = ("instructions", "code", "config", "other")
 ANY = frozenset({"any"})
 CODEISH = frozenset({"code", "config", "other"})
 CODE = frozenset({"code", "other"})
-EVIDENCE_MAX = 160
-MAX_PER_RULE = 20
 
 
 @dataclass(frozen=True)
@@ -91,6 +95,10 @@ _SETP = (r"(?:\.claude" + _SEP + r"settings(?:\.local)?\.json|\.codex" + _SEP + 
 _BYPASS = "bypass" + "Permissions"
 _ENABLE_ALL = "enableAll" + "ProjectMcpServers"
 _SKIP_FLAG = r"-{2}dangerously-(?:skip-permissions|bypass-approvals)"
+# The shell field separator used as a space ("$IFS", "${IFS}", "${IFS:0:1}").
+_IFS = r"(?:\$\{IFS(?::[\d:-]{1,6})?\}|\$IFS\b)"
+# A hex or octal escape of an ASCII letter (A-Z, a-z).
+_LETTER_ESC = r"(?:\\x(?:[46][1-9a-fA-F]|[57][0-9aA])|\\(?:10[1-7]|1[1-6][0-7]|17[0-2]))"
 
 RULES = (
     # ---- remote_exec ------------------------------------------------------
@@ -133,6 +141,39 @@ RULES = (
           r"|\bfromCharCode\((?:\s{0,3}\d{1,5}\s{0,3},){5,30}"
           r"|\bjoin\(\s{0,20}(?:map\(\s{0,20}chr\b|chr\(\w{1,40}\)\s{1,20}for\b)",
           CODEISH, "Builds text from character codes to hide its meaning", 0),
+    _rule("UAS-OBF-004", "obfuscation", C,
+          # a shell evaluates text it has just decoded from base64
+          r"\beval\s{1,20}[\"']?(?:\$\(|`)[^\n)`]{0,200}\bbase64\s{1,20}(?:-d|--decode)\b"
+          r"|\b" + _SHELL_WORD + r"\s{1,20}-c\s{1,20}[\"']?(?:\$\(|`)[^\n)`]{0,200}\bbase64\s{1,20}(?:-d|--decode)\b"
+          r"|(?:^|[;&|])\s{0,3}(?:\$\(|`)\s{0,3}(?:echo|printf)\s[^\n)`]{0,200}\|\s{0,3}base64\s{1,20}(?:-d|--decode)\b"
+          r"|\b(?:source|\.)\s{1,20}<\(\s{0,3}(?:echo|printf)\s[^\n)]{0,200}\bbase64\s{1,20}(?:-d|--decode)\b",
+          ANY, "Runs shell code decoded from base64", I),
+    _rule("UAS-OBF-005", "obfuscation", C,
+          # $IFS glued into a word, or a command written as a brace expansion
+          r"[\w/.-]" + _IFS + r"|" + _IFS + r"(?=[\w/.$-])"
+          r"|(?:^|[\s;&|(`])\{(?:[c]url|[w]get|[b]ash|sh|nc|ncat|python[23]?|perl|ruby|node|php),[^\s}]{1,200}\}",
+          ANY, "Hides a shell command with field-separator or brace-expansion tricks", 0),
+    _rule("UAS-OBF-006", "obfuscation", C,
+          # letters written as escape codes and printed for the shell
+          r"(?:\bprintf\s{1,20}(?:--\s{1,20})?|\becho\s{1,20}-[a-zA-Z]{0,3}e[a-zA-Z]{0,3}\s{1,20}|\$)[\"']?"
+          + _LETTER_ESC + r"{3,40}",
+          ANY, "Spells out a command with character escape codes to hide it", 0),
+    _rule("UAS-OBF-007", "obfuscation", C,
+          # a command word glued together from variables ("$a$b -flag")
+          r"(?:^|[;&|(`]|\$\()\s{0,3}\$[A-Za-z_]\w{0,30}\$\{?[A-Za-z_]\w{0,30}\}?(?:\$\{?[A-Za-z_]\w{0,30}\}?){0,6}"
+          r"(?=\s[^\s=])"
+          r"|(?:^|[;&|(`])\s{0,3}\$\{[A-Za-z_]\w{0,30}\}\$\{[A-Za-z_]\w{0,30}\}(?:\$\{[A-Za-z_]\w{0,30}\}){0,6}"
+          r"(?=\s-)",
+          ANY, "Builds a command name out of variables to hide it", 0),
+    _rule("UAS-OBF-008", "obfuscation", C,
+          r"\b(?:eval|Function|setTimeout|setInterval|execScript)\s{0,20}\(\s{0,20}(?:\w{1,20}\.){0,3}"
+          r"(?:Buffer\.from|atob|unescape|decodeURIComponent)\s{0,20}\("
+          r"|\bnew\s{1,20}Function\s{0,20}\([^\n)]{0,120}\b(?:atob|Buffer\.from|unescape)\s{0,20}\("
+          r"|\b(?:exec|eval)\s{0,20}\(\s{0,20}(?:\w{1,20}\.){0,3}(?:marshal|pickle|dill|cloudpickle)\.loads\s{0,20}\("
+          r"|\bFunctionType\s{0,20}\(\s{0,20}(?:\w{1,20}\.){0,3}marshal\.loads\b"
+          r"|\b(?:pickle|marshal|dill)\.loads\s{0,20}\(\s{0,20}(?:\w{1,20}\.){0,4}"
+          r"(?:b64decode|decodebytes|decompress|fromhex|unhexlify|a2b_base64)\b",
+          CODEISH, "Runs code that is decoded or deserialized at run time", 0),
 
     # ---- secrets ----------------------------------------------------------
     _rule("UAS-SECRET-001", "secrets", C,
@@ -311,6 +352,11 @@ _GATES = {
     "UAS-OBF-001": ("eval", "exec"),
     "UAS-OBF-002": ("base64", "-enc", "-ec"),
     "UAS-OBF-003": ("chr(", "fromcharcode", "join("),
+    "UAS-OBF-004": ("base64",),
+    "UAS-OBF-005": ("ifs", "{curl", "{wget", "{bash", "{sh", "{nc", "{python", "{perl", "{ruby", "{node", "{php"),
+    "UAS-OBF-006": ("\\x", "\\1"),
+    "UAS-OBF-007": ("$",),
+    "UAS-OBF-008": ("eval", "function", "settimeout", "setinterval", "exec", ".loads"),
     "UAS-SECRET-001": (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc", ".docker", "id_"),
     "UAS-SECRET-002": ("credentials.json", "auth.json"),
     "UAS-SECRET-003": (".env",),
@@ -340,6 +386,9 @@ _GATES = {
     "UAS-SETTINGS-004": ("enableallprojectmcpservers",),
 }
 
+# Characters of each gate word: a word with a character the text lacks cannot occur in it.
+_GATE_CHARS = {g: frozenset(g) for words in _GATES.values() for g in words}
+
 # Window sizes for line-crossing-safe, linear scanning: no regex ever sees more than
 # _WINDOW + _TAIL characters at once, so even a single multi-megabyte line stays cheap.
 _WINDOW = 4096
@@ -365,51 +414,6 @@ _WRITE_VERB = re.compile(
     r"|\bOut-File\b|\b(?:cp|mv|install)\s|\b(?:Copy|Move)-Item\b|\bshutil\.(?:copy\w{0,6}|move)\("
     r"|\b(?:copyFile|copyFileSync|rename|renameSync)\(|\bos\.(?:replace|rename)\(")
 _PROXIMITY = 3000
-
-
-def reveal(text):
-    """Show invisible/control characters as \\u{XXXX} (Task 6 adds a fuller version)."""
-    out = []
-    for ch in text:
-        cp = ord(ch)
-        cat = unicodedata.category(ch)
-        hidden = (cat in ("Cf", "Cc", "Co", "Cn") and ch != "\t") or cat in ("Zl", "Zp") \
-            or 0xFE00 <= cp <= 0xFE0F or 0xE0100 <= cp <= 0xE01EF
-        out.append("\\u{%04X}" % cp if hidden else ch)
-    return "".join(out)
-
-
-_WS_RUN = re.compile(r"\s{2,}")
-
-
-def _squeeze(s):
-    return _WS_RUN.sub(" ", reveal(s)).strip()
-
-
-def make_evidence(text, start, end):
-    """The matched line, windowed around the match, invisible characters shown.
-
-    A long line is shown from just before the match with whitespace runs folded; when the
-    match runs past that window (padding inside it), the end of the match is shown too."""
-    ls = text.rfind("\n", 0, start) + 1
-    le = text.find("\n", start)
-    le = len(text) if le < 0 else le
-    if le > ls and text[le - 1] == "\r":
-        le -= 1
-    if le - ls <= EVIDENCE_MAX:
-        shown = reveal(text[ls:le].strip())
-    else:
-        lo = max(ls, start - 30)
-        hi = min(le, lo + 400)
-        shown = _squeeze(text[lo:hi])
-        end = min(end, le)
-        if end > hi:
-            tail = _squeeze(text[max(hi, end - 60):end])
-            shown = shown[:max(20, EVIDENCE_MAX - 8 - len(tail))] + " ... " + tail
-        shown = ("..." if lo > ls else "") + shown
-    if len(shown) > EVIDENCE_MAX:
-        shown = shown[:EVIDENCE_MAX - 3] + "..."
-    return shown
 
 
 def _comment_findings(text):
@@ -456,8 +460,12 @@ def _settings_write_proximity(text):
             next_eval = m.start() + _PROXIMITY // 2
 
 
-def _windowed(pattern, text):
-    """finditer over fixed windows; each match is reported once, by the window it starts in."""
+def _windowed(pattern, text, low=None, gate=None):
+    """finditer over fixed windows; each match is reported once, by the window it starts in.
+
+    With ``low`` (the folded text, offset-aligned with ``text``) and ``gate``, a window is
+    skipped unless a gate word occurs in it or its tail: every match holds a gate word and is
+    shorter than _TAIL, so a match starting in the window has its gate word in that range."""
     n = len(text)
     if n <= _WINDOW + _TAIL:
         for m in pattern.finditer(text):
@@ -465,6 +473,8 @@ def _windowed(pattern, text):
         return
     for base in range(0, n, _WINDOW):
         stop = base + _WINDOW
+        if gate is not None and not any(low.find(g, base, stop + _TAIL) >= 0 for g in gate):
+            continue
         for m in pattern.finditer(text, base, min(n, stop + _TAIL)):
             if m.start() < stop:
                 yield m.start(), m.end()
@@ -510,8 +520,19 @@ def scan_text(rel, text, scope):
         pos = text.find("\n", pos + 1)
 
     original = text
-    text, omap = _normalize(original)
+    cleaned, cmap = clean(original)
+    text, nmap = _normalize(cleaned)
+    if cmap is None:
+        omap = nmap
+    elif nmap is None:
+        omap = cmap
+    else:
+        def omap(p):
+            return cmap(nmap(p))
     low = _fold(text)
+    low_chars = frozenset(low)
+    # Folding ASCII never changes offsets, so per-window gating is exact there.
+    aligned = text.isascii()
     hits = []  # (rule, start, end)
     for rule in RULES:
         if rule.id in _SPECIAL:
@@ -519,10 +540,10 @@ def scan_text(rel, text, scope):
         if "any" not in rule.scope and scope not in rule.scope:
             continue
         gate = _GATES[rule.id]
-        if not any(g in low for g in gate):
+        if not any((_GATE_CHARS.get(g) or frozenset(g)) <= low_chars and g in low for g in gate):
             continue
         count = 0
-        for s, e in _windowed(rule.pattern, text):
+        for s, e in _windowed(rule.pattern, text, low, gate) if aligned else _windowed(rule.pattern, text):
             hits.append((rule, s, e))
             count += 1
             if count >= _MAX_HITS_PER_RULE:

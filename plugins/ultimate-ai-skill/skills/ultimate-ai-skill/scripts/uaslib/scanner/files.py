@@ -1,4 +1,5 @@
 """File classification for the static scanner (no candidate code is ever run)."""
+import codecs
 from pathlib import Path
 
 INSTRUCTION_EXT = {".md", ".mdx", ".txt", ".rst", ".adoc"}
@@ -35,9 +36,16 @@ MAGIC = (
     b"\xca\xfe\xba\xbe",
 )
 PYC_MAGIC_TAIL = b"\r\n"  # CPython bytecode: 2 magic bytes then CR LF
+# Containers the scanner cannot open (zip, gzip, bzip2, xz and tar are recognised in code).
+ARCHIVE_MAGIC = (
+    (b"7z\xbc\xaf\x27\x1c", "7z"), (b"Rar!\x1a\x07", "rar"), (b"\x28\xb5\x2f\xfd", "zstd"),
+    (b"MSCF\0\0\0\0", "cab"), (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "ole"), (b"xar!", "xar"),
+    (b"LZIP", "lzip"),
+)
 
 
 def read_head(path, n=1024):
+    """The first KiB: enough for every signature (tar's is at offset 257)."""
     try:
         with open(path, "rb") as fh:
             return fh.read(n)
@@ -54,29 +62,48 @@ def has_binary_signature(head):
     return len(head) >= 4 and head[2:4] == PYC_MAGIC_TAIL
 
 
+def archive_type(head):
+    """Container format from the first bytes, or None."""
+    if head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
+        return "zip"
+    if head.startswith(b"\x1f\x8b"):
+        return "gzip"
+    if head[:3] == b"BZh" and head[4:10] == b"\x31\x41\x59\x26\x53\x59":
+        return "bz2"
+    if head.startswith(b"\xfd7zXZ\x00"):
+        return "xz"
+    if head[257:262] == b"ustar":
+        return "tar"
+    for magic, name in ARCHIVE_MAGIC:
+        if head.startswith(magic):
+            return name
+    return None
+
+
 def is_inert_media(path):
     return Path(path).suffix.lower() in INERT_MEDIA_EXT
 
 
-def classify(path):
-    """Return one of: instructions, code, config, binary, archive, other."""
-    path = Path(path)
-    name = path.name.lower()
-    ext = path.suffix.lower()
-    if name.endswith((".tar.gz", ".tar.bz2", ".tar.xz")):
+def classify_name(name, head):
+    """Classify by file name and first bytes: instructions, code, config, binary, archive, other."""
+    lname = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    dot = lname.rfind(".")
+    ext = lname[dot:] if dot > 0 else ""
+    if lname.endswith((".tar.gz", ".tar.bz2", ".tar.xz")):
         return "archive"
     if ext in BINARY_EXT:
         return "binary"
     if ext in ARCHIVE_EXT:
         return "archive"
-    head = read_head(path)
     if has_binary_signature(head):
         return "binary"  # an executable disguised under a harmless extension
+    if archive_type(head):
+        return "archive"  # office documents, packages, or an archive under another name
     if head.startswith(b"#!"):
         return "code"  # any script with an interpreter line
-    if name in SHELL_DOTFILES:
+    if lname in SHELL_DOTFILES:
         return "code"
-    if name == ".env" or name.startswith(".env."):
+    if lname == ".env" or lname.startswith(".env."):
         return "config"
     if ext in INSTRUCTION_EXT:
         return "instructions"
@@ -87,3 +114,32 @@ def classify(path):
     if ext == "" and b"\0" not in head:
         return "instructions"
     return "other"
+
+
+def classify(path):
+    """Return one of: instructions, code, config, binary, archive, other."""
+    path = Path(path)
+    return classify_name(path.name, read_head(path))
+
+
+_BOMS = (
+    (codecs.BOM_UTF32_LE, "utf-32-le"), (codecs.BOM_UTF32_BE, "utf-32-be"),
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be"),
+)
+
+
+def decode_bytes(raw):
+    """Decode by BOM first; BOM-less UTF-16 (many NULs beside ASCII) is detected; else UTF-8."""
+    for bom, enc in _BOMS:
+        if raw.startswith(bom):
+            body = raw[len(bom):]
+            if enc == "utf-8-sig":
+                return body.decode("utf-8", errors="replace")
+            return body.decode(enc, errors="replace")
+    head = raw[:4096]
+    if len(head) >= 4 and head.count(0) > len(head) * 0.3:
+        even, odd = head[0::2].count(0), head[1::2].count(0)
+        if max(even, odd) > len(head) * 0.3 and min(even, odd) < len(head) * 0.05:
+            return raw.decode("utf-16-le" if odd > even else "utf-16-be", errors="replace")
+    return raw.decode("utf-8", errors="replace")
