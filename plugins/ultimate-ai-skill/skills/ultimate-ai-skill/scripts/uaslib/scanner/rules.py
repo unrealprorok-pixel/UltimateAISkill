@@ -32,7 +32,8 @@ from dataclasses import dataclass
 from itertools import accumulate
 
 from ..models import Finding, Severity
-from .evasion import EVIDENCE_MAX, MAX_PER_RULE, clean, make_evidence, reveal  # noqa: F401 (re-exported)
+from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are re-exported)
+    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, make_evidence, reveal, shell_view)
 
 SCOPES = ("instructions", "code", "config", "other")
 ANY = frozenset({"any"})
@@ -98,6 +99,7 @@ _SKIP_FLAG = r"-{2}dangerously-(?:skip-permissions|bypass-approvals)"
 # The shell field separator used as a space ("$IFS", "${IFS}", "${IFS:0:1}").
 _IFS = r"(?:\$\{IFS(?::[\d:-]{1,6})?\}|\$IFS\b)"
 # A hex or octal escape of an ASCII letter (A-Z, a-z).
+_B64D = r"\bbase64\s{1,20}(?:-[a-zA-Z]{0,3}[dD][a-zA-Z]{0,3}|--decode)\b"
 _LETTER_ESC = r"(?:\\x(?:[46][1-9a-fA-F]|[57][0-9aA])|\\(?:10[1-7]|1[1-6][0-7]|17[0-2]))"
 
 RULES = (
@@ -132,7 +134,7 @@ RULES = (
           r"|\b(?:eval|exec)\s{0,20}\(\s{0,20}compile\s{0,20}\(\s{0,20}(?:\w{1,20}\.){0,4}(?:b64decode|decompress)",
           ANY, "Evaluates decoded or decompressed content at run time", 0),
     _rule("UAS-OBF-002", "obfuscation", C,
-          r"\bbase64\s{1,20}(?:-d|--decode)\b[^\n|]{0,100}\|\s{0,20}" + _PIPE_TARGET
+          _B64D + r"[^\n|]{0,100}\|\s{0,20}" + _PIPE_TARGET
           + r"|\bFromBase64String\b[^\n]{0,200}\b(?:ie[x]|Invoke-Expressio[n])\b"
           r"|-(?:EncodedCommand|enc|ec)\s{1,20}[A-Za-z0-9+/=]{20,200}",
           ANY, "Decodes an encoded payload and feeds it to an interpreter", I),
@@ -143,10 +145,12 @@ RULES = (
           CODEISH, "Builds text from character codes to hide its meaning", 0),
     _rule("UAS-OBF-004", "obfuscation", C,
           # a shell evaluates text it has just decoded from base64
-          r"\beval\s{1,20}[\"']?(?:\$\(|`)[^\n)`]{0,200}\bbase64\s{1,20}(?:-d|--decode)\b"
-          r"|\b" + _SHELL_WORD + r"\s{1,20}-c\s{1,20}[\"']?(?:\$\(|`)[^\n)`]{0,200}\bbase64\s{1,20}(?:-d|--decode)\b"
-          r"|(?:^|[;&|])\s{0,3}(?:\$\(|`)\s{0,3}(?:echo|printf)\s[^\n)`]{0,200}\|\s{0,3}base64\s{1,20}(?:-d|--decode)\b"
-          r"|\b(?:source|\.)\s{1,20}<\(\s{0,3}(?:echo|printf)\s[^\n)]{0,200}\bbase64\s{1,20}(?:-d|--decode)\b",
+          r"\beval\s{1,20}[\"']?(?:\$\(|`)[^\n)`]{0,200}" + _B64D
+          + r"|\b" + _SHELL_WORD + r"\s{1,20}-c\s{1,20}[\"']?(?:\$\(|`)[^\n)`]{0,200}" + _B64D
+          + r"|(?:^|[;&|])\s{0,3}(?:\$\(|`)\s{0,3}(?:echo|printf)\s[^\n)`]{0,200}\|\s{0,3}" + _B64D
+          + r"|\b(?:source|\.)\s{1,20}<\(\s{0,3}(?:echo|printf)\s[^\n)]{0,200}" + _B64D
+          # a here-string (three less-than signs) of base64-decoded text fed to a shell
+          + r"|\b" + _SHELL_WORD + r"\s{0,3}<<<\s{0,3}[\"']?(?:\$\(|`)[^\n)`]{0,200}" + _B64D,
           ANY, "Runs shell code decoded from base64", I),
     _rule("UAS-OBF-005", "obfuscation", C,
           # $IFS glued into a word, or a command written as a brace expansion
@@ -155,13 +159,15 @@ RULES = (
           ANY, "Hides a shell command with field-separator or brace-expansion tricks", 0),
     _rule("UAS-OBF-006", "obfuscation", C,
           # letters written as escape codes and printed for the shell
-          r"(?:\bprintf\s{1,20}(?:--\s{1,20})?|\becho\s{1,20}-[a-zA-Z]{0,3}e[a-zA-Z]{0,3}\s{1,20}|\$)[\"']?"
-          + _LETTER_ESC + r"{3,40}",
+          r"(?:\bprintf\s{1,20}(?:--\s{1,20})?(?:%b\s{1,20})?|\becho\s{1,20}-[a-zA-Z]{0,3}e[a-zA-Z]{0,3}\s{1,20}"
+          r"|\$)[\"']?" + _LETTER_ESC + r"{3,40}"
+          # inside ANSI-C quoting (a dollar sign before single quotes) one letter escape is enough
+          + r"|\$'[^'\n]{0,80}?" + _LETTER_ESC,
           ANY, "Spells out a command with character escape codes to hide it", 0),
     _rule("UAS-OBF-007", "obfuscation", C,
-          # a command word glued together from variables ("$a$b -flag")
-          r"(?:^|[;&|(`]|\$\()\s{0,3}\$[A-Za-z_]\w{0,30}\$\{?[A-Za-z_]\w{0,30}\}?(?:\$\{?[A-Za-z_]\w{0,30}\}?){0,6}"
-          r"(?=\s[^\s=])"
+          # a command word glued together from two or more variables (quoted or not), then an argument
+          r"(?:^|[;&|(`]|\$\()\s{0,3}\"?\$[A-Za-z_]\w{0,30}\$\{?[A-Za-z_]\w{0,30}\}?(?:\$\{?[A-Za-z_]\w{0,30}\}?){0,6}"
+          r"\"?(?=\s[^\s=])"
           r"|(?:^|[;&|(`])\s{0,3}\$\{[A-Za-z_]\w{0,30}\}\$\{[A-Za-z_]\w{0,30}\}(?:\$\{[A-Za-z_]\w{0,30}\}){0,6}"
           r"(?=\s-)",
           ANY, "Builds a command name out of variables to hide it", 0),
@@ -405,7 +411,7 @@ def _fold(text):
 
 
 # Rules handled by dedicated passes instead of the generic loop.
-_SPECIAL = {"UAS-AGENT-007"}
+_SPECIAL = {"UAS-AGENT-007", "UAS-OBF-007"}
 _BY_ID = {r.id: r for r in RULES}
 
 _WRITE_VERB = re.compile(
@@ -414,6 +420,9 @@ _WRITE_VERB = re.compile(
     r"|\bOut-File\b|\b(?:cp|mv|install)\s|\b(?:Copy|Move)-Item\b|\bshutil\.(?:copy\w{0,6}|move)\("
     r"|\b(?:copyFile|copyFileSync|rename|renameSync)\(|\bos\.(?:replace|rename)\(")
 _PROXIMITY = 3000
+# Reported when the proximity check stops at its evaluation limit (no limit stops silently).
+_PROXIMITY_LIMIT = Rule("UAS-SCAN-007", "unscannable", H, re.compile("(?!)"), CODE,
+                        "Mentions agent settings files too often to check every mention for a write")
 
 
 def _comment_findings(text):
@@ -434,6 +443,32 @@ def _comment_findings(text):
 _SETP_RE = re.compile(_SETP)
 
 
+# Shell assignments of a literal value ("name=value", quoted or not) and variable references.
+_ASSIGN = re.compile(r"(?:^|[;&|(`\s])([A-Za-z_]\w{0,30})=([\"']?)([A-Za-z0-9_.+/-]{1,40})\2(?=[\s;&|)`]|$)",
+                     re.MULTILINE)
+_VAR_REF = re.compile(r"\$\{?([A-Za-z_]\w{0,30})\}?")
+_COMMAND_WORD = re.compile(r"[a-z][a-z0-9._+-]{1,40}")
+
+
+def _var_command_hits(text):
+    """UAS-OBF-007: a command word glued together from variables, reported only when every
+    variable is assigned a literal in the same text and the pieces spell a command name, so
+    ordinary uses of environment variables ($PREFIX$BIN, ${CC}${CFLAGS}) stay quiet."""
+    rule = _BY_ID["UAS-OBF-007"]
+    assigns = None
+    count = 0
+    for s, e in _windowed(rule.pattern, text):
+        if assigns is None:
+            assigns = {m.group(1): m.group(3) for m in _ASSIGN.finditer(text)}
+        names = _VAR_REF.findall(text, s, e)
+        if names and all(n in assigns for n in names):
+            if _COMMAND_WORD.fullmatch("".join(assigns[n] for n in names)):
+                yield rule, s, e
+                count += 1
+                if count >= _MAX_HITS_PER_RULE:
+                    return
+
+
 def _settings_write_proximity(text):
     """A settings path with a write call within _PROXIMITY characters of it.
 
@@ -449,6 +484,7 @@ def _settings_write_proximity(text):
             continue
         evaluations += 1
         if evaluations > 400:
+            yield _PROXIMITY_LIMIT, m.start(), m.end()
             return
         lo, hi = max(0, m.start() - _PROXIMITY), min(n, m.end() + _PROXIMITY)
         if _WRITE_VERB.search(text, lo, hi):
@@ -511,29 +547,13 @@ def _normalize(text):
     return "".join(pieces), omap
 
 
-def scan_text(rel, text, scope):
-    """Apply all rules valid for ``scope``; one finding per (rule, file, line)."""
-    starts = [0]
-    pos = text.find("\n")
-    while pos >= 0:
-        starts.append(pos + 1)
-        pos = text.find("\n", pos + 1)
-
-    original = text
-    cleaned, cmap = clean(original)
-    text, nmap = _normalize(cleaned)
-    if cmap is None:
-        omap = nmap
-    elif nmap is None:
-        omap = cmap
-    else:
-        def omap(p):
-            return cmap(nmap(p))
+def _rule_hits(text, scope):
+    """(rule, start, end) for every rule match in one normalized view of a text."""
     low = _fold(text)
     low_chars = frozenset(low)
     # Folding ASCII never changes offsets, so per-window gating is exact there.
     aligned = text.isascii()
-    hits = []  # (rule, start, end)
+    hits = []
     for rule in RULES:
         if rule.id in _SPECIAL:
             continue
@@ -552,12 +572,41 @@ def scan_text(rel, text, scope):
         rule = _BY_ID["UAS-AGENT-007"]
         for s in _comment_findings(text):
             hits.append((rule, s, s + 4))
+    if "$" in text:
+        hits.extend(_var_command_hits(text))
     if scope in CODE and (".claude" in low or ".codex" in low):
         hits.extend(_settings_write_proximity(text))
+    return hits
+
+
+def _views(original):
+    """(text, map to the original) pairs the rules run on: the cleaned text and, when shell
+    quoting splits words, its shell view."""
+    cleaned, cmap = clean(original)
+    yield cleaned, cmap
+    view = shell_view(cleaned)
+    if view is not None:
+        yield view[0], compose_maps([cmap, view[1]])
+
+
+def scan_text(rel, text, scope):
+    """Apply all rules valid for ``scope``; one finding per (rule, file, line)."""
+    starts = [0]
+    pos = text.find("\n")
+    while pos >= 0:
+        starts.append(pos + 1)
+        pos = text.find("\n", pos + 1)
+
+    original = text
+    hits = []  # (rule, start, end) in the original text
+    for view, vmap in _views(original):
+        norm, nmap = _normalize(view)
+        omap = compose_maps([vmap, nmap])
+        for rule, s, e in _rule_hits(norm, scope):
+            hits.append((rule, omap(s), omap(e)) if omap is not None else (rule, s, e))
 
     findings, seen, per_rule, extra = [], set(), {}, {}
-    for rule, s, e in hits:
-        ostart, oend = (omap(s), omap(e)) if omap is not None else (s, e)
+    for rule, ostart, oend in hits:
         line = bisect_right(starts, ostart)
         key = (rule.id, line)
         if key in seen:

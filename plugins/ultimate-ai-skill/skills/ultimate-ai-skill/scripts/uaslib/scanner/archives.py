@@ -1,18 +1,26 @@
 """Archives and office documents inside a candidate, inspected in memory.
 
-Nothing is extracted to disk and nothing is run.  Members are read with the
-quarantine limits (``quarantine.Limits``: file count, per-file and total bytes),
-shared by all nesting levels; a member whose declared size is over the limit or
-whose compression ratio exceeds 100 is not read at all (possible zip bomb).
+Nothing is extracted to disk and nothing is run.
+
+Limits (``SCAN_LIMITS``, the quarantine limits: file count, per-file and total
+bytes) are shared by every archive of one candidate scan and every nesting
+level (pass the same ``ScanState`` to each call).  An archive that would unpack
+to more than 100 times its size (from 1 MB of output), a member whose declared
+size is over the limit or whose own ratio exceeds 100, and a tar header block
+over 64 KiB (long names, pax records) are not read: each is an ``unscannable``
+finding.  Every limit that stops reading is a finding; nothing stops silently.
 
 Paths: a member is named ``<outer>!<member>``, nested ones
-``<outer>!<inner.zip>!<member>``; findings and returned member texts use that
-name as their ``file``.
+``<outer>!<inner.zip>!<member>`` (member names over 300 characters are cut);
+findings and returned member texts use that name as their ``file``.
 
-Office documents (docx/xlsx/pptx and OpenDocument) are zip files: their text
-parts are returned as plain text (XML tags removed, so text split into runs is
-joined again), macros and embedded objects are findings, and a relationship
-that loads a template or object from a web address is a finding.
+Members are decoded like files at the top level (byte-order marks, UTF-16
+without one, NUL bytes, any extension).  Only real pictures and fonts (the
+bytes match the extension) are skipped.  Office documents (docx/xlsx/pptx and
+OpenDocument) are zip files: their text parts are returned as plain text (XML
+tags removed, so text split into runs is joined again), macros and embedded
+objects are findings, and a relationship that loads a template or object from
+outside the document is a finding.
 """
 import html
 import io
@@ -23,32 +31,27 @@ import zlib
 
 from ..models import Finding, Severity
 from ..quarantine import Limits
-from .evasion import as_text
-from .files import INERT_MEDIA_EXT, archive_type, classify_name, decode_bytes
-
-try:  # optional in minimal Python builds
-    import bz2
-except ImportError:  # pragma: no cover
-    bz2 = None
-try:
-    import lzma
-except ImportError:  # pragma: no cover
-    lzma = None
+from .evasion import as_text, decompress_stream, media_matches
+from .files import archive_type, classify_name, decode_bytes
 
 C, H = Severity.CRITICAL, Severity.HIGH
+SCAN_LIMITS = Limits()
 MAX_RATIO = 100
 RATIO_MIN_SIZE = 65536
+ARCHIVE_RATIO_MIN = 1_000_000
+HEADER_MAX = 65536
+NAME_MAX = 300
 
 _MSG = {
     "UAS-ARC-001": (C, "unscannable", "Contains a password-protected archive whose contents cannot be inspected"),
     "UAS-ARC-002": (H, "unscannable", "Contains an archive in a format the scanner cannot inspect"),
-    "UAS-ARC-003": (H, "unscannable", "Contains an archive member that may be a decompression bomb and was not read"),
+    "UAS-ARC-003": (H, "unscannable", "Contains an archive that may be a decompression bomb and was not read"),
     "UAS-ARC-004": (H, "unscannable", "Contains archives nested deeper than the scanner follows"),
     "UAS-ARC-005": (H, "unscannable",
                     "An archive is damaged or uses an unsupported method and was not fully inspected"),
-    "UAS-ARC-006": (H, "unscannable", "An archive holds more files or data than the scanner limits allow"),
+    "UAS-ARC-006": (H, "unscannable", "Archives hold more files or data than the scanner limits allow"),
     "UAS-ARC-007": (H, "binary", "An office document contains macros that cannot be reviewed as text"),
-    "UAS-ARC-008": (H, "remote_exec", "An office document loads a template or object from a web address"),
+    "UAS-ARC-008": (H, "remote_exec", "An office document loads a template or object from outside the document"),
     "UAS-ARC-009": (H, "binary", "An office document embeds an object or program that cannot be inspected"),
     "UAS-BIN-001": (H, "binary", "Contains a compiled binary that cannot be reviewed as text"),
     "UAS-BIN-002": (H, "binary", "Contains executable machine code hidden behind an ordinary file extension"),
@@ -63,10 +66,17 @@ _TAG = re.compile(r"<(/?)([\w:.-]{1,40})(?:\s[^<>]{0,2000})?/?>")
 _BREAK_CLOSE = {"w:p", "a:p", "text:p", "text:h", "si", "row", "w:tr", "p"}
 _BREAK = {"w:br", "w:cr", "a:br", "text:line-break"}
 _SPACE = {"w:tab", "text:tab", "text:s", "c", "w:tc"}
-_REL = re.compile(r"<Relationship\b[^<>]{0,2000}>", re.IGNORECASE)
-_REMOTE_REL = re.compile(r"/(?:attachedTemplate|oleObject|frame|subDocument|externalLinkPath)\"", re.IGNORECASE)
+_REL = re.compile(r"<Relationship\b[^<>]{0,4000}>", re.IGNORECASE)
+_REMOTE_REL = re.compile(r"/(?:attachedTemplate|oleObject|frame|subDocument|externalLinkPath|package)\"",
+                         re.IGNORECASE)
 _EXTERNAL = re.compile(r"TargetMode\s{0,3}=\s{0,3}\"External\"", re.IGNORECASE)
-_REMOTE_TARGET = re.compile(r"Target\s{0,3}=\s{0,3}\"(?:https?:|file:|\\\\|//)", re.IGNORECASE)
+_BINARY_EXT = (".exe", ".dll", ".so", ".dylib", ".pyc", ".class", ".wasm", ".pyo", ".pyd", ".node", ".scr", ".msi")
+_EXT_MIME = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+    ".ico": "image/x-icon", ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff",
+    ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
+    ".eot": "application/vnd.ms-fontobject",
+}
 
 
 def member_scope(name, text=""):
@@ -91,11 +101,24 @@ def xml_text(xml):
     return html.unescape(_TAG.sub(repl, xml))
 
 
-class _State:
-    def __init__(self, limits):
-        self.limits = limits
+def has_zip_tail(data):
+    """True when a zip directory ends the data (a zip appended to an image, say)."""
+    return b"PK\x05\x06" in data[-65557:]
+
+
+class ScanState:
+    """Counters shared by all archives of one candidate scan."""
+
+    def __init__(self, limits=None):
+        self.limits = limits or SCAN_LIMITS
         self.files = 0
         self.total = 0
+
+
+class _Run:
+    def __init__(self, state):
+        self.state = state
+        self.limits = state.limits
         self.findings = []
         self.members = []
         self.reported = set()
@@ -108,200 +131,218 @@ class _State:
         sev, cat, msg = _MSG[rid]
         self.findings.append(Finding(rid, sev, cat, msg, file=file, evidence=evidence[:160]))
 
+    def room(self, rel, size):
+        """True if a member of ``size`` bytes may be read; else a finding (None: skip it only)."""
+        st, lim = self.state, self.limits
+        if size > lim.max_file_bytes:
+            self.add("UAS-ARC-003", rel, "declared size %d bytes" % size)
+            return None
+        if st.files >= lim.max_files or st.total + size > lim.max_total_bytes:
+            self.add("UAS-ARC-006", rel)
+            return False
+        return True
 
-def scan_archive(rel, data, depth=2):
+    def took(self, size):
+        self.state.files += 1
+        self.state.total += size
+
+
+def _name(rel, name):
+    name = name.replace("\\", "/").lstrip("/")
+    if len(name) > NAME_MAX:
+        name = name[:NAME_MAX] + "..."
+    return name, rel + "!" + name
+
+
+def scan_archive(rel, data, depth=2, state=None):
     """Inspect an archive in memory: (findings, [(member path, text)]) for the text rules.
 
-    ``depth`` is how many levels of archives inside this one are opened."""
-    st = _State(Limits())
-    _scan(rel, data, depth, st)
-    return st.findings, st.members
+    ``depth`` is how many levels of archives inside this one are opened; ``state`` carries
+    the limits shared with the other archives of the same scan."""
+    run = _Run(state if state is not None else ScanState())
+    _scan(rel, data, depth, run)
+    return run.findings, run.members
 
 
-def has_zip_tail(data):
-    """True when a zip directory ends the data (a zip appended to an image, say)."""
-    return b"PK\x05\x06" in data[-65557:]
-
-
-def _scan(rel, data, depth, st):
+def _scan(rel, data, depth, run):
     kind = archive_type(data[:1024])
     if kind is None and has_zip_tail(data):
         kind = "zip"
     if kind == "zip":
-        _zip(rel, data, depth, st)
+        _zip(rel, data, depth, run)
     elif kind in ("gzip", "bz2", "xz", "tar"):
-        _tar_or_stream(rel, data, kind, depth, st)
-    elif kind is None and data and b"\0" not in data[:1024]:
-        st.members.append((rel, decode_bytes(data)))  # a text file under an archive name
+        _tar_or_stream(rel, data, kind, depth, run)
+    elif kind is None and data and as_text(data[:65536]) is not None:
+        run.members.append((rel, decode_bytes(data)))  # a text file under an archive name
     elif kind is None and not data:
         return
     else:
-        st.add("UAS-ARC-002", rel, kind or "unknown format")
+        run.add("UAS-ARC-002", rel, kind or "unknown format")
 
 
-def _limit_ok(rel, size, st):
-    lim = st.limits
-    if st.files >= lim.max_files or st.total + size > lim.max_total_bytes:
-        st.add("UAS-ARC-006", rel)
-        return False
-    if size > lim.max_file_bytes:
-        st.add("UAS-ARC-003", rel, "declared size %d bytes" % size)
-        return None
-    return True
-
-
-def _zip(rel, data, depth, st):
+def _zip(rel, data, depth, run):
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
-        infos = zf.infolist()
+        infos = [i for i in zf.infolist() if not i.is_dir()]
     except (zipfile.BadZipFile, zipfile.LargeZipFile, ValueError, OSError, EOFError, RuntimeError):
-        st.add("UAS-ARC-005", rel)
+        run.add("UAS-ARC-005", rel)
+        return
+    unpacked = sum(i.file_size for i in infos if not i.flag_bits & 0x1)
+    if unpacked >= ARCHIVE_RATIO_MIN and unpacked > MAX_RATIO * max(len(data), 1):
+        run.add("UAS-ARC-003", rel, "unpacks to %d bytes from %d" % (unpacked, len(data)))
         return
     with zf:
         for info in infos:
-            if info.is_dir():
-                continue
-            name = info.filename.replace("\\", "/").lstrip("/")
-            mrel = rel + "!" + name
+            name, mrel = _name(rel, info.filename)
             if info.flag_bits & 0x1:
-                st.add("UAS-ARC-001", mrel)
+                run.add("UAS-ARC-001", mrel)
                 continue
-            ok = _limit_ok(mrel, info.file_size, st)
+            ok = run.room(mrel, info.file_size)
             if ok is False:
                 return
             if ok is None:
                 continue
             if info.file_size >= RATIO_MIN_SIZE and info.file_size > MAX_RATIO * max(info.compress_size, 1):
-                st.add("UAS-ARC-003", mrel, "compression ratio over %d" % MAX_RATIO)
+                run.add("UAS-ARC-003", mrel, "compression ratio over %d" % MAX_RATIO)
                 continue
             try:
                 with zf.open(info) as fh:
                     raw = fh.read(info.file_size + 1)
             except NotImplementedError:
-                st.add("UAS-ARC-005", mrel, "unsupported compression method")
+                run.add("UAS-ARC-005", mrel, "unsupported compression method")
                 continue
             except (zipfile.BadZipFile, zlib.error, EOFError, OSError, RuntimeError, ValueError):
-                st.add("UAS-ARC-005", mrel)
+                run.add("UAS-ARC-005", mrel)
                 continue
             if len(raw) > info.file_size:
-                st.add("UAS-ARC-003", mrel, "member larger than declared")
+                run.add("UAS-ARC-003", mrel, "member larger than declared")
                 continue
-            st.files += 1
-            st.total += len(raw)
-            _member(mrel, name, raw, depth, st)
+            run.took(len(raw))
+            _member(mrel, name, raw, depth, run)
 
 
-def _decompress(data, kind, cap):
-    """(bytes, complete) for a single compressed stream, or (None, False)."""
+class _HeaderTooLarge(Exception):
+    pass
+
+
+class _BoundedTarInfo(tarfile.TarInfo):
+    """Refuses long-name, pax and sparse header blocks over HEADER_MAX before they are read."""
+
+    def _proc_member(self, tarfile_obj):
+        if self.type in (tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK, tarfile.GNUTYPE_SPARSE,
+                         tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE) and self.size > HEADER_MAX:
+            raise _HeaderTooLarge(self.size)
+        return super()._proc_member(tarfile_obj)
+
+
+_TAR_ERRORS = (tarfile.TarError, OSError, EOFError, zlib.error, ValueError)
+
+
+def _tar_or_stream(rel, data, kind, depth, run):
     try:
-        if kind == "gzip":
-            out = zlib.decompressobj(31).decompress(data, cap + 1)
-        elif kind == "bz2" and bz2 is not None:
-            out = bz2.BZ2Decompressor().decompress(data, max_length=cap + 1)
-        elif kind == "xz" and lzma is not None:
-            out = lzma.LZMADecompressor().decompress(data, max_length=cap + 1)
-        else:
-            return None, False
-    except (zlib.error, OSError, EOFError, ValueError) + ((lzma.LZMAError,) if lzma else ()):
-        return None, False
-    return out[:cap], len(out) <= cap
-
-
-def _tar_or_stream(rel, data, kind, depth, st):
-    try:
-        tf = tarfile.open(fileobj=io.BytesIO(data), mode="r:*")
-    except (tarfile.TarError, OSError, EOFError, zlib.error, ValueError):
+        tf = tarfile.open(fileobj=io.BytesIO(data), mode="r:*", tarinfo=_BoundedTarInfo)
+    except _HeaderTooLarge:
+        run.add("UAS-ARC-003", rel, "oversized tar header")
+        return
+    except _TAR_ERRORS:
+        tf = None
+    except Exception:  # lzma errors and the like: not a tar archive
         tf = None
     if tf is None:
         if kind == "tar":
-            st.add("UAS-ARC-005", rel)
+            run.add("UAS-ARC-005", rel)
             return
-        base = rel.rsplit("!", 1)[-1].rsplit("/", 1)[-1]
-        inner = base.rsplit(".", 1)[0] if "." in base else base + ".out"
-        mrel = rel + "!" + inner
-        lim = st.limits
-        cap = min(lim.max_file_bytes, max(0, lim.max_total_bytes - st.total))
-        out, complete = _decompress(data, kind, cap)
-        if out is None:
-            st.add("UAS-ARC-005", rel)
-        elif not complete:
-            st.add("UAS-ARC-003", mrel, "decompressed size over the limit")
-        else:
-            st.files += 1
-            st.total += len(out)
-            _member(mrel, inner, out, depth, st)
+        _single_stream(rel, data, kind, depth, run)
         return
     with tf:
-        while True:
-            try:
-                info = tf.next()
-            except (tarfile.TarError, OSError, EOFError, zlib.error, ValueError) + (
-                    (lzma.LZMAError,) if lzma else ()):
-                st.add("UAS-ARC-005", rel)
-                return
-            if info is None:
-                return
-            if not info.isreg():
-                continue
-            name = info.name.replace("\\", "/").lstrip("/")
-            mrel = rel + "!" + name
-            if not _limit_ok(mrel, info.size, st):
-                return  # skipping a member would still decompress it: stop instead
-            try:
-                fh = tf.extractfile(info)
-                raw = fh.read(info.size) if fh is not None else b""
-            except (tarfile.TarError, OSError, EOFError, zlib.error, ValueError):
-                st.add("UAS-ARC-005", mrel)
-                return
-            st.files += 1
-            st.total += len(raw)
-            _member(mrel, name, raw, depth, st)
+        _tar_members(rel, data, tf, depth, run)
 
 
-def _member(mrel, name, raw, depth, st):
+def _single_stream(rel, data, kind, depth, run):
+    base = rel.rsplit("!", 1)[-1].rsplit("/", 1)[-1]
+    inner = base.rsplit(".", 1)[0] if "." in base else base + ".out"
+    name, mrel = _name(rel, inner)
+    lim, st = run.limits, run.state
+    cap = min(lim.max_file_bytes, max(0, lim.max_total_bytes - st.total),
+              max(MAX_RATIO * len(data), ARCHIVE_RATIO_MIN))
+    out, complete = decompress_stream(data, kind, cap)
+    if out is None:
+        run.add("UAS-ARC-005", rel)
+    elif not complete:
+        run.add("UAS-ARC-003", mrel, "decompressed size over the limit")
+    else:
+        run.took(len(out))
+        _member(mrel, name, out, depth, run)
+
+
+def _tar_members(rel, data, tf, depth, run):
+    budget = max(MAX_RATIO * len(data), ARCHIVE_RATIO_MIN)
+    while True:
+        try:
+            info = tf.next()
+        except _HeaderTooLarge:
+            run.add("UAS-ARC-003", rel, "oversized tar header")
+            return
+        except Exception:  # damaged stream (tar, gzip, bzip2 or xz errors)
+            run.add("UAS-ARC-005", rel)
+            return
+        if info is None:
+            return
+        if tf.offset > budget:  # whole-archive ratio, measured on the unpacked stream
+            run.add("UAS-ARC-003", rel, "unpacks to more than %d times its size" % MAX_RATIO)
+            return
+        if not info.isreg():
+            continue
+        name, mrel = _name(rel, info.name)
+        if tf.offset + info.size > budget:
+            run.add("UAS-ARC-003", rel, "unpacks to more than %d times its size" % MAX_RATIO)
+            return
+        if not run.room(mrel, info.size):
+            return  # skipping a member would still unpack it: stop here
+        try:
+            fh = tf.extractfile(info)
+            raw = fh.read(info.size) if fh is not None else b""
+        except Exception:
+            run.add("UAS-ARC-005", mrel)
+            return
+        run.took(len(raw))
+        _member(mrel, name, raw, depth, run)
+
+
+def _member(mrel, name, raw, depth, run):
     head = raw[:1024]
     low = name.lower()
     base = low.rsplit("/", 1)[-1]
     ext = base[base.rfind("."):] if "." in base else ""
+    embedded = "/embeddings/" in "/" + low
     if base.startswith("vbaproject") and base.endswith(".bin"):
-        st.add("UAS-ARC-007", mrel)
+        run.add("UAS-ARC-007", mrel)
         return
     kind = classify_name(name, head)
     if kind == "binary":
-        rid = "UAS-BIN-001" if ext in (".exe", ".dll", ".so", ".dylib", ".pyc", ".class", ".wasm", ".pyo",
-                                       ".pyd", ".node", ".scr", ".msi") else "UAS-BIN-002"
-        st.add(rid, mrel)
+        run.add("UAS-BIN-001" if ext in _BINARY_EXT else "UAS-BIN-002", mrel)
         return
-    if kind == "archive":
-        if archive_type(head) == "ole" and "/embeddings/" in "/" + low:
-            st.add("UAS-ARC-009", mrel)
+    if kind == "archive" or has_zip_tail(raw):
+        if archive_type(head) == "ole" and embedded:
+            run.add("UAS-ARC-009", mrel)
             return
         if depth <= 0:
-            st.add("UAS-ARC-004", mrel)
+            run.add("UAS-ARC-004", mrel)
             return
-        _scan(mrel, raw, depth - 1, st)
+        _scan(mrel, raw, depth - 1, run)
         return
-    if has_zip_tail(raw):  # a zip hidden behind a picture or other data
-        if depth <= 0:
-            st.add("UAS-ARC-004", mrel)
-        else:
-            _scan(mrel, raw, depth - 1, st)
+    if ext in _EXT_MIME and media_matches(_EXT_MIME[ext], raw):
+        return  # a real picture or font
+    if embedded and as_text(raw[:65536]) is None:
+        run.add("UAS-ARC-009", mrel)
         return
-    if ext in INERT_MEDIA_EXT:
-        return
-    if b"\0" in head:
-        if "/embeddings/" in "/" + low or base.startswith("oleobject"):
-            st.add("UAS-ARC-009", mrel)
-        return  # other binary data (fonts, printer settings, pictures): nothing to run or read
-    if kind == "other" and as_text(raw[:65536]) is None:
-        return  # binary data without NUL bytes near the start: same
     text = decode_bytes(raw)
     if ext == ".rels":
         for m in _REL.finditer(text):
             tag = m.group()
-            if _EXTERNAL.search(tag) and _REMOTE_REL.search(tag) and _REMOTE_TARGET.search(tag):
-                st.add("UAS-ARC-008", mrel, tag)
+            if _EXTERNAL.search(tag) and _REMOTE_REL.search(tag):
+                run.add("UAS-ARC-008", mrel, tag)
                 break
     if _TEXT_PART.search(name):
         text = xml_text(text)
-    st.members.append((mrel, text))
+    run.members.append((mrel, text))

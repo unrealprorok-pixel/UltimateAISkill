@@ -1,10 +1,9 @@
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
-from tests.helpers import DANGER, SCRIPTS, make_tree
+from tests.helpers import DANGER, SCRIPTS, benign_megabyte, best_time, check_fast, make_tree
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import scan, scan_text  # noqa: E402
@@ -217,16 +216,24 @@ class TestFilesAndLimits(Base):
         self.assertIn(("unscannable", "high"), pairs(r.findings))
 
 
+def _text_baseline():
+    """Time to scan 1 MB of ordinary skill text, the reference for the limits (ruling R20)."""
+    benign = benign_megabyte()
+    return best_time(lambda: scan_text("x", benign, "code"))
+
+
 class TestPerformance(Base):
+    @classmethod
+    def setUpClass(cls):
+        cls.baseline = _text_baseline()
+
     def test_adversarial_line_is_fast(self):
         samples = [">" * 1_000_000, "<!--" * 250_000, (CURL + " ") * 200_000, "~/" * 500_000,
                    "open(" * 200_000, "iex(" * 250_000, "HKCU\\" * 200_000]
         for scope in ("instructions", "code"):
             for text in samples:
                 with self.subTest(scope=scope, sample=text[:8]):
-                    t = time.perf_counter()
-                    scan_text("x", text, scope)
-                    self.assertLess(time.perf_counter() - t, 2.0)
+                    check_fast(self, lambda t=text, sc=scope: scan_text("x", t, sc), self.baseline, text[:8])
 
     def test_every_rule_has_a_gate_entry(self):
         from uaslib.scanner import rules
@@ -316,6 +323,7 @@ class TestRound2(Base):
 
     # --- A: adversarial inputs ----------------------------------------------
     def test_reviewer_adversarial_inputs_are_fast(self):
+        baseline = _text_baseline()
         samples = [(CURL + " ") * 40 + "|" + " " * 1_000_000,
                    "irm " * 40 + "|" + " " * 1_000_000,
                    '".claude/settings.json" ' * 45_000,
@@ -324,9 +332,7 @@ class TestRound2(Base):
         for scope in ("code", "instructions", "config"):
             for text in samples:
                 with self.subTest(scope=scope, sample=text[:12]):
-                    t = time.perf_counter()
-                    scan_text("x", text, scope)
-                    self.assertLess(time.perf_counter() - t, 2.0)
+                    check_fast(self, lambda t=text, sc=scope: scan_text("x", t, sc), baseline, text[:12])
 
 
 def _regex_internals():

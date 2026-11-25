@@ -249,9 +249,6 @@ def _single_form(ch):
     return out
 
 
-_MAX_GROWTH = 1_000_000
-
-
 def _compat(text):
     """NFKC-style folding: one-to-one forms by translate(), multi-letter forms by splicing."""
     table, multi = {}, {}
@@ -269,15 +266,13 @@ def _compat(text):
         text = text.translate(table)
     if not multi:
         return text, None
-    growth = sum(text.count(ch) * (len(f) - 1) for ch, f in multi.items())
-    if growth > _MAX_GROWTH:
-        return text, None
     pat = re.compile("([" + "".join(re.escape(c) for c in multi) + "]+)")
     table = {ord(c): f for c, f in multi.items()}
     return _splice(text, pat, lambda run: run.translate(table))
 
 
-def _compose_maps(maps):
+def compose_maps(maps):
+    """One map from a list of maps (outermost first; None entries are skipped)."""
     maps = [m for m in maps if m is not None]
     if not maps:
         return None
@@ -324,7 +319,7 @@ def clean(text):
         maps.append(m)
         if not text.isascii():
             text = _fold_lookalikes(text)
-    return text, _compose_maps(maps)
+    return text, compose_maps(maps)
 
 
 # ---- mixed scripts and look-alike letters -------------------------------------
@@ -585,8 +580,53 @@ def _hosty(text, s, e):
 _TOKEN = re.compile(r"[^\s\"'<>()\[\]]*")
 
 
+# Dotted names (host names in links, e-mail addresses or bare); the first character is checked
+# after it is read, so the search only starts at the beginning of a name.
+_HOST_RE = re.compile(r"[^\W_](?<![\w.-][^\W_])[\w-]{0,62}(?:\.[\w-]{1,63}){1,10}")
+_LOOKALIKE = frozenset(_CYR_TO_LAT) | frozenset(_GRK_TO_LAT)
+
+
+def _label_text(label):
+    if label.lower().startswith("xn--"):
+        try:
+            return label[4:].encode("ascii").decode("punycode")
+        except (UnicodeError, ValueError):
+            return label
+    return label
+
+
+def _deceptive_host(host):
+    """A host name with a label that mixes Latin with Cyrillic/Greek letters, holds fullwidth
+    letters, or is spelled only with Cyrillic/Greek look-alikes of Latin letters next to a Latin
+    label ("apple" in Cyrillic + ".com"), whatever script is in the majority."""
+    labels = [_label_text(x) for x in host.split(".")]
+    latin_label = any(x.isascii() and any(c.isalpha() for c in x) for x in labels)
+    for label in labels:
+        lat, cyr, grk, wide = _scripts(label)
+        if wide or (lat and (cyr or grk)):
+            return True
+        letters = [c for c in label if c.isalpha()]
+        if latin_label and (cyr or grk) and letters and all(c in _LOOKALIKE for c in letters):
+            return True
+    return False
+
+
+def _host_spans(text):
+    if text.isascii() and "xn--" not in text.lower():
+        return []
+    out = []
+    for m in _HOST_RE.finditer(text):
+        host = m.group()
+        if (host.isascii() and "xn--" not in host.lower()) or not _deceptive_host(host):
+            continue
+        out.append(m.span())
+        if len(out) >= _MAX_SPANS:
+            break
+    return out
+
+
 def _mixed_findings(rel, text):
-    high, medium = [], []
+    high, medium = _host_spans(text), []
     words, stopped = _mixed_scan(text)
     for s, e, _fixed in words:
         (high if _hosty(text, s, e) else medium).append((s, e))
@@ -606,7 +646,8 @@ def _mixed_findings(rel, text):
 
 def unicode_findings(rel, text):
     """Hidden characters (high) and mixed-script words (high in addresses, else medium)."""
-    if text.isascii() and not _ASCII_CTRL.search(text):
+    puny = "xn--" in text or "XN--" in text.upper()
+    if text.isascii() and not _ASCII_CTRL.search(text) and not puny:
         return []
     out = []
     chars = chars_of(text)
@@ -621,7 +662,7 @@ def unicode_findings(rel, text):
                     find = _whole_run(text, find, _RUN_OF[rid])
                     ev = _payload_evidence
                 out += _to_findings(rel, text, rid, H, "hidden_text", message, find, ev)
-    if not text.isascii():
+    if not text.isascii() or puny:
         out += _mixed_findings(rel, text)
     return out
 
@@ -692,19 +733,29 @@ class Blob:
     start: int
     end: int
     kinds: tuple
-    text: "str | None" = None
+    text: "str | None" = None  # text to scan again; for binary data, its printable runs
     size: int = 0
     mime: str = ""
-    note: str = ""  # "budget" | "deep" | "exe" | ""
+    note: str = ""  # "budget" | "deep" | "exe" | "many" | ""
+    binary: bool = False  # the decoded data is not text
+    quiet: bool = False  # a picture or font whose bytes match its data: URI label
 
 
-_B64_CHUNK = r"[A-Za-z0-9+/_-]{16,}"
-_B64_SEP = r"(?:\s{1,8}|[\"'`]\s{0,8}\+?\s{0,8}[\"'`])"
-# Candidates start at a token boundary (the look-behind keeps the search linear).
-_B64_RE = re.compile(r"[A-Za-z0-9+/_-](?<![A-Za-z0-9+/_-]{2})[A-Za-z0-9+/_-]{15,}"
-                     "(?:" + _B64_SEP + _B64_CHUNK + ")*={0,2}")
-_CHUNK_RE = re.compile(_B64_CHUNK + "={0,2}")
+_B64_CH = "A-Za-z0-9+/_-"
+_B64_CHUNK = "[" + _B64_CH + "]{16,}"
+# Between the lines of a wrapped or concatenated block: any run of whitespace, or a closing
+# quote, an optional "+" and an opening quote.  Neither shares a character with the block, so
+# the regex stays linear however long the gap.  A last line may be short.
+_B64_SEP = "(?:\\s+|[\"'`]\\s*(?:\\+\\s*)?[\"'`])"
+_B64_RE = re.compile("[" + _B64_CH + "](?<![" + _B64_CH + "]{2})[" + _B64_CH + "]{15,}"
+                     "(?:" + _B64_SEP + _B64_CHUNK + ")*"
+                     "(?:" + _B64_SEP + "[" + _B64_CH + "]{1,15}(?![" + _B64_CH + "]))?={0,2}")
+_CHUNK_RE = re.compile("[" + _B64_CH + "]{16,}={0,2}")
+_SEP_RE = re.compile(_B64_SEP)
 _HEX_RE = re.compile(r"[0-9a-fA-F](?<![0-9a-fA-F]{2})[0-9a-fA-F]{79,}")
+# Byte lists: "0x23, 0x21, ..." or a spaced hex dump "23 21 2f ..." (40 bytes or more).
+_HEXLIST_RE = re.compile(r"\b(?:0[xX])?[0-9a-fA-F]{2}\b(?:(?:\s*,\s*|[ \t]+)(?:0[xX])?[0-9a-fA-F]{2}\b){39,}")
+_HEXLIST_TOKEN = re.compile(r"(?:0[xX])?([0-9a-fA-F]{2})")
 # (each alternative starts with a literal so the regex engine can skip ahead)
 _ESC_RE = re.compile(r"\\(?:x[0-9a-fA-F]{2}(?:\\x[0-9a-fA-F]{2}){19,}|u[0-9a-fA-F]{4}(?:\\u[0-9a-fA-F]{4}){19,}"
                      r"|[0-3][0-7]{2}(?:\\[0-3][0-7]{2}){19,})|%[0-9a-fA-F]{2}(?:%[0-9a-fA-F]{2}){19,}")
@@ -712,7 +763,38 @@ _DATA_URI = re.compile(r"data:([\w.+-]{1,40}/[\w.+-]{1,60})(?:;[\w.=-]{1,40}){0,
 _HEXCHARS = frozenset("0123456789abcdefABCDEF")
 _MIN_BLOB = 80
 _MIN_BINARY = 100
-_MAX_BLOBS = 5000
+# Blocks decoded per text; more than this is itself a finding (UAS-SCAN-005), never a silent stop.
+_MAX_BLOBS = 200_000
+# Signatures that a picture or font in a data: URI must start with to be left alone.
+_MEDIA_MAGIC = (
+    (("image/png", "image/apng"), (b"\x89PNG\r\n\x1a\n",)),
+    (("image/jpeg", "image/jpg", "image/pjpeg"), (b"\xff\xd8\xff",)),
+    (("image/gif",), (b"GIF87a", b"GIF89a")),
+    (("image/bmp", "image/x-ms-bmp"), (b"BM",)),
+    (("image/x-icon", "image/vnd.microsoft.icon"), (b"\x00\x00\x01\x00",)),
+    (("image/tiff",), (b"II*\x00", b"MM\x00*")),
+    (("font/woff", "application/font-woff", "application/x-font-woff"), (b"wOFF",)),
+    (("font/woff2", "application/font-woff2"), (b"wOF2",)),
+    (("font/ttf", "font/otf", "font/sfnt", "application/x-font-ttf", "application/x-font-otf",
+      "application/font-sfnt", "font/collection"), (b"\x00\x01\x00\x00", b"OTTO", b"true", b"ttcf")),
+)
+
+
+def media_matches(mime, raw):
+    """Does a data: URI labelled ``mime`` really hold a picture or font of that kind?"""
+    if mime == "image/svg+xml":
+        head = raw[:512].lstrip().lower()
+        return head.startswith((b"<svg", b"<?xml", b"<!--", b"<!doctype svg"))
+    if mime == "image/webp":
+        return raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+    if mime in ("image/avif", "image/heic", "image/heif"):
+        return raw[4:8] == b"ftyp"
+    if mime == "application/vnd.ms-fontobject":
+        return raw[34:36] == b"LP"
+    for names, magics in _MEDIA_MAGIC:
+        if mime in names:
+            return raw.startswith(magics)
+    return False
 
 
 def _b64_bytes(s):
@@ -747,32 +829,40 @@ def _esc_bytes(s):
     return bytes(int(s[i + 1:i + 4], 8) & 0xFF for i in range(0, len(s), 4))
 
 
+def _b64_groups(text, s, e):
+    """The base64 bodies in the match text[s:e]: the joined lines of a wrapped block, or each
+    long chunk on its own when the pieces do not look like one wrapped block."""
+    parts = [p.rstrip("=") for p in _SEP_RE.split(text[s:e])]
+    if len(parts) > 1 and all(len(p) >= 40 for p in parts[:-1]):
+        body = "".join(parts)
+        if len(parts[-1]) < 16 and len(body) % 4 and not (len(body) - len(parts[-1])) % 4:
+            body = body[:-len(parts[-1])]  # the short "last line" was the next word, not data
+        return [(s, e, body)]
+    return [(c.start(), c.end(), c.group()) for c in _CHUNK_RE.finditer(text, s, e) if c.end() - c.start() >= _MIN_BLOB]
+
+
 def _candidates(text):
-    """Yield (start, end, kind, raw bytes, mime) for encoded blocks worth decoding."""
+    """Yield (start, end, kind, raw bytes, mime, byte_list) for encoded blocks worth decoding."""
     for m in _B64_RE.finditer(text):
         s = m.start()
         uri = _DATA_URI.search(text, max(0, s - 160), s)
         mime = uri.group(1).lower() if uri else ""
-        if mime and (mime.startswith(("font/", "application/font", "application/x-font",
-                                      "application/vnd.ms-fontobject"))
-                     or (mime.startswith("image/") and "svg" not in mime)):
-            continue  # an embedded picture or font
-        chunks = list(_CHUNK_RE.finditer(text, s, m.end()))
-        if len(chunks) > 1 and all(len(c.group().rstrip("=")) >= 40 for c in chunks[:-1]):
-            groups = [(s, m.end(), "".join(c.group().rstrip("=") for c in chunks))]
-        else:
-            groups = [(c.start(), c.end(), c.group()) for c in chunks if c.end() - c.start() >= _MIN_BLOB]
-        for gs, ge, body in groups:
+        for gs, ge, body in _b64_groups(text, s, m.end()):
             raw = _b64_bytes(body)
             if raw:
-                yield gs, ge, "base64", raw, mime
+                yield gs, ge, "base64", raw, mime, False
     for m in _HEX_RE.finditer(text):
         body = m.group()
         if body.isdigit() or body.isalpha():
             continue
-        yield m.start(), m.end(), "hex", bytes.fromhex(body[:len(body) // 2 * 2]), ""
+        yield m.start(), m.end(), "hex", bytes.fromhex(body[:len(body) // 2 * 2]), "", False
+    for m in _HEXLIST_RE.finditer(text):
+        raw = bytes(int(h, 16) for h in _HEXLIST_TOKEN.findall(m.group()))
+        yield m.start(), m.end(), "hex", raw, "", True
     for m in _ESC_RE.finditer(text):
-        yield m.start(), m.end(), "hex", _esc_bytes(m.group()), ""
+        # percent-encoding is how links carry text: decoded and scanned, but not "hidden text"
+        mime = "text/x-url-encoded" if m.group().startswith("%") else ""
+        yield m.start(), m.end(), "hex", _esc_bytes(m.group()), mime, False
 
 
 def _hidden_candidates(text):
@@ -804,26 +894,56 @@ def _compression(raw):
     return None
 
 
-def _decompress(raw, comp, budget):
-    """(output, complete) or (None, False) when the data is not valid."""
-    cap = budget.left
-    try:
-        if comp in ("gzip", "zlib"):
-            out = zlib.decompressobj(31 if comp == "gzip" else 15).decompress(raw, cap + 1)
-        elif comp == "bz2" and bz2 is not None:
-            out = bz2.BZ2Decompressor().decompress(raw, max_length=cap + 1)
-        elif comp == "xz" and lzma is not None:
-            out = lzma.LZMADecompressor().decompress(raw, max_length=cap + 1)
-        else:
-            return None, False
-    except (zlib.error, OSError, EOFError, ValueError) + ((lzma.LZMAError,) if lzma else ()):
+_NEXT_MEMBER = {"gzip": b"\x1f\x8b", "bz2": b"BZh", "xz": b"\xfd7zXZ\x00"}
+
+
+def _decompressor(comp):
+    if comp == "gzip":
+        return zlib.decompressobj(31)
+    if comp == "zlib":
+        return zlib.decompressobj(15)
+    if comp == "deflate":
+        return zlib.decompressobj(-15)
+    if comp == "bz2" and bz2 is not None:
+        return bz2.BZ2Decompressor()
+    if comp == "xz" and lzma is not None:
+        return lzma.LZMADecompressor()
+    return None
+
+
+_DECOMPRESS_ERRORS = (zlib.error, OSError, EOFError, ValueError) + ((lzma.LZMAError,) if lzma else ())
+
+
+def decompress_stream(data, comp, cap):
+    """Unpack ``data`` (every member of a multi-member gzip/bzip2/xz stream) up to ``cap`` bytes.
+
+    Returns (output, complete); (None, False) when nothing valid comes out: the first member
+    must end properly (gzip and zlib check their checksums), so random bytes that only look like
+    a header are not taken for data.  ``complete`` is False when the output would exceed
+    ``cap`` (the rest is not unpacked)."""
+    out, total, rest = [], 0, data
+    while rest:
+        d = _decompressor(comp)
+        if d is None:
+            break
+        try:
+            chunk = d.decompress(rest, cap - total + 1) if comp in ("gzip", "zlib", "deflate") \
+                else d.decompress(rest, max_length=cap - total + 1)
+        except _DECOMPRESS_ERRORS:
+            break
+        if total + len(chunk) > cap:
+            return (b"".join(out) + chunk)[:cap], False
+        if not d.eof:
+            break  # a truncated or damaged member: not counted
+        out.append(chunk)
+        total += len(chunk)
+        rest = d.unused_data
+        if comp not in _NEXT_MEMBER or not rest.startswith(_NEXT_MEMBER[comp]):
+            break
+    result = b"".join(out)
+    if not result:
         return None, False
-    if not out:
-        return None, False
-    complete = len(out) <= cap
-    out = out[:cap]
-    budget.take(len(out))
-    return out, complete
+    return result, True
 
 
 def as_text(raw):
@@ -836,31 +956,60 @@ def as_text(raw):
         s = raw.decode("utf-16-le" if odd > even else "utf-16-be", errors="replace")
     else:
         s = raw.decode("utf-8", errors="replace")
+    return s if looks_like_text(s) else None
+
+
+def looks_like_text(s):
+    """At least 90 % of the first 64 Ki characters are printable (tab and line breaks count)."""
     sample = s[:65536]
-    bad = sample.count("\ufffd") + sum(1 for ch in sample if not ch.isprintable() and ch not in "\t\n\r")
-    return s if bad * 10 <= len(sample) else None
+    return len(_NON_PRINTABLE.findall(sample)) * 10 <= len(sample)
+
+
+# Control characters (tab and line breaks excepted), DEL, C1 controls and the replacement mark.
+_NON_PRINTABLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]")
+
+
+# Runs of 8+ printable characters (the "strings" of binary data), UTF-8 letters included.
+_PRINTABLE_RUN = re.compile("[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd]{8,}")
+
+
+def strings_of(raw):
+    """The printable runs of binary data, one per line (None if there are none)."""
+    runs = _PRINTABLE_RUN.findall(raw.decode("utf-8", errors="replace"))
+    return "\n".join(runs) if runs else None
 
 
 def _unpack(raw, kinds, depth, budget):
-    """Follow compression layers: (kinds, text or None, size, note)."""
+    """Follow compression layers: (kinds, text or None, size, note, binary).
+
+    Text comes back as is; binary data comes back as its printable runs (``binary`` True)."""
     note = ""
     while True:
         comp = _compression(raw)
         if comp is None:
             break
         if len(kinds) >= depth:
-            return kinds, None, len(raw), "deep"
-        out, complete = _decompress(raw, comp, budget)
+            return kinds, None, len(raw), "deep", True
+        out, complete = decompress_stream(raw, comp, budget.left)
         if out is None:
             break
+        budget.take(len(out))
         kinds, raw = kinds + ("gzip",), out
         if not complete:
             note = "budget"
             break
     text = as_text(raw)
-    if text is None and not note and has_binary_signature(raw[:1024]):
+    if text is not None:
+        return kinds, text, len(raw), note, False
+    if not note and len(kinds) < depth:  # raw deflate data has no header to recognise
+        out, complete = decompress_stream(raw, "deflate", min(budget.left, 64 * len(raw) + 4096))
+        if out and complete and len(out) >= 16 and as_text(out) is not None:
+            # no checksum proves this is real data, so the output gets the rules only
+            budget.take(len(out))
+            return kinds + ("gzip",), strings_of(out), len(out), "", True
+    if not note and has_binary_signature(raw[:1024]):
         note = "exe"
-    return kinds, text, len(raw), note
+    return kinds, strings_of(raw), len(raw), note, True
 
 
 def iter_blobs(text, depth=3, budget=None):
@@ -869,19 +1018,27 @@ def iter_blobs(text, depth=3, budget=None):
         return []
     budget = budget if budget is not None else Budget.for_text(text)
     out = []
-    for s, e, kind, raw, mime in _candidates(text):
+    for s, e, kind, raw, mime, byte_list in _candidates(text):
+        if len(out) >= _MAX_BLOBS:
+            out.append(Blob(s, e, (kind,), note="many"))
+            return out
         if not budget.take(len(raw)):
             out.append(Blob(s, e, (kind,), note="budget"))
-            break
-        kinds, decoded, size, note = _unpack(raw, (kind,), depth, budget)
-        out.append(Blob(s, e, kinds, decoded, size, mime, note))
-        if note == "budget" or len(out) >= _MAX_BLOBS:
+            return out
+        if mime and media_matches(mime, raw):
+            out.append(Blob(s, e, (kind,), strings_of(raw), len(raw), mime, binary=True, quiet=True))
+            continue
+        kinds, decoded, size, note, binary = _unpack(raw, (kind,), depth, budget)
+        if byte_list and binary and not note:
+            continue  # a table of bytes that is not text: ordinary data
+        out.append(Blob(s, e, kinds, decoded, size, mime, note, binary))
+        if note == "budget":
             return out
     for s, e, kind, hidden in _hidden_candidates(text):
         if not budget.take(len(hidden)):
             out.append(Blob(s, e, (kind,), note="budget"))
             break
-        out.append(Blob(s, e, (kind,), hidden, len(hidden), "text/x-hidden", ""))
+        out.append(Blob(s, e, (kind,), hidden, len(hidden), "text/x-hidden"))
     return out
 
 
@@ -890,7 +1047,7 @@ def decode_blobs(text, depth=3, _budget=None):
     budget = _budget if _budget is not None else Budget.for_text(text)
     out = []
     for b in iter_blobs(text, depth, budget):
-        if b.text is not None:
+        if b.text is not None and not b.binary:
             out.append((b.kinds[-1], b.text))
             out.extend(decode_blobs(b.text, depth - len(b.kinds), budget))
     return out
@@ -898,18 +1055,24 @@ def decode_blobs(text, depth=3, _budget=None):
 
 def has_encoded(text):
     """Does ``text`` still hold an encoded block (used when the depth limit is reached)?"""
-    return any(b.text is not None or b.note == "deep" for b in iter_blobs(text, 1, Budget.for_text(text)))
+    return any((b.text is not None and not b.binary) or b.note == "deep"
+               for b in iter_blobs(text, 1, Budget.for_text(text)))
 
 
 _BLOB_RULES = {
     "budget": ("UAS-SCAN-004", H, "unscannable",
                "An encoded block expands beyond the decoding limit and was not fully inspected"),
+    "many": ("UAS-SCAN-005", H, "unscannable",
+             "Contains more encoded blocks than the scanner decodes, so some were not inspected"),
     "deep": ("UAS-EVADE-004", H, "evasion", "Contains data encoded in more layers than the scanner follows"),
     "exe": ("UAS-BIN-003", H, "binary", "Contains an executable program hidden in encoded data"),
     "binary": ("UAS-OBF-010", M, "obfuscation", "Contains a large block of encoded binary data"),
     "readable": ("UAS-OBF-011", M, "obfuscation",
                  "Contains an encoded block of readable text that the agent can read but a reviewer cannot"),
+    "mislabelled": ("UAS-OBF-012", M, "obfuscation",
+                    "An embedded data block is labelled as a picture or font but holds something else"),
 }
+_MEDIA_PREFIX = ("image/", "font/", "application/font", "application/x-font", "application/vnd.ms-fontobject")
 
 
 def blob_findings(rel, text, scope, blobs):
@@ -918,8 +1081,12 @@ def blob_findings(rel, text, scope, blobs):
     for b in blobs:
         if b.note:
             key = b.note
-        elif b.text is None:
-            if b.size < _MIN_BINARY or b.mime.startswith(("image/", "font/")):
+        elif b.quiet:
+            continue
+        elif b.mime.startswith(_MEDIA_PREFIX):
+            key = "mislabelled"
+        elif b.binary:
+            if b.size < _MIN_BINARY:
                 continue
             key = "binary"
         elif scope == "instructions" and not b.mime:
@@ -932,3 +1099,43 @@ def blob_findings(rel, text, scope, blobs):
         rid, sev, cat, msg = _BLOB_RULES[key]
         out += _to_findings(rel, text, rid, sev, cat, msg, _list_finder(sp))
     return out
+
+
+# ---- shell view: quoting that splits a word without changing it -------------------
+# Quoting that splits a word: a pair (or run) of empty quotes inside a word, and a backslash
+# before a letter inside a word.  Every alternative starts with a literal and checks its
+# context after it, so the regex engine can skip ahead and every match is an edit.
+_SHELL_SPLIT = re.compile(
+    "((?:''(?<=[\\w/.-]'')|\"\"(?<=[\\w/.-]\"\"))(?:''|\"\")*(?=[\\w/.-])"
+    "|\\\\(?<=\\w\\\\)(?=[cdghijklmopqswyz]|u(?![0-9a-fA-F]{4})|x(?![0-9a-fA-F]{2})))")
+# ANSI-C quoting (a dollar sign before single quotes)
+_SHELL_ANSI = re.compile("(\\$'(?:[^'\\\\\\n]|\\\\.){0,400}')")
+_ANSI_ESC = re.compile("\\\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{4})|([0-7]{1,3})|(.))", re.DOTALL)
+_ANSI_SIMPLE = {"n": "\n", "t": "\t", "r": "\r", "a": "\x07", "b": "\x08", "e": "\x1b", "E": "\x1b",
+                "f": "\x0c", "v": "\x0b"}
+
+
+def _ansi_c(body):
+    def one(m):
+        hx, uni, octal, other = m.groups()
+        if hx:
+            return chr(int(hx, 16))
+        if uni:
+            return chr(int(uni, 16))
+        if octal:
+            return chr(int(octal, 8) & 0xFF)
+        return _ANSI_SIMPLE.get(other, other)
+    return _ANSI_ESC.sub(one, body)
+
+
+
+def shell_view(text):
+    """The text as a shell would read words split by quoting: a pair of empty quotes inside a
+    word and a backslash before a letter inside a word are removed, and ANSI-C strings (a dollar
+    sign before single quotes) are decoded.  Returns (view, map to offsets in ``text``) or None
+    if nothing changes.  The rules run on this view in addition to the text itself."""
+    view, m1 = _splice(text, _SHELL_SPLIT)
+    view, m2 = _splice(view, _SHELL_ANSI, lambda tok: _ansi_c(tok[2:-1]))
+    if m1 is None and m2 is None:
+        return None
+    return view, compose_maps([m1, m2])

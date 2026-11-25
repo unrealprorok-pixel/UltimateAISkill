@@ -84,6 +84,25 @@ def is_inert_media(path):
     return Path(path).suffix.lower() in INERT_MEDIA_EXT
 
 
+def kind_by_name(name):
+    """What the file name alone says: instructions, code, config, binary, archive, or None."""
+    lname = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    dot = lname.rfind(".")
+    ext = lname[dot:] if dot > 0 else ""
+    if lname.endswith((".tar.gz", ".tar.bz2", ".tar.xz")) or ext in ARCHIVE_EXT:
+        return "archive"
+    if ext in BINARY_EXT:
+        return "binary"
+    if lname in SHELL_DOTFILES:
+        return "code"
+    if lname == ".env" or lname.startswith(".env."):
+        return "config"
+    for kind, exts in (("instructions", INSTRUCTION_EXT), ("code", CODE_EXT), ("config", CONFIG_EXT)):
+        if ext in exts:
+            return kind
+    return None
+
+
 def classify_name(name, head):
     """Classify by file name and first bytes: instructions, code, config, binary, archive, other."""
     lname = name.replace("\\", "/").rsplit("/", 1)[-1].lower()

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
 from . import archives, evasion
-from .files import BINARY_EXT, classify, decode_bytes, is_inert_media  # noqa: F401 (decode_bytes re-exported)
+from .files import BINARY_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
 
 __all__ = ["scan", "scan_text", "classify", "RULES"]
@@ -146,6 +146,16 @@ def _relocate(findings, blobs, starts, text):
     return out
 
 
+def _join(blobs):
+    """The texts of ``blobs`` joined by blank lines, and the line each one starts on."""
+    parts, starts, line = [], [], 1
+    for b in blobs:
+        starts.append(line)
+        parts.append(b.text)
+        line += b.text.count("\n") + 2
+    return "\n\n".join(parts), starts
+
+
 def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=False):
     """All text checks for one piece of text, including its decoded blocks."""
     findings = list(scan_text(rel, text, scope))
@@ -155,46 +165,98 @@ def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=Fa
         budget = evasion.Budget.for_text(text)
     blobs = evasion.iter_blobs(text, depth, budget)
     findings += evasion.blob_findings(rel, text, scope, blobs)
-    texts = [b for b in blobs if b.text is not None]
+    texts = [b for b in blobs if b.text is not None and not b.binary]
     if texts:
-        parts, starts, line = [], [], 1
-        for b in texts:
-            starts.append(line)
-            parts.append(b.text)
-            line += b.text.count("\n") + 2
-        joined = "\n\n".join(parts)
+        joined, starts = _join(texts)
         left = depth - max(len(b.kinds) for b in texts)
         sub = _analyze(rel, joined, "code", len(joined), left, budget, decoded=True)
         findings += _relocate(sub, texts, starts, text)
-    elif decoded and depth <= 0 and evasion.has_encoded(text):
+    # The printable runs of binary decodes (ruling R19) get the rules only: random bytes would
+    # look like hidden characters and mixed scripts to the Unicode checks.
+    printable = [b for b in blobs if b.text is not None and b.binary]
+    if printable:
+        joined, starts = _join(printable)
+        findings += _relocate(scan_text(rel, joined, "code"), printable, starts, text)
+    if not texts and decoded and depth <= 0 and evasion.has_encoded(text):
         findings.append(Finding("UAS-EVADE-004", Severity.HIGH, "evasion",
                                 "Contains data encoded in more layers than the scanner follows", file=rel,
                                 evidence=make_evidence(text, 0, 1)))
     return findings
 
 
-def _scan_bytes(rel, raw, ftype, size):
-    """Text and archive checks for one file's bytes: (findings, programs, outside paths)."""
+def _binary_finding(rel):
+    ext = ("." + rel.rsplit(".", 1)[-1].lower()) if "." in rel.rsplit("/", 1)[-1] else ""
+    by_ext = ext in BINARY_EXT
+    return Finding(
+        "UAS-BIN-001" if by_ext else "UAS-BIN-002", Severity.HIGH, "binary",
+        "Contains compiled Python bytecode that cannot be reviewed and may differ from the source"
+        if ext in (".pyc", ".pyo") else "Contains a compiled binary that cannot be reviewed as text" if by_ext
+        else "Contains executable machine code hidden behind an ordinary file extension",
+        file=rel, evidence=make_evidence(rel, 0, 0))
+
+
+def _analyze_text(rel, text, scope, size):
+    """Text of unknown type that is not really text (a picture, PDF, font, database) gets the
+    rules only: its bytes decoded as text are noise for the Unicode, padding and decoding checks."""
+    if scope == "other" and not evasion.looks_like_text(text):
+        return scan_text(rel, text, scope)
+    return _analyze(rel, text, scope, size)
+
+
+def _scan_bytes(rel, raw, ftype, size, state=None):
+    """Checks for one file's bytes: (findings, programs, outside paths).
+
+    ``state`` carries the archive limits shared by the whole scan."""
+    if ftype == "binary":
+        return [_binary_finding(rel)], set(), set()
     findings, runs, outside = [], set(), set()
     if ftype == "archive":
-        found, members = archives.scan_archive(rel, raw)
+        found, members = archives.scan_archive(rel, raw, state=state)
         findings.extend(found)
         for mrel, mtext in members:
             mscope = archives.member_scope(mrel, mtext)
-            findings.extend(_analyze(mrel, mtext, mscope, len(mtext)))
+            findings.extend(_analyze_text(mrel, mtext, mscope, len(mtext)))
             progs, outs = _capabilities_of(mrel.rsplit("!", 1)[-1], mtext, mscope)
             runs |= progs
             outside |= outs
-        return findings, runs, outside
+        named = kind_by_name(rel)
+        if named not in ("instructions", "code", "config"):
+            return findings, runs, outside
+        ftype = named  # a text file that also parses as an archive: read it as text too
     text = decode_bytes(raw)
-    if ftype == "other" and evasion.as_text(raw[:65536]) is None:
-        # binary data of an unknown type (a picture, PDF, font, database): its bytes decoded as
-        # text are noise for the Unicode, padding and decoding checks, so only the rules run
-        findings.extend(scan_text(rel, text, ftype))
-    else:
-        findings.extend(_analyze(rel, text, ftype, size))
+    findings.extend(_analyze_text(rel, text, ftype, size))
     progs, outs = _capabilities_of(rel, text, ftype)
     return findings, runs | progs, outside | outs
+
+
+def _scan_file(full, rel, ftype, size, state):
+    """(findings, programs, outside paths, holds an archive) for one file of the candidate."""
+    if ftype == "binary":
+        return _scan_bytes(rel, b"", ftype, size) + (False,)
+    try:
+        with open(full, "rb") as fh:
+            raw = fh.read(MAX_READ + 1)
+    except OSError:
+        return [Finding("UAS-SCAN-002", Severity.HIGH, "unscannable",
+                        "A file could not be read and was not inspected", file=rel)], set(), set(), False
+    findings, runs, outside = [], set(), set()
+    if len(raw) > MAX_READ:
+        findings.append(Finding("UAS-SCAN-003", Severity.HIGH, "unscannable",
+                                "A file is larger than the scanner read limit and was not fully inspected",
+                                file=rel))
+        raw = raw[:MAX_READ]
+    if ftype != "archive" and archives.has_zip_tail(raw):
+        # a zip appended to another file (an image, say): inspect it as an archive too
+        found, progs, outs = _scan_bytes(rel, raw, "archive", size, state)
+        if kind_by_name(rel) in ("instructions", "code", "config"):
+            return findings + found, progs, outs, True  # the archive pass read the text as well
+        findings += found
+        runs |= progs
+        outside |= outs
+        found, progs, outs = _scan_bytes(rel, raw, ftype, size, state)
+        return findings + found, runs | progs, outside | outs, True
+    found, progs, outs = _scan_bytes(rel, raw, ftype, size, state)
+    return findings + found, progs, outs, False
 
 
 def scan(root, *, kind, rejected=(), extra_findings=()):
@@ -203,6 +265,7 @@ def scan(root, *, kind, rejected=(), extra_findings=()):
     runs, outside = set(), set()
     file_kinds = []
     n_files = n_bytes = 0
+    state = archives.ScanState()
 
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames.sort()
@@ -221,36 +284,15 @@ def scan(root, *, kind, rejected=(), extra_findings=()):
             for rid, msg in _path_findings(rel, kind):
                 findings.append(Finding(rid, Severity.CRITICAL, "agent_settings", msg, file=rel,
                                         evidence=make_evidence(rel, 0, 0)))
-            if ftype == "binary":
-                by_ext = full.suffix.lower() in BINARY_EXT
-                pyc = full.suffix.lower() in (".pyc", ".pyo")
-                findings.append(Finding(
-                    "UAS-BIN-001" if by_ext else "UAS-BIN-002", Severity.HIGH, "binary",
-                    "Contains compiled Python bytecode that cannot be reviewed and may differ from the source"
-                    if pyc else "Contains a compiled binary that cannot be reviewed as text" if by_ext
-                    else "Contains executable machine code hidden behind an ordinary file extension",
-                    file=rel, evidence=make_evidence(rel, 0, 0)))
-                continue
             try:
-                with open(full, "rb") as fh:
-                    raw = fh.read(MAX_READ + 1)
-            except OSError:
-                findings.append(Finding("UAS-SCAN-002", Severity.HIGH, "unscannable",
-                                        "A file could not be read and was not inspected", file=rel))
-                continue
-            if len(raw) > MAX_READ:
-                findings.append(Finding("UAS-SCAN-003", Severity.HIGH, "unscannable",
-                                        "A file is larger than the scanner read limit and was not fully inspected",
-                                        file=rel))
-                raw = raw[:MAX_READ]
-            if ftype != "archive" and archives.has_zip_tail(raw):
-                # a zip appended to another file (an image, say): inspect it as an archive too
+                found, progs, outs, holds_archive = _scan_file(full, rel, ftype, size, state)
+            except Exception as exc:  # fail closed: a scanner error is a finding, never a crash
+                found, progs, outs, holds_archive = [Finding(
+                    "UAS-SCAN-006", Severity.HIGH, "unscannable",
+                    "The scanner failed on a file, which was not fully inspected", file=rel,
+                    evidence=type(exc).__name__)], set(), set(), False
+            if holds_archive:
                 file_kinds[-1] = "archive"
-                found, progs, outs = _scan_bytes(rel, raw, "archive", size)
-                findings.extend(found)
-                runs |= progs
-                outside |= outs
-            found, progs, outs = _scan_bytes(rel, raw, ftype, size)
             findings.extend(found)
             runs |= progs
             outside |= outs

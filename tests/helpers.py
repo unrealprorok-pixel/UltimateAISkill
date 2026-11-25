@@ -36,6 +36,43 @@ DANGER = {
 }
 
 
+def best_time(fn, runs=3):
+    """Shortest wall-clock time of ``fn()`` over a few runs (inputs must be built beforehand)."""
+    import time
+    best = None
+    for _ in range(runs):
+        t = time.perf_counter()
+        fn()
+        dt = time.perf_counter() - t
+        best = dt if best is None else min(best, dt)
+    return best
+
+
+def benign_megabyte():
+    """About 1 MB of ordinary skill text: the baseline for relative performance limits."""
+    unit = BENIGN_SKILL["SKILL.md"] + BENIGN_SKILL["scripts/convert.py"] + "\n"
+    return (unit * (1_000_000 // len(unit) + 1))[:1_000_000]
+
+
+# Performance rule (controller ruling R20): an adversarial 1 MB input may take at most
+# PERF_FACTOR times the baseline above, measured in the same run, and never more than
+# PERF_CEILING seconds (a guard against catastrophic regressions on any machine).
+PERF_FACTOR = 8
+PERF_CEILING = 15.0
+
+
+def check_fast(testcase, fn, baseline, label=""):
+    """Assert that ``fn()`` stays within PERF_FACTOR x ``baseline`` and PERF_CEILING seconds.
+
+    One run; only a run over the limit is repeated (twice) to rule out a scheduling hiccup."""
+    limit = min(PERF_FACTOR * baseline, PERF_CEILING)
+    elapsed = best_time(fn, runs=1)
+    if elapsed >= limit:
+        elapsed = min(elapsed, best_time(fn, runs=2))
+    testcase.assertLess(elapsed, limit, "%s took %.2f s; limit %.2f s (%d x baseline %.3f s)"
+                        % (label, elapsed, limit, PERF_FACTOR, baseline))
+
+
 def make_zip(files, *, encrypted=(), compression=zipfile.ZIP_DEFLATED):
     """In-memory zip; entries named in ``encrypted`` get the encryption flag (bit 0) set."""
     buf = io.BytesIO()
