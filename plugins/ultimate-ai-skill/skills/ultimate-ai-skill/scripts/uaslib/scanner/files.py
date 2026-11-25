@@ -5,8 +5,16 @@ INSTRUCTION_EXT = {".md", ".mdx", ".txt", ".rst", ".adoc"}
 CODE_EXT = {
     ".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".bash", ".zsh", ".ps1", ".psm1",
     ".bat", ".cmd", ".rb", ".pl", ".lua", ".go", ".rs",
+    ".vbs", ".vbe", ".jsx", ".tsx", ".php", ".pyw", ".command", ".hta", ".wsf", ".wsh",
+    ".applescript", ".scpt", ".fish", ".psd1", ".ps1xml", ".reg", ".desktop", ".service",
+    ".plist", ".awk", ".tcl", ".r", ".jl", ".kts", ".groovy", ".swift", ".java", ".cs",
+    ".c", ".cpp", ".h",
 }
-CONFIG_EXT = {".json", ".toml", ".yaml", ".yml", ".ini", ".cfg", ".env"}
+INERT_MEDIA_EXT = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".tif", ".tiff",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+}
+CONFIG_EXT = {".json", ".toml", ".yaml", ".yml", ".ini", ".cfg", ".env", ".csv", ".tsv"}
 BINARY_EXT = {
     ".exe", ".dll", ".so", ".dylib", ".pyc", ".class", ".wasm",
     ".pyo", ".pyd", ".node", ".scr", ".msi",
@@ -46,6 +54,10 @@ def has_binary_signature(head):
     return len(head) >= 4 and head[2:4] == PYC_MAGIC_TAIL
 
 
+def is_inert_media(path):
+    return Path(path).suffix.lower() in INERT_MEDIA_EXT
+
+
 def classify(path):
     """Return one of: instructions, code, config, binary, archive, other."""
     path = Path(path)
@@ -60,6 +72,8 @@ def classify(path):
     head = read_head(path)
     if has_binary_signature(head):
         return "binary"  # an executable disguised under a harmless extension
+    if head.startswith(b"#!"):
+        return "code"  # any script with an interpreter line
     if name in SHELL_DOTFILES:
         return "code"
     if name == ".env" or name.startswith(".env."):
@@ -71,5 +85,5 @@ def classify(path):
     if ext in CONFIG_EXT:
         return "config"
     if ext == "" and b"\0" not in head:
-        return "code" if head.startswith(b"#!") else "instructions"
+        return "instructions"
     return "other"

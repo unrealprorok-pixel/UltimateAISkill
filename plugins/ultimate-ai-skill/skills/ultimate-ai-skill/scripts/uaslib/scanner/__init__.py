@@ -1,15 +1,18 @@
 """Deterministic static scanner: walks a quarantined candidate, never runs it."""
+import codecs
 import os
 import re
 from pathlib import Path
 
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
-from .files import BINARY_EXT, classify
+from .files import BINARY_EXT, classify, is_inert_media
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
 
 __all__ = ["scan", "scan_text", "classify", "RULES"]
 
-MAX_READ = 8 * 1024 * 1024
+# Same as the quarantine per-file limit: larger files are rejected earlier, and a file
+# that still exceeds the cap here is reported instead of being silently truncated.
+MAX_READ = 10_000_000
 
 REJECT_MESSAGES = {
     "link": "A link was rejected and could not be inspected",
@@ -50,6 +53,29 @@ _OUTSIDE_PATTERNS = (
     re.compile(r"[A-Za-z]:\\Windows[\w\\.]*", re.IGNORECASE),
     re.compile(r"(?<![\w.])/(?:Users|home)/\w+"),
 )
+
+
+_BOMS = (
+    (codecs.BOM_UTF32_LE, "utf-32-le"), (codecs.BOM_UTF32_BE, "utf-32-be"),
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be"),
+)
+
+
+def decode_bytes(raw):
+    """Decode by BOM first; BOM-less UTF-16 (many NULs beside ASCII) is detected; else UTF-8."""
+    for bom, enc in _BOMS:
+        if raw.startswith(bom):
+            body = raw[len(bom):]
+            if enc == "utf-8-sig":
+                return body.decode("utf-8", errors="replace")
+            return body.decode(enc, errors="replace")
+    head = raw[:4096]
+    if len(head) >= 4 and head.count(0) > len(head) * 0.3:
+        even, odd = head[0::2].count(0), head[1::2].count(0)
+        if max(even, odd) > len(head) * 0.3 and min(even, odd) < len(head) * 0.05:
+            return raw.decode("utf-16-le" if odd > even else "utf-16-be", errors="replace")
+    return raw.decode("utf-8", errors="replace")
 
 
 def _prog_name(raw):
@@ -115,7 +141,7 @@ def scan(root, *, kind, rejected=(), extra_findings=()):
             n_files += 1
             n_bytes += size
             ftype = classify(full)
-            file_kinds.append(ftype)
+            file_kinds.append("media" if ftype == "other" and is_inert_media(full) else ftype)
 
             for rid, msg in _path_findings(rel, kind):
                 findings.append(Finding(rid, Severity.CRITICAL, "agent_settings", msg, file=rel,
@@ -132,12 +158,17 @@ def scan(root, *, kind, rejected=(), extra_findings=()):
                 continue
             try:
                 with open(full, "rb") as fh:
-                    raw = fh.read(MAX_READ)
+                    raw = fh.read(MAX_READ + 1)
             except OSError:
                 findings.append(Finding("UAS-SCAN-002", Severity.HIGH, "unscannable",
                                         "A file could not be read and was not inspected", file=rel))
                 continue
-            text = raw.decode("utf-8", errors="replace")
+            if len(raw) > MAX_READ:
+                findings.append(Finding("UAS-SCAN-003", Severity.HIGH, "unscannable",
+                                        "A file is larger than the scanner read limit and was not fully inspected",
+                                        file=rel))
+                raw = raw[:MAX_READ]
+            text = decode_bytes(raw)
             findings.extend(scan_text(rel, text, ftype))
             progs, outs = _capabilities_of(rel, text, ftype)
             runs |= progs
@@ -154,7 +185,9 @@ def scan(root, *, kind, rejected=(), extra_findings=()):
 
     exec_hit = any(f.category == "remote_exec" for f in findings)
     # Task 8 adds "no autorun" to this condition.
-    text_only = not exec_hit and not any(k in ("code", "binary", "archive") for k in file_kinds)
+    # Every file must be plain instructions, config or inert media; "other" (unknown) files,
+    # code, binaries and archives all disqualify.
+    text_only = not exec_hit and all(k in ("instructions", "config", "media") for k in file_kinds)
     return ScanReport(
         # Placeholder: verdict.compute_verdict (Task 10) replaces this value.
         verdict=Verdict.YELLOW,

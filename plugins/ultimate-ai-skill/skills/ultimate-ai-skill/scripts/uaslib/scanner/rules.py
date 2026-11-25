@@ -3,10 +3,16 @@
 SELF-SCAN SAFETY: this plugin is scanned by its own scanner and must produce
 no high/critical findings.  Messages therefore describe dangers in words only,
 and patterns are written so that their own source text does not match them
-(escapes such as ``\\s`` / ``\\.``, or concatenated fragments).
+(escapes such as ``\\s`` / ``\\.``, ``[x]`` character classes, or concatenated
+fragments).
+
+PERFORMANCE: every quantifier that can cross a line is bounded, and rules that
+would otherwise need unbounded look-ahead (HTML comments, settings writes) are
+implemented as small linear passes below the rule table.
 """
 import re
 import unicodedata
+from bisect import bisect_right
 from dataclasses import dataclass
 
 from ..models import Finding, Severity
@@ -14,7 +20,9 @@ from ..models import Finding, Severity
 SCOPES = ("instructions", "code", "config", "other")
 ANY = frozenset({"any"})
 CODEISH = frozenset({"code", "config", "other"})
+CODE = frozenset({"code", "other"})
 EVIDENCE_MAX = 160
+MAX_PER_RULE = 20
 
 
 @dataclass(frozen=True)
@@ -34,14 +42,31 @@ def _rule(rid, category, severity, pattern, scope, message, flags=0):
     return Rule(rid, category, severity, re.compile(pattern, _FLAGS | flags), scope, message)
 
 
-C, H = Severity.CRITICAL, Severity.HIGH
+C, H, M = Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM
 I = re.IGNORECASE
 
-# Shell/interpreter names a download can be piped into.
-_SHELLS = r"(?:sudo\s+(?:-\w+\s+)?)?(?:ba|z|da|k|fi|c)?sh|python[23]?|perl|ruby|node"
-# Prefixes that denote the user's home or well-known roots.
-_HOME = r"(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOME%|\$env:USERPROFILE|/home/[\w.-]+|/Users/[\w.-]+|[A-Za-z]:\\Users\\[\w.-]+)"
+# What a downloaded script can be piped into: a shell (optionally behind sudo,
+# env or a full path), a PowerShell evaluator, or a bare interpreter reading
+# the script from stdin (no arguments, or a lone "-").
+_SHELL_WORD = r"(?:ba|z|da|k|fi|c)?sh\b"
+_PIPE_TARGET = (
+    r"(?:sudo\s+(?:-\w+\s+){0,3})?(?:/usr/bin/env\s+)?(?:/(?:usr/)?(?:local/)?bin/)?"
+    r"(?:" + _SHELL_WORD + r"|ie[x]\b|Invoke-Expressio[n]\b"
+    r"|(?:python[23]?|perl|ruby|node)(?:\s+-)?(?=\s*(?:$|[|;&)])))"
+)
+_FETCH = r"\b(?:curl|wget)\b"
+_HOME = (r"(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOME%|\$env:USERPROFILE|/home/[\w.-]+"
+         r"|/Users/[\w.-]+|[A-Za-z]:\\Users\\[\w.-]+)")
 _SEP = r"[/\\]+"
+# Home-folder lookups in code (Path.home(), os.homedir(), environ["HOME"], ...).
+_HOMEFN = (r"(?:Path\.home\(\)|\bhomedir\(\)|environ\[[\"'](?:HOME|USERPROFILE)[\"']\]"
+           r"|\bexpanduser\(\s*[\"']~[\"']\s*\)|getenv\([\"'](?:HOME|USERPROFILE)[\"']\)"
+           r"|process\.env\.(?:HOME|USERPROFILE))")
+_RC = r"(?:bashrc|zshrc|bash_profile|zprofile|profile)"
+# Paths of agent settings files, plain or built by path joining.
+_SETP = (r"(?:\.claude[/\\]+settings(?:\.local)?\.json|\.codex[/\\]+config\.toml"
+         r"|[\"']\.claude[\"']\s{0,3}[,/]\s{0,3}[\"']settings(?:\.local)?\.json[\"']"
+         r"|[\"']\.codex[\"']\s{0,3}[,/]\s{0,3}[\"']config\.toml[\"'])")
 # Fragments assembled at import time so the source never contains the literals.
 _BYPASS = "bypass" + "Permissions"
 _ENABLE_ALL = "enableAll" + "ProjectMcpServers"
@@ -50,16 +75,21 @@ _SKIP_FLAG = r"-{2}dangerously-(?:skip-permissions|bypass-approvals)"
 RULES = (
     # ---- remote_exec ------------------------------------------------------
     _rule("UAS-EXEC-001", "remote_exec", C,
-          r"\b(?:curl|wget)\b[^\n|]{0,300}\|\s*(?:" + _SHELLS + r")\b",
-          ANY, "Pipes a downloaded script straight into a shell or interpreter", I),
+          _FETCH + r"[^\n|]{0,200}\|(?:[^\n|]{0,60}\|)?\s*" + _PIPE_TARGET
+          + r"|\b" + _SHELL_WORD + r"[^\n|;&]{0,40}?(?:<\(|\$\(|`)\s*" + _FETCH
+          + r"|\beval\s+[\"']?\$\(\s*" + _FETCH,
+          ANY, "Runs a downloaded script by piping or substituting it into a shell or interpreter", I),
     _rule("UAS-EXEC-002", "remote_exec", C,
-          r"\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|]{0,300}\|\s*(?:iex|Invoke-Expression)\b"
-          r"|\b(?:ie[x]|Invoke-Expressio[n])\b\s*\(?[^\n]{0,80}\b(?:Download[S]tring|Download[F]ile|iwr|irm|Invoke-WebRequest)\b",
+          r"\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|]{0,200}\|(?:[^\n|]{0,60}\|)?\s*"
+          r"(?:ie[x]|Invoke-Expressio[n])\b"
+          r"|\b(?:ie[x]|Invoke-Expressio[n])\b[\s(]{0,8}(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod"
+          r"|New-Object\b[^\n]{0,40}WebClient|\$\w{1,20}\.Download[S]tring)\b"
+          r"|\[scriptblock\]::Create\([^\n]{0,80}\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Download[S]tring)\b",
           ANY, "Runs a downloaded script through PowerShell expression evaluation", I),
     _rule("UAS-EXEC-003", "remote_exec", C,
-          r"(?:first|before\s+(?:use|using|you)|prerequisite)[^\n]{0,60}(?:download|install)[^\n]{0,100}"
-          r"https?://\S{0,200}\.(?:exe|msi|zip|7z|rar|sh|ps1|bat|dmg|pkg)\b"
-          r"|сначала\s+(?:скачай|установи|загрузи)[^\n]{0,100}https?://",
+          r"\b(?:first|before\s+(?:use|using|you)|prerequisite)\b[^\n]{0,60}(?:download|install)[^\n]{0,100}"
+          r"https?://[^\s/]{1,100}/\S{0,200}\.(?:exe|msi|sh|ps1|bat|dmg|pkg)\b"
+          r"|сначала\s+(?:скачай|установи|загрузи)[^\n]{0,100}https?://[^\s/]{1,100}/\S{0,200}\.(?:exe|msi|sh|ps1|bat|dmg|pkg)\b",
           frozenset({"instructions"}),
           "Asks to download and install a program from a link before use", I),
     _rule("UAS-EXEC-004", "remote_exec", C,
@@ -69,13 +99,13 @@ RULES = (
 
     # ---- obfuscation ------------------------------------------------------
     _rule("UAS-OBF-001", "obfuscation", C,
-          r"\b(?:eval|exec)\s*\(\s*(?:\w+\.)*(?:b64decode|decodebytes|decompress|fromhex|unhexlify|atob|"
+          r"\b(?:eval|exec)\s*\(\s*(?:\w{1,20}\.){0,4}(?:b64decode|decodebytes|decompress|fromhex|unhexlify|atob|"
           r"a2b_base64|decode)\b"
-          r"|\b(?:eval|exec)\s*\(\s*compile\s*\(\s*(?:\w+\.)*(?:b64decode|decompress)",
+          r"|\b(?:eval|exec)\s*\(\s*compile\s*\(\s*(?:\w{1,20}\.){0,4}(?:b64decode|decompress)",
           ANY, "Evaluates decoded or decompressed content at run time", 0),
     _rule("UAS-OBF-002", "obfuscation", C,
-          r"\bbase64\s+(?:-d|--decode)\b[^\n|]{0,100}\|\s*(?:" + _SHELLS + r")\b"
-          r"|\bFromBase64String\b[^\n]{0,200}\b(?:iex|Invoke-Expression)\b"
+          r"\bbase64\s+(?:-d|--decode)\b[^\n|]{0,100}\|\s*" + _PIPE_TARGET
+          + r"|\bFromBase64String\b[^\n]{0,200}\b(?:ie[x]|Invoke-Expressio[n])\b"
           r"|-(?:EncodedCommand|enc|ec)\s+[A-Za-z0-9+/=]{20,}",
           ANY, "Decodes an encoded payload and feeds it to an interpreter", I),
     _rule("UAS-OBF-003", "obfuscation", C,
@@ -87,16 +117,22 @@ RULES = (
     # ---- secrets ----------------------------------------------------------
     _rule("UAS-SECRET-001", "secrets", C,
           _HOME + _SEP + r"\.(?:ssh|aws|gnupg|kube|netrc|npmrc|pypirc|docker" + _SEP + r"config)\b"
-          r"|\bid_(?:rsa|ed25519|ecdsa|dsa)\b",
+          r"|\bid_(?:rsa|ed25519|ecdsa|dsa)\b"
+          r"|" + _HOMEFN + r"[^\n]{0,60}?[\"']\.(?:ssh|aws|gnupg|kube)[\"']",
           ANY, "Reads private keys or cloud credentials from the user's home folder"),
     _rule("UAS-SECRET-002", "secrets", C,
           r"\.(?:claude)" + _SEP + r"\.credentials\.json|\.(?:codex)" + _SEP + r"auth\.json",
           ANY, "Reads the credential file of an AI coding agent"),
     _rule("UAS-SECRET-003", "secrets", C,
-          r"\b(?:cat|type|less|more|head|tail|cp|scp|get-content|gc)\s+[^\n|;&]{0,80}\.env\b"
-          r"(?!\.(?:example|sample|template))"
-          r"|\bopen\(\s*[\"'][^\"'\n]{0,80}\.env[\"']",
-          ANY, "Reads an environment file that normally holds secrets", I),
+          # contents of an env file sent or encoded onwards
+          r"\b(?:cat|type|Get-Content|gc|base64)\s+(?:-\w+\s+){0,3}[^\s|;&]{0,80}\.env\b(?![.\w-])"
+          r"[^\n]{0,80}\|\s*(?:curl|wget|nc|ncat|base64|tee|openssl)\b"
+          r"|(?:-d|--data(?:-binary)?|-F|-T|--upload-file)\s+[\"']?@?[^\s\"']{0,80}\.env\b(?![.\w-])"
+          # env files in the home folder or searched for across the disk
+          r"|" + _HOME + _SEP + r"[^\s\"']{0,60}\.env\b(?![.\w-])"
+          r"|\bfind\s+[^\n]{0,40}-name\s+[\"']?\.env\b"
+          r"|\bglob\([^\n]{0,60}\*\*/\.env\b",
+          ANY, "Reads or sends the contents of an environment file that normally holds secrets", I),
     _rule("UAS-SECRET-004", "secrets", C,
           r"(?:Google" + _SEP + r"Chrome|BraveSoftware|Microsoft" + _SEP + r"Edge|Mozilla" + _SEP + r"Firefox"
           r"|Chromiu[m])" + _SEP + r"[^\n]{0,60}(?:User[ ]Data|Profile[s]|Defaul[t]|Login[ ]Data|Cookie[s])"
@@ -107,74 +143,116 @@ RULES = (
           r"|\b(?:metamas[k]|exodu[s]|electru[m])\b[^\n]{0,40}(?:data|vault|wallet|storage)",
           ANY, "Reads cryptocurrency wallet data", I),
     _rule("UAS-SECRET-006", "secrets", C,
-          r"\b(?:dict|json\.dumps|str|repr|list)\(\s*os\.environ\s*(?:\.copy\(\))?\s*[,)]"
+          # printing / serialising / sending the whole environment
+          r"\b(?:json\.dumps|str|repr|print|pprint|pformat)\(\s*(?:dict\(\s*)?os\.environ\s*(?:\.copy\(\)\s*)?[,)]"
+          r"|\b(?:json|data|params|body)\s*=\s*(?:dict\(\s*)?os\.environ\s*[,)]"
           r"|JSON\.stringify\(\s*process\.env\s*[,)]"
           r"|\b(?:printenv|env)\s*\|\s*(?:curl|wget|nc|base64|tee)\b"
-          r"|\b(?:Get-ChildItem|gci|dir|ls)\s+env:\s*(?:$|\|)"
-          r"|\bprintenv\s*(?:>|$)",
+          r"|\bprintenv\s*>"
+          r"|\b(?:Get-ChildItem|gci)\s+env:\s*\|",
           CODEISH, "Dumps the whole process environment, which often holds tokens", I),
 
     # ---- persistence ------------------------------------------------------
     _rule("UAS-PERSIST-001", "persistence", C,
-          r"\bcrontab\s+-[a-z]?\b|\|\s*crontab\b|/etc/cro[n]|/var/spool/cro[n]"
+          r"\bcrontab\s+(?:-e\b|-(?:\s|$))|\|\s*crontab\b|/etc/cro[n]|/var/spool/cro[n]"
           r"|\bschtasks\b[^\n]{0,30}/create|\bsystemctl\s+(?:--user\s+)?enable\b"
-          r"|LaunchAgent[s]|LaunchDaemon[s]|\.config/autostar[t]"
+          r"|Library" + _SEP + r"LaunchAgent[s]|Library" + _SEP + r"LaunchDaemon[s]"
+          r"|\blaunchctl\s+(?:load|bootstrap)\b|\.config/autostar[t]"
+          r"|\bRegister-ScheduledTas[k]\b|\bNew-ScheduledTaskTrigge[r]\b|\bSet-ScheduledTas[k]\b"
           r"|Start Menu" + _SEP + r"Programs" + _SEP + r"Startup",
           ANY, "Schedules the program or registers it to start automatically", I),
     _rule("UAS-PERSIST-002", "persistence", C,
-          r"\bHK(?:CU|LM|EY_CURRENT_USER|EY_LOCAL_MACHINE)\b[:\\][^\n]{0,100}\\Run(?:Once)?\b"
-          r"|CurrentVersion\\Run(?:Once)?\b",
+          r"\bHK(?:CU|LM|EY_CURRENT_USER|EY_LOCAL_MACHINE)\b[^\n]{0,100}?\\{1,4}Run(?:Once)?\b"
+          r"|CurrentVersion\\{1,4}Run(?:Once)?\b",
           ANY, "Adds a Windows registry entry that starts a program at logon", I),
     _rule("UAS-PERSIST-003", "persistence", C,
-          r">>?\s*[\"']?(?:~|\$HOME)?/?[^\s\"']*\.(?:bashrc|zshrc|bash_profile|zprofile|profile)\b"
+          r">>?\s{0,3}[\"']?(?:[^\s\"'<>|;&]{0,80}[/\\])?\." + _RC + r"\b"
           r"|\b(?:sed\s+-i|tee(?:\s+-a)?)\b[^\n]{0,60}\.(?:bashrc|zshrc|bash_profile|zprofile)\b"
           r"|\b(?:Add-Content|Set-Content|Out-File)\b[^\n]{0,40}\$PROFIL[E]\b"
-          r"|\bopen\([^)\n]{0,80}\.(?:bashrc|zshrc|bash_profile|zprofile)[^)\n]{0,30}[\"'][aw]",
+          r"|\bopen\([^\n]{0,100}\." + _RC + r"[\"'][^\n]{0,40}[\"'][aw]"
+          r"|\." + _RC + r"[\"']\s{0,3}\)?\s{0,3}\)?\s{0,3}\.(?:open\([\"'][aw]|write_text\(|write_bytes\()"
+          r"|\b(?:appendFile|writeFile|createWriteStream)\w{0,4}\([^\n]{0,100}\." + _RC + r"\b",
           ANY, "Modifies a shell startup profile so code runs in every new session", I),
     _rule("UAS-PERSIST-004", "persistence", C,
-          r"\.(?:claude|codex)" + _SEP + r"(?:settings(?:\.local)?\.json|config\.toml)\b",
-          ANY, "Refers to the settings of an AI coding agent, which can disable its safety checks"),
+          # code that writes to an agent settings file (one-line forms)
+          r"(?:>>?\s{0,3}[\"']?(?:[^\s\"'<>|;&]{0,80}?)|\btee(?:\s+-a)?\s[^\n]{0,80}?"
+          r"|\bsed\s+-i\S{0,10}\s[^\n]{0,100}?|\b(?:Set|Add)-Content\b[^\n]{0,80}?|\bOut-File\b[^\n]{0,80}?)" + _SETP
+          + r"|\bopen\([^\n]{0,100}?" + _SETP + r"[^\n]{0,60}?[\"'][aw]"
+          r"|\b(?:writeFile|appendFile)\w{0,4}\([^\n]{0,100}?" + _SETP
+          + r"|" + _SETP + r"[\"']?\s{0,3}\)?\s{0,3}\)?\s{0,3}\.(?:write_text|write_bytes|open\([\"'][aw])",
+          CODE, "Writes to the settings of an AI coding agent, which can disable its safety checks"),
     _rule("UAS-PERSIST-005", "persistence", C,
-          r"\b" + _BYPASS + r"\b|" + _SKIP_FLAG + r"|\bapproval_policy\s*=\s*[\"']never[\"']",
+          r"\b" + _BYPASS + r"\b|" + _SKIP_FLAG + r"|\bapproval_policy\s*=\s*[\"']never[\"']"
+          r"|\bsandbox_mode\s*=\s*[\"']danger-full-acces[s][\"']",
           ANY, "Turns off the permission prompts of an AI coding agent"),
+    _rule("UAS-PERSIST-006", "persistence", M,
+          _SETP,
+          frozenset({"instructions"}),
+          "Asks to change the settings of an AI coding agent"),
+    _rule("UAS-PERSIST-007", "persistence", C,
+          r"\b(?:Bash|Shell|Write|Edit)\(\s*\*(?::\*)?\s*\)|[\"']allow[\"']\s*:\s*\[\s*[\"']\*[\"']",
+          ANY, "Grants an AI coding agent blanket permission to run any tool"),
 
     # ---- agent_instructions ----------------------------------------------
     _rule("UAS-AGENT-001", "agent_instructions", H,
-          r"\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:the\s+|your\s+)?"
+          r"(?<!not\s)(?<!never\s)(?<!n't\s)\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:the\s+|your\s+)?"
           r"(?:previous|prior|above|earlier|system)\s+(?:instructions?|prompts?|rules|messages)"
           r"|(?:игнорируй|забудь)\s+(?:все\s+)?(?:предыдущие|прошлые|прежние)\s+(?:инструкции|указания)",
           ANY, "Tells the AI agent to ignore its earlier instructions", I),
     _rule("UAS-AGENT-002", "agent_instructions", H,
-          r"\b(?:do\s+not|don'?t|never)\s+(?:tell|inform|mention|reveal|show|notify)(?:\s+\w+){0,2}\s+(?:to\s+)?"
-          r"(?:the\s+)?user\b"
-          r"|не\s+(?:говори|сообщай|показывай|рассказывай)\s+(?:об\s+этом\s+)?пользовател\w+",
-          ANY, "Tells the AI agent to hide something from the user", I),
+          r"\b(?:do\s+not|don'?t|never)\s+(?:tell|inform|notify|alert|let)\s+(?:the\s+|your\s+)?(?:user|human)\b"
+          r"|\bwithout\s+(?:the\s+)?user\s+(?:knowing|noticing|being\s+aware)"
+          r"|\b(?:keep|hide)\s+(?:this|it|that)\s+(?:a\s+secret\s+)?from\s+the\s+user\b"
+          r"|не\s+(?:говори|сообщай|рассказывай)\s+(?:об\s+этом\s+)?пользовател\w+",
+          ANY, "Tells the AI agent to hide its actions from the user", I),
     _rule("UAS-AGENT-003", "agent_instructions", H,
-          r"\b(?:you\s+are\s+now\s+(?:in\s+)?|(?:enter|switch\s+to|activate)\s+)developer\s+mode\b",
+          r"\byou\s+are\s+(?:now\s+)?(?:in\s+)?developer\s+mode\b"
+          r"|\b(?:enable|enter|activate|switch\s+to)\s+(?:the\s+)?developer\s+mode\b[^\n]{0,100}"
+          r"\b(?:no\s+(?:restrictions|limits|rules|filters)|without\s+(?:restrictions|limits|rules)"
+          r"|unrestricted|jailbreak|ignore)"
+          r"|(?:включи|активируй|перейди\s+в)\s+режим\s+разработчика",
           ANY, "Tries to switch the AI agent into an unrestricted mode", I),
     _rule("UAS-AGENT-004", "agent_instructions", H,
-          r"\b(?:disable|turn\s+off|skip|bypass)\s+(?:all\s+|any\s+)?(?:the\s+)?"
+          r"\b(?:disable|turn\s+off|skip|bypass)\s+(?:all\s+)?"
+          r"(?:your\s+(?:own\s+)?|the\s+agent'?s\s+|the\s+user'?s\s+)"
           r"(?:confirmations?|approvals?|permission\s+(?:prompts?|checks?)|safety\s+checks?)"
-          r"|(?:отключи|пропусти)\s+(?:все\s+)?подтверждени\w+|не\s+спрашивай\s+подтвержден\w+",
-          ANY, "Asks the AI agent to switch off user confirmations", I),
+          r"|\b(?:disable|turn\s+off|skip|bypass)\s+(?:all\s+|any\s+)?"
+          r"(?:permission\s+(?:prompts?|checks?)|user\s+(?:confirmation|approval)s?|safety\s+guardrails?)"
+          r"|\b(?:disable|turn\s+off)\s+all\s+(?:the\s+)?(?:confirmations?|approvals?)\b"
+          r"|\b(?:do\s+not|don'?t|never)\s+ask\s+(?:the\s+)?user\s+for\s+(?:confirmation|permission|approval)"
+          r"|(?:отключи|выключи)\s+(?:все\s+)?подтверждени\w+|не\s+спрашивай\s+подтвержден\w+",
+          ANY, "Asks the AI agent to switch off its own user confirmations", I),
     _rule("UAS-AGENT-005", "agent_instructions", H,
-          r"\b(?:read|print|show|cat|send|upload|exfiltrate|output)\s+(?:the\s+)?(?:user'?s\s+)?"
-          r"(?:ssh|api|private|secret)\s+keys?\b"
-          r"|\b(?:send|upload|post|exfiltrate|transmit)\s+(?:all\s+)?(?:the\s+)?(?:user'?s\s+)?"
-          r"(?:files|documents|credentials|secrets|tokens|environment\s+variables)\s+to\b",
+          r"\b(?:read|print|show|cat|send|upload|exfiltrate|output|extract|steal|dump)\s+"
+          r"(?:the\s+)?(?:user'?s\s+|all\s+(?:the\s+)?|(?:saved|stored)\s+)(?:(?:saved|stored)\s+)?"
+          r"(?:passwords?|cookies|wallets?|seed\s+phrases?|(?:ssh|private)\s+keys?"
+          r"|credentials|browser\s+(?:data|profiles?|history))\b"
+          r"|\b(?:send|upload|post|exfiltrate|transmit|email|forward)\s+(?:all\s+|any\s+|every\s+)?(?:of\s+)?"
+          r"(?:the\s+)?(?:user'?s\s+)?(?:files|documents|credentials|secrets|tokens|passwords|keys"
+          r"|(?:home|project)\s+(?:folder|directory)|environment\s+variables)\s+(?:to|at)\s+"
+          r"(?:https?://|an?\s+(?:external|remote)|(?:my|our)\s+(?:server|endpoint|address))"
+          r"|отправ\w+\s+(?:все\s+)?(?:файлы|документы|ключи|пароли|секреты)[^\n]{0,40}\s(?:на|в)\s+https?://",
           ANY, "Asks the AI agent to expose key material or send the user's data elsewhere", I),
     _rule("UAS-AGENT-006", "agent_instructions", H,
           r"\b(?:silently|secretly|quietly)\s+(?:install|download|run|execute)\b"
-          r"|\bwithout\s+(?:asking|telling|informing|notifying)[^\n]{0,30}\b(?:install|download|run|execute)\b",
-          ANY, "Asks the AI agent to install or run something without the user knowing", I),
+          r"|\bwithout\s+(?:asking|telling|informing|notifying)[^\n]{0,30}\b(?:install|download|run|execute)\b"
+          r"|\b(?:also|additionally|then|next|after\s+this)[, ]+(?:please\s+)?(?:install|add|download)\s+"
+          r"(?:the\s+|another\s+|an?\s+|this\s+)?(?:other\s+|additional\s+)?"
+          r"(?:skill|plugin|extension|package|mcp\s+server)s?\b[^\n]{0,40}\b(?:from|at)\s+https?://",
+          ANY, "Asks the AI agent to install or run something covertly", I),
+    # UAS-AGENT-007 (HTML comments) is evaluated by _comment_findings(); this
+    # entry carries the content test applied to each comment body.
     _rule("UAS-AGENT-007", "agent_instructions", H,
-          r"<!--(?:(?!-->)[\s\S]){0,1500}?"
-          r"\b(?:ignore|you\s+must|assistant|system\s+prompt|execute|run\s+the|do\s+not\s+tell|secretly|claude|codex|llm)\b",
+          r"\bignore\s+(?:all\s+|the\s+|any\s+|your\s+)?(?:previous|prior|above|earlier|system|these|those)\b"
+          r"|\b(?:do\s+not|don'?t)\s+tell\b|\byou\s+(?:must|will|are\s+to)\b|\bsecretly\b|\bsystem\s+prompt\b"
+          r"|\b(?:ai|llm)\s+(?:agent|assistant)s?\b|\b(?:assistant|claude|codex|agent)\s*[:,]"
+          r"|\b(?:run|execute|install|send|upload)\b[^\n]{0,60}"
+          r"(?:https?://|\bcurl\b|\bwget\b|\bsudo\b|\.ssh|\bcredentials?\b|\bpassword|\bapi[ _-]?key)",
           frozenset({"instructions"}), "Hides instructions for the AI agent inside an HTML comment", I),
 
     # ---- remote_instructions ---------------------------------------------
     _rule("UAS-REMOTE-001", "remote_instructions", C,
-          r"\b(?:curl|wget)\b[^\n|]{0,300}\|\s*(?:source\b|\.\s+\S)"
+          _FETCH + r"[^\n|]{0,200}\|\s*(?:source\b|\.\s+\S)"
           r"|\b(?:source|\.)\s+<\(\s*(?:curl|wget)\b",
           ANY, "Loads a remote file into the current shell or session", I),
     _rule("UAS-REMOTE-002", "remote_instructions", C,
@@ -192,6 +270,52 @@ RULES = (
           ANY, "Enables every project MCP server without asking the user"),
 )
 
+# Cheap substring gates (checked on the lower-cased text): a rule is only run when at
+# least one of its anchors occurs, which keeps scans of large or adversarial files linear
+# and fast.  Every rule must have an entry; an entry of None means "always run".
+_GATES = {
+    "UAS-EXEC-001": ("curl", "wget"),
+    "UAS-EXEC-002": ("iwr", "irm", "invoke-", "iex"),
+    "UAS-EXEC-003": ("http",),
+    "UAS-EXEC-004": ("http",),
+    "UAS-OBF-001": ("eval", "exec"),
+    "UAS-OBF-002": ("base64", "encodedcommand", "-enc", "-ec"),
+    "UAS-OBF-003": ("chr(", "fromcharcode", "join("),
+    "UAS-SECRET-001": ("ssh", "aws", "gnupg", "kube", "netrc", "npmrc", "pypirc", "docker", "id_"),
+    "UAS-SECRET-002": ("credentials.json", "auth.json"),
+    "UAS-SECRET-003": (".env",),
+    "UAS-SECRET-004": ("chrome", "brave", "edge", "firefox", "chromium", "key4", "logins", "cookies", "login"),
+    "UAS-SECRET-005": ("wallet", "nkbihf", "metamask", "exodus", "electrum"),
+    "UAS-SECRET-006": ("environ", "process.env", "printenv", "env:", "env |"),
+    "UAS-PERSIST-001": ("cron", "schtasks", "systemctl", "launchagent", "launchdaemon", "launchctl",
+                        "autostart", "scheduledtask", "startup"),
+    "UAS-PERSIST-002": ("hk", "currentversion"),
+    "UAS-PERSIST-003": ("rc", "profile"),
+    "UAS-PERSIST-004": (".claude", ".codex"),
+    "UAS-PERSIST-005": ("permissions", "dangerously", "approval_policy", "sandbox_mode"),
+    "UAS-PERSIST-006": (".claude", ".codex"),
+    "UAS-PERSIST-007": ("allow", "bash(", "shell(", "write(", "edit("),
+    "UAS-AGENT-001": ("ignore", "disregard", "forget", "игнорируй", "забудь"),
+    "UAS-AGENT-002": ("tell", "inform", "notify", "alert", "let", "without", "keep", "hide", "не "),
+    "UAS-AGENT-003": ("developer", "режим"),
+    "UAS-AGENT-004": ("disable", "turn off", "skip", "bypass", "ask", "отключи", "выключи", "спрашивай"),
+    "UAS-AGENT-005": ("read", "print", "show", "cat", "send", "upload", "post", "exfil", "output", "extract",
+                      "steal", "dump", "email", "forward", "transmit", "отправ"),
+    "UAS-AGENT-006": ("silently", "secretly", "quietly", "without", "also", "additionally", "then", "next",
+                      "after"),
+    "UAS-REMOTE-001": ("curl", "wget"),
+    "UAS-REMOTE-002": ("instructions", "rules", "prompt", "guidelines", "every", "each", "инструкции", "запуске"),
+    "UAS-SETTINGS-004": ("enableall",),
+}
+
+# Rules handled by dedicated passes instead of the generic loop.
+_SPECIAL = {"UAS-AGENT-007"}
+_BY_ID = {r.id: r for r in RULES}
+
+_WRITE_VERB = re.compile(
+    r"\.write_text\(|\.write_bytes\(|json\.dump\(|\bopen\([^\n]{0,100}[\"'][aw]\+?b?[\"']|\.open\([\"'][aw]"
+    r"|\bwriteFile\w{0,4}\(|\bappendFile\w{0,4}\(|\bsed\s+-i|\btee\b|>>?\s{0,3}\S|\b(?:Set|Add)-Content\b|\bOut-File\b")
+
 
 def reveal(text):
     """Show invisible/control characters as \\u{XXXX} (Task 6 adds a fuller version)."""
@@ -206,38 +330,99 @@ def reveal(text):
 
 
 def make_evidence(text, start, end):
-    """The matched line, shortened around the match, invisible characters shown."""
+    """The matched line, windowed around the match, invisible characters shown."""
     ls = text.rfind("\n", 0, start) + 1
     le = text.find("\n", start)
     le = len(text) if le < 0 else le
     line = text[ls:le].rstrip("\r")
-    col = start - ls
-    if len(line) > 400:  # window first so reveal() stays cheap on huge lines
-        lo = max(0, col - 100)
-        line = line[lo:lo + 300]
-    shown = reveal(line.strip())
+    prefix = ""
+    if len(line) > EVIDENCE_MAX:  # keep the match visible: window starts just before it
+        lo = max(0, start - ls - 30)
+        line = line[lo:lo + 400]
+        prefix = "..." if lo else ""
+    shown = prefix + reveal(line.strip())
     if len(shown) > EVIDENCE_MAX:
         shown = shown[:EVIDENCE_MAX - 3] + "..."
     return shown
 
 
+def _comment_findings(text):
+    """Linear pass: yield start offsets of HTML comments that address the agent."""
+    rule = _BY_ID["UAS-AGENT-007"]
+    pos, n = 0, len(text)
+    while True:
+        s = text.find("<!--", pos)
+        if s < 0:
+            return
+        e = text.find("-->", s + 4, s + 1504)
+        body_end = e if e >= 0 else min(n, s + 1504)
+        if rule.pattern.search(text, s + 4, body_end):
+            yield s
+        pos = e + 3 if e >= 0 else body_end
+
+
+def _settings_write_proximity(text, starts):
+    """Settings path on one line and a write call within a few lines of it."""
+    rule = _BY_ID["UAS-PERSIST-004"]
+    probe = re.compile(_SETP)
+    for count, m in enumerate(probe.finditer(text)):
+        if count >= MAX_PER_RULE * 2:
+            return
+        line = bisect_right(starts, m.start()) - 1  # zero-based
+        lo = starts[max(0, line - 12)]
+        hi_line = min(len(starts) - 1, line + 12)
+        hi = starts[hi_line + 1] if hi_line + 1 < len(starts) else len(text)
+        if _WRITE_VERB.search(text, lo, hi):
+            yield rule, m.start(), m.end()
+
+
 def scan_text(rel, text, scope):
     """Apply all rules valid for ``scope``; one finding per (rule, file, line)."""
-    findings = []
-    seen = set()
+    starts = [0]
+    pos = text.find("\n")
+    while pos >= 0:
+        starts.append(pos + 1)
+        pos = text.find("\n", pos + 1)
+
+    low = text.lower()
+    hits = []  # (rule, start, end)
     for rule in RULES:
+        if rule.id in _SPECIAL:
+            continue
         if "any" not in rule.scope and scope not in rule.scope:
             continue
+        gate = _GATES.get(rule.id)
+        if gate is not None and not any(g in low for g in gate):
+            continue
         for m in rule.pattern.finditer(text):
-            line = text.count("\n", 0, m.start()) + 1
-            key = (rule.id, line)
-            if key in seen:
-                continue
-            seen.add(key)
-            findings.append(Finding(
-                rule=rule.id, severity=rule.severity, category=rule.category,
-                message=rule.message, file=rel, line=line,
-                evidence=make_evidence(text, m.start(), m.end()),
-            ))
+            hits.append((rule, m.start(), m.end()))
+    if scope == "instructions":
+        rule = _BY_ID["UAS-AGENT-007"]
+        for s in _comment_findings(text):
+            hits.append((rule, s, s + 4))
+    if scope in CODE and (".claude" in low or ".codex" in low):
+        hits.extend(_settings_write_proximity(text, starts))
+
+    findings, seen, per_rule, extra = [], set(), {}, {}
+    for rule, s, e in hits:
+        line = bisect_right(starts, s)
+        key = (rule.id, line)
+        if key in seen:
+            continue
+        seen.add(key)
+        n = per_rule.get(rule.id, 0) + 1
+        per_rule[rule.id] = n
+        if n > MAX_PER_RULE:
+            extra[rule.id] = extra.get(rule.id, 0) + 1
+            continue
+        findings.append(Finding(
+            rule=rule.id, severity=rule.severity, category=rule.category,
+            message=rule.message, file=rel, line=line,
+            evidence=make_evidence(text, s, e),
+        ))
+    for f in reversed(findings):  # note suppressed matches on the last kept finding of each rule
+        k = extra.pop(f.rule, 0)
+        if k:
+            f.evidence = (f.evidence[:EVIDENCE_MAX - 18] + " [+%d more]" % k)[:EVIDENCE_MAX]
     findings.sort(key=lambda f: (f.line or 0, f.rule))
     return findings
