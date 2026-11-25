@@ -1,0 +1,213 @@
+"""The single HTTP layer: User-Agent, disk cache, per-host throttling, scoped GitHub token."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from . import PROJECT_URL, __version__
+from .paths import data_dir, uas_home
+
+GITHUB_API_HOST = "api.github.com"
+BUILTIN_MIN_INTERVAL = {"habr.com": 10.0}
+
+
+class HttpError(Exception):
+    def __init__(self, message: str, status: int | None = None, url: str = ""):
+        super().__init__(message)
+        self.status = status
+        self.url = url
+
+
+class RateLimited(HttpError):
+    def __init__(self, message: str, status: int | None = None, url: str = "",
+                 reset_at: int | None = None):
+        super().__init__(message, status, url)
+        self.reset_at = reset_at
+
+
+def _host(url: str) -> str:
+    try:
+        return (urllib.parse.urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _int_or_none(value: str | None) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except ValueError:
+        return None
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    """Never carry the Authorization header to a different host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and _host(newurl) != GITHUB_API_HOST:
+            for name in list(new.headers):
+                if name.lower() == "authorization":
+                    del new.headers[name]
+            for name in list(new.unredirected_hdrs):
+                if name.lower() == "authorization":
+                    del new.unredirected_hdrs[name]
+        return new
+
+
+class Http:
+    def __init__(self, *, cache_dir: Path | None, user_agent: str, github_token: str | None,
+                 min_interval: dict[str, float], timeout: float = 20.0, ttl: int = 86400,
+                 monotonic=time.monotonic, sleep=time.sleep, now=time.time):
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else None
+        self.user_agent = user_agent
+        self.github_token = github_token
+        self.min_interval = dict(min_interval)
+        self.timeout = timeout
+        self.ttl = ttl
+        self.github_remaining: int | None = None
+        self._monotonic = monotonic
+        self._sleep = sleep
+        self._now = now
+        self._last: dict[str, float] = {}
+        self._opener = urllib.request.build_opener(_SafeRedirect)
+
+    def _headers_for(self, url: str) -> dict[str, str]:
+        headers = {"User-Agent": self.user_agent, "Accept": "*/*"}
+        if self.github_token and _host(url) == GITHUB_API_HOST:
+            headers["Authorization"] = "Bearer " + self.github_token
+        return headers
+
+    def _cache_paths(self, url: str) -> tuple[Path, Path] | None:
+        if self.cache_dir is None:
+            return None
+        key = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        return self.cache_dir / (key + ".bin"), self.cache_dir / (key + ".json")
+
+    def _cache_read(self, url: str, max_bytes: int) -> bytes | None:
+        paths = self._cache_paths(url)
+        if paths is None:
+            return None
+        body_path, meta_path = paths
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if self._now() - float(meta["fetched_at"]) >= self.ttl:
+                return None
+            data = body_path.read_bytes()
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return data if len(data) <= max_bytes else None
+
+    def _cache_write(self, url: str, data: bytes) -> None:
+        paths = self._cache_paths(url)
+        if paths is None:
+            return
+        body_path, meta_path = paths
+        try:
+            body_path.parent.mkdir(parents=True, exist_ok=True)
+            body_path.write_bytes(data)
+            meta_path.write_text(json.dumps({"url": url, "fetched_at": self._now()}), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _throttle(self, host: str) -> None:
+        interval = self.min_interval.get(host)
+        if interval:
+            last = self._last.get(host)
+            if last is not None:
+                wait = interval - (self._monotonic() - last)
+                if wait > 0:
+                    self._sleep(wait)
+        self._last[host] = self._monotonic()
+
+    def _note_headers(self, headers) -> None:
+        remaining = _int_or_none(headers.get("X-RateLimit-Remaining"))
+        if remaining is not None:
+            self.github_remaining = remaining
+
+    def get_bytes(self, url: str, *, use_cache: bool = True, max_bytes: int = 50_000_000) -> bytes:
+        if use_cache:
+            cached = self._cache_read(url, max_bytes)
+            if cached is not None:
+                return cached
+        host = _host(url)
+        self._throttle(host)
+        request = urllib.request.Request(url, headers=self._headers_for(url))
+        try:
+            with self._opener.open(request, timeout=self.timeout) as resp:
+                self._note_headers(resp.headers)
+                length = _int_or_none(resp.headers.get("Content-Length"))
+                if length is not None and length > max_bytes:
+                    raise HttpError("response too large", resp.status, url)
+                data = resp.read(max_bytes + 1)
+        except urllib.error.HTTPError as e:
+            self._note_headers(e.headers)
+            remaining = _int_or_none(e.headers.get("X-RateLimit-Remaining"))
+            if e.code in (403, 429) and remaining == 0:
+                raise RateLimited("rate limit exceeded", e.code, url,
+                                  _int_or_none(e.headers.get("X-RateLimit-Reset"))) from None
+            raise HttpError("HTTP %d" % e.code, e.code, url) from None
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise HttpError("request failed: %s" % e, None, url) from None
+        if len(data) > max_bytes:
+            raise HttpError("response too large", None, url)
+        if use_cache:
+            self._cache_write(url, data)
+        return data
+
+    def get_text(self, url: str, **kw) -> str:
+        return self.get_bytes(url, **kw).decode("utf-8", errors="replace")
+
+    def get_json(self, url: str, **kw) -> Any:
+        try:
+            return json.loads(self.get_text(url, **kw))
+        except ValueError as e:
+            raise HttpError("invalid JSON: %s" % e, None, url) from None
+
+
+def _source_intervals() -> dict[str, float]:
+    result: dict[str, float] = {}
+    try:
+        doc = json.loads((data_dir() / "sources.json").read_text(encoding="utf-8"))
+        for item in doc.get("sources", []):
+            host = _host(item.get("url", ""))
+            interval = item.get("min_interval")
+            if host and isinstance(interval, (int, float)) and not isinstance(interval, bool):
+                result[host] = float(interval)
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return result
+
+
+def _github_token() -> str | None:
+    for var in ("GITHUB_TOKEN", "GH_TOKEN"):
+        value = os.environ.get(var, "").strip()
+        if value:
+            return value
+    gh = shutil.which("gh")
+    if gh:
+        try:
+            proc = subprocess.run([gh, "auth", "token"], capture_output=True, timeout=5,
+                                  shell=False, check=False)
+            value = proc.stdout.decode("utf-8", errors="replace").strip()
+            if proc.returncode == 0 and value:
+                return value
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return None
+
+
+def default_http() -> Http:
+    intervals = dict(BUILTIN_MIN_INTERVAL)
+    intervals.update(_source_intervals())
+    return Http(cache_dir=uas_home() / "cache",
+                user_agent="UltimateAISkill/%s (+%s)" % (__version__, PROJECT_URL),
+                github_token=_github_token(), min_interval=intervals)

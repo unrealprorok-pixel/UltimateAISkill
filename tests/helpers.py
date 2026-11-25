@@ -41,3 +41,32 @@ def make_tree(root, files):
         else:
             p.write_text(content, encoding="utf-8")
     return root
+
+
+class FakeHttp:
+    """In-memory stand-in for uaslib.http.Http (same read interface)."""
+
+    github_remaining = None
+
+    def __init__(self, routes):
+        self.routes = dict(routes)
+        self.requests = []
+
+    def get_bytes(self, url, *, use_cache=True, max_bytes=50_000_000):
+        self.requests.append(url)
+        if url not in self.routes:
+            raise KeyError("FakeHttp: no route for " + url)
+        value = self.routes[url]
+        if isinstance(value, Exception):
+            raise value
+        if isinstance(value, bytes):
+            return value
+        if isinstance(value, str):
+            return value.encode("utf-8")
+        return json.dumps(value).encode("utf-8")
+
+    def get_text(self, url, **kw):
+        return self.get_bytes(url, **kw).decode("utf-8")
+
+    def get_json(self, url, **kw):
+        return json.loads(self.get_text(url, **kw))

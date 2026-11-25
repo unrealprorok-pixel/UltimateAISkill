@@ -1,0 +1,203 @@
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest import mock
+
+from tests.helpers import SCRIPTS, FakeHttp
+
+sys.path.insert(0, str(SCRIPTS))
+from uaslib import http as uhttp  # noqa: E402
+from uaslib.http import Http, HttpError, RateLimited  # noqa: E402
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        srv = self.server
+        srv.hits[self.path] = srv.hits.get(self.path, 0) + 1
+        srv.last_headers = dict(self.headers)
+        status, headers, body = 200, {}, b"ok"
+        if self.path == "/counter":
+            body = str(srv.hits[self.path]).encode()
+        elif self.path == "/json":
+            body = json.dumps({"a": 1}).encode()
+        elif self.path == "/ratelimited":
+            status = 403
+            headers = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1700000000"}
+        elif self.path == "/missing":
+            status = 404
+        elif self.path == "/big":
+            body = b"x" * 1000
+        elif self.path == "/remaining":
+            headers = {"X-RateLimit-Remaining": "42"}
+        self.send_response(status)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class HttpTest(unittest.TestCase):
+    def setUp(self):
+        self.server = HTTPServer(("127.0.0.1", 0), _Handler)
+        self.server.hits = {}
+        self.server.last_headers = {}
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.http = self.make()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(5)
+        self.tmp.cleanup()
+
+    def make(self, **kw):
+        args = dict(cache_dir=Path(self.tmp.name) / "cache", user_agent="UltimateAISkill/0.1.0 (+x)",
+                    github_token=None, min_interval={})
+        args.update(kw)
+        return Http(**args)
+
+    def url(self, path):
+        return "http://127.0.0.1:%d%s" % (self.server.server_address[1], path)
+
+    def test_sends_user_agent(self):
+        self.http.get_text(self.url("/echo-headers"))
+        self.assertTrue(self.server.last_headers["User-Agent"].startswith("UltimateAISkill/"))
+
+    def test_token_only_to_api_github(self):
+        h = self.make(github_token="SECRET")
+        self.assertEqual(h._headers_for("https://api.github.com/repos/a/b")["Authorization"], "Bearer SECRET")
+        for u in ("https://raw.githubusercontent.com/a/b/x", "https://codeload.github.com/a/b/tar.gz/x",
+                  "https://skills.sh/api/search?q=x", "https://api.github.com.evil.com/x"):
+            self.assertNotIn("Authorization", h._headers_for(u))
+
+    def test_token_not_sent_to_local_server(self):
+        h = self.make(github_token="SECRET")
+        h.get_text(self.url("/x"))
+        self.assertNotIn("Authorization", self.server.last_headers)
+
+    def test_cache_hit_within_ttl(self):
+        self.http.get_text(self.url("/counter"))
+        self.http.get_text(self.url("/counter"))
+        self.assertEqual(self.server.hits["/counter"], 1)
+
+    def test_use_cache_false_bypasses(self):
+        self.http.get_text(self.url("/counter"))
+        self.http.get_text(self.url("/counter"), use_cache=False)
+        self.assertEqual(self.server.hits["/counter"], 2)
+
+    def test_expired_cache_refetched(self):
+        h = self.make(ttl=0)
+        h.get_text(self.url("/counter"))
+        h.get_text(self.url("/counter"))
+        self.assertEqual(self.server.hits["/counter"], 2)
+
+    def test_get_json(self):
+        self.assertEqual(self.http.get_json(self.url("/json")), {"a": 1})
+
+    def test_404_raises_http_error(self):
+        with self.assertRaises(HttpError) as cm:
+            self.http.get_text(self.url("/missing"))
+        self.assertEqual(cm.exception.status, 404)
+
+    def test_403_with_zero_remaining_raises_rate_limited(self):
+        with self.assertRaises(RateLimited) as cm:
+            self.http.get_json(self.url("/ratelimited"))
+        self.assertEqual(cm.exception.reset_at, 1700000000)
+
+    def test_github_remaining_tracked(self):
+        self.http.get_text(self.url("/remaining"))
+        self.assertEqual(self.http.github_remaining, 42)
+
+    def test_max_bytes_enforced(self):
+        with self.assertRaises(HttpError):
+            self.http.get_bytes(self.url("/big"), max_bytes=10)
+
+    def test_connection_failure_is_http_error(self):
+        with self.assertRaises(HttpError):
+            self.http.get_text("http://127.0.0.1:1/x", use_cache=False)
+
+    def test_min_interval_per_host(self):
+        now = [100.0]
+        slept = []
+
+        def fake_sleep(s):
+            slept.append(s)
+            now[0] += s
+
+        h = self.make(min_interval={"127.0.0.1": 10.0}, monotonic=lambda: now[0], sleep=fake_sleep)
+        h.get_text(self.url("/a"))
+        now[0] += 3
+        h.get_text(self.url("/b"))
+        self.assertEqual(len(slept), 1)
+        self.assertAlmostEqual(slept[0], 7.0, places=3)
+
+
+class DefaultHttpTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        patcher = mock.patch.dict(os.environ, {"UAS_HOME": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for k in ("GITHUB_TOKEN", "GH_TOKEN"):
+            os.environ.pop(k, None)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_builtin_intervals_and_cache_dir(self):
+        with mock.patch.object(uhttp.shutil, "which", return_value=None):
+            h = uhttp.default_http()
+        self.assertEqual(h.min_interval["habr.com"], 10.0)
+        self.assertEqual(Path(h.cache_dir), Path(self.tmp.name) / "cache")
+        self.assertIsNone(h.github_token)
+        self.assertTrue(h.user_agent.startswith("UltimateAISkill/"))
+
+    def test_token_env_order(self):
+        os.environ["GH_TOKEN"] = "b"
+        with mock.patch.object(uhttp.shutil, "which", return_value=None):
+            self.assertEqual(uhttp.default_http().github_token, "b")
+            os.environ["GITHUB_TOKEN"] = "a"
+            self.assertEqual(uhttp.default_http().github_token, "a")
+
+    def test_sources_json_merge(self):
+        data = Path(self.tmp.name) / "data"
+        data.mkdir()
+        (data / "sources.json").write_text(json.dumps({"sources": [
+            {"url": "https://example.org/x", "min_interval": 2.5}, {"url": "https://n.org/"}]}))
+        with mock.patch.object(uhttp, "data_dir", return_value=data), \
+                mock.patch.object(uhttp.shutil, "which", return_value=None):
+            h = uhttp.default_http()
+        self.assertEqual(h.min_interval["example.org"], 2.5)
+        self.assertNotIn("n.org", h.min_interval)
+        self.assertEqual(h.min_interval["habr.com"], 10.0)
+
+    def test_broken_sources_json_ok(self):
+        data = Path(self.tmp.name) / "data"
+        data.mkdir()
+        (data / "sources.json").write_text("{not json")
+        with mock.patch.object(uhttp, "data_dir", return_value=data), \
+                mock.patch.object(uhttp.shutil, "which", return_value=None):
+            self.assertEqual(uhttp.default_http().min_interval["habr.com"], 10.0)
+
+
+class FakeHttpTest(unittest.TestCase):
+    def test_routes(self):
+        f = FakeHttp({"u1": b"raw", "u2": "txt", "u3": {"k": 1}, "u4": HttpError("boom", url="u4")})
+        self.assertEqual(f.get_bytes("u1"), b"raw")
+        self.assertEqual(f.get_text("u2"), "txt")
+        self.assertEqual(f.get_json("u3"), {"k": 1})
+        with self.assertRaises(HttpError):
+            f.get_text("u4")
+
+
+if __name__ == "__main__":
+    unittest.main()
