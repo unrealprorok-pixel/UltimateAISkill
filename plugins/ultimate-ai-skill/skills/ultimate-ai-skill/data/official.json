@@ -1,0 +1,12 @@
+{
+  "repos": [
+    "anthropics/skills",
+    "anthropics/claude-plugins-official",
+    "anthropics/knowledge-work-plugins",
+    "openai/plugins"
+  ],
+  "marketplaces": {
+    "claude": ["claude-plugins-official"],
+    "codex": ["openai-curated"]
+  }
+}

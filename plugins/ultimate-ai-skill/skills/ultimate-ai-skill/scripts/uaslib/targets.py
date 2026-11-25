@@ -1,0 +1,117 @@
+"""Parse free-form user text into a Target. Never raises."""
+import re
+from pathlib import Path
+from typing import Optional
+
+from .models import RepoRef, Target
+
+_OWNER = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+_REPO = r"[A-Za-z0-9._-]+"
+_BARE = re.compile(rf"^({_OWNER})/({_REPO})$")
+_GH = re.compile(rf"^(?:https?://)?(?:www\.)?github\.com/({_OWNER})/({_REPO})(?:/(.*))?$", re.I)
+_SKILLS_SH = re.compile(rf"^(?:https?://)?(?:www\.)?skills\.sh/({_OWNER})/({_REPO})(?:/([^/?#]+))?/?$", re.I)
+_PLUGIN = re.compile(r"^([a-z0-9][a-z0-9._-]*)@([a-z0-9][a-z0-9_-]*)$", re.I)
+_VALUE_FLAGS = {"--skill", "-s", "--ref", "--branch", "-b", "--agent", "-a"}
+_MAX_LEN = 2000
+
+
+def _clean_repo(name: str) -> Optional[str]:
+    if name.lower().endswith(".git"):
+        name = name[:-4]
+    if not name or name in (".", ".."):
+        return None
+    return name
+
+
+def _repo_from_token(tok: str) -> Optional[RepoRef]:
+    tok = tok.strip().strip("\"'")
+    m = _SKILLS_SH.match(tok)
+    if m:
+        repo = _clean_repo(m.group(2))
+        if repo:
+            return RepoRef(m.group(1), repo, None, m.group(3) or "")
+        return None
+    m = _GH.match(tok)
+    if m:
+        repo = _clean_repo(m.group(2))
+        if not repo:
+            return None
+        ref, sub = None, ""
+        rest = (m.group(3) or "").split("?")[0].split("#")[0].strip("/")
+        if rest:
+            parts = rest.split("/")
+            if parts[0] in ("tree", "blob") and len(parts) >= 2:
+                ref = parts[1]
+                sub = "/".join(parts[2:])
+        return RepoRef(m.group(1), repo, ref, sub)
+    m = _BARE.match(tok)
+    if m:
+        repo = _clean_repo(m.group(2))
+        if repo:
+            return RepoRef(m.group(1), repo)
+    return None
+
+
+def _local(text: str) -> Optional[str]:
+    try:
+        p = Path(text.strip().strip("\"'")).expanduser()
+        if p.is_dir():
+            return str(p)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def parse_target(text: str) -> Target:
+    try:
+        return _parse(text)
+    except Exception:  # never raise on arbitrary user text
+        return Target(kind="unknown", raw=text if isinstance(text, str) else "")
+
+
+def _parse(text: str) -> Target:
+    if not isinstance(text, str):
+        return Target(kind="unknown", raw="")
+    s = text.strip()
+    if not s or len(s) > _MAX_LEN or "\x00" in s:
+        return Target(kind="unknown", raw=text)
+
+    path = _local(s)
+    if path:
+        return Target(kind="local", path=path, raw=text)
+
+    tokens = s.split()
+    skill: Optional[str] = None
+    ref: Optional[str] = None
+    candidates = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.startswith("-"):
+            name, eq, val = tok.partition("=")
+            if name in _VALUE_FLAGS:
+                if not eq and i + 1 < len(tokens):
+                    val = tokens[i + 1]
+                    i += 1
+                if name in ("--skill", "-s"):
+                    skill = val.strip("\"'") or skill
+                elif name in ("--ref", "--branch", "-b"):
+                    ref = val.strip("\"'") or ref
+            i += 1
+            continue
+        candidates.append(tok)
+        i += 1
+
+    for tok in candidates:
+        m = _PLUGIN.match(tok)
+        if m:
+            return Target(kind="plugin_ref", plugin=m.group(1), marketplace=m.group(2), raw=text)
+    for tok in candidates:
+        r = _repo_from_token(tok)
+        if r:
+            if skill and not r.subpath:
+                r.subpath = skill
+            if ref and not r.ref:
+                r.ref = ref
+            return Target(kind="repo", repo=r, raw=text)
+    return Target(kind="unknown", raw=text)
