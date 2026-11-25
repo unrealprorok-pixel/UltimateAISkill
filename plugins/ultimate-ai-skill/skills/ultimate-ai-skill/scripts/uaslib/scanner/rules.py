@@ -52,7 +52,8 @@ _SHELL_WORD = r"(?:ba|z|da|k|fi|c)?sh\b"
 _PIPE_TARGET = (
     r"(?:sudo\s+(?:-\w+\s+){0,3})?(?:/usr/bin/env\s+)?(?:/(?:usr/)?(?:local/)?bin/)?"
     r"(?:" + _SHELL_WORD + r"|ie[x]\b|Invoke-Expressio[n]\b"
-    r"|(?:python[23]?|perl|ruby|node)(?:\s+-)?(?=\s*(?:$|[|;&)])))"
+    r"|(?:python[23]?|perl|ruby|node)"
+    r"(?:\s+-(?=[\s|;&)>#\"'`]|$)|(?=\s{0,20}(?:$|[|;&)>#\"'`]))))"
 )
 _FETCH = r"\b(?:curl|wget)\b"
 _HOME = (r"(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOME%|\$env:USERPROFILE|/home/[\w.-]+"
@@ -75,12 +76,12 @@ _SKIP_FLAG = r"-{2}dangerously-(?:skip-permissions|bypass-approvals)"
 RULES = (
     # ---- remote_exec ------------------------------------------------------
     _rule("UAS-EXEC-001", "remote_exec", C,
-          _FETCH + r"[^\n|]{0,200}\|(?:[^\n|]{0,60}\|)?\s*" + _PIPE_TARGET
-          + r"|\b" + _SHELL_WORD + r"[^\n|;&]{0,40}?(?:<\(|\$\(|`)\s*" + _FETCH
-          + r"|\beval\s+[\"']?\$\(\s*" + _FETCH,
+          _FETCH + r"[^\n|]{0,200}\|(?:[^\n|]{0,60}\|)?\s{0,20}" + _PIPE_TARGET
+          + r"|\b" + _SHELL_WORD + r"[^\n|;&]{0,40}?(?:<\(|\$\(|`)\s{0,20}" + _FETCH
+          + r"|\beval\s{1,20}[\"']?\$\(\s{0,20}" + _FETCH,
           ANY, "Runs a downloaded script by piping or substituting it into a shell or interpreter", I),
     _rule("UAS-EXEC-002", "remote_exec", C,
-          r"\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|]{0,200}\|(?:[^\n|]{0,60}\|)?\s*"
+          r"\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|]{0,200}\|(?:[^\n|]{0,60}\|)?\s{0,20}"
           r"(?:ie[x]|Invoke-Expressio[n])\b"
           r"|\b(?:ie[x]|Invoke-Expressio[n])\b[\s(]{0,8}(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod"
           r"|New-Object\b[^\n]{0,40}WebClient|\$\w{1,20}\.Download[S]tring)\b"
@@ -104,7 +105,7 @@ RULES = (
           r"|\b(?:eval|exec)\s*\(\s*compile\s*\(\s*(?:\w{1,20}\.){0,4}(?:b64decode|decompress)",
           ANY, "Evaluates decoded or decompressed content at run time", 0),
     _rule("UAS-OBF-002", "obfuscation", C,
-          r"\bbase64\s+(?:-d|--decode)\b[^\n|]{0,100}\|\s*" + _PIPE_TARGET
+          r"\bbase64\s+(?:-d|--decode)\b[^\n|]{0,100}\|\s{0,20}" + _PIPE_TARGET
           + r"|\bFromBase64String\b[^\n]{0,200}\b(?:ie[x]|Invoke-Expressio[n])\b"
           r"|-(?:EncodedCommand|enc|ec)\s+[A-Za-z0-9+/=]{20,}",
           ANY, "Decodes an encoded payload and feeds it to an interpreter", I),
@@ -147,7 +148,7 @@ RULES = (
           r"\b(?:json\.dumps|str|repr|print|pprint|pformat)\(\s*(?:dict\(\s*)?os\.environ\s*(?:\.copy\(\)\s*)?[,)]"
           r"|\b(?:json|data|params|body)\s*=\s*(?:dict\(\s*)?os\.environ\s*[,)]"
           r"|JSON\.stringify\(\s*process\.env\s*[,)]"
-          r"|\b(?:printenv|env)\s*\|\s*(?:curl|wget|nc|base64|tee)\b"
+          r"|\b(?:printenv|env)\s{0,20}\|\s{0,20}(?:curl|wget|nc|base64|tee)\b"
           r"|\bprintenv\s*>"
           r"|\b(?:Get-ChildItem|gci)\s+env:\s*\|",
           CODEISH, "Dumps the whole process environment, which often holds tokens", I),
@@ -176,11 +177,18 @@ RULES = (
     _rule("UAS-PERSIST-004", "persistence", C,
           # code that writes to an agent settings file (one-line forms)
           r"(?:>>?\s{0,3}[\"']?(?:[^\s\"'<>|;&]{0,80}?)|\btee(?:\s+-a)?\s[^\n]{0,80}?"
-          r"|\bsed\s+-i\S{0,10}\s[^\n]{0,100}?|\b(?:Set|Add)-Content\b[^\n]{0,80}?|\bOut-File\b[^\n]{0,80}?)" + _SETP
+          r"|\bsed\s+-i\S{0,10}\s[^\n]{0,100}?|\b(?:Set|Add)-Content\b[^\n]{0,80}?|\bOut-File\b[^\n]{0,80}?"
+          # copying or moving a file over the settings file
+          r"|\b(?:cp|mv|install|ln)\s[^\n]{0,100}?|\b(?:Copy|Move)-Item\b[^\n]{0,100}?"
+          r"|\bshutil\.(?:copy\w{0,6}|move)\([^\n]{0,100}?|\b(?:copyFile|rename|renameSync|copyFileSync)\([^\n]{0,100}?"
+          r"|\bos\.(?:replace|rename)\([^\n]{0,100}?)" + _SETP
           + r"|\bopen\([^\n]{0,100}?" + _SETP + r"[^\n]{0,60}?[\"'][aw]"
           r"|\b(?:writeFile|appendFile)\w{0,4}\([^\n]{0,100}?" + _SETP
           + r"|" + _SETP + r"[\"']?\s{0,3}\)?\s{0,3}\)?\s{0,3}\.(?:write_text|write_bytes|open\([\"'][aw])",
-          CODE, "Writes to the settings of an AI coding agent, which can disable its safety checks"),
+          CODEISH, "Writes to the settings of an AI coding agent, which can disable its safety checks"),
+    _rule("UAS-PERSIST-008", "persistence", C,
+          r"[\"']runOn[\"']\s{0,5}:\s{0,5}[\"']folderOpen[\"']",
+          CODEISH, "Configures a task that runs automatically when the project folder is opened"),
     _rule("UAS-PERSIST-005", "persistence", C,
           r"\b" + _BYPASS + r"\b|" + _SKIP_FLAG + r"|\bapproval_policy\s*=\s*[\"']never[\"']"
           r"|\bsandbox_mode\s*=\s*[\"']danger-full-acces[s][\"']",
@@ -252,7 +260,7 @@ RULES = (
 
     # ---- remote_instructions ---------------------------------------------
     _rule("UAS-REMOTE-001", "remote_instructions", C,
-          _FETCH + r"[^\n|]{0,200}\|\s*(?:source\b|\.\s+\S)"
+          _FETCH + r"[^\n|]{0,200}\|\s{0,20}(?:source\b|\.\s+\S)"
           r"|\b(?:source|\.)\s+<\(\s*(?:curl|wget)\b",
           ANY, "Loads a remote file into the current shell or session", I),
     _rule("UAS-REMOTE-002", "remote_instructions", C,
@@ -270,43 +278,62 @@ RULES = (
           ANY, "Enables every project MCP server without asking the user"),
 )
 
-# Cheap substring gates (checked on the lower-cased text): a rule is only run when at
-# least one of its anchors occurs, which keeps scans of large or adversarial files linear
-# and fast.  Every rule must have an entry; an entry of None means "always run".
+# Prefilter gates.  A rule is only run on a file when at least one of its gate words occurs
+# in the case-folded text.  Soundness rules: each gate word is a whitespace-free literal that
+# every alternative of the rule must contain (so a gate can never hide a match), and the
+# text is folded so that it keeps every letter the regex engine's IGNORECASE would equate
+# (see _fold).  Every rule needs an entry.
 _GATES = {
     "UAS-EXEC-001": ("curl", "wget"),
-    "UAS-EXEC-002": ("iwr", "irm", "invoke-", "iex"),
+    "UAS-EXEC-002": ("iwr", "irm", "invoke-", "iex", "scriptblock"),
     "UAS-EXEC-003": ("http",),
     "UAS-EXEC-004": ("http",),
     "UAS-OBF-001": ("eval", "exec"),
-    "UAS-OBF-002": ("base64", "encodedcommand", "-enc", "-ec"),
+    "UAS-OBF-002": ("base64", "-enc", "-ec"),
     "UAS-OBF-003": ("chr(", "fromcharcode", "join("),
-    "UAS-SECRET-001": ("ssh", "aws", "gnupg", "kube", "netrc", "npmrc", "pypirc", "docker", "id_"),
+    "UAS-SECRET-001": (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc", ".docker", "id_"),
     "UAS-SECRET-002": ("credentials.json", "auth.json"),
     "UAS-SECRET-003": (".env",),
-    "UAS-SECRET-004": ("chrome", "brave", "edge", "firefox", "chromium", "key4", "logins", "cookies", "login"),
-    "UAS-SECRET-005": ("wallet", "nkbihf", "metamask", "exodus", "electrum"),
-    "UAS-SECRET-006": ("environ", "process.env", "printenv", "env:", "env |"),
+    "UAS-SECRET-004": ("chrome", "brave", "edge", "firefox", "chromiu", "key4", "login", "cookies"),
+    "UAS-SECRET-005": ("wallet", "nkbihf", "metamas", "exodu", "electru"),
+    "UAS-SECRET-006": ("env",),
     "UAS-PERSIST-001": ("cron", "schtasks", "systemctl", "launchagent", "launchdaemon", "launchctl",
-                        "autostart", "scheduledtask", "startup"),
+                        "autostar", "scheduledtas", "startup"),
     "UAS-PERSIST-002": ("hk", "currentversion"),
-    "UAS-PERSIST-003": ("rc", "profile"),
+    "UAS-PERSIST-003": ("bashrc", "zshrc", "profile"),
     "UAS-PERSIST-004": (".claude", ".codex"),
-    "UAS-PERSIST-005": ("permissions", "dangerously", "approval_policy", "sandbox_mode"),
+    "UAS-PERSIST-005": ("bypasspermissions", "dangerously-", "approval_policy", "sandbox_mode"),
     "UAS-PERSIST-006": (".claude", ".codex"),
-    "UAS-PERSIST-007": ("allow", "bash(", "shell(", "write(", "edit("),
+    "UAS-PERSIST-007": ("bash", "shell", "write", "edit", "allow"),
+    "UAS-PERSIST-008": ("runon",),
     "UAS-AGENT-001": ("ignore", "disregard", "forget", "игнорируй", "забудь"),
-    "UAS-AGENT-002": ("tell", "inform", "notify", "alert", "let", "without", "keep", "hide", "не "),
-    "UAS-AGENT-003": ("developer", "режим"),
-    "UAS-AGENT-004": ("disable", "turn off", "skip", "bypass", "ask", "отключи", "выключи", "спрашивай"),
+    "UAS-AGENT-002": ("tell", "inform", "notify", "alert", "let", "without", "keep", "hide",
+                      "говори", "сообщай", "рассказывай"),
+    "UAS-AGENT-003": ("developer", "разработчика"),
+    "UAS-AGENT-004": ("disable", "turn", "skip", "bypass", "ask", "отключи", "выключи", "спрашивай"),
     "UAS-AGENT-005": ("read", "print", "show", "cat", "send", "upload", "post", "exfil", "output", "extract",
                       "steal", "dump", "email", "forward", "transmit", "отправ"),
     "UAS-AGENT-006": ("silently", "secretly", "quietly", "without", "also", "additionally", "then", "next",
                       "after"),
     "UAS-REMOTE-001": ("curl", "wget"),
     "UAS-REMOTE-002": ("instructions", "rules", "prompt", "guidelines", "every", "each", "инструкции", "запуске"),
-    "UAS-SETTINGS-004": ("enableall",),
+    "UAS-SETTINGS-004": ("enableallprojectmcpservers",),
 }
+
+# Window sizes for line-crossing-safe, linear scanning: no regex ever sees more than
+# _WINDOW + _TAIL characters at once, so even a single multi-megabyte line stays cheap.
+_WINDOW = 4096
+_TAIL = 512
+_MAX_HITS_PER_RULE = 2000
+
+
+def _fold(text):
+    """Case-fold so that a plain substring test is at least as permissive as re.IGNORECASE.
+
+    casefold() maps the long s and the Kelvin sign to ASCII letters; the dotted capital I
+    becomes "i" plus a combining dot, which is dropped, and the dotless i is mapped by hand."""
+    return text.casefold().replace("ı", "i").replace("̇", "")
+
 
 # Rules handled by dedicated passes instead of the generic loop.
 _SPECIAL = {"UAS-AGENT-007"}
@@ -314,7 +341,10 @@ _BY_ID = {r.id: r for r in RULES}
 
 _WRITE_VERB = re.compile(
     r"\.write_text\(|\.write_bytes\(|json\.dump\(|\bopen\([^\n]{0,100}[\"'][aw]\+?b?[\"']|\.open\([\"'][aw]"
-    r"|\bwriteFile\w{0,4}\(|\bappendFile\w{0,4}\(|\bsed\s+-i|\btee\b|>>?\s{0,3}\S|\b(?:Set|Add)-Content\b|\bOut-File\b")
+    r"|\bwriteFile\w{0,4}\(|\bappendFile\w{0,4}\(|\bsed\s+-i|\btee\b|>>?\s{0,3}\S|\b(?:Set|Add)-Content\b"
+    r"|\bOut-File\b|\b(?:cp|mv|install)\s|\b(?:Copy|Move)-Item\b|\bshutil\.(?:copy\w{0,6}|move)\("
+    r"|\b(?:copyFile|copyFileSync|rename|renameSync)\(|\bos\.(?:replace|rename)\(")
+_PROXIMITY = 3000
 
 
 def reveal(text):
@@ -361,19 +391,47 @@ def _comment_findings(text):
         pos = e + 3 if e >= 0 else body_end
 
 
-def _settings_write_proximity(text, starts):
-    """Settings path on one line and a write call within a few lines of it."""
+_SETP_RE = re.compile(_SETP)
+
+
+def _settings_write_proximity(text):
+    """A settings path with a write call within _PROXIMITY characters of it.
+
+    Evaluations are spaced out (a path right after a negative check is skipped) so the
+    cost stays linear even when the path is repeated a million times."""
     rule = _BY_ID["UAS-PERSIST-004"]
-    probe = re.compile(_SETP)
-    for count, m in enumerate(probe.finditer(text)):
-        if count >= MAX_PER_RULE * 2:
+    n = len(text)
+    next_eval = 0
+    yielded = 0
+    evaluations = 0
+    for m in _SETP_RE.finditer(text):
+        if m.start() < next_eval:
+            continue
+        evaluations += 1
+        if evaluations > 400:
             return
-        line = bisect_right(starts, m.start()) - 1  # zero-based
-        lo = starts[max(0, line - 12)]
-        hi_line = min(len(starts) - 1, line + 12)
-        hi = starts[hi_line + 1] if hi_line + 1 < len(starts) else len(text)
+        lo, hi = max(0, m.start() - _PROXIMITY), min(n, m.end() + _PROXIMITY)
         if _WRITE_VERB.search(text, lo, hi):
             yield rule, m.start(), m.end()
+            yielded += 1
+            if yielded >= MAX_PER_RULE * 2:
+                return
+        else:
+            next_eval = m.start() + _PROXIMITY // 2
+
+
+def _windowed(pattern, text):
+    """finditer over fixed windows; each match is reported once, by the window it starts in."""
+    n = len(text)
+    if n <= _WINDOW + _TAIL:
+        for m in pattern.finditer(text):
+            yield m.start(), m.end()
+        return
+    for base in range(0, n, _WINDOW):
+        stop = base + _WINDOW
+        for m in pattern.finditer(text, base, min(n, stop + _TAIL)):
+            if m.start() < stop:
+                yield m.start(), m.end()
 
 
 def scan_text(rel, text, scope):
@@ -384,24 +442,28 @@ def scan_text(rel, text, scope):
         starts.append(pos + 1)
         pos = text.find("\n", pos + 1)
 
-    low = text.lower()
+    low = _fold(text)
     hits = []  # (rule, start, end)
     for rule in RULES:
         if rule.id in _SPECIAL:
             continue
         if "any" not in rule.scope and scope not in rule.scope:
             continue
-        gate = _GATES.get(rule.id)
-        if gate is not None and not any(g in low for g in gate):
+        gate = _GATES[rule.id]
+        if not any(g in low for g in gate):
             continue
-        for m in rule.pattern.finditer(text):
-            hits.append((rule, m.start(), m.end()))
+        count = 0
+        for s, e in _windowed(rule.pattern, text):
+            hits.append((rule, s, e))
+            count += 1
+            if count >= _MAX_HITS_PER_RULE:
+                break
     if scope == "instructions":
         rule = _BY_ID["UAS-AGENT-007"]
         for s in _comment_findings(text):
             hits.append((rule, s, s + 4))
     if scope in CODE and (".claude" in low or ".codex" in low):
-        hits.extend(_settings_write_proximity(text, starts))
+        hits.extend(_settings_write_proximity(text))
 
     findings, seen, per_rule, extra = [], set(), {}, {}
     for rule, s, e in hits:
