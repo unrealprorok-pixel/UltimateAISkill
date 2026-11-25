@@ -25,6 +25,11 @@ class OfficialTest(unittest.TestCase):
                      ("anthropics", "skills "), ("xanthropics", "skills")]:
             self.assertFalse(is_official_repo(RepoRef(o, r), self.lst), (o, r))
 
+    def test_unicode_lookalikes_not_official(self):
+        for o, r in [("anthropics", "sKills"), ("аnthropics", "skills"),
+                     ("anthropics", "skіlls")]:
+            self.assertFalse(is_official_repo(RepoRef(o, r), self.lst), (o, r))
+
     def test_marketplace_names(self):
         self.assertTrue(is_official_marketplace("claude", "claude-plugins-official", self.lst))
         self.assertTrue(is_official_marketplace("codex", "openai-curated", self.lst))

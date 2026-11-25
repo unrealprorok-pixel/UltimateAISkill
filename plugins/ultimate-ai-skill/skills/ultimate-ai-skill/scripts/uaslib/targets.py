@@ -7,12 +7,22 @@ from .models import RepoRef, Target
 
 _OWNER = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
 _REPO = r"[A-Za-z0-9._-]+"
-_BARE = re.compile(rf"^({_OWNER})/({_REPO})$")
-_GH = re.compile(rf"^(?:https?://)?(?:www\.)?github\.com/({_OWNER})/({_REPO})(?:/(.*))?$", re.I)
-_SKILLS_SH = re.compile(rf"^(?:https?://)?(?:www\.)?skills\.sh/({_OWNER})/({_REPO})(?:/([^/?#]+))?/?$", re.I)
-_PLUGIN = re.compile(r"^([a-z0-9][a-z0-9._-]*)@([a-z0-9][a-z0-9_-]*)$", re.I)
+_BARE = re.compile(rf"^({_OWNER})/({_REPO})$", re.ASCII)
+_GH = re.compile(rf"^(?:https?://)?(?:www\.)?github\.com/({_OWNER})/({_REPO})(?:/(.*))?$", re.I | re.ASCII)
+_SKILLS_SH = re.compile(rf"^(?:https?://)?(?:www\.)?skills\.sh/({_OWNER})/({_REPO})(?:/([^/?#]+))?/?$", re.I | re.ASCII)
+_PLUGIN = re.compile(r"^([a-z0-9][a-z0-9._-]*)@([a-z0-9][a-z0-9_-]*)$", re.I | re.ASCII)
 _VALUE_FLAGS = {"--skill", "-s", "--ref", "--branch", "-b", "--agent", "-a"}
 _MAX_LEN = 2000
+_SUB_OK = re.compile(r"^[A-Za-z0-9._@+/-]+$", re.ASCII)
+_REF_OK = re.compile(r"^[A-Za-z0-9._/-]+$", re.ASCII)
+
+
+def _safe_path(value: str, pattern) -> bool:
+    if value == "":
+        return True
+    if not pattern.match(value) or value.startswith(("-", "/")) or value.endswith("/"):
+        return False
+    return all(seg not in ("", ".", "..") for seg in value.split("/"))
 
 
 def _clean_repo(name: str) -> Optional[str]:
@@ -113,5 +123,7 @@ def _parse(text: str) -> Target:
                 r.subpath = skill
             if ref and not r.ref:
                 r.ref = ref
+            if not (_safe_path(r.subpath, _SUB_OK) and _safe_path(r.ref or "", _REF_OK)):
+                return Target(kind="unknown", raw=text)
             return Target(kind="repo", repo=r, raw=text)
     return Target(kind="unknown", raw=text)

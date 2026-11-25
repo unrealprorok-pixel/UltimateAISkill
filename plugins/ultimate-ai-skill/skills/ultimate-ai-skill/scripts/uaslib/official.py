@@ -25,7 +25,10 @@ def load_official(path: Optional[Path] = None) -> OfficialList:
 
 
 def is_official_repo(ref: RepoRef, lst: OfficialList) -> bool:
-    return f"{ref.owner}/{ref.repo}".lower() in lst.repos
+    full = f"{ref.owner}/{ref.repo}"
+    if not full.isascii():  # Unicode case-folding must never create a look-alike match
+        return False
+    return full.lower() in lst.repos
 
 
 def is_official_marketplace(app: str, name: str, lst: OfficialList) -> bool:

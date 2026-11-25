@@ -45,6 +45,27 @@ class TargetsTest(unittest.TestCase):
             self.assertEqual(t.kind, "unknown", text[:20])
             self.assertEqual(t.raw, text)
 
+    def test_unicode_lookalike_owner_repo_rejected(self):
+        for text in ["github.com/anthropics/sKills", "github.com/аnthropics/skills",
+                     "аnthropics/skills", "anthropics/sKills"]:
+            self.assertEqual(parse_target(text).kind, "unknown", text)
+
+    def test_traversal_in_subpath_or_ref_rejected(self):
+        bad = ["acme/xl --skill ../../etc", "acme/xl --skill /abs", "acme/xl --skill a\b",
+               "acme/xl --skill -x", "acme/xl --skill *", "acme/xl --skill %2e%2e/x",
+               "acme/xl --skill a%2Fb", "github.com/a/b/tree/main/../../x",
+               "github.com/a/b/tree/main/a/*", "github.com/a/b/tree/-x/p",
+               "acme/xl --ref ../x", "acme/xl --ref -x", "acme/xl --ref a..b/../c",
+               "acme/xl --ref a%2e%2e", "https://skills.sh/acme/xl/..", "acme/xl --ref a*"]
+        for text in bad:
+            self.assertEqual(parse_target(text).kind, "unknown", text)
+
+    def test_normal_values_still_parse(self):
+        t = parse_target("github.com/a/b/tree/release/1.2/skills/my_skill.v2")
+        self.assertEqual((t.repo.ref, t.repo.subpath), ("release", "1.2/skills/my_skill.v2"))
+        t = parse_target("acme/xl --skill pdf-tools --ref feature/x-1.0")
+        self.assertEqual((t.repo.ref, t.repo.subpath), ("feature/x-1.0", "pdf-tools"))
+
     def test_nonexistent_path_is_unknown(self):
         self.assertEqual(parse_target("/no/such/dir/anywhere/xyz").kind, "unknown")
 
