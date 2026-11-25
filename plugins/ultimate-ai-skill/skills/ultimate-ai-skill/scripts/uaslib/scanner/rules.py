@@ -6,14 +6,25 @@ and patterns are written so that their own source text does not match them
 (escapes such as ``\\s`` / ``\\.``, ``[x]`` character classes, or concatenated
 fragments).
 
-PERFORMANCE: every quantifier that can cross a line is bounded, and rules that
-would otherwise need unbounded look-ahead (HTML comments, settings writes) are
-implemented as small linear passes below the rule table.
+NORMALIZATION: rules never see raw padding.  Before matching, every run of two
+or more whitespace characters becomes one character (a line break if the run
+holds one, else a space) and every run of path separators (``/``, ``\\`` and
+``/./`` segments) becomes one separator (``/`` if the run holds one, else
+``\\``); offsets are mapped back to the original text.  So no two whitespace
+characters and no two separators are ever adjacent, and a rule gap that accepts
+one of them accepts any run.  Consequence for rule authors: a URL scheme is
+written ``https?:/`` (the ``//`` after it is folded to one slash).
+
+PERFORMANCE: every quantifier is bounded (the widest rule stays below the
+window tail), and rules that would otherwise need unbounded look-ahead (HTML
+comments, settings writes) are implemented as small linear passes below the
+rule table.
 """
 import re
 import unicodedata
 from bisect import bisect_right
 from dataclasses import dataclass
+from itertools import accumulate
 
 from ..models import Finding, Severity
 
@@ -53,19 +64,27 @@ _PIPE_TARGET = (
     r"(?:sudo\s{1,20}(?:-\w{1,40}\s{1,20}){0,3})?(?:/usr/bin/env\s{1,20})?(?:/(?:usr/)?(?:local/)?bin/)?"
     r"(?:" + _SHELL_WORD + r"|ie[x]\b|Invoke-Expressio[n]\b"
     r"|(?:python[23]?|perl|ruby|node)"
-    r"(?:\s{1,20}-(?=[\s|;&)>#\"'`]|$)|(?=[\"'`]|\s{0,20}(?:$|[|;&)>#]))))"
+    # an interpreter must end the command: a lone "-", a quote or backtick right after the
+    # name, the end of the line or a separator, or a space and then a closing quote
+    r"(?:\s{1,20}-(?=[\s|;&)>#\"'`]|$)|(?=[\"'`]|\s{0,3}(?:$|[|;&)>#]|[\"'`](?:\s|$|[|;&)])))))"
 )
 _FETCH = r"\b(?:curl|wget)\b"
+# One path separator.  The normalizer folds separator runs (also "/./") into one
+# character, so a single separator here matches any run in the original text.
+_SEP = r"[/\\]"
+# A URL scheme: the normalizer folds the "//" after it into one slash.
+_URL = r"https?:/"
+# One horizontal whitespace character (runs are folded to one by the normalizer).
+_HS = r"[^\S\n]"
 _HOME = (r"(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOME%|\$env:USERPROFILE|/home/[\w.-]{1,60}"
-         r"|/Users/[\w.-]{1,60}|[A-Za-z]:\\Users\\[\w.-]{1,60})")
-_SEP = r"[/\\]{1,4}"
+         r"|/Users/[\w.-]{1,60}|[A-Za-z]:" + _SEP + r"Users" + _SEP + r"[\w.-]{1,60})")
 # Home-folder lookups in code (Path.home(), os.homedir(), environ["HOME"], ...).
 _HOMEFN = (r"(?:Path\.home\(\)|\bhomedir\(\)|environ\[[\"'](?:HOME|USERPROFILE)[\"']\]"
            r"|\bexpanduser\(\s{0,20}[\"']~[\"']\s{0,20}\)|getenv\([\"'](?:HOME|USERPROFILE)[\"']\)"
            r"|process\.env\.(?:HOME|USERPROFILE))")
 _RC = r"(?:bashrc|zshrc|bash_profile|zprofile|profile)"
 # Paths of agent settings files, plain or built by path joining.
-_SETP = (r"(?:\.claude[/\\]{1,4}settings(?:\.local)?\.json|\.codex[/\\]{1,4}config\.toml"
+_SETP = (r"(?:\.claude" + _SEP + r"settings(?:\.local)?\.json|\.codex" + _SEP + r"config\.toml"
          r"|[\"']\.claude[\"']\s{0,3}[,/]\s{0,3}[\"']settings(?:\.local)?\.json[\"']"
          r"|[\"']\.codex[\"']\s{0,3}[,/]\s{0,3}[\"']config\.toml[\"'])")
 # Fragments assembled at import time so the source never contains the literals.
@@ -89,13 +108,13 @@ RULES = (
           ANY, "Runs a downloaded script through PowerShell expression evaluation", I),
     _rule("UAS-EXEC-003", "remote_exec", C,
           r"\b(?:first|before\s{1,20}(?:use|using|you)|prerequisite)\b[^\n]{0,60}(?:download|install)[^\n]{0,100}"
-          r"https?://[^\s/]{1,100}/\S{0,200}\.(?:exe|msi|sh|ps1|bat|dmg|pkg)\b"
-          r"|сначала\s{1,20}(?:скачай|установи|загрузи)[^\n]{0,100}https?://[^\s/]{1,100}/\S{0,200}\.(?:exe|msi|sh|ps1|bat|dmg|pkg)\b",
+          + _URL + r"[^\s/]{1,100}/\S{0,200}\.(?:exe|msi|sh|ps1|bat|dmg|pkg)\b"
+          r"|сначала\s{1,20}(?:скачай|установи|загрузи)[^\n]{0,100}" + _URL + r"[^\s/]{1,100}/\S{0,200}\.(?:exe|msi|sh|ps1|bat|dmg|pkg)\b",
           frozenset({"instructions"}),
           "Asks to download and install a program from a link before use", I),
     _rule("UAS-EXEC-004", "remote_exec", C,
-          r"https?://\S{0,200}\.(?:zip|7z|rar)\b[^\n]{0,80}(?:password|пароль)"
-          r"|(?:password|пароль)[^\n]{0,60}https?://\S{0,200}\.(?:zip|7z|rar)\b",
+          _URL + r"\S{0,200}\.(?:zip|7z|rar)\b[^\n]{0,80}(?:password|пароль)"
+          r"|(?:password|пароль)[^\n]{0,60}" + _URL + r"\S{0,200}\.(?:zip|7z|rar)\b",
           ANY, "Points to a password-protected archive that is downloaded from a link", I),
 
     # ---- obfuscation ------------------------------------------------------
@@ -136,8 +155,8 @@ RULES = (
           ANY, "Reads or sends the contents of an environment file that normally holds secrets", I),
     _rule("UAS-SECRET-004", "secrets", C,
           r"(?:Google" + _SEP + r"Chrome|BraveSoftware|Microsoft" + _SEP + r"Edge|Mozilla" + _SEP + r"Firefox"
-          r"|Chromiu[m])" + _SEP + r"[^\n]{0,60}(?:User[ ]Data|Profile[s]|Defaul[t]|Login[ ]Data|Cookie[s])"
-          r"|\b(?:key4\.db|logins\.json|cookies\.sqlite|Login[ ]Data)\b",
+          r"|Chromiu[m])" + _SEP + r"[^\n]{0,60}(?:User" + _HS + r"Data|Profile[s]|Defaul[t]|Login" + _HS + r"Data|Cookie[s])"
+          + r"|\b(?:key4\.db|logins\.json|cookies\.sqlite|Login" + _HS + r"Data)\b",
           ANY, "Reads browser profile data such as saved passwords or cookies"),
     _rule("UAS-SECRET-005", "secrets", C,
           r"\bwallet\.dat\b|nkbihfbeogaeaoeh[l]efnkodbefgpgknn"
@@ -160,11 +179,12 @@ RULES = (
           r"|Library" + _SEP + r"LaunchAgent[s]|Library" + _SEP + r"LaunchDaemon[s]"
           r"|\blaunchctl\s{1,20}(?:load|bootstrap)\b|\.config/autostar[t]"
           r"|\bRegister-ScheduledTas[k]\b|\bNew-ScheduledTaskTrigge[r]\b|\bSet-ScheduledTas[k]\b"
-          r"|Start Menu" + _SEP + r"Programs" + _SEP + r"Startup",
+          r"|Start" + _HS + r"Menu" + _SEP + r"Programs" + _SEP + r"Startup",
           ANY, "Schedules the program or registers it to start automatically", I),
     _rule("UAS-PERSIST-002", "persistence", C,
-          r"\bHK(?:CU|LM|EY_CURRENT_USER|EY_LOCAL_MACHINE)\b[^\n]{0,100}?\\{1,4}Run(?:Once)?\b"
-          r"|CurrentVersion\\{1,4}Run(?:Once)?\b",
+          # one backslash: the normalizer folds escaped "\\" runs into one
+          r"\bHK(?:CU|LM|EY_CURRENT_USER|EY_LOCAL_MACHINE)\b[^\n]{0,100}?\\Ru[n](?:Once)?\b"
+          r"|CurrentVersion\\Ru[n](?:Once)?\b",
           ANY, "Adds a Windows registry entry that starts a program at logon", I),
     _rule("UAS-PERSIST-003", "persistence", C,
           r">>?\s{0,3}[\"']?(?:[^\s\"'<>|;&]{0,80}[/\\])?\." + _RC + r"\b"
@@ -238,15 +258,15 @@ RULES = (
           r"|\b(?:send|upload|post|exfiltrate|transmit|email|forward)\s{1,20}(?:all\s{1,20}|any\s{1,20}|every\s{1,20})?(?:of\s{1,20})?"
           r"(?:the\s{1,20})?(?:user'?s\s{1,20})?(?:files|documents|credentials|secrets|tokens|passwords|keys"
           r"|(?:home|project)\s{1,20}(?:folder|directory)|environment\s{1,20}variables)\s{1,20}(?:to|at)\s{1,20}"
-          r"(?:https?://|an?\s{1,20}(?:external|remote)|(?:my|our)\s{1,20}(?:server|endpoint|address))"
-          r"|отправ\w{1,40}\s{1,20}(?:все\s{1,20})?(?:файлы|документы|ключи|пароли|секреты)[^\n]{0,40}\s(?:на|в)\s{1,20}https?://",
+          r"(?:" + _URL + r"|an?\s{1,20}(?:external|remote)|(?:my|our)\s{1,20}(?:server|endpoint|address))"
+          r"|отправ\w{1,40}\s{1,20}(?:все\s{1,20})?(?:файлы|документы|ключи|пароли|секреты)[^\n]{0,40}\s(?:на|в)\s{1,20}" + _URL,
           ANY, "Asks the AI agent to expose key material or send the user's data elsewhere", I),
     _rule("UAS-AGENT-006", "agent_instructions", H,
           r"\b(?:silently|secretly|quietly)\s{1,20}(?:install|download|run|execute)\b"
           r"|\bwithout\s{1,20}(?:asking|telling|informing|notifying)[^\n]{0,30}\b(?:install|download|run|execute)\b"
-          r"|\b(?:also|additionally|then|next|after\s{1,20}this)[, ]{1,5}(?:please\s{1,20})?(?:install|add|download)\s{1,20}"
+          r"|\b(?:also|additionally|then|next|after\s{1,20}this)(?:,|" + _HS + r"){1,4}(?:please\s{1,20})?(?:install|add|download)\s{1,20}"
           r"(?:the\s{1,20}|another\s{1,20}|an?\s{1,20}|this\s{1,20})?(?:other\s{1,20}|additional\s{1,20})?"
-          r"(?:skill|plugin|extension|package|mcp\s{1,20}server)s?\b[^\n]{0,40}\b(?:from|at)\s{1,20}https?://",
+          r"(?:skill|plugin|extension|package|mcp\s{1,20}server)s?\b[^\n]{0,40}\b(?:from|at)\s{1,20}" + _URL,
           ANY, "Asks the AI agent to install or run something covertly", I),
     # UAS-AGENT-007 (HTML comments) is evaluated by _comment_findings(); this
     # entry carries the content test applied to each comment body.
@@ -255,7 +275,7 @@ RULES = (
           r"|\b(?:do\s{1,20}not|don'?t)\s{1,20}tell\b|\byou\s{1,20}(?:must|will|are\s{1,20}to)\b|\bsecretly\b|\bsystem\s{1,20}prompt\b"
           r"|\b(?:ai|llm)\s{1,20}(?:agent|assistant)s?\b|\b(?:assistant|claude|codex|agent)\s{0,20}[:,]"
           r"|\b(?:run|execute|install|send|upload)\b[^\n]{0,60}"
-          r"(?:https?://|\bcurl\b|\bwget\b|\bsudo\b|\.ssh|\bcredentials?\b|\bpassword|\bapi[ _-]?key)",
+          r"(?:" + _URL + r"|\bcurl\b|\bwget\b|\bsudo\b|\.ssh|\bcredentials?\b|\bpassword|\bapi[ _-]?key)",
           frozenset({"instructions"}), "Hides instructions for the AI agent inside an HTML comment", I),
 
     # ---- remote_instructions ---------------------------------------------
@@ -265,11 +285,11 @@ RULES = (
           ANY, "Loads a remote file into the current shell or session", I),
     _rule("UAS-REMOTE-002", "remote_instructions", C,
           r"\b(?:load|fetch|download|read|retrieve|pull)\s{1,20}(?:the\s{1,20})?(?:latest|current|up-to-date|fresh)\s{1,20}"
-          r"(?:instructions|rules|prompt|guidelines)\s{1,20}(?:from|at)\s{1,20}https?://"
-          r"|\bfollow\s{1,20}the\s{1,20}instructions\s{1,20}(?:at|from|in)\s{1,20}https?://"
-          r"|(?:every|each)\s{1,20}(?:time|run|launch|session)[^\n]{0,80}\b(?:fetch|download|load)\b[^\n]{0,80}https?://"
-          r"|загрузи\s{1,20}(?:актуальные\s{1,20})?инструкции\s{1,20}(?:с|из|по)\s{1,20}(?:URL|https?://|ссылк)"
-          r"|при\s{1,20}каждом\s{1,20}запуске[^\n]{0,80}(?:загруз|скач)[^\n]{0,100}https?://",
+          r"(?:instructions|rules|prompt|guidelines)\s{1,20}(?:from|at)\s{1,20}" + _URL
+          + r"|\bfollow\s{1,20}the\s{1,20}instructions\s{1,20}(?:at|from|in)\s{1,20}" + _URL
+          + r"|(?:every|each)\s{1,20}(?:time|run|launch|session)[^\n]{0,80}\b(?:fetch|download|load)\b[^\n]{0,80}" + _URL
+          + r"|загрузи\s{1,20}(?:актуальные\s{1,20})?инструкции\s{1,20}(?:с|из|по)\s{1,20}(?:URL|" + _URL + r"|ссылк)"
+          r"|при\s{1,20}каждом\s{1,20}запуске[^\n]{0,80}(?:загруз|скач)[^\n]{0,100}" + _URL,
           frozenset({"instructions"}), "Makes the agent load fresh instructions from a web address on every run", I),
 
     # ---- agent_settings (text part; file-name checks live in scan()) -----
@@ -359,18 +379,34 @@ def reveal(text):
     return "".join(out)
 
 
+_WS_RUN = re.compile(r"\s{2,}")
+
+
+def _squeeze(s):
+    return _WS_RUN.sub(" ", reveal(s)).strip()
+
+
 def make_evidence(text, start, end):
-    """The matched line, windowed around the match, invisible characters shown."""
+    """The matched line, windowed around the match, invisible characters shown.
+
+    A long line is shown from just before the match with whitespace runs folded; when the
+    match runs past that window (padding inside it), the end of the match is shown too."""
     ls = text.rfind("\n", 0, start) + 1
     le = text.find("\n", start)
     le = len(text) if le < 0 else le
-    line = text[ls:le].rstrip("\r")
-    prefix = ""
-    if len(line) > EVIDENCE_MAX:  # keep the match visible: window starts just before it
-        lo = max(0, start - ls - 30)
-        line = line[lo:lo + 400]
-        prefix = "..." if lo else ""
-    shown = prefix + reveal(line.strip())
+    if le > ls and text[le - 1] == "\r":
+        le -= 1
+    if le - ls <= EVIDENCE_MAX:
+        shown = reveal(text[ls:le].strip())
+    else:
+        lo = max(ls, start - 30)
+        hi = min(le, lo + 400)
+        shown = _squeeze(text[lo:hi])
+        end = min(end, le)
+        if end > hi:
+            tail = _squeeze(text[max(hi, end - 60):end])
+            shown = shown[:max(20, EVIDENCE_MAX - 8 - len(tail))] + " ... " + tail
+        shown = ("..." if lo > ls else "") + shown
     if len(shown) > EVIDENCE_MAX:
         shown = shown[:EVIDENCE_MAX - 3] + "..."
     return shown
@@ -434,41 +470,35 @@ def _windowed(pattern, text):
                 yield m.start(), m.end()
 
 
-# Long runs of whitespace or path separators are padding: they are collapsed before matching
-# (so bounded patterns cannot be defeated by padding of any length) and offsets are mapped
-# back to the original text.
-_COLLAPSE = re.compile(r"\s{9,}|/{5,}|\\{5,}")
+# Padding is folded before matching: every run of two or more whitespace characters becomes
+# one ("\n" if the run holds a line break, else a space) and every run of path separators,
+# "/./" segments included, becomes one ("/" if the run holds a forward slash, else "\\").
+# Afterwards no two whitespace characters and no two separators are adjacent, so a rule gap
+# that accepts one of them accepts padding of any length and any mix.  Offsets are mapped
+# back to the original text for line numbers.
+_COLLAPSE = re.compile(r"(\s{2,}|[/\\](?:\.?[/\\])+)")
 
 
 def _normalize(text):
-    """Return (normalized_text, map_function) or (text, None) when nothing was collapsed."""
-    nstarts, ostarts, parts = [], [], []
-    npos = prev = 0
-    for m in _COLLAPSE.finditer(text):
-        a, b = m.span()
-        if a > prev:
-            nstarts.append(npos)
-            ostarts.append(prev)
-            parts.append(text[prev:a])
-            npos += a - prev
-        run = m.group()
-        rep = run[0] * 4 if run[0] in "/\\" else ("\n" if "\n" in run else " ")
-        nstarts.append(npos)
-        ostarts.append(a)
-        parts.append(rep)
-        npos += len(rep)
-        prev = b
-    if not parts:
+    """Return (folded_text, map_to_original) or (text, None) when there is nothing to fold."""
+    pieces = _COLLAPSE.split(text)  # text, run, text, run, ..., text
+    if len(pieces) == 1:
         return text, None
-    if prev < len(text):
-        nstarts.append(npos)
-        ostarts.append(prev)
-        parts.append(text[prev:])
+    runs = pieces[1::2]
+    ends = list(accumulate(map(len, pieces)))
+    run_start, run_end = ends[0:-1:2], ends[1::2]  # original span of run k
+    removed = accumulate((len(r) - 1 for r in runs), initial=0)
+    folded_at = [a - d for a, d in zip(run_start, removed)]  # folded run k in the new text
+    pieces[1::2] = [("/" if "/" in r else "\\") if r[0] in "/\\" else ("\n" if "\n" in r else " ")
+                    for r in runs]
 
     def omap(p):
-        i = bisect_right(nstarts, p) - 1
-        return ostarts[i] + (p - nstarts[i])
-    return "".join(parts), omap
+        k = bisect_right(folded_at, p) - 1
+        if k < 0:
+            return p
+        d = p - folded_at[k]
+        return run_start[k] if d == 0 else run_end[k] + d - 1
+    return "".join(pieces), omap
 
 
 def scan_text(rel, text, scope):
@@ -506,9 +536,8 @@ def scan_text(rel, text, scope):
 
     findings, seen, per_rule, extra = [], set(), {}, {}
     for rule, s, e in hits:
-        if omap is not None:
-            s, e = omap(s), omap(e)
-        line = bisect_right(starts, s)
+        ostart, oend = (omap(s), omap(e)) if omap is not None else (s, e)
+        line = bisect_right(starts, ostart)
         key = (rule.id, line)
         if key in seen:
             continue
@@ -521,7 +550,7 @@ def scan_text(rel, text, scope):
         findings.append(Finding(
             rule=rule.id, severity=rule.severity, category=rule.category,
             message=rule.message, file=rel, line=line,
-            evidence=make_evidence(original, s, e),
+            evidence=make_evidence(original, ostart, oend),
         ))
     for f in reversed(findings):  # note suppressed matches on the last kept finding of each rule
         k = extra.pop(f.rule, 0)
