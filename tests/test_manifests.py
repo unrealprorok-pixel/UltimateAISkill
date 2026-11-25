@@ -25,6 +25,8 @@ class ManifestsTest(unittest.TestCase):
             self.assertIn(k, e)
         self.assertIn("installation", e["policy"])
         self.assertIn("authentication", e["policy"])
+        self.assertEqual(e["policy"]["installation"], "AVAILABLE")
+        self.assertIn(e["policy"]["authentication"], {"ON_INSTALL", "ON_USE"})
 
     def test_plugin_json(self):
         p = json.loads(ROOT.joinpath("plugins/ultimate-ai-skill/.claude-plugin/plugin.json").read_text("utf-8"))
