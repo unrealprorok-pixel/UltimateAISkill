@@ -384,20 +384,28 @@ def _scripts(word):
 def _camel_mix(word):
     """True when the script changes only where a new capitalised part of 2+ letters starts, as
     in the 1C:Enterprise names HTTPConnection-style (Latin acronym + Cyrillic word) or
-    WriteJSON-style (Cyrillic word + Latin acronym): ordinary identifiers, not look-alikes."""
-    prev, length = None, 0
+    WriteJSON-style (Cyrillic word + Latin acronym): ordinary identifiers, not look-alikes.
+
+    Every Cyrillic or Greek part must hold a letter that imitates no Latin letter: a part
+    spelled only with look-alikes (a brand name with its capitalised tail in Cyrillic) reads
+    as Latin, which is the deception itself."""
+    prev, length, own = None, 0, True
     for ch, mark in zip(word, word.translate(_SCRIPT_OF)):
         if mark == "\x04":
             return False
         if mark not in "\x01\x02\x03":
             continue
         if prev is not None and mark != prev:
-            if length < 2 or not ch.isupper():
+            if length < 2 or not ch.isupper() or not own:
                 return False
             length = 0
+        if length == 0:
+            own = mark == "\x01"
+        if ch not in _LOOKALIKE:
+            own = True
         prev = mark
         length += 1
-    return length >= 2
+    return length >= 2 and own
 
 
 def _lookalike_fix(word):
@@ -624,9 +632,10 @@ def _deceptive_host(host, bare=False):
     letters, or is spelled only with Cyrillic/Greek look-alikes of Latin letters next to a Latin
     label ("apple" in Cyrillic + ".com"), whatever script is in the majority.
 
-    For a ``bare`` dotted name (no scheme, "@" or "www.") a label whose script changes only at a
-    capitalised part is a program identifier, not a look-alike: 1C code such as a JSON reader
-    object followed by ".name" or ".link" looks like a host name ending in a top-level domain."""
+    For a ``bare`` dotted name (no scheme, "@" or "www.", not an argument of a download command)
+    a label whose script changes only at a capitalised part is a program identifier, not a
+    look-alike (``_camel_mix``): 1C code such as a JSON reader object followed by ".name" or
+    ".link" looks like a host name ending in a top-level domain."""
     labels = [_label_text(x) for x in host.strip(".").split(".")]
     latin_label = any(x.isascii() and any(c.isalpha() for c in x) for x in labels)
     for label in labels:
@@ -653,6 +662,8 @@ def _host_tokens(text):
             found[m.span(1)] = (host, False)
         elif text[s - 1:s] in ("\"", "'", "(", "=") and _ends_in_tld(host):
             found[m.span(1)] = (host, False)
+        elif not host.isascii() and _ends_in_tld(host) and _LINK_LIST.search(_line_before(text, s)):
+            found[m.span(1)] = (host, False)
     for m in _MAIL_HOST.finditer(text):
         found[m.span(1)] = (m.group(1), False)
     for m in _MAIL_AT.finditer(text):
@@ -665,7 +676,8 @@ def _host_tokens(text):
     for m in _HOST_RE.finditer(text):
         host = m.group().rstrip(".")
         if _ends_in_tld(host):
-            found.setdefault(m.span(), (host, True))
+            bare = host.isascii() or not _FETCH_ARG.search(_line_before(text, m.start()))
+            found.setdefault(m.span(), (host, bare))
         if len(found) >= _MAX_SPANS:
             break
     return sorted((a, b, h, bare) for (a, b), (h, bare) in found.items())
@@ -679,6 +691,22 @@ def _ends_in_tld(host):
 
 
 _SCHEME_END = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]{0,15}:$")
+# A "//" link without a scheme further inside a list of links: an HTML srcset attribute, or the
+# target of a markdown reference definition ("[name]: //host/path").
+_LINK_LIST = re.compile(r"(?i:\bsrcset\s{0,3}=\s{0,3}[\"'][^\"'<>\n]{0,240}[\s,]$)"
+                        r"|^[ \t>]{0,8}\[[^\]\n]{1,120}\]:[ \t]{1,8}$")
+# The name is an argument of a command or call that downloads: a host, whatever it looks like.
+_FETCH_ARG = re.compile(
+    r"(?i:(?<![\w.-])(?:curl|wget|aria2c|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|fetch"
+    r"|urlopen|urlretrieve|downloadstring|downloadfile|(?:requests|httpx|axios|session)\.(?:get|post|put|request)"
+    r"|git\s{1,3}clone|scp|ssh)(?![\w-]))[^\n|;&]{0,240}$")
+_LINE_BACK = 260
+
+
+def _line_before(text, pos):
+    """The part of the line before ``pos`` (at most _LINE_BACK characters)."""
+    lo = max(0, pos - _LINE_BACK)
+    return text[max(lo, text.rfind("\n", lo, pos) + 1):pos]
 
 
 def _host_spans(hosts):
@@ -831,6 +859,16 @@ _ESC_RE = re.compile(r"\\(?:x[0-9a-fA-F]{2}(?:\\x[0-9a-fA-F]{2}){19,}|u[0-9a-fA-
 _DATA_URI = re.compile(r"data:([\w.+-]{1,40}/[\w.+-]{1,60})(?:;[\w.=-]{1,40}){0,4};base64,$", re.IGNORECASE)
 _HEXCHARS = frozenset("0123456789abcdefABCDEF")
 _MIN_BLOB = 80
+# In a text that also names a decoding step, shorter base64 blocks are decoded too: a one-line
+# command, compressed, fits in fewer than 80 characters.
+_MIN_NEAR = 60
+_DECODE_WORDS = ("base64", "b64decode", "decodebytes", "decompress", "inflate", "gunzip", "atob", "frombase64")
+
+
+def _blob_floor(text):
+    """Shortest base64 block of ``text`` that is decoded."""
+    low = text.lower()
+    return _MIN_NEAR if any(w in low for w in _DECODE_WORDS) else _MIN_BLOB
 _MIN_BINARY = 100
 # Blocks decoded per text; more than this is itself a finding (UAS-SCAN-005), never a silent stop.
 _MAX_BLOBS = 200_000
@@ -866,9 +904,9 @@ def media_matches(mime, raw):
     return False
 
 
-def _b64_bytes(s):
+def _b64_bytes(s, floor=_MIN_BLOB):
     s = s.rstrip("=")
-    if len(s) < _MIN_BLOB or not any(c.isdigit() for c in s):
+    if len(s) < floor or not any(c.isdigit() for c in s):
         return None
     if not (any(c.isupper() for c in s) and any(c.islower() for c in s)) or set(s) <= _HEXCHARS:
         return None
@@ -910,10 +948,10 @@ def _block_body(pieces):
     return body
 
 
-def _join_pieces(pieces):
+def _join_pieces(pieces, floor=_MIN_BLOB):
     """Base64 bodies to decode from the consecutive pieces of one block: the whole block when
     every piece but the last is 40+ characters long, else each run of two or more pieces of one
-    width (8+) with a shorter last piece, else each piece of 80+ characters on its own."""
+    width (8+) with a shorter last piece, else each piece of ``floor``+ characters on its own."""
     n = len(pieces)
     bare = [len(p[2].rstrip("=")) for p in pieces]
     if n > 1 and all(w >= 40 for w in bare[:-1]):
@@ -926,17 +964,17 @@ def _join_pieces(pieces):
         if j > i and width >= 8 and not all(set(p[2]) <= _HEXCHARS for p in pieces[i:j + 1]):
             last = j + 1 if j + 1 < n and bare[j + 1] < width and not pieces[j][2].endswith("=") else j
             body = _block_body(pieces[i:last + 1])
-            if len(body) >= _MIN_BLOB:
+            if len(body) >= floor:
                 out.append((pieces[i][0], pieces[last][1], body))
                 i = last + 1
                 continue
         # not one block: each long piece of the run on its own, then go past the whole run
-        out.extend(pieces[k] for k in range(i, j + 1) if bare[k] >= _MIN_BLOB)
+        out.extend(pieces[k] for k in range(i, j + 1) if bare[k] >= floor)
         i = j + 1
     return out
 
 
-def _b64_groups(text, s, e):
+def _b64_groups(text, s, e, floor=_MIN_BLOB):
     """Bodies in the match text[s:e] (pieces split at whitespace and quote concatenation)."""
     pieces, pos = [], s
     for m in _SEP_RE.finditer(text, s, e):
@@ -945,31 +983,32 @@ def _b64_groups(text, s, e):
         pos = m.end()
     if e > pos:
         pieces.append((pos, e, text[pos:e]))
-    return _join_pieces(pieces)
+    return _join_pieces(pieces, floor)
 
 
 # A line that holds nothing but one base64 token (wrapped blocks, however narrow the wrap).
 _B64_LINE = re.compile("^[ \t]*([" + _B64_CH + "]{2,}={0,2})[ \t]*\r?$", re.MULTILINE)
 
 
-def _wrapped_blocks(text):
+def _wrapped_blocks(text, floor=_MIN_BLOB):
     """Bodies of line-wrapped base64 blocks: runs of consecutive base64-only lines."""
     run, prev_end = [], -2
     for m in _B64_LINE.finditer(text):
         if m.start() != prev_end + 1 and run:
-            yield from _join_pieces(run)
+            yield from _join_pieces(run, floor)
             run = []
         run.append((m.start(1), m.end(1), m.group(1)))
         prev_end = m.end()
     if run:
-        yield from _join_pieces(run)
+        yield from _join_pieces(run, floor)
 
 
 def _candidates(text):
     """Yield (start, end, kind, raw bytes, mime, byte_list) for encoded blocks worth decoding."""
     taken = []  # spans of line-wrapped blocks; inline matches inside them are skipped
-    for gs, ge, body in _wrapped_blocks(text):
-        raw = _b64_bytes(body)
+    floor = _blob_floor(text)
+    for gs, ge, body in _wrapped_blocks(text, floor):
+        raw = _b64_bytes(body, floor)
         if raw:
             taken.append((gs, ge))
             yield gs, ge, "base64", raw, "", False
@@ -978,11 +1017,11 @@ def _candidates(text):
         s = m.start()
         uri = _DATA_URI.search(text, max(0, s - 160), s)
         mime = uri.group(1).lower() if uri else ""
-        for gs, ge, body in _b64_groups(text, s, m.end()):
+        for gs, ge, body in _b64_groups(text, s, m.end(), floor):
             k = bisect_right(starts, gs) - 1
             if k >= 0 and gs < taken[k][1]:
                 continue
-            raw = _b64_bytes(body)
+            raw = _b64_bytes(body, floor)
             if raw:
                 yield gs, ge, "base64", raw, mime, False
     for m in _HEX_RE.finditer(text):
@@ -1048,10 +1087,11 @@ def _decompressor(comp):
 _DECOMPRESS_ERRORS = (zlib.error, OSError, EOFError, ValueError) + ((lzma.LZMAError,) if lzma else ())
 
 
-def _plausible_text(chunk):
+def _plausible_text(chunk, floor=64, distinct=16):
     """Partial zlib/deflate output worth keeping: 64+ bytes of printable text using 16+ distinct
     byte values (garbage from random bytes that merely look like a header never is)."""
-    return len(chunk) >= 64 and len(set(chunk[:4096])) >= 16 and as_text(chunk[:65536]) is not None
+    return (len(chunk) >= floor and len(set(chunk[:4096])) >= distinct
+            and as_text(chunk[:65536]) is not None)
 
 
 def decompress_stream(data, comp, cap):
@@ -1061,7 +1101,9 @@ def decompress_stream(data, comp, cap):
     ``complete`` is False when the output would exceed ``cap``.  A gzip/bzip2/xz member that is
     cut short keeps what it produced (``gzip -dc`` would run it too) and sets ``truncated``.  A
     zlib or raw deflate stream that does not end properly keeps its output only when that is
-    plausible text (``_plausible_text``): their short headers occur in random bytes."""
+    plausible text (``_plausible_text``): their short headers occur in random bytes.  A zlib
+    stream (its header checked out) that was read to the end without an error, only its end
+    missing, needs just 16 bytes of text: ``decompressobj`` hands a caller that much as well."""
     out, total, rest, truncated = [], 0, data, False
     while rest:
         d = _decompressor(comp)
@@ -1071,13 +1113,14 @@ def decompress_stream(data, comp, cap):
             chunk = d.decompress(rest, cap - total + 1) if comp in ("gzip", "zlib", "deflate") \
                 else d.decompress(rest, max_length=cap - total + 1)
         except _DECOMPRESS_ERRORS:
-            chunk, broken = b"", True
+            chunk, broken, cut_only = b"", True, False
         else:
-            broken = not d.eof
+            broken = cut_only = not d.eof
         if total + len(chunk) > cap:
             return (b"".join(out) + chunk)[:cap], False, truncated
         if broken:
-            if chunk and (comp in _NEXT_MEMBER or _plausible_text(chunk)):
+            if chunk and (comp in _NEXT_MEMBER or _plausible_text(chunk)
+                          or comp == "zlib" and cut_only and _plausible_text(chunk, 16, 8)):
                 out.append(chunk)
                 truncated = True
             elif out:
@@ -1115,6 +1158,17 @@ def looks_like_text(s):
 
 # Control characters (tab and line breaks excepted), DEL, C1 controls and the replacement mark.
 _NON_PRINTABLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]")
+
+
+def text_lines(text):
+    """``text`` with every line that is not text-like (over 10 % non-printable characters)
+    emptied.  Line numbers stay the same."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if not line.isascii() or not line.isprintable():
+            if len(_NON_PRINTABLE.findall(line)) * 10 > len(line):
+                lines[i] = ""
+    return "\n".join(lines)
 
 
 # Runs of 8+ printable characters (the "strings" of binary data), UTF-8 letters included.

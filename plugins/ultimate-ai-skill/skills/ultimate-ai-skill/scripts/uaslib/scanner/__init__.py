@@ -156,10 +156,14 @@ def _join(blobs):
     return "\n\n".join(parts), starts
 
 
-def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=False):
-    """All text checks for one piece of text, including its decoded blocks."""
+def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=False, noisy=False):
+    """All text checks for one piece of text, including its decoded blocks.
+
+    ``noisy``: the text is partly binary (a file that is an archive and text at once).  The
+    hidden-character checks then look only at its text-like lines; the rules and the decoding
+    of encoded blocks still cover every line."""
     findings = list(scan_text(rel, text, scope))
-    findings += evasion.unicode_findings(rel, text)
+    findings += evasion.unicode_findings(rel, evasion.text_lines(text) if noisy else text)
     findings += evasion.padding_findings(rel, text, size)
     if budget is None:
         budget = evasion.Budget.for_text(text)
@@ -195,10 +199,15 @@ def _binary_finding(rel):
         file=rel, evidence=make_evidence(rel, 0, 0))
 
 
-def _analyze_text(rel, text, scope, size):
+def _analyze_text(rel, text, scope, size, polyglot=False):
     """Text of unknown type that is not really text (a picture, PDF, font, database) gets the
-    rules only: its bytes decoded as text are noise for the Unicode, padding and decoding checks."""
+    rules only: its bytes decoded as text are noise for the Unicode, padding and decoding checks.
+
+    ``polyglot``: the bytes also parse as an archive, under a name that says text.  Nothing is
+    skipped then: text placed before or after the archive data is what an agent or a shell reads."""
     if scope == "other" and not evasion.looks_like_text(text):
+        if polyglot:
+            return _analyze(rel, text, scope, size, noisy=True)
         return scan_text(rel, text, scope)
     return _analyze(rel, text, scope, size)
 
@@ -210,12 +219,16 @@ def _scan_bytes(rel, raw, ftype, size, state=None):
     if ftype == "binary":
         return [_binary_finding(rel)], set(), set()
     findings, runs, outside = [], set(), set()
+    polyglot = False
     if ftype == "archive":
+        if state is None:
+            state = archives.ScanState()
         found, members = archives.scan_archive(rel, raw, state=state)
         findings.extend(found)
         for mrel, mtext in members:
-            mscope = archives.member_scope(mrel, mtext)
-            findings.extend(_analyze_text(mrel, mtext, mscope, len(mtext)))
+            both = mrel in state.polyglots
+            mscope = archives.member_scope(mrel, mtext, both)
+            findings.extend(_analyze_text(mrel, mtext, mscope, len(mtext), both))
             progs, outs = _capabilities_of(mrel.rsplit("!", 1)[-1], mtext, mscope)
             runs |= progs
             outside |= outs
@@ -223,8 +236,9 @@ def _scan_bytes(rel, raw, ftype, size, state=None):
             return findings, runs, outside
         # a text file that also parses as an archive: read it as text too
         ftype = kind_by_name(rel) or "other"
+        polyglot = True
     text = decode_bytes(raw)
-    findings.extend(_analyze_text(rel, text, ftype, size))
+    findings.extend(_analyze_text(rel, text, ftype, size, polyglot))
     progs, outs = _capabilities_of(rel, text, ftype)
     return findings, runs | progs, outside | outs
 

@@ -81,15 +81,19 @@ _EXT_MIME = {
 }
 
 
-def member_scope(name, text=""):
-    """Rule scope for a returned member: extracted document text reads like instructions."""
+def member_scope(name, text="", polyglot=False):
+    """Rule scope for a returned member: extracted document text reads like instructions.
+
+    ``polyglot``: the member's own bytes parse as an archive and its name has no extension (see
+    ``ScanState.polyglots``).  Only such a member is of unknown type ("other") when its text is
+    mostly binary; any other name keeps the scope a file of that name has at the top level."""
     inner = name.rsplit("!", 1)[-1]
     if _TEXT_PART.search(inner):
         return "instructions"
     if text.startswith("#!"):
         return "code"
-    if "." not in inner.rsplit("/", 1)[-1].lstrip(".") and not looks_like_text(text):
-        return "other"  # an extensionless archive read as text too: its binary part gets rules only
+    if polyglot and kind_by_name(inner) is None and not looks_like_text(text):
+        return "other"
     return classify_name(inner, b"")
 
 
@@ -124,6 +128,8 @@ class ScanState:
         self.limits = limits or SCAN_LIMITS
         self.files = 0
         self.total = 0
+        # members returned as text whose bytes also parse as an archive, with no extension
+        self.polyglots = set()
 
 
 class _Run:
@@ -345,6 +351,8 @@ def _member(mrel, name, raw, depth, run):
             _scan(mrel, raw, depth - 1, run)
         if reads_as_text(name):  # a script or document that also parses as an archive
             run.members.append((mrel, decode_bytes(raw)))
+            if kind_by_name(name) is None:
+                run.state.polyglots.add(mrel)
         return
     if ext in _EXT_MIME and media_matches(_EXT_MIME[ext], raw):
         return  # a real picture or font
