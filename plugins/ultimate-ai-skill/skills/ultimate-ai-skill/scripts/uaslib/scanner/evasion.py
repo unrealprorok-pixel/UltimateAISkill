@@ -619,15 +619,19 @@ def _label_text(label):
     return label
 
 
-def _deceptive_host(host):
+def _deceptive_host(host, bare=False):
     """A host name with a label that mixes Latin with Cyrillic/Greek letters, holds fullwidth
     letters, or is spelled only with Cyrillic/Greek look-alikes of Latin letters next to a Latin
-    label ("apple" in Cyrillic + ".com"), whatever script is in the majority."""
+    label ("apple" in Cyrillic + ".com"), whatever script is in the majority.
+
+    For a ``bare`` dotted name (no scheme, "@" or "www.") a label whose script changes only at a
+    capitalised part is a program identifier, not a look-alike: 1C code such as a JSON reader
+    object followed by ".name" or ".link" looks like a host name ending in a top-level domain."""
     labels = [_label_text(x) for x in host.strip(".").split(".")]
     latin_label = any(x.isascii() and any(c.isalpha() for c in x) for x in labels)
     for label in labels:
         lat, cyr, grk, wide = _scripts(label)
-        if wide or (lat and (cyr or grk)):
+        if wide or (lat and (cyr or grk) and not (bare and _camel_mix(label))):
             return True
         letters = [c for c in label if c.isalpha()]
         if latin_label and (cyr or grk) and letters and all(c in _LOOKALIKE for c in letters):
@@ -636,34 +640,50 @@ def _deceptive_host(host):
 
 
 def _host_tokens(text):
-    """Sorted (start, end, host) of the host names of ``text``: in links, e-mail addresses (the
-    user part too), after "www.", or bare dotted names that end in a top-level domain."""
+    """Sorted (start, end, host, bare) of the host names of ``text``: in links (after a scheme,
+    or "//" after a quote, "(" or "=" when the name ends in a top-level domain), e-mail
+    addresses (the user part too), after "www.", or bare dotted names that end in a top-level
+    domain (``bare`` True).  A "//" without a scheme is usually a comment (1C, C, JavaScript)."""
     if text.isascii() and "xn--" not in text.lower():
         return []
     found = {}
-    for rx in (_LINK_HOST, _MAIL_HOST):
-        for m in rx.finditer(text):
-            found[m.span(1)] = m.group(1)
+    for m in _LINK_HOST.finditer(text):
+        s, host = m.start(), m.group(1)
+        if _SCHEME_END.search(text, max(0, s - 17), s):
+            found[m.span(1)] = (host, False)
+        elif text[s - 1:s] in ("\"", "'", "(", "=") and _ends_in_tld(host):
+            found[m.span(1)] = (host, False)
+    for m in _MAIL_HOST.finditer(text):
+        found[m.span(1)] = (m.group(1), False)
     for m in _MAIL_AT.finditer(text):
         at = m.start()
         user = _MAIL_USER_REV.match(text[max(0, at - 200):at][::-1])
         if user:
-            found[(at - user.end(), at)] = text[at - user.end():at].strip(".")
+            found[(at - user.end(), at)] = (text[at - user.end():at].strip("."), False)
     for m in _WWW_HOST.finditer(text):
-        found[m.span()] = m.group()
+        found[m.span()] = (m.group(), False)
     for m in _HOST_RE.finditer(text):
         host = m.group().rstrip(".")
-        last = _label_text(host.rsplit(".", 1)[-1]).lower()
-        if last in _TLDS or host.rsplit(".", 1)[-1].lower().startswith("xn--"):
-            found.setdefault(m.span(), host)
+        if _ends_in_tld(host):
+            found.setdefault(m.span(), (host, True))
         if len(found) >= _MAX_SPANS:
             break
-    return sorted((a, b, h) for (a, b), h in found.items())
+    return sorted((a, b, h, bare) for (a, b), (h, bare) in found.items())
+
+
+def _ends_in_tld(host):
+    last = host.rstrip(".").rsplit(".", 1)
+    if len(last) < 2:
+        return False
+    return _label_text(last[1]).lower() in _TLDS or last[1].lower().startswith("xn--")
+
+
+_SCHEME_END = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]{0,15}:$")
 
 
 def _host_spans(hosts):
-    return [(a, b) for a, b, h in hosts
-            if (not h.isascii() or "xn--" in h.lower()) and _deceptive_host(h)]
+    return [(a, b) for a, b, h, bare in hosts
+            if (not h.isascii() or "xn--" in h.lower()) and _deceptive_host(h, bare)]
 
 
 def _in_host(hosts, starts, s, e):
@@ -1028,14 +1048,20 @@ def _decompressor(comp):
 _DECOMPRESS_ERRORS = (zlib.error, OSError, EOFError, ValueError) + ((lzma.LZMAError,) if lzma else ())
 
 
+def _plausible_text(chunk):
+    """Partial zlib/deflate output worth keeping: 64+ bytes of printable text using 16+ distinct
+    byte values (garbage from random bytes that merely look like a header never is)."""
+    return len(chunk) >= 64 and len(set(chunk[:4096])) >= 16 and as_text(chunk[:65536]) is not None
+
+
 def decompress_stream(data, comp, cap):
     """Unpack ``data`` (every member of a multi-member gzip/bzip2/xz stream) up to ``cap`` bytes.
 
     Returns (output, complete, truncated); (None, False, False) when nothing valid comes out.
     ``complete`` is False when the output would exceed ``cap``.  A gzip/bzip2/xz member that is
-    cut short keeps what it produced (``gzip -dc`` would run it too) and sets ``truncated``; a
-    zlib or raw deflate stream must end properly (its checksum), because random bytes look like
-    such a header often enough."""
+    cut short keeps what it produced (``gzip -dc`` would run it too) and sets ``truncated``.  A
+    zlib or raw deflate stream that does not end properly keeps its output only when that is
+    plausible text (``_plausible_text``): their short headers occur in random bytes."""
     out, total, rest, truncated = [], 0, data, False
     while rest:
         d = _decompressor(comp)
@@ -1051,7 +1077,7 @@ def decompress_stream(data, comp, cap):
         if total + len(chunk) > cap:
             return (b"".join(out) + chunk)[:cap], False, truncated
         if broken:
-            if chunk and comp in _NEXT_MEMBER:
+            if chunk and (comp in _NEXT_MEMBER or _plausible_text(chunk)):
                 out.append(chunk)
                 truncated = True
             elif out:
@@ -1126,11 +1152,12 @@ def _unpack(raw, kinds, depth, budget):
     if text is not None:
         return kinds, text, len(raw), note, False
     if not note and len(kinds) < depth:  # raw deflate data has no header to recognise
-        out, complete, _cut = decompress_stream(raw, "deflate", budget.left)
+        out, complete, cut = decompress_stream(raw, "deflate", budget.left)
         if out and len(out) >= 16 and as_text(out[:65536]) is not None:
             # no checksum proves this is real data, so the output gets the rules only
             budget.take(len(out))
-            return kinds + ("gzip",), strings_of(out), len(out), "" if complete else "budget", True
+            note = "budget" if not complete else "truncated" if cut else ""
+            return kinds + ("gzip",), strings_of(out), len(out), note, True
     if not note and executable_signature(raw):
         note = "exe"
     return kinds, strings_of(raw), len(raw), note, True

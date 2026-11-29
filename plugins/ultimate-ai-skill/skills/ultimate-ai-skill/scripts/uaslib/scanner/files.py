@@ -64,16 +64,27 @@ def has_binary_signature(head):
 
 def executable_signature(data):
     """A strict check for data that carries no file name (decoded blocks): ELF and Mach-O magic,
-    "MZ" with a real PE header behind it, or a CPython bytecode header (magic 2900-4999 + CR LF).
-    Two-byte magics alone are too likely in random bytes."""
+    a universal Mach-O or Java class header, "MZ" with a real PE header behind it, or a CPython
+    bytecode header (magic 2900-4999 + CR LF).  Two-byte magics alone are too likely in random
+    bytes."""
     if data.startswith((b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
                         b"\xcf\xfa\xed\xfe")):
         return True
+    if data.startswith(b"\xca\xfe\xba\xbe") and len(data) >= 28:
+        # universal Mach-O (a few architectures with known CPU types) or a Java class file
+        count = int.from_bytes(data[4:8], "big")
+        cpu = int.from_bytes(data[8:12], "big") & 0xFFFFFF
+        major = int.from_bytes(data[6:8], "big")
+        return (1 <= count <= 20 and cpu in (7, 12, 18)) or (data[4:6] == b"\0\0" and 45 <= major <= 80)
     if data.startswith(b"MZ") and len(data) >= 0x40:
         off = int.from_bytes(data[0x3C:0x40], "little")
         return data[off:off + 4] == b"PE\0\0"
-    if len(data) >= 16 and data[2:4] == b"\r\n":
-        return 2900 <= int.from_bytes(data[0:2], "little") <= 4999
+    if len(data) >= 17 and data[2:4] == b"\r\n":
+        magic = int.from_bytes(data[0:2], "little")
+        if 3390 <= magic <= 4999:  # Python 3.7+: flags word, then a marshalled code object
+            return int.from_bytes(data[4:8], "little") in (0, 1, 3) and data[16] in (0x63, 0xE3)
+        if 2900 <= magic < 3390:  # older headers are 8 or 12 bytes long
+            return data[8] in (0x63, 0xE3) or data[12] in (0x63, 0xE3)
     return False
 
 

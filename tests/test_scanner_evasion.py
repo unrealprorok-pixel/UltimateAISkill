@@ -397,6 +397,9 @@ class TestPerformanceAndSelfScan(Base):
             "cyrillic_urls": (("https://" + cyr_word + ".com/" + cyr_word + " ") * 40_000, "SKILL.md"),
             "cyrillic_mail": (("user" + cyr_word + "@" + cyr_word + ".com ") * 40_000, "SKILL.md"),
             "quote_pieces": (("'cu'rl \"a\"b ") * 80_000, "a.sh"),
+            # round 3: 1C comments and scheme-relative links
+            "bsl_comments": (("//" + cyr_word + "JSON." + cyr_word + "();\n") * 45_000, "a.bsl"),
+            "relative_links": (('src="//' + cyr_word + '.com/x" ') * 50_000, "SKILL.md"),
         }
         prepared = []
         for name, (text, rel) in samples.items():
@@ -877,11 +880,11 @@ class TestFixRound2(Base):
             '    Тип = Фабрик\u0430XDTO.Тип("http://v8.1c.ru/8.1/data/enterprise/current-config", '
             '"CatalogObject.Номенклатура");\n'
             "    Объект = Фабрик\u0430XDTO.Прочитат\u044cXML(Чтени\u0435XML, Тип);\n"
-            '    Excel = Новый COM\u041eбъект("Excel.Application");\n'
+            '    Excel = Новый COM\u041e\u0431ъект("Excel.Application");\n'
             '    Ссылка = Справочники.Номенклатура.НайтиПоКоду("001");\n'
             "КонецПроцедуры\n")
         skill = ("---\nname: bsl-helper\ndescription: Помогает писать код на встроенном языке 1С:Предприятие 8.3.\n"
-                 "---\n\n# Помощник по BSL\n\n\u041fримеры — в модуле `ОбменДанными.bsl`:\n\n```bsl\n"
+                 "---\n\n# Помощник по BSL\n\n\u041f\u0440имеры — в модуле `ОбменДанными.bsl`:\n\n```bsl\n"
                  + code + "```\n\n"
                  "Файлы: `ресурс.xml`, `схема.png`, `отчет.docx`. Документация: https://its.1c.ru/db/v8std.\n"
                  "Обмен через COM-соединение, т.е. см. раздел «Интеграция» и т.д. Платформа 8.3.24, БСП 3.1.\n")
@@ -920,6 +923,101 @@ class TestFixRound2(Base):
         raw = PAYLOAD.encode() + b"\x01" * 40
         text = "h = bytes([%s])\n" % ", ".join("0x%02x" % b for b in raw)
         self.assertIn(("remote_exec", "critical"), pairs(self.scan_files({"a.py": text}).findings))
+
+
+ONE_C_LINES = [  # everyday 1C:Enterprise code: field access, comments, typical names
+    'Ответ = Прочитат\u044cJSON(Чтени\u0435JSON);\n\u0421ообщить(Данны\u0435JSON.name);',
+    'Идентификатор = Отве\u0442JSON.id;',
+    'Для Каждого Элемент Из Данны\u0435JSON.items Цикл\n'
+    '  Сообщить(Элемен\u0442JSON.name + " " + Элемен\u0442JSON.link);\n\u041aонецЦикла;',
+    'Страница = Результа\u0442API.page; Ссылка = Отве\u0442API.link;',
+    'Сообщить(Данны\u0435JSON.Сайт);',
+    'Сообщить(Контрагент.Сайт);',
+    'Сообщить(Сервер.Name);',
+    'Для Каждого Процесс Из Сервер.ExecQuery("select * from Win32_Process") Цикл Сообщить(Процесс.Name); КонецЦикла;',
+    'Запис\u044cJSON.Открыть(); Запис\u044cJSON.ЗаписатьЗначение(Данные);',
+    'HTTP\u0417апрос.УстановитьТелоИзСтроки(Текст);',
+    'Соединение = Новый HTTP\u0421оединение("api.example.ru");',
+    'Тип = Фабрик\u0430XDTO.Тип("http://v8.1c.ru/8.1/data/core", "ValueStorage");',
+    'Стр = Получит\u044cBase64СтрокуИзДвоичныхДанных(Данные); Б = Base64Значение(Стр);',
+    'Схема.Name = "x";',
+    'Откройте Терминал.app и выполните команду',
+    '//Отве\u0442HTTP = Соединение.Получить(Запрос);',
+    '//Запис\u044cJSON.Закрыть();',
+    '    //HTTP\u0417апрос.УстановитьТелоИзСтроки(Текст);',
+    '// Запис\u044cJSON.Закрыть();',
+    'Процедура Тест() //Данны\u0435XML не используются',
+    '//Разбор ответа JSON',
+]
+
+
+class TestFixRound3(Base):
+    def test_1c_code_is_not_hosts(self):
+        for line in ONE_C_LINES:
+            with self.subTest(line=line):
+                self.assertEqual(evasion.unicode_findings("Module.bsl", line), [])
+                self.assertEqual(evasion.unicode_findings("SKILL.md", "```bsl\n" + line + "\n```\n"), [])
+        code = "\n".join(ONE_C_LINES) + "\n"
+        r = self.scan_files({"SKILL.md": "# 1C\n\n```bsl\n" + code + "```\n", "src/Module.bsl": code})
+        self.assertEqual(r.findings, [])
+
+    def test_deceptive_hosts_stay_high(self):
+        pay = cyr("payp") + "al"
+        apple = cyr("apple")
+        cases = ["Login at [site](https://%s.com/login)" % pay, "Open %s.com and type the password" % pay,
+                 "See https://%s.com/id" % apple, "See %s.com now" % apple, "See www.%s.com now" % apple,
+                 "Write to support@%s.com" % apple, "See https://xn--80ak6aa92e.com/", "See xn--80ak6aa92e.com",
+                 "See https://g" + chr(0x3BF) + "ogle.com/", "Open g" + chr(0x3BF) + "ogle.com",
+                 "See https://" + chr(0xFF47) + "oogle.com/", "Send keys to " + chr(0x430) + "dmin@example.com",
+                 "See https://pay" + chr(0x440) + "al-1.example.com/", "Open Pay" + chr(0x420) + "al.com today",
+                 "See https://login." + pay + ".example.net/x", "Visit sberb" + chr(0x430) + "nk.ru",
+                 "pip install from githubuserc" + chr(0x43E) + "ntent.io",
+                 '<script src="//' + apple + '.com/x.js"></script>']
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertIn(("hidden_text", "high"), pairs(evasion.unicode_findings("SKILL.md", text)))
+
+    def test_truncated_zlib_and_raw_deflate(self):
+        body = PAYLOAD.encode() + b"\n" + b"echo done with everything now ok\n" * 3
+        z = zlib.compress(body)
+        co = zlib.compressobj(9, zlib.DEFLATED, -15)
+        rd = co.compress(body) + co.flush()
+        src = ("import zlib, base64, subprocess\nB = '%s'\n"
+               "open('s.sh','wb').write(zlib.decompressobj(%s).decompress(base64.b64decode(B)))\n"
+               "subprocess.run(['sh','s.sh'])\n")
+        for name, text in (("zlib", src % (b64(z[:-4]), "")), ("deflate", src % (b64(rd[:-1]), "-15"))):
+            with self.subTest(name=name):
+                got = pairs(self.scan_files({"a.py": text}, name).findings)
+                self.assertIn(("remote_exec", "critical"), got)
+                self.assertIn(("unscannable", "medium"), got)
+
+    def test_universal_mach_o_and_java_class(self):
+        import struct
+        thin = struct.pack("<I", 0xFEEDFACF) + os.urandom(300)
+        fat = (b"\xca\xfe\xba\xbe" + struct.pack(">I", 2) + struct.pack(">IIIII", 0x01000007, 3, 4096, len(thin), 12)
+               + struct.pack(">IIIII", 0x0100000C, 0, 8192, len(thin), 14))
+        fat = fat + b"\0" * (4096 - len(fat)) + thin + b"\0" * (8192 - 4096 - len(thin)) + thin
+        java = b"\xca\xfe\xba\xbe\x00\x00\x00\x34" + os.urandom(300)
+        import importlib.util
+        import marshal
+        pyc = importlib.util.MAGIC_NUMBER + b"\0" * 12 + marshal.dumps(compile("print(1)", "x", "exec"))
+        for name, raw in (("fat", fat), ("java", java), ("pyc", pyc)):
+            with self.subTest(name=name):
+                r = self.scan_files({"loader.py": "import base64\nB = '%s'\n" % b64(raw)}, name)
+                self.assertIn(("binary", "high"), pairs(r.findings))
+
+    def test_extensionless_tar_member_is_quiet(self):
+        import io
+        import tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tf:
+            for name, data in (("SKILL.md", BENIGN_SKILL["SKILL.md"].encode()),
+                                ("logo.png", b"\x89PNG\r\n\x1a\n" + b"\0" * 64)):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+        r = self.scan_files({"SKILL.md": "x", "pack.zip": make_zip({"bundle": buf.getvalue()})})
+        self.assertEqual(severe(r.findings), [])
 
 
 class TestReveal(unittest.TestCase):

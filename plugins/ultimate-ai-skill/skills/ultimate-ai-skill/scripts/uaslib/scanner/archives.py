@@ -31,7 +31,7 @@ import zlib
 
 from ..models import Finding, Severity
 from ..quarantine import Limits
-from .evasion import as_text, decompress_stream, media_matches
+from .evasion import as_text, decompress_stream, looks_like_text, media_matches
 from .files import archive_type, classify_name, decode_bytes, kind_by_name
 
 C, H = Severity.CRITICAL, Severity.HIGH
@@ -88,6 +88,8 @@ def member_scope(name, text=""):
         return "instructions"
     if text.startswith("#!"):
         return "code"
+    if "." not in inner.rsplit("/", 1)[-1].lstrip(".") and not looks_like_text(text):
+        return "other"  # an extensionless archive read as text too: its binary part gets rules only
     return classify_name(inner, b"")
 
 
