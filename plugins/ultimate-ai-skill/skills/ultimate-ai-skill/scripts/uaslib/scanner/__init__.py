@@ -219,10 +219,10 @@ def _scan_bytes(rel, raw, ftype, size, state=None):
             progs, outs = _capabilities_of(mrel.rsplit("!", 1)[-1], mtext, mscope)
             runs |= progs
             outside |= outs
-        named = kind_by_name(rel)
-        if named not in ("instructions", "code", "config"):
+        if not archives.reads_as_text(rel):
             return findings, runs, outside
-        ftype = named  # a text file that also parses as an archive: read it as text too
+        # a text file that also parses as an archive: read it as text too
+        ftype = kind_by_name(rel) or "other"
     text = decode_bytes(raw)
     findings.extend(_analyze_text(rel, text, ftype, size))
     progs, outs = _capabilities_of(rel, text, ftype)
@@ -248,7 +248,7 @@ def _scan_file(full, rel, ftype, size, state):
     if ftype != "archive" and archives.has_zip_tail(raw):
         # a zip appended to another file (an image, say): inspect it as an archive too
         found, progs, outs = _scan_bytes(rel, raw, "archive", size, state)
-        if kind_by_name(rel) in ("instructions", "code", "config"):
+        if archives.reads_as_text(rel):
             return findings + found, progs, outs, True  # the archive pass read the text as well
         findings += found
         runs |= progs

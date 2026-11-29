@@ -32,7 +32,7 @@ import zlib
 from ..models import Finding, Severity
 from ..quarantine import Limits
 from .evasion import as_text, decompress_stream, media_matches
-from .files import archive_type, classify_name, decode_bytes
+from .files import archive_type, classify_name, decode_bytes, kind_by_name
 
 C, H = Severity.CRITICAL, Severity.HIGH
 SCAN_LIMITS = Limits()
@@ -53,6 +53,8 @@ _MSG = {
     "UAS-ARC-007": (H, "binary", "An office document contains macros that cannot be reviewed as text"),
     "UAS-ARC-008": (H, "remote_exec", "An office document loads a template or object from outside the document"),
     "UAS-ARC-009": (H, "binary", "An office document embeds an object or program that cannot be inspected"),
+    "UAS-ARC-010": (Severity.MEDIUM, "unscannable",
+                    "A compressed file is cut short; the part that could be unpacked was inspected"),
     "UAS-BIN-001": (H, "binary", "Contains a compiled binary that cannot be reviewed as text"),
     "UAS-BIN-002": (H, "binary", "Contains executable machine code hidden behind an ordinary file extension"),
 }
@@ -99,6 +101,13 @@ def xml_text(xml):
             return " "
         return ""
     return html.unescape(_TAG.sub(repl, xml))
+
+
+def reads_as_text(name):
+    """Does the name say text (instructions, code, config, or no extension at all)?  Such a file
+    is also read as text when its bytes parse as an archive (a polyglot)."""
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    return kind_by_name(base) in ("instructions", "code", "config") or "." not in base.lstrip(".")
 
 
 def has_zip_tail(data):
@@ -265,12 +274,14 @@ def _single_stream(rel, data, kind, depth, run):
     lim, st = run.limits, run.state
     cap = min(lim.max_file_bytes, max(0, lim.max_total_bytes - st.total),
               max(MAX_RATIO * len(data), ARCHIVE_RATIO_MIN))
-    out, complete = decompress_stream(data, kind, cap)
+    out, complete, truncated = decompress_stream(data, kind, cap)
     if out is None:
         run.add("UAS-ARC-005", rel)
     elif not complete:
         run.add("UAS-ARC-003", mrel, "decompressed size over the limit")
     else:
+        if truncated:  # what unpacked is inspected; the cut itself is reported
+            run.add("UAS-ARC-010", rel)
         run.took(len(out))
         _member(mrel, name, out, depth, run)
 
@@ -328,8 +339,10 @@ def _member(mrel, name, raw, depth, run):
             return
         if depth <= 0:
             run.add("UAS-ARC-004", mrel)
-            return
-        _scan(mrel, raw, depth - 1, run)
+        else:
+            _scan(mrel, raw, depth - 1, run)
+        if reads_as_text(name):  # a script or document that also parses as an archive
+            run.members.append((mrel, decode_bytes(raw)))
         return
     if ext in _EXT_MIME and media_matches(_EXT_MIME[ext], raw):
         return  # a real picture or font

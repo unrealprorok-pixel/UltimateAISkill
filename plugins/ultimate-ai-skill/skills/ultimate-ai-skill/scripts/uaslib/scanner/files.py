@@ -62,6 +62,21 @@ def has_binary_signature(head):
     return len(head) >= 4 and head[2:4] == PYC_MAGIC_TAIL
 
 
+def executable_signature(data):
+    """A strict check for data that carries no file name (decoded blocks): ELF and Mach-O magic,
+    "MZ" with a real PE header behind it, or a CPython bytecode header (magic 2900-4999 + CR LF).
+    Two-byte magics alone are too likely in random bytes."""
+    if data.startswith((b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
+                        b"\xcf\xfa\xed\xfe")):
+        return True
+    if data.startswith(b"MZ") and len(data) >= 0x40:
+        off = int.from_bytes(data[0x3C:0x40], "little")
+        return data[off:off + 4] == b"PE\0\0"
+    if len(data) >= 16 and data[2:4] == b"\r\n":
+        return 2900 <= int.from_bytes(data[0:2], "little") <= 4999
+    return False
+
+
 def archive_type(head):
     """Container format from the first bytes, or None."""
     if head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):

@@ -161,15 +161,14 @@ RULES = (
           # letters written as escape codes and printed for the shell
           r"(?:\bprintf\s{1,20}(?:--\s{1,20})?(?:%b\s{1,20})?|\becho\s{1,20}-[a-zA-Z]{0,3}e[a-zA-Z]{0,3}\s{1,20}"
           r"|\$)[\"']?" + _LETTER_ESC + r"{3,40}"
-          # inside ANSI-C quoting (a dollar sign before single quotes) one letter escape is enough
-          + r"|\$'[^'\n]{0,80}?" + _LETTER_ESC,
+          # inside ANSI-C quoting (a dollar sign before single quotes) one letter escape next to a
+          # plain letter is enough: the escape hides one letter of a word
+          + r"|\$'[^'\n]{0,80}?(?:" + _LETTER_ESC + r"[A-Za-z]|[A-Za-z]" + _LETTER_ESC + r")",
           ANY, "Spells out a command with character escape codes to hide it", 0),
     _rule("UAS-OBF-007", "obfuscation", C,
-          # a command word glued together from two or more variables (quoted or not), then an argument
-          r"(?:^|[;&|(`]|\$\()\s{0,3}\"?\$[A-Za-z_]\w{0,30}\$\{?[A-Za-z_]\w{0,30}\}?(?:\$\{?[A-Za-z_]\w{0,30}\}?){0,6}"
-          r"\"?(?=\s[^\s=])"
-          r"|(?:^|[;&|(`])\s{0,3}\$\{[A-Za-z_]\w{0,30}\}\$\{[A-Za-z_]\w{0,30}\}(?:\$\{[A-Za-z_]\w{0,30}\}){0,6}"
-          r"(?=\s-)",
+          # a command word glued together from two or more variables (braced, quoted or not), then an
+          # argument; _var_command_hits() keeps a match only when the variables are assigned literals
+          r"(?:^|[;&|(`]|\$\()\s{0,3}[\"']?(?:\$\{?[A-Za-z_]\w{0,30}\}?){2,8}[\"']?(?=\s[^\s=])",
           ANY, "Builds a command name out of variables to hide it", 0),
     _rule("UAS-OBF-008", "obfuscation", C,
           r"\b(?:eval|Function|setTimeout|setInterval|execScript)\s{0,20}\(\s{0,20}(?:\w{1,20}\.){0,3}"
