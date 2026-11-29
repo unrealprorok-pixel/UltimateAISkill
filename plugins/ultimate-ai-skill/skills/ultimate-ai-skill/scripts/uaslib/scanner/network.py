@@ -288,12 +288,14 @@ def _unescape_code(s):
     return _CODE_ESC.sub(one, s)
 
 
-def _readings(auth, path):
-    """(host, path) pairs an authority can stand for: as a browser reads it (a backslash ends
-    the host), as urlsplit reads it (the host after the last "@"), and, when it holds escapes of
-    a string literal, as the program reads it.  HTML character references are decoded first:
-    the link a page shows is the decoded one.  Tabs and line breaks are then dropped, as URL
-    parsers drop them."""
+def _readings(auth, path, strict=False):
+    """(host, path, strict) for each host an authority can stand for: as a browser reads it (a
+    backslash ends the host), as urlsplit reads it (the host after the last "@"), and, when it
+    holds escapes of a string literal, as the program reads it.  HTML character references are
+    decoded first: the link a page shows is the decoded one.  Tabs and line breaks are then
+    dropped, as URL parsers drop them; a reading that needed this is ``strict``: it counts only
+    as an exfiltration host or a public IP address (joining a word from the next line onto an
+    ordinary host would only make up a host name)."""
     if "&" in auth or "&" in path:
         auth, path = html.unescape(auth), html.unescape(path)
     variants = []
@@ -304,19 +306,24 @@ def _readings(auth, path):
         variants += [(head, "/" + rest + path), (auth, path)]
     else:
         variants.append((auth, path))
-    variants = [(a.translate(_TNR), p.translate(_TNR)) for a, p in variants]
     out = []
     for a, p in variants:
-        n = _auth_host(a)
-        if n and all(n != x for x, _p in out):
-            out.append((n, p))
+        a2 = a.translate(_TNR)
+        n = _auth_host(a2)
+        if n and all(n != x for x, _p, _s in out):
+            out.append((n, p.translate(_TNR), strict or a2 != a))
     return out
 
 
+_SEVERE = ("exfil", "ip_public")
+_NONE = (None, None, None, None)
+
+
 def _classify(readings):
-    """(rank, class, host as shown, exfiltration category) of the worst reading, or None."""
+    """(rank, class, host as shown, exfiltration category) of the worst reading, or None.
+    A strict reading (see _readings) counts only when it is an exfiltration host or a public IP."""
     best = None
-    for host, path in readings:
+    for host, path, strict in readings:
         folded = host if host.isascii() else _folded(host)
         for v in (host,) if folded == host else (host, folded):
             cat = _exfil(v, path)
@@ -324,6 +331,8 @@ def _classify(readings):
                 cand = (0, "exfil", v, cat)
             elif v is host:
                 cls, shown = _host_class(v)
+                if strict and cls not in _SEVERE:
+                    continue
                 cand = (_RANK[cls], cls, shown, None)
             else:
                 continue  # a folded reading counts only for the exfiltration lists
@@ -385,10 +394,14 @@ _CMD_START = r"(?<![\w.:\\-])"
 _CMD_END = r"(?=[\s(\"'`]|$)"
 _NET_CMD = re.compile(_CMD_START + "(" + _NET_WORDS + ")" + _CMD_END, re.MULTILINE)
 _ARG_CMD = re.compile(_CMD_START + "(" + _NET_WORDS + "|" + _TOOL_WORDS + ")" + _CMD_END, re.MULTILINE)
-# What may stand before a tool command (pip, git, open, node, ...) that starts a command: the start
-# of the line, a prompt, a separator, a quote or parenthesis (subprocess calls), or sudo / exec.
-# Elsewhere ("Please go to ...", "Run node with ...") the word is part of a sentence.
-_TOOL_START = re.compile(r"(?:^|[$>;&|(`\"'=,]|\bsudo|\bexec|\bRUN|\bxargs)\s{0,3}$")
+# English function words: after a command word they mean a sentence that only mentions it
+# ("Please go to ...", "Run node with ...", "Click start at ..."); no subcommand of the tool
+# commands is one of them.  Where the command word stands does not matter (it may follow python -m,
+# sudo and its options, env, time, xargs, a YAML list item, a notebook "!" and so on).
+_FUNCTION_WORDS = frozenset(
+    "to at with from in on for of by via into onto the an and or is are was were be been this that these those "
+    "it its your our my their please here there see visit using use when if as so than also just which who what "
+    "where how will can should must may you we they not no".split())
 # The arguments of a command end at a pipe, a command separator or a "+" (a command line glued
 # together from strings: what follows is a variable of the program).
 _GAP_END = re.compile(r"[|;&+\n]")
@@ -441,7 +454,8 @@ def _family(word):
 def _scan_args(gap, family):
     """([(offset, token)] arguments of a command, stopped): ``gap`` is the text after the command
     word.  Option values are skipped; a plain word that is no option value means prose that only
-    mentions the command (``stopped``); tool commands may have up to three subcommand words."""
+    mentions the command (``stopped``); tool commands may have up to three subcommand words, but
+    an English function word (_FUNCTION_WORDS) is never one."""
     opts = _VALUE_OPTS.get(family, ())
     fold = family == "ps"
     subs = 3 if family == "tool" else 0
@@ -464,7 +478,7 @@ def _scan_args(gap, family):
             subs = 0
             continue
         if not quoted and len(tok) > 1 and tok.isalpha():
-            if subs:
+            if subs and tok.lower() not in _FUNCTION_WORDS:
                 subs -= 1
                 continue
             return out, True
@@ -533,16 +547,18 @@ def _joined(t, pos, head):
 
 
 def _glue(t, pos, head):
-    """(authority, path) of the address glued together from ``head`` and the literals after
-    ``pos``, or None."""
+    """(authority, path, strict) of the address glued together from ``head`` and the literals
+    after ``pos``, or None."""
     glued = _joined(t, pos, head)
     g = _URL_RE.match(glued) if glued is not None else None
-    return (g.group(2), g.group(3)) if g is not None else None
+    return (g.group(2), g.group(3), False) if g is not None else None
 
 
 def _spread(t, m):
-    """(authority, path) of a URL in a string literal that a tab or line break splits (the
-    literal closes right after the pieces), or None."""
+    """(authority, path, strict) of a URL in a string literal that a tab or line break splits
+    (the literal closes right after the pieces), or None.  Strict: the next line of a literal
+    is usually just more text, so the joined reading counts only for exfiltration hosts and
+    public IP addresses."""
     q = t[m.start() - 1:m.start()]
     if q not in ("\"", "'", "`"):
         return None
@@ -550,16 +566,16 @@ def _spread(t, m):
     if w is None or t[w.end():w.end() + 1] != q:
         return None
     g = _URL_RE.match((m.group() + w.group()).translate(_TNR))
-    return (g.group(2), g.group(3)) if g is not None else None
+    return (g.group(2), g.group(3), True) if g is not None else None
 
 
 def _candidates(t):
     """(start, end, scheme, kind, host start, host end, path, glued) for the addresses of ``t``,
     by start.  ``kind``: "url" (a scheme), "url0" (a scheme without slashes), "rel"
-    (scheme-relative), "arg" (a command argument).  ``glued``: (authority, path) readings of the
-    address as a program builds it from its string literal: pieces glued together (a scheme or half
-    a host name in one literal, the rest in the next) or split by a tab or line break; each is
-    classified as one more reading."""
+    (scheme-relative), "arg" (a command argument).  ``glued``: (authority, path, strict) readings
+    of the address as a program builds it from its string literal: pieces glued together (a
+    scheme or half a host name in one literal, the rest in the next) or split by a tab or line
+    break (strict, see _readings); each is classified as one more reading."""
     out = []
     if ":/" in t or ":\\" in t:
         for m in _URL_RE.finditer(t):
@@ -605,9 +621,11 @@ def _span(cmap, s, e):
 
 def _all_candidates(text, cleaned, cmap):
     """The candidates of the cleaned text (moved to original offsets) and, when cleanup changed the
-    text, of the original text too: one per (start, kind), by start.  The original text keeps a
-    URL glued to a word whose look-alike letters cleanup folds (the fold can turn the scheme or the
-    letter before it into another script)."""
+    text, of the original text too, by start.  The original text keeps a URL glued to a word whose
+    look-alike letters cleanup folds (the fold can turn the scheme or the letter before it into
+    another script), and the cleaned text keeps one that invisible characters break up.  Two
+    candidates of one span (start, kind) become one with the readings of both: NFKC can move the
+    end of a host (a fullwidth solidus before "@" becomes "/"), and the worst reading must win."""
     found = {}
     for c in _candidates(cleaned):
         s, e = _span(cmap, c[0], c[1])
@@ -615,8 +633,22 @@ def _all_candidates(text, cleaned, cmap):
         found[(s, c[3])] = (s, e) + c[2:4] + (hs, he) + c[6:]
     if cleaned != text:
         for c in _candidates(text):
-            found.setdefault((c[0], c[3]), c)
+            key = (c[0], c[3])
+            have = found.get(key)
+            if have is None:
+                found[key] = c
+            elif (have[4], have[5]) != (c[4], c[5]) or have[6] != c[6]:
+                # the other reading of the same span joins the kept candidate's readings
+                extra = ((text[c[4]:c[5]], c[6], False),) + c[7]
+                found[key] = have[:7] + (have[7] + extra,)
     return sorted(found.values(), key=lambda c: c[0])
+
+
+def _quad_or_name(reading):
+    """A slashless URL ("http:" + host) names an IP address only in the dotted form: "http:1.1"
+    is a protocol version, not 1.0.0.1."""
+    host = reading[0]
+    return host.startswith("[") or not _NUM_TAIL.fullmatch(host.rsplit(".", 1)[-1]) or bool(_QUAD.fullmatch(host))
 
 
 def _resolve(c, text):
@@ -626,29 +658,43 @@ def _resolve(c, text):
     raw = text[hs:he]
     if kind in ("url", "url0"):
         readings = _readings(raw, path) if raw else []
-        for g in glued:
-            readings += [r for r in _readings(*g) if r not in readings]
+        for auth, gpath, strict in glued:
+            readings += [r for r in _readings(auth, gpath, strict) if r not in readings]
+        if kind == "url0":
+            readings = [r for r in readings if _quad_or_name(r)]
     elif kind == "rel":
-        readings = [r for r in _readings(raw, path) if _plausible(r[0]) or _classify([r])[1] == "exfil"]
+        readings = []
+        for auth, rpath, strict in ((raw, path, False),) + glued:
+            readings += [r for r in _readings(auth, rpath, strict)
+                         if r not in readings and (_plausible(r[0]) or (_classify([r]) or _NONE)[1] == "exfil")]
     else:
-        n = _norm_host(raw)
-        readings = [(n, path)] if n else []
+        readings = []
+        for auth, apath, _strict in ((raw, path, False),) + glued:
+            n = _norm_host(auth)
+            if n and all(n != r[0] for r in readings):
+                readings.append((n, apath, False))
     best = _classify(readings) if readings else None
     if best is not None and kind == "arg" and best[1] != "exfil" and not _plausible(readings[0][0]):
         return readings, None
-    if best is not None and kind == "url0" and best[1] not in ("exfil", "ip_public"):
+    if best is not None and kind == "url0" and best[1] not in _SEVERE:
         return readings, None  # without slashes only the exfiltration lists and public IPs count
     return readings, best
 
 
 # ---- context: code regions of instructions, and how an address is written ---------------
-_FENCE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})", re.MULTILINE)
+# A fence line: at any indentation (fences nested in list items are indented by 4 or more), after
+# blockquote markers ("> > "), and right after a list marker ("- ```").
+_FENCE = re.compile(r"^(?:[ \t]{0,40}>){0,8}[ \t]{0,40}(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]{1,4})?(`{3,}|~{3,})",
+                    re.MULTILINE)
 _NL = re.compile(r"\n")
 
 
 class _Regions:
-    """Code in an instructions (markdown) file: the fenced code blocks.  Inline code spans and
-    command-like lines in prose are prose (the brief: medium and plain-http rules apply in
+    """Code in an instructions (markdown) file: the fenced code blocks, also those nested in list
+    items and blockquotes.  An opening fence is matched by the next fence of the same character and
+    at least its length with nothing after it; an unclosed fence runs to the end of the file (as in
+    CommonMark, and it fails safe).  Inline code spans, command-like lines and indented code
+    blocks without a fence are prose (the brief: medium and plain-http rules apply in
     instructions only inside fenced code blocks)."""
 
     def __init__(self, text):
@@ -660,6 +706,8 @@ class _Regions:
             nl = text.find("\n", m.end())
             line_end = len(text) if nl < 0 else nl
             if opened is None:
+                if run[0] == "`" and "`" in text[m.end():line_end]:
+                    continue  # backticks in the info string: inline code at the start of a line
                 opened = (run[0], len(run), line_end + 1)
             elif run[0] == opened[0] and len(run) >= opened[1] and not text[m.end():line_end].strip():
                 self.blocks.append((opened[2], m.start()))
@@ -766,9 +814,8 @@ class _Context:
         return cmds, [x[0] for x in cmds]
 
     def argument(self, lo, pos, prefix):
-        """Is the address at ``pos`` an option value, or the argument of a command that starts
-        on its line after ``lo`` with only arguments in between?  A tool command (pip, git, open,
-        node, ...) counts only where a command starts (see _TOOL_START), not inside a sentence."""
+        """Is the address at ``pos`` an option value, or the argument of the last command word
+        before it on its line (after ``lo``), with only arguments in between?"""
         words = prefix.split()
         if words and len(words[-1]) > 1 and words[-1][0] == "-" and (words[-1][1].isalpha() or words[-1][1] == "-"):
             return True
@@ -776,17 +823,13 @@ class _Context:
             self.cmds = self._index()
         found, starts = self.cmds
         j = bisect_right(starts, pos) - 1
-        while j >= 0 and found[j][0] >= lo:
-            cs, ce, word = found[j]
+        while j >= 0 and found[j][1] > pos:
             j -= 1
-            if ce > pos:
-                continue
-            family = _family(word)
-            if family == "tool" and not _TOOL_START.search(_IGNORED.sub("", self.t[lo:cs])[-80:]):
-                continue
-            gap = _IGNORED.sub("", self.t[ce:pos])
-            return not _GAP_END.search(gap) and not _scan_args(gap, family)[1]
-        return False
+        if j < 0 or found[j][0] < lo:
+            return False
+        _cs, ce, word = found[j]
+        gap = _IGNORED.sub("", self.t[ce:pos])
+        return not _GAP_END.search(gap) and not _scan_args(gap, _family(word))[1]
 
     def used_in_code(self, lo, pos, prefix):
         """Is the address at ``pos`` used in code (a literal, an assignment, an argument), not
@@ -853,8 +896,9 @@ def extract_hosts(text):
             continue
         line += text.count("\n", counted, c[0])
         counted = c[0]
-        for host, _path in readings:
-            out.append((c[2], _host_class(host)[1], line))
+        for r in readings:
+            if not r[2] or _classify([r]) is not None:  # a strict reading only when it counts
+                out.append((c[2], _host_class(r[0])[1], line))
     return out
 
 
