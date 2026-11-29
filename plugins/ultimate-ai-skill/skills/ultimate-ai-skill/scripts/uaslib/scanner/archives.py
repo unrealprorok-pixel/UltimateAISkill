@@ -154,13 +154,18 @@ def _packed_spans(raw):
         return None
     spans, pos = [], first
     if sum(i.file_size for i in infos) <= cap:
+        # a member is unpacked (in pieces, see stream_length) only within the limits the archive
+        # pass reads members by; one it does not read is not known to be compressed data
+        left = SCAN_LIMITS.max_total_bytes
         for info in infos:
             off = info.header_offset
             start = off + 30 + int.from_bytes(raw[off + 26:off + 28], "little") \
                 + int.from_bytes(raw[off + 28:off + 30], "little")
             if info.compress_type != zipfile.ZIP_DEFLATED or start < pos or raw[off:off + 4] != b"PK\x03\x04":
                 continue
-            size = stream_length(raw[start:start + info.compress_size], "deflate", info.file_size)
+            limit = min(info.file_size, SCAN_LIMITS.max_file_bytes, left)
+            size = stream_length(raw[start:start + info.compress_size], "deflate", limit)
+            left -= min(info.file_size, left)
             if size is None or start + size > last:
                 continue
             spans += [(pos, start, False), (start, start + size, True)]

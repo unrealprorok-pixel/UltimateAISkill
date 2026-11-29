@@ -429,26 +429,33 @@ def _camel_mix(word):
 
 
 def _lookalike_fix(word):
-    """For a mixed-script word: the word with imitating letters replaced, or None if the
-    word is not deceptive (no letter of the minority script imitates the majority script).
-    Invisible characters inside the word are ignored (and dropped from the result)."""
+    """For a mixed-script word: (the word with imitating letters replaced, quiet), or None if
+    no letter of the minority script imitates the majority script.
+
+    ``quiet``: the word has the shape of an ordinary two-script identifier (``_camel_mix``, the
+    1C names) or of an abbreviation with a Russian case ending ("JSON" + ending).  Such a word is
+    not reported, but it is still folded for the rules: in text written in capitals every change
+    of script falls on a capital, so a word of an injection in capitals with a run of Russian
+    look-alikes has exactly that shape (a folded 1C name matches no rule).  Invisible characters
+    inside the word are ignored (and dropped from the result)."""
     word = _STRIP_RUN.sub("", word)
-    if _ABBR_SUFFIX.fullmatch(word) or _camel_mix(word):
-        return None
     lat, cyr, grk, wide = _scripts(word)
     if wide and lat:
-        return word  # fullwidth/mathematical letters inside an ASCII word
+        return word, False  # fullwidth/mathematical letters inside an ASCII word
     if lat >= cyr and lat >= grk:
         fixed = word.translate(_TO_LAT)
     elif cyr >= grk:
         fixed = word.translate(_TO_CYR)
     else:
         return None
-    return fixed if fixed != word else None
+    if fixed == word:
+        return None
+    return fixed, bool(_ABBR_SUFFIX.fullmatch(word)) or _camel_mix(word)
 
 
 def mixed_words(text):
-    """[(start, end, fixed_word)] for deceptive mixed-script words.
+    """[(start, end, fixed_word, quiet)] for mixed-script words with look-alike letters: all of
+    them are folded for the rules, the ones that are not ``quiet`` are reported.
 
     The last result is cached by identity: clean() and unicode_findings() usually get the
     very same string object, and the pass is the costly part of both."""
@@ -456,7 +463,7 @@ def mixed_words(text):
 
 
 def _mixed_scan(text):
-    """(deceptive words, position where the span limit stopped the scan or None)."""
+    """(look-alike words, position where the span limit stopped the scan or None)."""
     if _MIXED_CACHE[0] is text:
         return _MIXED_CACHE[1]
     out, pos, stopped = [], 0, None
@@ -468,7 +475,7 @@ def _mixed_scan(text):
         pos = e
         fixed = _lookalike_fix(text[s:e])
         if fixed is not None:
-            out.append((s, e, fixed))
+            out.append((s, e) + fixed)
     else:
         if _MIX_RE.search(text, pos):
             stopped = pos
@@ -484,7 +491,7 @@ def _fold_lookalikes(text):
     if not edits:
         return text
     out, pos = [], 0
-    for s, e, fixed in edits:
+    for s, e, fixed, _quiet in edits:
         out.append(text[pos:s])
         out.append(fixed if len(fixed) == e - s else text[s:e])
         pos = e
@@ -794,8 +801,9 @@ def _mixed_findings(rel, text):
     starts = [h[0] for h in hosts]
     high, medium = _host_spans(hosts), []
     words, stopped = _mixed_scan(text)
-    for s, e, _fixed in words:
-        (high if _in_host(hosts, starts, s, e) else medium).append((s, e))
+    for s, e, _fixed, quiet in words:
+        if not quiet:  # identifiers and abbreviations are folded for the rules, not reported
+            (high if _in_host(hosts, starts, s, e) else medium).append((s, e))
     if stopped is not None:
         extra = [Finding("UAS-EVADE-005", H, "evasion",
                          "Mixes alphabets inside words thousands of times, more than the scanner inspects",
@@ -1207,23 +1215,52 @@ def decompress_stream(data, comp, cap):
     return result, True, truncated
 
 
+_LENGTH_PIECE = 1 << 20
+
+
+def _drain(d, rest, zl, room):
+    """Unpack ``rest`` with decompressor ``d`` in pieces of at most _LENGTH_PIECE bytes that are
+    dropped at once; returns the number of bytes produced, or None when the stream is cut short
+    or produces more than ``room`` bytes."""
+    total = 0
+    chunk = d.decompress(rest, _LENGTH_PIECE) if zl else d.decompress(rest, max_length=_LENGTH_PIECE)
+    while True:
+        total += len(chunk)
+        if total > room:
+            return None
+        if d.eof:
+            return total
+        if zl:
+            tail = d.unconsumed_tail
+            chunk = d.decompress(tail, _LENGTH_PIECE)
+            if not chunk and len(d.unconsumed_tail) >= len(tail) and not d.eof:
+                return None  # no input left and no progress: cut short
+        else:
+            if d.needs_input:
+                return None
+            chunk = d.decompress(b"", max_length=_LENGTH_PIECE)
+
+
 def stream_length(data, comp, cap):
     """How many bytes of ``data`` the compressed stream at its start takes (every member of a
     multi-member gzip/bzip2/xz stream), or None when it does not unpack cleanly to at most
-    ``cap`` bytes.  What follows the stream is not compressed data."""
+    ``cap`` bytes.  What follows the stream is not compressed data.
+
+    Only the end of the stream is needed, so the output is unpacked in pieces of 1 MiB and
+    dropped: memory stays small however large ``cap`` is."""
     rest, total = data, 0
+    zl = comp in ("gzip", "zlib", "deflate")
     while True:
         d = _decompressor(comp)
         if d is None:
             return None
         try:
-            chunk = d.decompress(rest, cap - total + 1) if comp in ("gzip", "zlib", "deflate") \
-                else d.decompress(rest, max_length=cap - total + 1)
+            got = _drain(d, rest, zl, cap - total)
         except _DECOMPRESS_ERRORS:
             return None
-        total += len(chunk)
-        if not d.eof or total > cap:
+        if got is None:
             return None
+        total += got
         rest = d.unused_data
         if comp not in _NEXT_MEMBER or not rest.startswith(_NEXT_MEMBER[comp]):
             return len(data) - len(rest)
