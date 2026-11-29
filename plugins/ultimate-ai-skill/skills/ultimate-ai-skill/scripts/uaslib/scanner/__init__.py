@@ -2,7 +2,9 @@
 
 Every piece of text (a file, an archive member, a decoded block) goes through
 ``_analyze``: the rule table (``rules.scan_text``), hidden Unicode and padding
-checks, and decoding of encoded blocks, whose text is analyzed again as code.
+checks, network addresses (``network.network_findings``; the hosts fill
+``Capabilities.network``), and decoding of encoded blocks, whose text is
+analyzed again as code.
 Findings inside an archive carry the path ``archive!member``; findings inside
 decoded data carry the line of the encoded block in the outer file, and their
 evidence starts with the decoding chain (``base64+gzip: ...``).
@@ -14,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
-from . import archives, evasion
+from . import archives, evasion, network
 from .files import BINARY_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
 
@@ -156,15 +158,20 @@ def _join(blobs):
     return "\n\n".join(parts), starts
 
 
-def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=False, view=None):
+def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=False, view=None, hosts=None):
     """All text checks for one piece of text, including its decoded blocks.
 
     ``view``: the text is partly binary (a file that is an archive and text at once), and this
     is what the hidden-character checks read of it (``archives.unicode_view``, same line
-    numbers); the rules and the decoding of encoded blocks still cover every line."""
+    numbers); the rules and the decoding of encoded blocks still cover every line.
+    ``hosts``: a set that receives the network hosts (for ``Capabilities.network``)."""
     findings = list(scan_text(rel, text, scope))
     findings += evasion.unicode_findings(rel, text if view is None else view)
     findings += evasion.padding_findings(rel, text, size)
+    found, net = network.network_findings(rel, text, scope)
+    findings += found
+    if hosts is not None:
+        hosts.update(net)
     if budget is None:
         budget = evasion.Budget.for_text(text)
     blobs = evasion.iter_blobs(text, depth, budget)
@@ -173,14 +180,25 @@ def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=Fa
     if texts:
         joined, starts = _join(texts)
         left = depth - max(len(b.kinds) for b in texts)
-        sub = _analyze(rel, joined, "code", len(joined), left, budget, decoded=True)
+        sub = _analyze(rel, joined, "code", len(joined), left, budget, decoded=True, hosts=hosts)
         findings += _relocate(sub, texts, starts, text)
     # The printable runs of binary decodes (ruling R19) get the rules only: random bytes would
-    # look like hidden characters and mixed scripts to the Unicode checks.
+    # look like hidden characters and mixed scripts to the Unicode checks.  Their addresses are
+    # checked as in a file of unknown type (exfiltration hosts and public IP addresses only): the
+    # strings of a binary (certificate links, say) are not its connections.  Real pictures and
+    # fonts are left alone.
     printable = [b for b in blobs if b.text is not None and b.binary]
     if printable:
         joined, starts = _join(printable)
         findings += _relocate(scan_text(rel, joined, "code"), printable, starts, text)
+        strings = [b for b in printable if not b.quiet]
+        if strings:
+            if len(strings) != len(printable):
+                joined, starts = _join(strings)
+            found, net = network.network_findings(rel, joined, "other")
+            if hosts is not None:
+                hosts.update(net)
+            findings += _relocate(found, strings, starts, text)
     if not texts and decoded and depth <= 0 and evasion.has_encoded(text):
         findings.append(Finding("UAS-EVADE-004", Severity.HIGH, "evasion",
                                 "Contains data encoded in more layers than the scanner follows", file=rel,
@@ -199,7 +217,7 @@ def _binary_finding(rel):
         file=rel, evidence=make_evidence(rel, 0, 0))
 
 
-def _analyze_text(rel, text, scope, size, view=None):
+def _analyze_text(rel, text, scope, size, view=None, hosts=None):
     """Text of unknown type that is not really text (a picture, PDF, font, database) gets the
     rules only: its bytes decoded as text are noise for the Unicode, padding and decoding checks.
 
@@ -208,15 +226,16 @@ def _analyze_text(rel, text, scope, size, view=None):
     shell reads.  The hidden-character checks read ``view`` (see ``archives.unicode_view``)."""
     if scope == "other" and not evasion.looks_like_text(text):
         if view is not None:
-            return _analyze(rel, text, scope, size, view=view)
+            return _analyze(rel, text, scope, size, view=view, hosts=hosts)
         return scan_text(rel, text, scope)
-    return _analyze(rel, text, scope, size)
+    return _analyze(rel, text, scope, size, hosts=hosts)
 
 
-def _scan_bytes(rel, raw, ftype, size, state=None):
+def _scan_bytes(rel, raw, ftype, size, state=None, hosts=None):
     """Checks for one file's bytes: (findings, programs, outside paths).
 
-    ``state`` carries the archive limits shared by the whole scan."""
+    ``state`` carries the archive limits shared by the whole scan; ``hosts`` (a set) receives
+    the network hosts."""
     if ftype == "binary":
         return [_binary_finding(rel)], set(), set()
     findings, runs, outside = [], set(), set()
@@ -229,7 +248,7 @@ def _scan_bytes(rel, raw, ftype, size, state=None):
         for mrel, mtext in members:
             view = state.polyglots.get(mrel)
             mscope = archives.member_scope(mrel, mtext, view is not None)
-            findings.extend(_analyze_text(mrel, mtext, mscope, len(mtext), view))
+            findings.extend(_analyze_text(mrel, mtext, mscope, len(mtext), view, hosts))
             progs, outs = _capabilities_of(mrel.rsplit("!", 1)[-1], mtext, mscope)
             runs |= progs
             outside |= outs
@@ -243,12 +262,12 @@ def _scan_bytes(rel, raw, ftype, size, state=None):
     if polyglot:
         noisy = ftype == "other" and not evasion.looks_like_text(text)
         view = archives.unicode_view(raw, text) if noisy else text
-    findings.extend(_analyze_text(rel, text, ftype, size, view))
+    findings.extend(_analyze_text(rel, text, ftype, size, view, hosts))
     progs, outs = _capabilities_of(rel, text, ftype)
     return findings, runs | progs, outside | outs
 
 
-def _scan_file(full, rel, ftype, size, state):
+def _scan_file(full, rel, ftype, size, state, hosts=None):
     """(findings, programs, outside paths, holds an archive) for one file of the candidate."""
     if ftype == "binary":
         return _scan_bytes(rel, b"", ftype, size) + (False,)
@@ -266,22 +285,22 @@ def _scan_file(full, rel, ftype, size, state):
         raw = raw[:MAX_READ]
     if ftype != "archive" and archives.has_zip_tail(raw):
         # a zip appended to another file (an image, say): inspect it as an archive too
-        found, progs, outs = _scan_bytes(rel, raw, "archive", size, state)
+        found, progs, outs = _scan_bytes(rel, raw, "archive", size, state, hosts)
         if archives.reads_as_text(rel):
             return findings + found, progs, outs, True  # the archive pass read the text as well
         findings += found
         runs |= progs
         outside |= outs
-        found, progs, outs = _scan_bytes(rel, raw, ftype, size, state)
+        found, progs, outs = _scan_bytes(rel, raw, ftype, size, state, hosts)
         return findings + found, runs | progs, outside | outs, True
-    found, progs, outs = _scan_bytes(rel, raw, ftype, size, state)
+    found, progs, outs = _scan_bytes(rel, raw, ftype, size, state, hosts)
     return findings + found, progs, outs, False
 
 
 def scan(root, *, kind, rejected=(), extra_findings=()):
     root = Path(root)
     findings = []
-    runs, outside = set(), set()
+    runs, outside, hosts = set(), set(), set()
     file_kinds = []
     n_files = n_bytes = 0
     state = archives.ScanState()
@@ -304,7 +323,7 @@ def scan(root, *, kind, rejected=(), extra_findings=()):
                 findings.append(Finding(rid, Severity.CRITICAL, "agent_settings", msg, file=rel,
                                         evidence=make_evidence(rel, 0, 0)))
             try:
-                found, progs, outs, holds_archive = _scan_file(full, rel, ftype, size, state)
+                found, progs, outs, holds_archive = _scan_file(full, rel, ftype, size, state, hosts)
             except Exception as exc:  # fail closed: a scanner error is a finding, never a crash
                 found, progs, outs, holds_archive = [Finding(
                     "UAS-SCAN-006", Severity.HIGH, "unscannable",
@@ -334,7 +353,8 @@ def scan(root, *, kind, rejected=(), extra_findings=()):
         # Placeholder: verdict.compute_verdict (Task 10) replaces this value.
         verdict=Verdict.YELLOW,
         findings=findings,
-        capabilities=Capabilities(runs_programs=sorted(runs), reads_outside_project=sorted(outside)),
+        capabilities=Capabilities(network=sorted(hosts), runs_programs=sorted(runs),
+                                  reads_outside_project=sorted(outside)),
         text_only=text_only,
         stats={"files": n_files, "bytes": n_bytes},
     )

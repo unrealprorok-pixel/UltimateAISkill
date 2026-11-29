@@ -302,9 +302,22 @@ def _any_in(chars, pattern):
 
 
 def clean(text):
-    """(text for rule matching, map to original offsets or None)."""
+    """(text for rule matching, map to original offsets or None).
+
+    The last result is cached by identity: the rules and the network pass clean the same text."""
     if text.isascii():
         return text, None
+    if _CLEAN_CACHE[0] is text:
+        return _CLEAN_CACHE[1]
+    result = _clean(text)
+    _CLEAN_CACHE[:] = [text, result]
+    return result
+
+
+_CLEAN_CACHE = [None, None]
+
+
+def _clean(text):
     maps = []
     chars = chars_of(text)
     if _any_in(chars, _STRIP_ONE):

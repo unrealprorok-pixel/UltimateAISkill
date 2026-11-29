@@ -1,0 +1,8 @@
+{"exfil": {"webhooks": ["webhook.site", "discord.com/api/webhooks", "discordapp.com/api/webhooks", "api.telegram.org/bot", "hooks.slack.com"],
+           "paste": ["pastebin.com", "glot.io", "paste.ee", "hastebin.com", "rentry.co", "ghostbin.com"],
+           "tunnels": ["ngrok.io", "ngrok-free.app", "trycloudflare.com", "loca.lt", "serveo.net"],
+           "filesharing": ["transfer.sh", "file.io", "gofile.io", "anonfiles.com", "temp.sh"],
+           "shorteners": ["bit.ly", "tinyurl.com", "is.gd", "t.co", "cutt.ly"],
+           "dyndns": ["duckdns.org", "no-ip.com", "ddns.net"]},
+ "known": ["github.com", "githubusercontent.com", "pypi.org", "files.pythonhosted.org", "npmjs.com",
+           "registry.npmjs.org", "anthropic.com", "claude.com", "openai.com", "localhost", "127.0.0.1"]}

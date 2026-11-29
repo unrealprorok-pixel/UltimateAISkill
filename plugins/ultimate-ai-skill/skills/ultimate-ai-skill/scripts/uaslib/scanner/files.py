@@ -9,7 +9,7 @@ CODE_EXT = {
     ".vbs", ".vbe", ".jsx", ".tsx", ".php", ".pyw", ".command", ".hta", ".wsf", ".wsh",
     ".applescript", ".scpt", ".fish", ".psd1", ".ps1xml", ".reg", ".desktop", ".service",
     ".plist", ".awk", ".tcl", ".r", ".jl", ".kts", ".groovy", ".swift", ".java", ".cs",
-    ".c", ".cpp", ".h",
+    ".c", ".cpp", ".h", ".bsl", ".os",
 }
 INERT_MEDIA_EXT = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".tif", ".tiff",

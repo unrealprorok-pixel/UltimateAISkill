@@ -35,6 +35,22 @@ DANGER = {
     "exec_marshal": "ex" + "ec(marshal.lo" + "ads(b))",
 }
 
+# Task 7: exfiltration services (one per category of data/domains.json) and a public IP address,
+# assembled from fragments like DANGER.
+CURL_WORD = "cu" + "rl"
+NET = {
+    "webhook": "webhook" + ".site",
+    "paste": "paste" + "bin.com",
+    "tunnel": "ngrok" + "-free.app",
+    "files": "transfer" + ".sh",
+    "short": "bit" + ".ly",
+    "dyndns": "duck" + "dns.org",
+    "discord": "discord" + ".com/api/web" + "hooks",
+    "telegram": "api.tele" + "gram.org/bot",
+    "slack": "hooks." + "slack.com",
+    "ip": "91.92." + "242.30",
+}
+
 
 def best_time(fn, runs=3):
     """Shortest wall-clock time of ``fn()`` over a few runs (inputs must be built beforehand)."""
