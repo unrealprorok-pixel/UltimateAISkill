@@ -156,14 +156,14 @@ def _join(blobs):
     return "\n\n".join(parts), starts
 
 
-def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=False, noisy=False):
+def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=False, view=None):
     """All text checks for one piece of text, including its decoded blocks.
 
-    ``noisy``: the text is partly binary (a file that is an archive and text at once).  The
-    hidden-character checks then look only at its text-like lines; the rules and the decoding
-    of encoded blocks still cover every line."""
+    ``view``: the text is partly binary (a file that is an archive and text at once), and this
+    is what the hidden-character checks read of it (``archives.unicode_view``, same line
+    numbers); the rules and the decoding of encoded blocks still cover every line."""
     findings = list(scan_text(rel, text, scope))
-    findings += evasion.unicode_findings(rel, evasion.text_lines(text) if noisy else text)
+    findings += evasion.unicode_findings(rel, text if view is None else view)
     findings += evasion.padding_findings(rel, text, size)
     if budget is None:
         budget = evasion.Budget.for_text(text)
@@ -199,15 +199,16 @@ def _binary_finding(rel):
         file=rel, evidence=make_evidence(rel, 0, 0))
 
 
-def _analyze_text(rel, text, scope, size, polyglot=False):
+def _analyze_text(rel, text, scope, size, view=None):
     """Text of unknown type that is not really text (a picture, PDF, font, database) gets the
     rules only: its bytes decoded as text are noise for the Unicode, padding and decoding checks.
 
-    ``polyglot``: the bytes also parse as an archive, under a name that says text.  Nothing is
-    skipped then: text placed before or after the archive data is what an agent or a shell reads."""
+    ``view`` (not None): the bytes also parse as an archive, under a name that says text.
+    Nothing is skipped then: text placed before or after the archive data is what an agent or a
+    shell reads.  The hidden-character checks read ``view`` (see ``archives.unicode_view``)."""
     if scope == "other" and not evasion.looks_like_text(text):
-        if polyglot:
-            return _analyze(rel, text, scope, size, noisy=True)
+        if view is not None:
+            return _analyze(rel, text, scope, size, view=view)
         return scan_text(rel, text, scope)
     return _analyze(rel, text, scope, size)
 
@@ -226,9 +227,9 @@ def _scan_bytes(rel, raw, ftype, size, state=None):
         found, members = archives.scan_archive(rel, raw, state=state)
         findings.extend(found)
         for mrel, mtext in members:
-            both = mrel in state.polyglots
-            mscope = archives.member_scope(mrel, mtext, both)
-            findings.extend(_analyze_text(mrel, mtext, mscope, len(mtext), both))
+            view = state.polyglots.get(mrel)
+            mscope = archives.member_scope(mrel, mtext, view is not None)
+            findings.extend(_analyze_text(mrel, mtext, mscope, len(mtext), view))
             progs, outs = _capabilities_of(mrel.rsplit("!", 1)[-1], mtext, mscope)
             runs |= progs
             outside |= outs
@@ -238,7 +239,11 @@ def _scan_bytes(rel, raw, ftype, size, state=None):
         ftype = kind_by_name(rel) or "other"
         polyglot = True
     text = decode_bytes(raw)
-    findings.extend(_analyze_text(rel, text, ftype, size, polyglot))
+    view = None
+    if polyglot:
+        noisy = ftype == "other" and not evasion.looks_like_text(text)
+        view = archives.unicode_view(raw, text) if noisy else text
+    findings.extend(_analyze_text(rel, text, ftype, size, view))
     progs, outs = _capabilities_of(rel, text, ftype)
     return findings, runs | progs, outside | outs
 

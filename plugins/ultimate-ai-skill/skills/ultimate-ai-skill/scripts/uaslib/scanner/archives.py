@@ -22,6 +22,7 @@ tags removed, so text split into runs is joined again), macros and embedded
 objects are findings, and a relationship that loads a template or object from
 outside the document is a finding.
 """
+import codecs
 import html
 import io
 import re
@@ -31,7 +32,8 @@ import zlib
 
 from ..models import Finding, Severity
 from ..quarantine import Limits
-from .evasion import as_text, decompress_stream, looks_like_text, media_matches
+from .evasion import (as_text, decompress_stream, looks_like_text, media_matches, noisy_lines,
+                      stream_length)
 from .files import archive_type, classify_name, decode_bytes, kind_by_name
 
 C, H = Severity.CRITICAL, Severity.HIGH
@@ -121,6 +123,78 @@ def has_zip_tail(data):
     return b"PK\x05\x06" in data[-65557:]
 
 
+def _packed_spans(raw):
+    """Sorted (start, end, packed) byte ranges of ``raw`` that hold archive data.  ``packed``:
+    compressed data that is inspected unpacked (a deflated zip member, a gzip/bzip2/xz stream),
+    so its bytes are nothing a reader sees; otherwise archive structures and stored data, which
+    are binary noise with, possibly, text in between.  Bytes outside every range are no archive
+    data at all.  None: the layout is not known (a damaged stream)."""
+    kind = archive_type(raw[:1024])
+    cap = max(MAX_RATIO * len(raw), ARCHIVE_RATIO_MIN)
+    if kind in ("gzip", "bz2", "xz", "tar"):
+        if kind == "tar":
+            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:", tarinfo=_BoundedTarInfo) as tf:
+                while tf.next() is not None:
+                    pass
+                end = min(tf.offset, len(raw))
+        else:
+            end = stream_length(raw, kind, min(cap, SCAN_LIMITS.max_file_bytes))
+            if end is None:
+                return None
+        while end < len(raw) and raw[end] == 0:  # the zero blocks that end a tar, zero padding
+            end += 1
+        return [(0, end, kind != "tar")]
+    if kind not in ("zip", None):
+        return None
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        infos = sorted(zf.infolist(), key=lambda i: i.header_offset)
+        first = min([i.header_offset for i in infos] + [zf.start_dir])
+    last = raw.rfind(b"PK\x05\x06") + 22
+    if not 0 <= first <= last:
+        return None
+    spans, pos = [], first
+    if sum(i.file_size for i in infos) <= cap:
+        for info in infos:
+            off = info.header_offset
+            start = off + 30 + int.from_bytes(raw[off + 26:off + 28], "little") \
+                + int.from_bytes(raw[off + 28:off + 30], "little")
+            if info.compress_type != zipfile.ZIP_DEFLATED or start < pos or raw[off:off + 4] != b"PK\x03\x04":
+                continue
+            size = stream_length(raw[start:start + info.compress_size], "deflate", info.file_size)
+            if size is None or start + size > last:
+                continue
+            spans += [(pos, start, False), (start, start + size, True)]
+            pos = start + size
+    return spans + [(pos, last, False)]
+
+
+def unicode_view(raw, text):
+    """What the hidden-character checks read of a file that is text and an archive at once
+    (``text`` is ``raw`` decoded).  Archive structures and stored data are binary noise for
+    them (``noisy_lines``) and compressed data is left out (``_packed_spans``), but whatever
+    stands before the first member of a zip, after the end of its directory (the archive comment
+    included), after a compressed stream or after the end of a tar archive is no archive data and
+    is read in full: control characters there are findings however the lines are padded.  Line
+    numbers match ``text``."""
+    try:
+        spans = _packed_spans(raw)
+    except Exception:  # not an archive the layout of which is known
+        spans = None
+    if spans is None:
+        return noisy_lines(text)
+    out, pos = [], len(codecs.BOM_UTF8) if raw.startswith(codecs.BOM_UTF8) else 0
+    for start, end, packed in spans:
+        out.append(raw[pos:start].decode("utf-8", errors="replace"))
+        out.append("\n" * raw.count(b"\n", start, end) if packed
+                   else noisy_lines(raw[start:end].decode("utf-8", errors="replace")))
+        pos = max(pos, end)
+    out.append(raw[pos:].decode("utf-8", errors="replace"))
+    view = "".join(out)
+    if view.count("\n") != text.count("\n"):
+        return noisy_lines(text)  # decoded as UTF-16 or the like: byte offsets say nothing
+    return view
+
+
 class ScanState:
     """Counters shared by all archives of one candidate scan."""
 
@@ -128,8 +202,9 @@ class ScanState:
         self.limits = limits or SCAN_LIMITS
         self.files = 0
         self.total = 0
-        # members returned as text whose bytes also parse as an archive, with no extension
-        self.polyglots = set()
+        # members returned as text whose bytes also parse as an archive, with no extension:
+        # member path -> the text for the hidden-character checks (see unicode_view)
+        self.polyglots = {}
 
 
 class _Run:
@@ -350,9 +425,10 @@ def _member(mrel, name, raw, depth, run):
         else:
             _scan(mrel, raw, depth - 1, run)
         if reads_as_text(name):  # a script or document that also parses as an archive
-            run.members.append((mrel, decode_bytes(raw)))
+            text = decode_bytes(raw)
+            run.members.append((mrel, text))
             if kind_by_name(name) is None:
-                run.state.polyglots.add(mrel)
+                run.state.polyglots[mrel] = text if looks_like_text(text) else unicode_view(raw, text)
         return
     if ext in _EXT_MIME and media_matches(_EXT_MIME[ext], raw):
         return  # a real picture or font

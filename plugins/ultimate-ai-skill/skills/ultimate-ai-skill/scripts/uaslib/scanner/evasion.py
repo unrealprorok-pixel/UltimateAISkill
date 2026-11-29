@@ -381,31 +381,51 @@ def _scripts(word):
     return marks.count("\x01"), marks.count("\x02"), marks.count("\x03"), marks.count("\x04")
 
 
-def _camel_mix(word):
-    """True when the script changes only where a new capitalised part of 2+ letters starts, as
+def _camel_parts(word):
+    """None unless the script changes only where a new capitalised part of 2+ letters starts, as
     in the 1C:Enterprise names HTTPConnection-style (Latin acronym + Cyrillic word) or
-    WriteJSON-style (Cyrillic word + Latin acronym): ordinary identifiers, not look-alikes.
+    WriteJSON-style (Cyrillic word + Latin acronym).  Otherwise (own, acronym, plain, parts):
 
-    Every Cyrillic or Greek part must hold a letter that imitates no Latin letter: a part
-    spelled only with look-alikes (a brand name with its capitalised tail in Cyrillic) reads
-    as Latin, which is the deception itself."""
-    prev, length, own = None, 0, True
+    * ``own``: every Cyrillic or Greek part holds a letter that imitates no Latin letter, so
+      the part cannot be read as Latin;
+    * ``acronym``: every Latin part is written in capitals only (JSON, HTTP, EUR);
+    * ``plain``: the parts spelled only with look-alikes use letters of the Russian alphabet
+      only (rate, weight, cash-desk words do; letters borrowed from other Cyrillic alphabets
+      or from Greek are there to imitate);
+    * ``parts``: the number of parts."""
+    prev, length, parts = None, 0, 0
+    own = acronym = plain = part_own = True
     for ch, mark in zip(word, word.translate(_SCRIPT_OF)):
         if mark == "\x04":
-            return False
+            return None
         if mark not in "\x01\x02\x03":
             continue
-        if prev is not None and mark != prev:
-            if length < 2 or not ch.isupper() or not own:
-                return False
+        if mark != prev:
+            if prev is not None and (length < 2 or not ch.isupper()):
+                return None
+            own, part_own = own and part_own, mark == "\x01"
+            parts += 1
             length = 0
-        if length == 0:
-            own = mark == "\x01"
-        if ch not in _LOOKALIKE:
-            own = True
+        if mark == "\x01":
+            acronym = acronym and ch.isupper()
+        elif ch not in _LOOKALIKE:
+            part_own = True
+        elif ch not in _RUSSIAN:
+            plain = False
         prev = mark
         length += 1
-    return length >= 2 and own
+    if length < 2:
+        return None
+    own = own and part_own
+    return own, acronym, plain or own, parts
+
+
+def _camel_mix(word):
+    """True for a word that is an ordinary two-script identifier, not a look-alike: its script
+    changes only at capitalised parts (``_camel_parts``), and a part spelled only with
+    look-alikes uses Russian letters only (a rate + currency code name in 1C code)."""
+    parts = _camel_parts(word)
+    return parts is not None and parts[2]
 
 
 def _lookalike_fix(word):
@@ -616,6 +636,10 @@ _MAIL_AT = re.compile(r"@(?=[\w-]{1,63}\.)")
 _MAIL_USER_REV = re.compile(r"[\w+.-]{1,200}")
 _WWW_HOST = re.compile(r"(?i:www)\.[\w-]{1,63}(?:\.[\w-]{1,63}){0,10}")
 _LOOKALIKE = frozenset(_CYR_TO_LAT) | frozenset(_GRK_TO_LAT)
+_RUSSIAN = frozenset(map(chr, range(0x410, 0x450))) | frozenset("\u0401\u0451")
+# Top-level domains that are also ordinary field names in program code (object.name, .info).
+_FIELD_TLDS = frozenset("name info link site online id top page store shop live space news blog club tech "
+                        "cloud website jobs travel tel pro".split())
 
 
 def _label_text(label):
@@ -627,21 +651,39 @@ def _label_text(label):
     return label
 
 
-def _deceptive_host(host, bare=False):
+def _deceptive_host(host, mode=""):
     """A host name with a label that mixes Latin with Cyrillic/Greek letters, holds fullwidth
     letters, or is spelled only with Cyrillic/Greek look-alikes of Latin letters next to a Latin
     label ("apple" in Cyrillic + ".com"), whatever script is in the majority.
 
-    For a ``bare`` dotted name (no scheme, "@" or "www.", not an argument of a download command)
-    a label whose script changes only at a capitalised part is a program identifier, not a
-    look-alike (``_camel_mix``): 1C code such as a JSON reader object followed by ".name" or
-    ".link" looks like a host name ending in a top-level domain."""
+    ``mode`` says where the name stands.  "": in a link, an e-mail address or after "www." --
+    any mixed label deceives.  Otherwise it is a bare dotted name, and a label whose script
+    changes only at capitalised parts (``_camel_parts``) can be a program identifier: 1C code
+    such as a JSON reader object followed by ".name" or ".link" looks like a host name ending in
+    a top-level domain.  The label is an identifier when
+
+    * every Cyrillic part holds a letter that imitates no Latin letter ("bare" and "path"; as
+      the argument of a download command, "fetch", the Latin parts must also be acronyms in
+      capitals: a capitalised Cyrillic tail on a mixed-case Latin brand name is a spoof); or
+    * ("bare" only: no path or port follows, not a download argument) it has two parts, the
+      Latin one an acronym in capitals, the Cyrillic one spelled with Russian letters, and the
+      name ends in a field-like top-level domain (rate + currency code, then ".name")."""
     labels = [_label_text(x) for x in host.strip(".").split(".")]
     latin_label = any(x.isascii() and any(c.isalpha() for c in x) for x in labels)
+    field = labels[-1].lower() in _FIELD_TLDS
     for label in labels:
         lat, cyr, grk, wide = _scripts(label)
-        if wide or (lat and (cyr or grk) and not (bare and _camel_mix(label))):
+        if wide:
             return True
+        if lat and (cyr or grk):
+            parts = _camel_parts(label) if mode else None
+            if parts is None:
+                return True
+            own, acronym, plain, count = parts
+            if mode == "fetch" and not acronym:
+                return True
+            if not own and not (mode == "bare" and acronym and plain and count == 2 and field):
+                return True
         letters = [c for c in label if c.isalpha()]
         if latin_label and (cyr or grk) and letters and all(c in _LOOKALIKE for c in letters):
             return True
@@ -649,38 +691,45 @@ def _deceptive_host(host, bare=False):
 
 
 def _host_tokens(text):
-    """Sorted (start, end, host, bare) of the host names of ``text``: in links (after a scheme,
+    """Sorted (start, end, host, mode) of the host names of ``text``: in links (after a scheme,
     or "//" after a quote, "(" or "=" when the name ends in a top-level domain), e-mail
-    addresses (the user part too), after "www.", or bare dotted names that end in a top-level
-    domain (``bare`` True).  A "//" without a scheme is usually a comment (1C, C, JavaScript)."""
+    addresses (the user part too), after "www." (``mode`` ""), or bare dotted names that end in
+    a top-level domain (``mode`` "fetch": the argument of a download command; "path": a path or
+    port follows; else "bare").  A "//" without a scheme is usually a comment (1C, C,
+    JavaScript)."""
     if text.isascii() and "xn--" not in text.lower():
         return []
     found = {}
     for m in _LINK_HOST.finditer(text):
         s, host = m.start(), m.group(1)
         if _SCHEME_END.search(text, max(0, s - 17), s):
-            found[m.span(1)] = (host, False)
+            found[m.span(1)] = (host, "")
         elif text[s - 1:s] in ("\"", "'", "(", "=") and _ends_in_tld(host):
-            found[m.span(1)] = (host, False)
+            found[m.span(1)] = (host, "")
         elif not host.isascii() and _ends_in_tld(host) and _LINK_LIST.search(_line_before(text, s)):
-            found[m.span(1)] = (host, False)
+            found[m.span(1)] = (host, "")
     for m in _MAIL_HOST.finditer(text):
-        found[m.span(1)] = (m.group(1), False)
+        found[m.span(1)] = (m.group(1), "")
     for m in _MAIL_AT.finditer(text):
         at = m.start()
         user = _MAIL_USER_REV.match(text[max(0, at - 200):at][::-1])
         if user:
-            found[(at - user.end(), at)] = (text[at - user.end():at].strip("."), False)
+            found[(at - user.end(), at)] = (text[at - user.end():at].strip("."), "")
     for m in _WWW_HOST.finditer(text):
-        found[m.span()] = (m.group(), False)
+        found[m.span()] = (m.group(), "")
     for m in _HOST_RE.finditer(text):
         host = m.group().rstrip(".")
         if _ends_in_tld(host):
-            bare = host.isascii() or not _FETCH_ARG.search(_line_before(text, m.start()))
-            found.setdefault(m.span(), (host, bare))
+            mode = "bare"
+            if not host.isascii():
+                if _fetch_arg(_line_before(text, m.start())):
+                    mode = "fetch"
+                elif _PATH_NEXT.match(text, m.start() + len(host)):
+                    mode = "path"
+            found.setdefault(m.span(), (host, mode))
         if len(found) >= _MAX_SPANS:
             break
-    return sorted((a, b, h, bare) for (a, b), (h, bare) in found.items())
+    return sorted((a, b, h, mode) for (a, b), (h, mode) in found.items())
 
 
 def _ends_in_tld(host):
@@ -695,11 +744,16 @@ _SCHEME_END = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]{0,15}:$")
 # target of a markdown reference definition ("[name]: //host/path").
 _LINK_LIST = re.compile(r"(?i:\bsrcset\s{0,3}=\s{0,3}[\"'][^\"'<>\n]{0,240}[\s,]$)"
                         r"|^[ \t>]{0,8}\[[^\]\n]{1,120}\]:[ \t]{1,8}$")
-# The name is an argument of a command or call that downloads: a host, whatever it looks like.
-_FETCH_ARG = re.compile(
+# A download command or call.  A bare name that is its argument is a host, whatever it looks like.
+_FETCH_CMD = re.compile(
     r"(?i:(?<![\w.-])(?:curl|wget|aria2c|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|fetch"
     r"|urlopen|urlretrieve|downloadstring|downloadfile|(?:requests|httpx|axios|session)\.(?:get|post|put|request)"
-    r"|git\s{1,3}clone|scp|ssh)(?![\w-]))[^\n|;&]{0,240}$")
+    r"|git\s{1,3}clone|scp|ssh)(?![\w-]))")
+# Between the command and its argument: no pipe, no end of the command and no "+" (a command
+# line glued together from strings: what follows the "+" is a variable of the program).
+_ARGS_END = re.compile(r"[|;&+]")
+_ARG_SPLIT = re.compile(r"[.!?:]*(?:[\s\"'`(){}\[\],=]+|$)")
+_PATH_NEXT = re.compile(r"/|:[0-9/]")
 _LINE_BACK = 260
 
 
@@ -709,9 +763,25 @@ def _line_before(text, pos):
     return text[max(lo, text.rfind("\n", lo, pos) + 1):pos]
 
 
+def _fetch_arg(before):
+    """Is a name that follows ``before`` (the start of its line) an argument of a download
+    command?  Only options, paths and other arguments may stand between the command and the
+    name: a plain word of a non-Latin language there is prose ("get it with <command> and
+    print the field ..."), so the command is only mentioned."""
+    last = None
+    for last in _FETCH_CMD.finditer(before):
+        pass
+    if last is None:
+        return False
+    gap = before[last.end():]
+    if _ARGS_END.search(gap):
+        return False
+    return not any(w.isalpha() and not w.isascii() for w in _ARG_SPLIT.split(gap))
+
+
 def _host_spans(hosts):
-    return [(a, b) for a, b, h, bare in hosts
-            if (not h.isascii() or "xn--" in h.lower()) and _deceptive_host(h, bare)]
+    return [(a, b) for a, b, h, mode in hosts
+            if (not h.isascii() or "xn--" in h.lower()) and _deceptive_host(h, mode)]
 
 
 def _in_host(hosts, starts, s, e):
@@ -1137,6 +1207,28 @@ def decompress_stream(data, comp, cap):
     return result, True, truncated
 
 
+def stream_length(data, comp, cap):
+    """How many bytes of ``data`` the compressed stream at its start takes (every member of a
+    multi-member gzip/bzip2/xz stream), or None when it does not unpack cleanly to at most
+    ``cap`` bytes.  What follows the stream is not compressed data."""
+    rest, total = data, 0
+    while True:
+        d = _decompressor(comp)
+        if d is None:
+            return None
+        try:
+            chunk = d.decompress(rest, cap - total + 1) if comp in ("gzip", "zlib", "deflate") \
+                else d.decompress(rest, max_length=cap - total + 1)
+        except _DECOMPRESS_ERRORS:
+            return None
+        total += len(chunk)
+        if not d.eof or total > cap:
+            return None
+        rest = d.unused_data
+        if comp not in _NEXT_MEMBER or not rest.startswith(_NEXT_MEMBER[comp]):
+            return len(data) - len(rest)
+
+
 def as_text(raw):
     """Decoded text if ``raw`` is mostly printable text (90 %), else None."""
     if not raw:
@@ -1160,14 +1252,55 @@ def looks_like_text(s):
 _NON_PRINTABLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]")
 
 
-def text_lines(text):
-    """``text`` with every line that is not text-like (over 10 % non-printable characters)
-    emptied.  Line numbers stay the same."""
+# What the hidden-character checks still look for in a line of binary noise.  Each shape is
+# rare in random bytes (together about one in 15 MB) and each is what hides text from a
+# reader: a terminal escape sequence with parameters that conceals, recolours or erases text or
+# moves the cursor back (without parameters: when another sequence follows), an OSC sequence (a
+# hyperlink, a window title), a run of invisible characters or one inside a word, a run of tag
+# characters, a bidirectional override beside text, and a link.
+_SEEN = "[^\x00-\x1f\x7f-\x9f\ufffd]"
+_ZW3 = "\u200b-\u200d\u2060-\u2064\ufeff\u180e\u206a-\u206f"
+_BIDI9 = "\u202a-\u202e\u2066-\u2069"
+_CSI = "(?:\x1b\\[|\x9b)"
+_SIGNAL = re.compile(
+    _CSI + "[0-9;?]{1,16}[mKJHfADFG]|" + _CSI + "[mKJHfADFGsu](?=[\x1b\x9b])|\x1b\\][0-9]{1,4};"
+    "|[" + _ZW3 + "]{2,}|[" + _ZW3 + "](?<=\\w\\w[" + _ZW3 + "])(?=\\w\\w)"
+    "|[" + _TAG + "]{2,}"
+    "|[" + _BIDI9 + "](?=" + _SEEN + "{6})|[" + _BIDI9 + "](?<=" + _SEEN + "{6}[" + _BIDI9 + "])"
+    "|://[^\\s\"'<>\\\\\x00-\x1f\x7f-\x9f\ufffd]{1,300}")
+# Control characters other than the two that start an escape sequence: a terminal acts on them
+# (or drops them) in the middle of a sequence, so they are dropped before the shapes are matched.
+_NOISE_CTRL = re.compile("[\x00-\x1a\x1c-\x1f\x7f-\x9a\x9c-\x9f]")
+_SEEN_RUN = re.compile(_SEEN + "{0,24}")
+
+
+def _signals(line):
+    """The parts of a noisy line that the hidden-character checks must still see (the matches
+    of ``_SIGNAL`` with the readable text around them), joined by spaces."""
+    line = _NOISE_CTRL.sub("", line)
+    out = []
+    for m in _SIGNAL.finditer(line):
+        lo, hi = m.span()
+        if line.startswith("://", lo):
+            scheme = _SCHEME_END.search(line, max(0, lo - 17), lo + 1)
+            if scheme is None:
+                continue
+            lo = scheme.start()
+        lo -= _SEEN_RUN.match(line[max(0, lo - 24):lo][::-1]).end()
+        out.append(line[lo:_SEEN_RUN.match(line, hi).end()])
+    return " ".join(out)
+
+
+def noisy_lines(text):
+    """``text`` that is partly binary, as the hidden-character checks should see it: a line that
+    is not text-like (over 10 % non-printable characters) keeps only its ``_signals``, so random
+    bytes are not reported as hidden characters, and padding a line with control characters
+    does not switch the checks off for what the line hides.  Line numbers stay the same."""
     lines = text.split("\n")
     for i, line in enumerate(lines):
         if not line.isascii() or not line.isprintable():
             if len(_NON_PRINTABLE.findall(line)) * 10 > len(line):
-                lines[i] = ""
+                lines[i] = _signals(line)
     return "\n".join(lines)
 
 
