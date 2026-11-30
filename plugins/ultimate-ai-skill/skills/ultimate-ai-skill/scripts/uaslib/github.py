@@ -61,30 +61,40 @@ def _field(obj, key: str, typ, url: str = ""):
 
 
 def _owner(value) -> str:
-    if not isinstance(value, str) or len(value) > 39 or not _OWNER_RE.match(value):
+    if not isinstance(value, str) or len(value) > 39 or not _OWNER_RE.fullmatch(value):
         raise ValueError("invalid GitHub owner/login: %r" % (value,))
     return value
 
 
 def _repo_name(value) -> str:
-    if (not isinstance(value, str) or len(value) > 100 or not _REPO_RE.match(value)
+    if (not isinstance(value, str) or len(value) > 100 or not _REPO_RE.fullmatch(value)
             or value in (".", "..")):
         raise ValueError("invalid GitHub repository name: %r" % (value,))
     return value
 
 
 def _sha(value) -> str:
-    if not isinstance(value, str) or not _SHA_RE.match(value.lower()):
+    if not isinstance(value, str) or not _SHA_RE.fullmatch(value.lower()):
         raise ValueError("expected a 40-hex commit sha: %r" % (value,))
     return value.lower()
 
 
-def _ref(value) -> str:
-    if (not isinstance(value, str) or not value or len(value) > 250 or not _REF_OK.match(value)
-            or ".." in value or value.startswith("-")
-            or any(seg in ("", ".", "..") for seg in value.split("/"))):
+def _ref(value, *, from_api: bool = False) -> str:
+    """User-supplied refs use the strict character set; names GitHub itself returned (the default
+    branch) only need to be safe once each segment is percent-encoded."""
+    if (not isinstance(value, str) or not value or len(value) > 250 or ".." in value
+            or value.startswith("-") or any(seg in ("", ".", "..") for seg in value.split("/"))):
+        raise ValueError("invalid git ref: %r" % (value,))
+    if from_api:
+        if any(ord(c) < 32 or ord(c) == 127 or c == "\\" for c in value):
+            raise ValueError("invalid git ref: %r" % (value,))
+    elif not _REF_OK.fullmatch(value):
         raise ValueError("invalid git ref: %r" % (value,))
     return value
+
+
+def _quote_ref(ref: str) -> str:
+    return "/".join(urllib.parse.quote(seg, safe="") for seg in ref.split("/"))
 
 
 def _path(value) -> str:
@@ -136,17 +146,21 @@ class GitHub:
         return _field(d, "created_at", str, url)
 
     def resolve_ref(self, owner: str, repo: str, ref: str | None) -> str:
-        """Commit sha for a branch/tag/sha; None means the default branch."""
-        if ref is None:
+        """Commit sha for a branch/tag/sha; None means the default branch.
+
+        Contract for an official-source target (T12): resolve once, then call
+        ``on_default_branch(owner, repo, sha)`` with the exact sha that is downloaded, never
+        re-resolve, and treat False or any exception as not official."""
+        from_api = ref is None
+        if from_api:
             ref = self.repo(owner, repo).default_branch
-        elif isinstance(ref, str) and _SHA_RE.match(ref.lower()):
+        elif isinstance(ref, str) and _SHA_RE.fullmatch(ref.lower()):
             _owner(owner), _repo_name(repo)
             return ref.lower()
         url = "%s/repos/%s/%s/commits/%s" % (
-            API, _owner(owner), _repo_name(repo),
-            "/".join(urllib.parse.quote(s, safe="") for s in _ref(ref).split("/")))
+            API, _owner(owner), _repo_name(repo), _quote_ref(_ref(ref, from_api=from_api)))
         sha = _field(self._json(url), "sha", str, url)
-        if not _SHA_RE.match(sha):
+        if not _SHA_RE.fullmatch(sha):
             raise _bad("bad commit sha", url)
         return sha
 
@@ -174,7 +188,7 @@ class GitHub:
         GitHub cannot compare (404/422: the commit is not reachable from this repository)."""
         sha = _sha(sha)
         branch = self.repo(owner, repo).default_branch
-        base = "/".join(urllib.parse.quote(s, safe="") for s in _ref(branch).split("/"))
+        base = _quote_ref(_ref(branch, from_api=True))
         url = "%s/repos/%s/%s/compare/%s...%s" % (API, _owner(owner), _repo_name(repo), base, sha)
         try:
             d = self._json(url)

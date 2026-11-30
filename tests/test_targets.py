@@ -45,6 +45,13 @@ class TargetsTest(unittest.TestCase):
             self.assertEqual(t.kind, "unknown", text[:20])
             self.assertEqual(t.raw, text)
 
+    def test_patterns_reject_trailing_newline(self):
+        from uaslib import targets
+        for pat, text in ((targets._BARE, "a/b\n"), (targets._GH, "github.com/a/b/x\n"),
+                          (targets._SKILLS_SH, "skills.sh/a/b\n"), (targets._PLUGIN, "p@m\n"),
+                          (targets._SUB_OK, "a/b\n"), (targets._REF_OK, "main\n")):
+            self.assertIsNone(pat.match(text), text)
+
     def test_unicode_lookalike_owner_repo_rejected(self):
         for text in ["github.com/anthropics/sKills", "github.com/аnthropics/skills",
                      "аnthropics/skills", "anthropics/sKills"]:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -65,7 +66,10 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
         self.github_host = github_host
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if urllib.parse.urlsplit(req.full_url).scheme == "https"                 and urllib.parse.urlsplit(newurl).scheme.lower() != "https":
+        if urllib.parse.urlsplit(req.full_url).scheme == "https" \
+                and urllib.parse.urlsplit(newurl).scheme.lower() != "https":
+            if fp is not None:
+                fp.close()
             raise HttpError("refusing redirect from https to a non-https URL", code, req.full_url)
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None and not _token_allowed(newurl, self.github_host):
@@ -177,7 +181,7 @@ class Http:
                 raise RateLimited("rate limit exceeded", e.code, url,
                                   _int_or_none(e.headers.get("X-RateLimit-Reset"))) from None
             raise HttpError("HTTP %d" % e.code, e.code, url) from None
-        except (urllib.error.URLError, OSError, ValueError) as e:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
             raise HttpError("request failed: %s" % e, None, url) from None
         if len(data) > max_bytes:
             raise HttpError("response too large", None, url)

@@ -62,6 +62,50 @@ class RepoTest(unittest.TestCase):
         self.assertEqual(fake.requests, [])
 
 
+class NewlineTest(unittest.TestCase):
+    def test_trailing_newline_rejected_without_request(self):
+        g, fake = gh({})
+        calls = (lambda: g.repo("o\n", "r"), lambda: g.repo("o", "r\n"),
+                 lambda: g.user_created_at("o\n"), lambda: g.tree("o", "r", SHA + "\n"),
+                 lambda: g.raw("o", "r\n", SHA, "a"), lambda: g.raw("o", "r", SHA + "\n", "a"),
+                 lambda: g.tarball("o", "r", SHA + "\n"), lambda: g.resolve_ref("o", "r", SHA + "\n"),
+                 lambda: g.resolve_ref("o", "r", "main\n"),
+                 lambda: g.on_default_branch("o", "r", SHA + "\n"))
+        for call in calls:
+            with self.assertRaises(ValueError):
+                call()
+        self.assertEqual(fake.requests, [])
+
+    def test_api_sha_with_newline_is_http_error(self):
+        g, _ = gh({API + "/repos/o/r/commits/main": {"sha": SHA + "\n"}})
+        with self.assertRaises(HttpError):
+            g.resolve_ref("o", "r", "main")
+
+
+class ApiBranchTest(unittest.TestCase):
+    def test_api_default_branch_with_valid_special_chars(self):
+        for name, quoted in (("dev+1", "dev%2B1"), ("main@x", "main%40x"), ("иx", "%D0%B8x"),
+                             ("rel/1.0", "rel/1.0")):
+            g, fake = gh({API + "/repos/o/r": dict(REPO_JSON, default_branch=name),
+                          API + "/repos/o/r/commits/" + quoted: {"sha": SHA},
+                          API + "/repos/o/r/compare/%s...%s" % (quoted, SHA): {"status": "identical"}})
+            self.assertEqual(g.resolve_ref("o", "r", None), SHA)
+            self.assertTrue(g.on_default_branch("o", "r", SHA))
+
+    def test_api_default_branch_dangerous_rejected(self):
+        for name in ("a\nb", "a/../b", "-x", "a\x00", "a//b", "a\\b"):
+            g, _ = gh({API + "/repos/o/r": dict(REPO_JSON, default_branch=name)})
+            with self.assertRaises(ValueError, msg=repr(name)):
+                g.resolve_ref("o", "r", None)
+
+    def test_user_ref_stays_strict(self):
+        g, fake = gh({})
+        for ref in ("dev+1", "main@x", "иx"):
+            with self.assertRaises(ValueError):
+                g.resolve_ref("o", "r", ref)
+        self.assertEqual(fake.requests, [])
+
+
 class UserTest(unittest.TestCase):
     def test_created_at(self):
         g, _ = gh({API + "/users/octo": {"created_at": "2011-01-25T18:44:36Z"}})
@@ -165,6 +209,11 @@ class OnDefaultBranchTest(unittest.TestCase):
         with self.assertRaises(RateLimited):
             g.on_default_branch("o", "r", SHA)
 
+    def test_422_compare_is_false(self):
+        g, _ = gh({API + "/repos/o/r": REPO_JSON,
+                   API + "/repos/o/r/compare/main..." + SHA: HttpError("HTTP 422", 422)})
+        self.assertFalse(g.on_default_branch("o", "r", SHA))
+
     def test_missing_status(self):
         g, _ = gh({API + "/repos/o/r": REPO_JSON, API + "/repos/o/r/compare/main..." + SHA: {}})
         with self.assertRaises(HttpError):
@@ -206,6 +255,7 @@ class RawTarballTest(unittest.TestCase):
 
         GitHub(Spy({})).tarball("o", "r", SHA, max_bytes=123)
         self.assertEqual(seen["max_bytes"], 123)
+        self.assertIs(seen["use_cache"], False)
 
 
 class SearchTest(unittest.TestCase):
@@ -215,8 +265,11 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(g.search_repos("a b&c=d #x"), [{"full_name": "a/b"}])
 
     def test_search_repos_per_page_clamped(self):
-        g, fake = gh({API + "/search/repositories?q=x&per_page=100": {"items": []}})
+        g, fake = gh({API + "/search/repositories?q=x&per_page=100": {"items": []},
+                      API + "/search/repositories?q=x&per_page=1": {"items": []}})
         g.search_repos("x", per_page=500)
+        g.search_repos("x", per_page=0)
+        self.assertEqual([u.rsplit("=", 1)[1] for u in fake.requests], ["100", "1"])
 
     def test_search_repos_malformed(self):
         g, _ = gh({API + "/search/repositories?q=x&per_page=20": {"items": "no"}})
@@ -273,6 +326,23 @@ class RedirectTest(unittest.TestCase):
         for u in ("http://api.github.com/x", "http://evil.com/x"):
             with self.assertRaises(HttpError):
                 self.redirect(u)
+
+    def test_refused_downgrade_closes_response(self):
+        from unittest import mock
+        fp = mock.Mock()
+        req = urllib.request.Request("https://api.github.com/x")
+        with self.assertRaises(HttpError):
+            uhttp._SafeRedirect().redirect_request(req, fp, 302, "Found", {}, "http://evil.com/x")
+        fp.close.assert_called_once()
+
+    def test_http_client_exceptions_become_http_error(self):
+        import http.client
+        from unittest import mock
+        h = Http(cache_dir=None, user_agent="UA", github_token=None, min_interval={})
+        for exc in (http.client.IncompleteRead(b"abc"), http.client.InvalidURL("bad")):
+            with mock.patch.object(h._opener, "open", side_effect=exc):
+                with self.assertRaises(HttpError):
+                    h.get_bytes("https://example.com/x", use_cache=False)
 
     def test_cross_host_drops_auth(self):
         self.assertEqual(self.auth(self.redirect("https://codeload.github.com/a/b/tar.gz/x")), [])

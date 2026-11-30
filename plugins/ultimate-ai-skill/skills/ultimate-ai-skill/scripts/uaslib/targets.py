@@ -7,14 +7,14 @@ from .models import RepoRef, Target
 
 _OWNER = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
 _REPO = r"[A-Za-z0-9._-]+"
-_BARE = re.compile(rf"^({_OWNER})/({_REPO})$", re.ASCII)
-_GH = re.compile(rf"^(?:https?://)?(?:www\.)?github\.com/({_OWNER})/({_REPO})(?:/(.*))?$", re.I | re.ASCII)
-_SKILLS_SH = re.compile(rf"^(?:https?://)?(?:www\.)?skills\.sh/({_OWNER})/({_REPO})(?:/([^/?#]+))?/?$", re.I | re.ASCII)
-_PLUGIN = re.compile(r"^([a-z0-9][a-z0-9._-]*)@([a-z0-9][a-z0-9_-]*)$", re.I | re.ASCII)
+_BARE = re.compile(rf"^({_OWNER})/({_REPO})\Z", re.ASCII)
+_GH = re.compile(rf"^(?:https?://)?(?:www\.)?github\.com/({_OWNER})/({_REPO})(?:/(.*))?\Z", re.I | re.ASCII)
+_SKILLS_SH = re.compile(rf"^(?:https?://)?(?:www\.)?skills\.sh/({_OWNER})/({_REPO})(?:/([^/?#]+))?/?\Z", re.I | re.ASCII)
+_PLUGIN = re.compile(r"^([a-z0-9][a-z0-9._-]*)@([a-z0-9][a-z0-9_-]*)\Z", re.I | re.ASCII)
 _VALUE_FLAGS = {"--skill", "-s", "--ref", "--branch", "-b", "--agent", "-a"}
 _MAX_LEN = 2000
-_SUB_OK = re.compile(r"^[A-Za-z0-9._@+/-]+$", re.ASCII)
-_REF_OK = re.compile(r"^[A-Za-z0-9._/-]+$", re.ASCII)
+_SUB_OK = re.compile(r"^[A-Za-z0-9._@+/-]+\Z", re.ASCII)
+_REF_OK = re.compile(r"^[A-Za-z0-9._/-]+\Z", re.ASCII)
 
 
 def _safe_path(value: str, pattern) -> bool:
