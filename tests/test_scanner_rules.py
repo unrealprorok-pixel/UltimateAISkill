@@ -179,7 +179,7 @@ class TestReport(ScannerTestCase):
     def test_text_only(self):
         r = scan(make_tree(self.tmp / "a", {"SKILL.md": "hello"}), kind="skill")
         self.assertTrue(r.text_only)
-        self.assertEqual(r.verdict, Verdict.YELLOW)  # placeholder until the verdict engine exists
+        self.assertEqual(r.verdict, Verdict.GREEN)
         r = scan(make_tree(self.tmp / "b", BENIGN_SKILL), kind="skill")
         self.assertFalse(r.text_only)
         r = scan(make_tree(self.tmp / "c", {"SKILL.md": DANGER["curl_bash"]}), kind="skill")

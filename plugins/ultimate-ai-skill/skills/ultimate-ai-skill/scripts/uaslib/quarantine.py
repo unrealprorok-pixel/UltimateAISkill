@@ -231,6 +231,7 @@ class QuarantineMeta:
     patches: list
     meta_findings: list
     agent_raise: "dict | None"
+    scan: "dict | None" = None  # {"verdict", "tree_hash", "at"} of the last scan
 
 
 def _qroot() -> Path:

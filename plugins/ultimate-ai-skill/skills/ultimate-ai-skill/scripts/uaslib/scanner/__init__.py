@@ -18,6 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
+from ..verdict import compute_verdict
 from . import archives, evasion, manifests, network
 from .files import BINARY_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
@@ -299,7 +300,7 @@ def _scan_file(full, rel, ftype, size, state, hosts=None):
     return findings + found, progs, outs, False
 
 
-def scan(root, *, kind, rejected=(), extra_findings=()):
+def _scan(root, *, kind, rejected=(), extra_findings=()):
     root = Path(root)
     findings = []
     runs, outside, hosts = set(), set(), set()
@@ -364,11 +365,28 @@ def scan(root, *, kind, rejected=(), extra_findings=()):
     text_only = (not exec_hit and not caps.autorun
                  and all(k in ("instructions", "config", "media") for k in file_kinds))
     return ScanReport(
-        # Placeholder: verdict.compute_verdict (Task 10) replaces this value.
-        verdict=Verdict.YELLOW,
+        verdict=compute_verdict(findings, official=False, text_only=text_only),
         findings=findings,
         capabilities=Capabilities(network=sorted(hosts), runs_programs=sorted(runs),
                                   reads_outside_project=sorted(outside), autorun=caps.autorun),
         text_only=text_only,
         stats={"files": n_files, "bytes": n_bytes},
     )
+
+
+def scan(root, *, kind, rejected=(), extra_findings=()):
+    """Scan a candidate folder. Fails closed: any error becomes a high finding and a red verdict."""
+    try:
+        return _scan(root, kind=kind, rejected=rejected, extra_findings=extra_findings)
+    except Exception as exc:  # includes MemoryError; never a crash or a silent pass
+        finding = Finding("UAS-SCAN-006", Severity.HIGH, "unscannable",
+                          "The scan failed part-way, so the candidate was not fully inspected",
+                          evidence=type(exc).__name__)
+        return ScanReport(
+            verdict=Verdict.RED,
+            findings=[finding, *(extra_findings or ())],
+            capabilities=Capabilities(autorun=[{"type": "unknown", "name": "(not inspected)",
+                                                "command": ""}]),
+            text_only=False,
+            stats={"files": 0, "bytes": 0},
+        )
