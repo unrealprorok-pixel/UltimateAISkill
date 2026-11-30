@@ -32,8 +32,8 @@ from .github import LINK_MODE, RAW, TreeTruncated
 from .http import HttpError, RateLimited
 from .models import Finding, Severity
 from .official import is_official_repo, load_official, official_marketplace_repo
-from .quarantine import NameSet, path_problem, write_new
-from .scanner import manifests, name_findings, typosquat
+from .quarantine import Limits, NameSet, path_problem, write_new
+from .scanner import manifests, name_findings, rejected_finding, typosquat
 from .scanner.evasion import reveal
 from .scanner.files import INERT_MEDIA_EXT, kind_by_name
 from .targets import _OWNER, _REPO
@@ -47,6 +47,7 @@ MAX_SKILL_MD = 256_000  # bytes of a SKILL.md read for its name
 MAX_MANIFESTS = 30  # manifests and the configurations they name, read by one quick check; more is high
 MAX_COMPONENT_MD = 15  # SKILL.md / command / agent Markdown read; more means "not every component read"
 MAX_INDEX = 5_000_000
+MAX_REJECT_FINDINGS = 20  # one finding per file that fetch will reject, then one for the rest
 EXEC_MODE = "100755"
 _MARKETPLACE_FILES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
 _MCP_NAMES = (".mcp.json", "mcp.json")
@@ -424,9 +425,11 @@ def _named_files(rel: str, data: bytes, lower: dict, folders: set) -> tuple:
                     hit = lower.get(target.lower()) if target else None
                     if hit:
                         out.append(hit)
-                    elif out is mds and target and target.lower() in folders:
-                        out.extend(lower[k] for k in sorted(lower) if k.startswith(target.lower() + "/")
-                                   and k.endswith((".md", ".mdx")))
+                    elif out is mds and target is not None and (target == "" or target.lower() in folders):
+                        # a folder of commands or agents; the plugin root ("./") means its own .md files only,
+                        # as manifests.inspect reads it
+                        out.extend(lower[k] for k in sorted(lower) if k.endswith((".md", ".mdx")) and (
+                            k.startswith(target.lower() + "/") if target else "/" not in k))
     return configs, mds
 
 
@@ -491,15 +494,46 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path) -> tuple
     return findings + found, kind, len(caps.autorun), complete
 
 
-def _file_findings(files, kind) -> list:
-    out = []
-    for rel, e in files:
-        if e.mode == LINK_MODE:
-            out.append(Finding("UAS-META-003", Severity.HIGH, "unscannable",
-                               "Contains a symbolic link, which is rejected on download and cannot be inspected",
-                               file=rel))
-        else:
-            out.extend(name_findings(rel, kind))
+def fetch_rejections(entries, sub: str = "", limits: Limits | None = None) -> list:
+    """The entries under ``sub`` that quarantine.fetch_github will reject, with the same reasons and in
+    the same order (links, unsafe or reserved names, size and count limits, name collisions);
+    folders and submodules are skipped as the fetch skips them."""
+    limits = limits or Limits()
+    prefix = sub + "/" if sub else ""
+    names, out, files, total = NameSet(), [], 0, 0
+    for e in entries:
+        if not e.path.startswith(prefix) or len(e.path) == len(prefix) or e.type in ("tree", "commit"):
+            continue
+        rel = e.path[len(prefix):]
+        why = "special" if e.type != "blob" else "link" if e.mode == LINK_MODE else path_problem(rel)
+        if why is None:
+            size, segs = e.size or 0, rel.split("/")
+            if e.size is not None and e.size > limits.max_file_bytes:
+                why = "oversize"
+            elif files >= limits.max_files:
+                why = "too_many_files"
+            elif total + size > limits.max_total_bytes:
+                why = "total_size"
+            elif names.clash(segs):
+                why = "collision"
+            else:
+                names.add(segs)
+                files, total = files + 1, total + size
+        if why:
+            out.append({"name": rel, "reason": why})
+    return out
+
+
+def _file_findings(entries, sub, files, kind) -> list:
+    """Name-only findings, and the scan's own finding for every file the fetch will reject."""
+    out = [f for rel, e in files if e.mode != LINK_MODE for f in name_findings(rel, kind)]
+    rejected = fetch_rejections(entries, sub)
+    out += [rejected_finding(r["name"], r["reason"]) for r in rejected[:MAX_REJECT_FINDINGS]]
+    if len(rejected) > MAX_REJECT_FINDINGS:
+        rest = rejected[MAX_REJECT_FINDINGS]
+        out.append(replace(rejected_finding(rest["name"], rest["reason"]),
+                           evidence="%s; %d more files will be rejected" % (rest["reason"],
+                                                                           len(rejected) - MAX_REJECT_FINDINGS)))
     return out
 
 
@@ -646,7 +680,7 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
                                            popular=popular, extra_names=[asked])
         out["inventory"] = inventory(files, kind)
         out["inventory"].update(autorun=autorun, components_read=complete)
-        findings += _file_findings(files, kind) + found
+        findings += _file_findings(entries, sub, files, kind) + found
     out["target"].update(sha=sha, subpath=sub)
     index = official_marketplace_index or {}
     alternative = (index.get("%s/%s" % (ref.full.lower(), sub.lower())) if sub else None) or index.get(ref.full.lower())

@@ -23,7 +23,7 @@ from . import archives, evasion, manifests, network
 from .files import BINARY_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
 
-__all__ = ["scan", "scan_text", "classify", "RULES", "name_findings"]
+__all__ = ["scan", "scan_text", "classify", "RULES", "name_findings", "rejected_finding"]
 
 # Same as the quarantine per-file limit: larger files are rejected earlier, and a file
 # that still exceeds the cap here is reported instead of being silently truncated.
@@ -137,6 +137,14 @@ def _path_findings(rel, kind):
     if name in _MCP_NAMES and not (kind == "plugin" and len(parts) == 1):
         out.append(("UAS-SETTINGS-003", "Contains an MCP server configuration outside the root of a plugin"))
     return out
+
+
+def rejected_finding(name, reason):
+    """The finding for an entry the quarantine rejected (or, in the quick check, will reject)."""
+    name, reason = str(name), str(reason)
+    return Finding("UAS-SCAN-001", Severity.HIGH, "unscannable",
+                   REJECT_MESSAGES.get(reason, "A file was rejected during unpacking and could not be inspected"),
+                   file=name.replace("\\", "/") or None, evidence=reason[:EVIDENCE_MAX])
 
 
 def _settings_findings(rel, kind):
@@ -358,12 +366,7 @@ def _scan(root, *, kind, rejected=(), extra_findings=()):
             outside |= outs
 
     for item in rejected or ():
-        name = str(item.get("name", ""))
-        reason = str(item.get("reason", ""))
-        findings.append(Finding(
-            "UAS-SCAN-001", Severity.HIGH, "unscannable",
-            REJECT_MESSAGES.get(reason, "A file was rejected during unpacking and could not be inspected"),
-            file=name.replace("\\", "/") or None, evidence=reason[:EVIDENCE_MAX]))
+        findings.append(rejected_finding(item.get("name", ""), item.get("reason", "")))
     findings.extend(extra_findings or ())
 
     try:
