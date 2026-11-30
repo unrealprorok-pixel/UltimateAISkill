@@ -136,9 +136,15 @@ def cmd_show(args) -> None:
     truncated = size > len(raw) or len(text) > SHOW_LIMIT
     if truncated:
         text = text[:SHOW_LIMIT]
-        cut = text.rfind("\\u{")
+        # Do not leave half of a revealed \u{XXXX} sequence (at most 10 characters) at the cut.
+        # Only the last 12 characters are looked at, so a stray "\u{" earlier hides nothing.
+        cut = text.rfind("\\u{", max(0, len(text) - 12))
         if cut != -1 and "}" not in text[cut:]:
-            text = text[:cut]  # do not leave half of a revealed \u{XXXX} sequence
+            text = text[:cut]
+        elif text.endswith("\\u"):
+            text = text[:-2]
+        elif text.endswith("\\"):
+            text = text[:-1]
         text += "\n[... truncated ...]"
     jsonout.emit({"path": args.relpath, "binary": False, "size": size, "truncated": truncated,
                   "content": "%s\n%s\n%s" % (START_MARK, text, END_MARK)})

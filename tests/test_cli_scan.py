@@ -236,6 +236,32 @@ class ShowTest(_Base):
         self.assertTrue(body.endswith("}"), body[-12:])
         self.assertIn("\\u{200B}", body)
 
+    def body_of(self, content):
+        qid = self.fetch({"SKILL.md": content}, name="t%d" % id(content))["quarantine_id"]
+        _, r = self.show(qid, "SKILL.md")
+        self.assertTrue(r["truncated"])
+        start = r["content"].index("\n") + 1
+        return r["content"][start:].split("\n[... truncated ...]")[0]
+
+    def test_show_stray_reveal_prefix_does_not_hide_content(self):
+        for head in ("see \\u{ here ", "\\u{", "\\u{ "):
+            with self.subTest(head=head):
+                body = self.body_of(head + "y" * 30000)
+                self.assertGreaterEqual(len(body), 20000 - 12)
+
+    def test_show_cut_inside_reveal_sequence(self):
+        # the revealed form of one zero-width space is 8 characters: \u{200B}
+        for before_end in (1, 2, 3, 5, 7):  # characters of the sequence left before the cut
+            with self.subTest(before_end=before_end):
+                body = self.body_of("a" * (20000 - before_end) + "\u200b" + "b" * 500)
+                self.assertGreaterEqual(len(body), 20000 - 12)
+                self.assertNotRegex(body, r"\\(u(\{[0-9A-F]*)?)?$")
+
+    def test_show_cut_after_three_zero_width_characters(self):
+        body = self.body_of("a" * (20000 - 20) + "\u200b" * 3 + "b" * 500)
+        self.assertGreaterEqual(len(body), 20000 - 12)
+        self.assertNotRegex(body, r"\\(u(\{[0-9A-F]*)?)?$")
+
     def test_show_binary_and_bad_encoding(self):
         qid = self.fetch({"SKILL.md": HEAD + "x", "b.bin": b"\x00\x01\x02" * 50,
                           "l.txt": b"caf\xe9 ok"})["quarantine_id"]
