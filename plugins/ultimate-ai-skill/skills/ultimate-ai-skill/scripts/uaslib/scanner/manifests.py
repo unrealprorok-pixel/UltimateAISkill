@@ -1201,27 +1201,346 @@ def _markdown_file(inv, rel):
 
 
 # ---- agents/openai.yaml (Codex) ----------------------------------------------------------------
-_YAML_PAIR = re.compile(r"""["']?([\w.-]+)["']?[ \t]*:[ \t]*(.*)""")
-_FLOW_MAP = re.compile(r"\{[^{}\n]*\}")
-_FLOW_PAIR = re.compile(r"""([\w.-]+)[ \t]*:[ \t]*("[^"\n]*"|'[^'\n]*'|[^,{}\[\]\n]+)""")
-# Places that declare an MCP item: a type key of mcp, an mcp key, an alias or a merge key standing for
-# an item.  More of them than MCP items read means an item the scanner could not read.  Keys count
-# only where a key stands (a line start after an optional "- ", or after "{" or ","), and they are
-# counted after _mark_view, so prose in quoted values and comments is no mark.
-_KEY_AT = r"""(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)"""
-_MCP_MARK = re.compile(_KEY_AT + r"""(?:type[ \t]*:[ \t]*(?:!!\w+[ \t]+)?mcp\b|mcp[ \t]*:)"""
-                       r"""|^[ \t]*-[ \t]+\*[\w-]+[ \t]*$|[\[,][ \t]*\*[\w-]+[ \t]*[,\]]|<<[ \t]*:""", re.I | re.M)
-_QUOTED = re.compile(r""""(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'""")
-_COMMENT = re.compile(r"(?:^|[ \t])#[^\n]*", re.M)
+# A strict reader for the YAML subset these files use: block items of "key: value" lines (with one
+# level of nested mappings, lists and block scalars), flow mappings and sequences, plain and quoted
+# scalars; tags and anchors are dropped.  Whatever falls outside the subset is an unread part.  An
+# item read in full is judged by what it holds.  An unread part is never dropped: it is listed, and
+# it is high when its raw text names a command, an address, mcp or stdio, holds an escape, or refers
+# to content elsewhere (an alias or a merge key).
+_RISKY = re.compile(r"command|url|mcp|stdio|\\|<<|\*[A-Za-z_]", re.I)
+_ITEM_KEYS = frozenset(("type", "value", "name", "command", "args", "url", "transport", "mcp"))
+_CONTAINERS = frozenset(("dependencies", "tools"))
+# node properties (tags, anchors) before a node, or alone at the end of a line
+_PROPS = re.compile(r"(?:[!&][^\s,\[\]{}]*(?:[ \t]+|$))*")
+_DQ = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+_SQ = re.compile(r"'((?:[^'\n]|'')*)'")
+_DQ_ESC = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(.))", re.S)
+_DQ_SIMPLE = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "/": "/", " ": " "}
+_FLOW_PLAIN = re.compile(r"[^,\[\]{}\n]*")
+_FLOW_KEY = re.compile(r"[\w.$-]+")
+_BLOCK_KEY = re.compile(r"""(?:[!&][^\s,\[\]{}]*[ \t]+)*("(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'|[\w.$-]+)[ \t]*:"""
+                        r"""(?=[ \t]|$)""")
+_LINE = ("line",)  # where an item starts; ("line", key): where its key is (tuples never clash with keys)
 
 
-def _mark_view(text):
-    """``text`` with each quoted scalar replaced by its word (a quoted key or a one-word value such
-    as "mcp") or by an empty pair of quotes (prose), then with comments removed."""
-    def word(m):
-        inner = m.group()[1:-1]
-        return inner if re.fullmatch(r"[\w.-]+", inner) else '""'
-    return _COMMENT.sub("", _QUOTED.sub(word, text))
+class _Unread(ValueError):
+    """A part of an agents/openai.yaml outside the subset the strict reader reads."""
+
+
+def _dq_text(body):
+    def one(m):
+        h = m.group(1) or m.group(2) or m.group(3)
+        if h:
+            try:
+                return chr(int(h, 16))
+            except (ValueError, OverflowError):
+                raise _Unread from None
+        if m.group(4) not in _DQ_SIMPLE:
+            raise _Unread
+        return _DQ_SIMPLE[m.group(4)]
+    return _DQ_ESC.sub(one, body)
+
+
+def _quoted(s, i):
+    """(text, end) of a quoted scalar at s[i], or None when s[i] is no quote."""
+    if s[i:i + 1] not in ('"', "'"):
+        return None
+    m = (_DQ if s[i] == '"' else _SQ).match(s, i)
+    if m is None:
+        raise _Unread  # an unclosed quote
+    return (_dq_text(m.group(1)) if s[i] == '"' else m.group(1).replace("''", "'")), m.end()
+
+
+def _ws(s, i):
+    while i < len(s) and s[i] in " \t":
+        i += 1
+    return i
+
+
+def _end(s, i):
+    """Only whitespace or a comment may follow a value."""
+    i = _ws(s, i)
+    if i < len(s) and not (s[i] == "#" and s[i - 1:i] in (" ", "\t")):
+        raise _Unread
+
+
+def _plain_ok(text, c):
+    """A plain scalar must not start with an indicator, and must not hold a key separator."""
+    if (c and c in "*&!%@`?|>") or (c == "-" and text[1:2] in (" ", "\t")):
+        raise _Unread
+    if ": " in text or "\t#" in text or " #" in text or text.endswith(":"):
+        raise _Unread
+    return text
+
+
+def _flow(s, i, depth=0):
+    """(value, end) of a strict flow node at s[i]: a mapping, a sequence or a scalar."""
+    if depth > 32:
+        raise _Unread
+    i = _PROPS.match(s, _ws(s, i)).end()
+    c = s[i:i + 1]
+    if c in ("{", "["):
+        close = "}" if c == "{" else "]"
+        out = {} if c == "{" else []
+        i = _ws(s, i + 1)
+        while s[i:i + 1] != close:
+            if c == "{":
+                key, i = _flow_key(s, i)
+                i = _ws(s, i)
+                if s[i:i + 1] != ":":
+                    raise _Unread
+                value, i = _flow(s, i + 1, depth + 1)
+                if key in out:
+                    raise _Unread  # a duplicate key: parsers disagree on which value counts
+                out[key] = value
+            else:
+                value, i = _flow(s, i, depth + 1)
+                out.append(value)
+            i = _ws(s, i)
+            if s[i:i + 1] == ",":
+                i = _ws(s, i + 1)
+            elif s[i:i + 1] != close:
+                raise _Unread
+        return out, i + 1
+    q = _quoted(s, i)
+    if q is not None:
+        return q
+    m = _FLOW_PLAIN.match(s, i)
+    text = m.group().strip()
+    return (_plain_ok(text, c) if text else ""), m.end()
+
+
+def _flow_key(s, i):
+    i = _PROPS.match(s, _ws(s, i)).end()
+    q = _quoted(s, i)
+    if q is not None:
+        return q[0].lower(), q[1]
+    m = _FLOW_KEY.match(s, i)
+    if m is None:
+        raise _Unread  # "?", "<<", an alias, ...
+    return m.group().lower(), m.end()
+
+
+def _block_key(m):
+    raw = m.group(1)
+    if raw[0] == '"':
+        return _dq_text(raw[1:-1]).lower()
+    return (raw[1:-1].replace("''", "'") if raw[0] == "'" else raw).lower()
+
+
+def _block_value(v):
+    """(value, kind) of what follows "key:" in a block mapping; kind: "scalar", "empty" or "block"
+    (a | or > block scalar on the next lines)."""
+    v = v[_PROPS.match(v, _ws(v, 0)).end():]
+    if not v.strip() or v.lstrip()[:1] == "#":
+        return None, "empty"
+    c = v[0]
+    if c in "|>":
+        if not re.fullmatch(r"[|>][-+0-9]{0,3}[ \t]*(?:#.*)?", v):
+            raise _Unread
+        return "", "block"
+    if c in "{[":
+        value, j = _flow(v, 0)
+        _end(v, j)
+        return value, "scalar"
+    q = _quoted(v, 0)
+    if q is not None:
+        _end(v, q[1])
+        return q[0], "scalar"
+    return _plain_ok(re.split(r"[ \t]#", v, maxsplit=1)[0].strip(), c), "scalar"
+
+
+def _block_item(group):
+    """The value of one "- " entry of a block sequence: ``group`` is [(line, indent, text)], the
+    entry line and the lines below it.  A mapping gets _LINE and ("line", key) marks."""
+    n0, ind0, t0 = group[0]
+    k = _ws(t0, 1)
+    head = t0[k:]
+    body = head[_PROPS.match(head).end():]
+    rest = [(n, ind, t) for n, ind, t in group[1:]]
+    if body[:1] in ("{", "["):
+        value, j = _flow(body, 0)
+        _end(body, j)
+        if rest:
+            raise _Unread
+        return value
+    if body and body[0] != "#":
+        m = _BLOCK_KEY.match(head)
+        if m is None:  # a scalar entry
+            value, kind = _block_value(head)
+            if kind != "scalar" or rest:
+                raise _Unread
+            return value
+        lines = [(n0, ind0 + k, head)] + rest
+    elif rest:
+        lines = rest  # "-" alone: the mapping starts on the next line
+    else:
+        return None
+    item, col, pending, pending_kind, nested = {_LINE: n0}, lines[0][1], None, None, None
+    for n, ind, t in lines:
+        if ind == col:
+            m = _BLOCK_KEY.match(t)
+            if m is None:
+                raise _Unread
+            key = _block_key(m)
+            if key in item:
+                raise _Unread
+            value, kind = _block_value(t[m.end():])
+            item[key], item[("line", key)] = value, n
+            pending, pending_kind, nested = (key if kind != "scalar" else None), kind, None
+            continue
+        if ind < col or pending is None:
+            raise _Unread
+        if pending_kind == "block":
+            item[pending] = (item[pending] + "\n" + t).strip("\n")
+            continue
+        nested = ind if nested is None else nested  # a nested mapping or list under an empty value
+        if ind != nested:
+            raise _Unread
+        if t[:1] == "-" and t[1:2] in (" ", "\t", ""):
+            item[pending] = item[pending] if item[pending] is not None else []
+            value, kind = _block_value(t[1:])
+            if not isinstance(item[pending], list) or kind != "scalar":
+                raise _Unread
+            item[pending].append(value)
+            continue
+        m = _BLOCK_KEY.match(t)
+        item[pending] = item[pending] if item[pending] is not None else {}
+        if m is None or not isinstance(item[pending], dict):
+            raise _Unread
+        sub = _block_key(m)
+        value, kind = _block_value(t[m.end():])
+        if sub in item[pending] or kind != "scalar":
+            raise _Unread
+        item[pending][sub] = value
+    return item
+
+
+def _collect(value, line, items, loose, in_item=False):
+    """Mappings that hold an item key (items), and the strings of sequences outside items (loose)."""
+    if isinstance(value, dict):
+        own = any(k in _ITEM_KEYS for k in value if isinstance(k, str))
+        if own:
+            value.setdefault(_LINE, line)
+            items.append(value)
+        for k, x in value.items():
+            if isinstance(k, str):
+                _collect(x, line, items, loose, in_item or own)
+    elif isinstance(value, list):
+        for x in value:
+            if isinstance(x, str):
+                if not in_item:
+                    loose.append((line, x))
+            else:
+                _collect(x, line, items, loose, in_item)
+
+
+def _entry_value(value, line, items, loose):
+    """Collect a node: a scalar on its own is a loose string."""
+    if isinstance(value, str):
+        if value:
+            loose.append((line, value))
+    else:
+        _collect(value, line, items, loose)
+
+
+def _container(entry, after, items, loose, unread):
+    """The value of a dependencies or tools key line ``entry`` (from offset ``after``): empty (a
+    block follows) or a flow node."""
+    try:
+        value, kind = _block_value(entry[2][after:])
+    except _Unread:
+        return unread.append([entry])
+    if kind == "block":
+        return unread.append([entry])
+    _entry_value(value, entry[0], items, loose)
+
+
+def _yaml_parts(text):
+    """(items read in full, loose strings, unread parts) of the dependencies of an agents/openai.yaml.
+    The top level is the indentation of the first line with content.  A top-level line that is no
+    plain key, and everything below it, is unread: it may hide a dependencies key."""
+    lines = []
+    for n, raw in enumerate(text.split("\n"), 1):
+        s = raw.rstrip("\r").rstrip()
+        t = s.lstrip(" \t")
+        if not t or t[0] == "#" or t in ("---", "...") or (s[:1] == "%" and t.startswith(("%YAML", "%TAG"))):
+            continue
+        lines.append((n, len(s) - len(t), t))
+    items, loose, unread = [], [], []
+    top, i, in_deps = (lines[0][1] if lines else 0), 0, False
+    while i < len(lines):
+        n, ind, t = lines[i]
+        dash = t[:1] == "-" and t[1:2] in (" ", "\t", "")
+        if ind <= top:
+            m = _BLOCK_KEY.match(t) if ind == top and not dash else None
+            try:
+                key = _block_key(m) if m else None
+            except _Unread:
+                key = None
+            if key is None:
+                j = i + 1
+                while j < len(lines) and lines[j][1] > top:
+                    j += 1
+                unread.append(lines[i:j])
+                i, in_deps = j, False
+                continue
+            in_deps = key == "dependencies"
+            if in_deps:
+                _container(lines[i], m.end(), items, loose, unread)
+            i += 1
+            continue
+        if not in_deps:
+            i += 1
+            continue
+        if dash:
+            j = i + 1
+            while j < len(lines) and lines[j][1] > ind:
+                j += 1
+            try:
+                _entry_value(_block_item(lines[i:j]), n, items, loose)
+            except _Unread:
+                unread.append(lines[i:j])
+            i = j
+            continue
+        m = _BLOCK_KEY.match(t)
+        try:
+            known = m is not None and _block_key(m) in _CONTAINERS
+        except _Unread:
+            known = False
+        if known:
+            _container(lines[i], m.end(), items, loose, unread)
+        else:
+            unread.append([lines[i]])
+        i += 1
+    return items, loose, unread
+
+
+def _active(it):
+    """An item that runs or connects to something (or may): an mcp type, a command, an address."""
+    return (str(it.get("type", "")).strip().lower() == "mcp" or "command" in it or "url" in it or "mcp" in it
+            or "args" in it or str(it.get("transport", "")).strip().lower() == "stdio")
+
+
+def _dependency(inv, rel, it):
+    line = it.get(_LINE)
+    name = it.get("value") or it.get("name")
+    name = name if isinstance(name, str) else "(unnamed)"
+    url, cmd, args = it.get("url"), it.get("command"), it.get("args")
+    if isinstance(cmd, list) and cmd and _str_list(cmd) and (args is None or _str_list(args)):
+        cmd, args = cmd[0], cmd[1:] + (args or [])
+    if (url is not None and not isinstance(url, str)) or (cmd is not None and not isinstance(cmd, str)) or (
+            args is not None and not _str_list(args)):
+        inv.bad(rel, "malformed", line, name)
+        return inv.entry(rel, line, "mcp_dependency", name, "(not read)")
+    text = _argv(cmd, args) if cmd else ""
+    inv.entry(rel, line, "mcp_dependency", name, url or text or str(it.get("transport") or "(no address)"))
+    if url and str(it.get("type", "mcp")).strip().lower() == "mcp":
+        inv.endpoint(rel, it.get(("line", "url"), line), url, "mcp")
+    if cmd:
+        cline = it.get(("line", "command"), line)
+        inv.command(rel, text, cline)
+        inv.packages(rel, cline, _specs(cmd, args) if args else inv.shell(cmd))
 
 
 def _openai_yaml(inv, rel):
@@ -1230,54 +1549,16 @@ def _openai_yaml(inv, rel):
     text, problem = _read(inv.root / rel, MAX_MANIFEST)
     if problem:
         return inv.bad(rel, problem)
-    items, deps_line, deps_text, in_deps, cur, cur_indent = [], None, [], False, None, 0
-    for n, raw in enumerate(text.split("\n"), 1):
-        s = raw.rstrip("\r")
-        if not s.strip() or s.lstrip().startswith("#"):
-            continue
-        indent = len(s) - len(s.lstrip(" \t"))
-        if indent == 0 and not s.startswith("-"):
-            in_deps = bool(re.match(r"""["']?dependencies["']?[ \t]*:""", s))
-            cur = None
-            if in_deps:
-                deps_line = deps_line or n
-        if not in_deps:
-            continue
-        deps_text.append(s)
-        for m in _FLOW_MAP.finditer(s):  # flow items anywhere: {type: mcp, value: x, ...}
-            items.append(dict({k.lower(): _scalar(v.strip())[0] for k, v in _FLOW_PAIR.findall(m.group())},
-                              _line=n))
-        if indent == 0 and not s.startswith("-"):
-            continue
-        body = s.strip()
-        if body.startswith("-"):
-            body = body[1:].strip()
-            if body[:1] in ("{", "["):  # a flow item, read above
-                cur = None
-                continue
-            cur, cur_indent = {"_line": n}, indent
-            items.append(cur)
-        elif cur is not None and indent <= cur_indent:
-            cur = None
-        m = _YAML_PAIR.fullmatch(body)
-        if m and cur is not None and m.group(1).lower() not in cur:
-            cur[m.group(1).lower()] = _scalar(m.group(2).strip())[0]
-            cur["_%s_line" % m.group(1).lower()] = n
-    mcp = [it for it in items if str(it.get("type", "")).lower() == "mcp"]
-    for it in mcp:
-        name = it.get("value") or it.get("name") or "(unnamed)"
-        url, cmd = it.get("url"), it.get("command")
-        target = url or cmd or it.get("transport") or "(no address)"
-        inv.entry(rel, it["_line"], "mcp_dependency", name, target)
-        if url:
-            inv.endpoint(rel, it.get("_url_line", it["_line"]), url, "mcp")
-        if cmd:
-            inv.command(rel, cmd, it["_line"])
-            inv.packages(rel, it["_line"], inv.shell(cmd))
-    if deps_line and len(_MCP_MARK.findall(_mark_view("\n".join(deps_text)))) > len(mcp):
-        # an MCP item the scanner could not read: what it connects to is unknown (fail closed)
-        inv.bad(rel, "malformed", deps_line, deps_text[0].strip())
-        inv.entry(rel, deps_line, "mcp_dependency", "(not read)", deps_text[0].strip())
+    items, loose, unread = _yaml_parts(text)
+    for it in items:
+        if _active(it):
+            _dependency(inv, rel, it)
+    unread += [[(n, 0, s)] for n, s in loose if _RISKY.search(s)]
+    for part in unread:
+        n, raw = part[0][0], "\n".join(t for _n, _i, t in part)
+        if _RISKY.search(raw):  # what it runs or connects to is unknown: fail closed
+            inv.bad(rel, "malformed", n, raw)
+        inv.entry(rel, n, "mcp_dependency", "(not read)", raw)
 
 
 # ---- public API -----------------------------------------------------------------------------

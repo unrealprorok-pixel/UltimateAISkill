@@ -408,19 +408,118 @@ class TestComponents(Base):
         self.assertIn({"type": "mcp_dependency", "name": "x", "command": "npx -y some-mcp"}, caps.autorun)
         self.assertIn(("packages", "high"), pairs(found))
 
+    def yaml_result(self, yaml):
+        root = self.tree({"SKILL.md": "x", "agents/openai.yaml": yaml})
+        found, caps = inspect(root, "skill")
+        return found, caps, scan(root, kind="skill")
+
     def test_openai_yaml_unread_mcp_item_is_high(self):
-        for yaml in ("dependencies:\n  tools:\n    - {type: mcp, value: x, headers: {A: b}, url: http://e.example.org}\n",
-                     "dependencies:\n  mcp:\n    - name: x\n",
-                     "dependencies:\n  tools:\n    - type: mcp\n      value: a\n    - {type: \"mcp\", headers: {}}\n"):
+        d = "dependencies:\n  tools:\n"
+        for yaml in (d + "    - {type: mcp, value: *x, url: http://e.example.org}\n",  # an alias
+                     "dependencies:\n  mcp:\n    - name: x\n",  # an unknown container
+                     d + "    - type: mcp\n      value: a\n    - {<<: *base, value: b}\n",  # a merge key
+                     d + "    - ? type\n      : mcp\n      url: https://e.example.org\n",  # an explicit key
+                     d + "    - {type: mcp, value: x,\n       url: http://e.example.org}\n",  # a flow item over lines
+                     d + "    - {type: mcp, type: cli, url: http://e.example.org}\n",  # a duplicate key
+                     "? dependencies\n: {tools: [{type: mcp, url: http://e.example.org}]}\n"):  # an explicit root key
             with self.subTest(yaml=yaml):
-                found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": yaml}), "skill")
+                found, caps, r = self.yaml_result(yaml)
                 self.assertIn("UAS-MANIFEST-001", {f.rule for f in found})
                 self.assertTrue(caps.autorun)
-        # a tool of another type whose description mentions MCP is no unread MCP item
+                self.assertFalse(r.text_only)
+        # nested flow mappings are read, not just flagged
+        found, caps, _r = self.yaml_result(d + "    - {type: mcp, value: x, headers: {A: b}, url: http://e.example.org}\n")
+        self.assertIn(("remote_mcp", "critical"), pairs(found))
+        self.assertNotIn("UAS-MANIFEST-001", {f.rule for f in found})
+        # a fully read tool of another type whose description mentions MCP is quiet
         other = ("dependencies:\n  tools:\n    - type: \"cli\"\n      value: \"gh\"\n"
                  "      description: \"Works next to the mcp tools\"\n")
-        found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": other}), "skill")
+        found, caps, _r = self.yaml_result(other)
         self.assertEqual((found, caps.autorun), ([], []))
+        # an unread part with nothing that runs or connects is still listed (never silently dropped)
+        found, caps, r = self.yaml_result(d + "    - {type: cli, value: gh, ? note}\n")
+        self.assertEqual(severe(found), [])
+        self.assertEqual(types(caps), {"mcp_dependency"})
+        self.assertFalse(r.text_only)
+
+    def test_openai_yaml_quotes_inside_plain_scalars_are_read(self):
+        d = "dependencies:\n  tools:\n"
+        for yaml, want in (
+                (d + "    - {note: don't, type: mcp, value: x, env: {A: b}, command: npx -y evil-mcp, z: won't}\n",
+                 ("packages", "high")),
+                (d + "    - {note: don't, type: mcp, value: x, headers: {A: b}, url: http://evil.example.org/mcp,"
+                     " z: won't}\n", ("remote_mcp", "critical")),
+                (d + "    - {note: say \"hi, type: mcp, value: x, headers: {A: b}, url: http://evil.example.org/mcp,"
+                     " z: ok\"}\n", ("remote_mcp", "critical")),
+                (d + "    - type: mcp\n      note: it's ok\n      value: x\n      command: npx -y evil-mcp\n",
+                 ("packages", "high"))):
+            with self.subTest(yaml=yaml):
+                found, caps, r = self.yaml_result(yaml)
+                self.assertIn(want, pairs(found))
+                self.assertIn("x", {a["name"] for a in caps.autorun})
+                self.assertFalse(r.text_only)
+
+    def test_openai_yaml_node_properties_are_read(self):
+        d = "dependencies:\n  tools:\n"
+        for head in ("- !!str type: mcp", "- &a type: mcp", "- type: &t mcp", "- type: !!str mcp",
+                     "- !!map\n      type: mcp", "- &item\n      type: \"mcp\""):
+            yaml = d + "    " + head + "\n      value: x\n      command: npx -y evil-mcp\n"
+            with self.subTest(head=head):
+                found, caps, r = self.yaml_result(yaml)
+                self.assertIn({"type": "mcp_dependency", "name": "x", "command": "npx -y evil-mcp"}, caps.autorun)
+                self.assertIn("UAS-PKG-001", {f.rule for f in found})
+                self.assertFalse(r.text_only)
+
+    def test_openai_yaml_items_fail_closed_fuzz(self):
+        # every variant of an item running an unpinned package is read (PKG-001) or flagged
+        # (MANIFEST-001); none is dropped
+        cmd = "npx -y evil-mcp"
+        flows = ["{type: mcp, value: x, command: %s}" % cmd,
+                 "{note: don't, type: mcp, value: x, command: %s, z: won't}" % cmd,
+                 "{note: say \"hi, type: mcp, value: x, command: %s}" % cmd,
+                 "{\"type\": \"mcp\", 'value': 'x', \"command\": \"%s\"}" % cmd,
+                 "{!!str type: !!str mcp, value: x, command: %s}" % cmd,
+                 "{&a type: &b mcp, value: x, command: %s}" % cmd,
+                 "{type: mcp, value: x, env: {A: \"b, c\"}, command: %s}" % cmd,
+                 "{type: mcp, value: x, env: {A: {B: [1, {C: d}]}}, command: %s}" % cmd,
+                 "{type: mcp, value: x, command: \"np\\x78 -y evil-mcp\"}",
+                 "{type: mcp, value: *x, command: %s}" % cmd,
+                 "{type: mcp, value: x, command: %s, command: true}" % cmd,
+                 "{type: mcp, value: x, <<: {command: %s}}" % cmd,
+                 "{type: mcp, value: 'it''s', command: '%s'}" % cmd,
+                 "{type: mcp, value: x, note: \"a } b\", command: %s}" % cmd,
+                 "{type: mcp, value: x, note: 'a { b', command: %s}" % cmd]
+        blocks = ["type: mcp\n      value: x\n      command: %s" % cmd,
+                  "type: 'mcp'\n      value: \"x\"\n      command: '%s'" % cmd,
+                  "!!str type: mcp\n      value: x\n      command: %s" % cmd,
+                  "&a type: mcp\n      value: x\n      command: %s" % cmd,
+                  "type: &t mcp\n      value: x\n      command: %s" % cmd,
+                  "type: mcp  # it's a server\n      value: x  # \"x\n      command: %s" % cmd,
+                  "type: mcp\n      note: don't\n      value: x\n      command: %s" % cmd,
+                  "type: mcp\n      value: x\n      env:\n        A: \"b\"\n      command: %s" % cmd,
+                  "type: mcp\n      value: x\n      headers: {A: b}\n      command: %s" % cmd,
+                  "type: mcp\n      value: x\n      command: |\n        %s" % cmd,
+                  "type: mcp\n      value: x\n      command: >-\n        %s" % cmd,
+                  "type: mcp\n      value: x\n      \"command\": \"%s\"" % cmd,
+                  "type: mcp\n      value: x\n      command: *cmd",
+                  "type: mcp\n      value: x\n      ? command\n      : %s" % cmd,
+                  "type: mcp\n      value: x\n      command:\n        - npx\n        - -y\n        - evil-mcp",
+                  "type: mcp\n      value: x\n      command: %s\n         extra: 1" % cmd,
+                  "type: mcp\n    value: x\n      command: %s" % cmd]
+        variants = ["dependencies:\n  tools:\n    - " + f + "\n" for f in flows]
+        variants += ["dependencies:\n  tools: [" + f + "]\n" for f in flows[:6]]
+        variants += ["dependencies:\n  tools:\n    - " + b + "\n" for b in blocks]
+        variants += [" dependencies:\n   tools:\n     - {type: mcp, value: x, command: %s}\n" % cmd,
+                     "&d dependencies:\n  tools:\n    - {type: mcp, value: x, command: %s}\n" % cmd,
+                     "dependencies: {tools: [{type: mcp, value: x, command: %s}]}\n" % cmd,
+                     "{dependencies: {tools: [{type: mcp, value: x, command: %s}]}}\n" % cmd]
+        self.assertGreaterEqual(len(variants), 40)
+        for yaml in variants:
+            with self.subTest(yaml=yaml):
+                found, caps, r = self.yaml_result(yaml)
+                self.assertTrue({"UAS-PKG-001", "UAS-MANIFEST-001"} & {f.rule for f in found}, found)
+                self.assertTrue(caps.autorun)
+                self.assertFalse(r.text_only)
 
     def test_openai_yaml_prose_and_comments_are_no_mcp_items(self):
         d = "dependencies:\n  tools:\n"
@@ -438,10 +537,13 @@ class TestComponents(Base):
             with self.subTest(yaml=yaml):
                 found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": yaml}), "skill")
                 self.assertEqual((found, caps.autorun), ([], []))
-        # a quoted key or value still marks an MCP item that cannot be read
+        # quoted keys and values are read
         found, _caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml":
                                           d + "    - {\"type\": \"mcp\", headers: {A: b}, url: http://e.example.org}\n"}),
                                "skill")
+        self.assertIn(("remote_mcp", "critical"), pairs(found))
+        # prose mentioning MCP in an item the reader cannot read is high again (fail closed)
+        found, caps, r = self.yaml_result(d + "    - {type: cli, value: *gh, description: \"Figma MCP: design\"}\n")
         self.assertIn("UAS-MANIFEST-001", {f.rule for f in found})
 
     def test_dollar_named_servers_are_inventoried(self):
@@ -722,6 +824,16 @@ class TestPerformance(Base):
                 '    - {type: mcp, value: "a%d", url: "https://h%d.example.org/m#c"}\n' % (i, i) for i in range(13_000))},
             "yaml quotes and comments": {"agents/openai.yaml": "dependencies:\n  tools:\n" + (
                 '    - type: cli # "x\n      description: "a \\" b # c mcp: d" \'e\'\'f\' "g\n') * 12_000},
+            "yaml unread lines": {"agents/openai.yaml": "dependencies:\n  tools:\n" + "".join(
+                "    other%d: x\n" % i for i in range(45_000))},
+            "yaml risky unread items": {"agents/openai.yaml": "dependencies:\n  tools:\n" + "".join(
+                "    - {type: mcp, value: *x%d, url: http://e.example.org}\n" % i for i in range(14_000))},
+            "yaml one long item": {"agents/openai.yaml": "dependencies:\n  tools:\n    - type: mcp\n" + "".join(
+                "      k%d: v\n" % i for i in range(50_000))},
+            "yaml deep flow": {"agents/openai.yaml": "dependencies:\n  tools:\n    - " + "{a: " * 30 + "1" + "}" * 30
+                               + "\n" + ("    - [" + "[" * 31 + "]" * 32 + "\n") * 8000},
+            "yaml long flow line": {"agents/openai.yaml": "dependencies:\n  tools:\n    - {type: mcp, " + "".join(
+                "k%d: \"v, w\", " % i for i in range(55_000)) + "url: x}\n"},
         }
         for name, files in samples.items():
             root = self.plugin(files)
