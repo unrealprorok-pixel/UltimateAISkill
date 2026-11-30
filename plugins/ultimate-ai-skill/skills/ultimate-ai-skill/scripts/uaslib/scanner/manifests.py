@@ -1054,13 +1054,19 @@ def _front_matter_hooks(text):
     first top-level line that is no plain key or 0): the command, url and prompt values found under
     the hooks key.  A top-level line in another form (a flow mapping, an explicit, tagged, anchored,
     merge or escaped key) can declare hooks that only a full YAML parser sees: the caller fails
-    closed on it.  Where such a line names hooks, its values are read as well."""
+    closed on it.  Where such a line names hooks, its values are read as well.
+
+    The top level is the indentation of the first line with content: YAML accepts a root mapping
+    indented by any consistent amount.  A line left of it is no valid YAML and counts as unread.
+    This reader is the scanner's own; frontmatter.parse (which reads column-0 keys only) is not
+    consulted."""
     if text.startswith("\ufeff"):
         text = text[1:]
     nl = text.find("\n")
     if (text if nl < 0 else text[:nl]).rstrip() != "---":
         return 0, [], 0
     found, items, in_hooks, block, odd = 0, [], False, None, 0  # block: [field, lines, line, indent]
+    top = None  # indentation of the top level
     pos, line = nl + 1, 2
     while 0 < pos <= len(text):
         nl = text.find("\n", pos)
@@ -1076,13 +1082,16 @@ def _front_matter_hooks(text):
             if block:
                 items.append((block[0], "\n".join(block[1]).strip(), block[2]))
                 block = None
-            if s and s[0] not in " \t-#":
-                if _FM_PLAIN_KEY.match(s):
-                    in_hooks = bool(_FM_KEY.match(s))
-                else:
-                    odd = odd or line
-                    in_hooks = "hooks" in s or (s[0] == ":" and in_hooks)
-                found = found or (line if in_hooks else 0)
+            t = s[indent:]
+            if t and t[0] != "#":
+                top = indent if top is None else top
+                if indent < top or (indent == top and t[0] != "-"):  # a top-level line
+                    if indent == top and _FM_PLAIN_KEY.match(t):
+                        in_hooks = bool(_FM_KEY.match(t))
+                    else:
+                        odd = odd or line
+                        in_hooks = "hooks" in t or (t[0] == ":" and in_hooks)
+                    found = found or (line if in_hooks else 0)
             if in_hooks:
                 pattern = _FM_FLOW if "{" in s or "[" in s else _FM_BLOCK
                 for m in pattern.finditer(s):
@@ -1195,10 +1204,24 @@ def _markdown_file(inv, rel):
 _YAML_PAIR = re.compile(r"""["']?([\w.-]+)["']?[ \t]*:[ \t]*(.*)""")
 _FLOW_MAP = re.compile(r"\{[^{}\n]*\}")
 _FLOW_PAIR = re.compile(r"""([\w.-]+)[ \t]*:[ \t]*("[^"\n]*"|'[^'\n]*'|[^,{}\[\]\n]+)""")
-# Places that declare an MCP item: a type of mcp, an mcp key, an alias or a merge key standing for an
-# item.  More of them than MCP items read means an item the scanner could not read.
-_MCP_MARK = re.compile(r"""\btype["']?[ \t]*:[ \t]*(?:!!\w+[ \t]+)?["']?mcp\b|(?:^|[\s{,\[])["']?mcp["']?[ \t]*:"""
+# Places that declare an MCP item: a type key of mcp, an mcp key, an alias or a merge key standing for
+# an item.  More of them than MCP items read means an item the scanner could not read.  Keys count
+# only where a key stands (a line start after an optional "- ", or after "{" or ","), and they are
+# counted after _mark_view, so prose in quoted values and comments is no mark.
+_KEY_AT = r"""(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)"""
+_MCP_MARK = re.compile(_KEY_AT + r"""(?:type[ \t]*:[ \t]*(?:!!\w+[ \t]+)?mcp\b|mcp[ \t]*:)"""
                        r"""|^[ \t]*-[ \t]+\*[\w-]+[ \t]*$|[\[,][ \t]*\*[\w-]+[ \t]*[,\]]|<<[ \t]*:""", re.I | re.M)
+_QUOTED = re.compile(r""""(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'""")
+_COMMENT = re.compile(r"(?:^|[ \t])#[^\n]*", re.M)
+
+
+def _mark_view(text):
+    """``text`` with each quoted scalar replaced by its word (a quoted key or a one-word value such
+    as "mcp") or by an empty pair of quotes (prose), then with comments removed."""
+    def word(m):
+        inner = m.group()[1:-1]
+        return inner if re.fullmatch(r"[\w.-]+", inner) else '""'
+    return _COMMENT.sub("", _QUOTED.sub(word, text))
 
 
 def _openai_yaml(inv, rel):
@@ -1251,7 +1274,7 @@ def _openai_yaml(inv, rel):
         if cmd:
             inv.command(rel, cmd, it["_line"])
             inv.packages(rel, it["_line"], inv.shell(cmd))
-    if deps_line and len(_MCP_MARK.findall("\n".join(deps_text))) > len(mcp):
+    if deps_line and len(_MCP_MARK.findall(_mark_view("\n".join(deps_text)))) > len(mcp):
         # an MCP item the scanner could not read: what it connects to is unknown (fail closed)
         inv.bad(rel, "malformed", deps_line, deps_text[0].strip())
         inv.entry(rel, deps_line, "mcp_dependency", "(not read)", deps_text[0].strip())

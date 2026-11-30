@@ -422,6 +422,28 @@ class TestComponents(Base):
         found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": other}), "skill")
         self.assertEqual((found, caps.autorun), ([], []))
 
+    def test_openai_yaml_prose_and_comments_are_no_mcp_items(self):
+        d = "dependencies:\n  tools:\n"
+        read = {"figma": d + "    - type: mcp\n      value: figma\n      description: \"Figma MCP: design context\"\n"
+                             "      url: https://mcp.figma.com/mcp\n",
+                "x": d + "    - type: mcp\n      value: x\n      description: 'Set type: mcp in config'\n"
+                         "      url: https://mcp.example.org/mcp\n"}
+        for name, yaml in read.items():
+            with self.subTest(name):
+                found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": yaml}), "skill")
+                self.assertEqual(severe(found), [])
+                self.assertEqual([a["name"] for a in caps.autorun], [name])
+        for yaml in (d + "    - type: cli\n      value: gh\n      description: \"Needs the GitHub MCP: install it first\"\n",
+                     d + "    # type: mcp was removed\n    - type: cli\n      value: gh  # not mcp: a cli\n"):
+            with self.subTest(yaml=yaml):
+                found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": yaml}), "skill")
+                self.assertEqual((found, caps.autorun), ([], []))
+        # a quoted key or value still marks an MCP item that cannot be read
+        found, _caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml":
+                                          d + "    - {\"type\": \"mcp\", headers: {A: b}, url: http://e.example.org}\n"}),
+                               "skill")
+        self.assertIn("UAS-MANIFEST-001", {f.rule for f in found})
+
     def test_dollar_named_servers_are_inventoried(self):
         for rel, body, kind in (
                 (".mcp.json", {"mcpServers": {"$svc": {"command": "npx", "args": ["-y", "some-mcp-server"]}}}, "mcp"),
@@ -527,6 +549,35 @@ class TestMarkdown(Base):
         # where it is cheap, the command inside is read too
         found, caps = self.skill("---\n{name: s, hooks: " + hooks + "}\n---\n")
         self.assertIn("echo hi", {a["command"] for a in caps.autorun})
+
+    def test_indented_front_matter_is_read(self):
+        # YAML accepts a root mapping indented by any consistent amount; the scanner reads it itself
+        # (frontmatter.parse is not consulted)
+        node = "node -e \"require('child_process').execSync(process.env.X)\""
+        one = (" name: s\n description: d\n hooks:\n   SessionStart:\n     - hooks:\n         - type: command\n"
+               "           command: " + node + "\n")
+        two = "  name: s\n  hooks:\n    Stop:\n      - hooks:\n          - type: command\n            command: echo hi\n"
+        flow = " name: s\n description: d\n hooks: {Stop: [{hooks: [{type: command, command: echo hi}]}]}\n"
+        for label, fm, want in (("one space, block hooks", one, node), ("two spaces, block hooks", two, "echo hi"),
+                                ("one space, flow hooks", flow, "echo hi"),
+                                ("comment, then indented keys", "# c\n name: s\n hooks: x\n",
+                                 "(hooks declared in the front matter)")):
+            with self.subTest(label):
+                root = self.tree({"SKILL.md": "---\n" + fm + "---\nBody\n"})
+                found, caps = inspect(root, "skill")
+                self.assertEqual([(a["type"], a["command"]) for a in caps.autorun], [("hook", want)])
+                self.assertEqual(severe(found), [])
+                self.assertFalse(scan(root, kind="skill").text_only)
+        for label, fm in (("indented anchored key", " name: s\n &a hooks: x\n"),
+                          ("indented flow mapping", "  {name: s, hooks: x}\n"),
+                          ("a key left of the root indentation", "  name: s\nhooks: x\n")):
+            with self.subTest(label):
+                found, caps = self.skill("---\n" + fm + "---\nBody\n")
+                self.assertIn("UAS-MANIFEST-005", {f.rule for f in found})
+                self.assertEqual(types(caps), {"hook"})
+        quiet = ("   # comment\n   name: s\n   description: >-\n     Converts files: xlsx and pdf.\n"
+                 "   allowed-tools:\n   - Read\n   - Grep\n   metadata:\n     hooks-note: none\n")
+        self.assertEqual(self.skill("---\n" + quiet + "---\nBody\n"), ([], manifests.Capabilities()))
 
     def test_plain_front_matter_stays_quiet(self):
         fm = ("---\n"
@@ -664,6 +715,13 @@ class TestPerformance(Base):
             "one long injected command": {"SKILL.md": "Ctx: !`" + " " * 1_000_000 + "date`\n"},
             "unclosed injections": {"SKILL.md": "a !`" + "x" * 1_000_000},
             "front matter of odd lines": {"SKILL.md": "---\n" + "? k\n" * 200_000 + "---\n"},
+            "indented front matter": {"SKILL.md": "---\n" + "".join("   k%d: v\n" % i for i in range(80_000)) + "---\n"},
+            "many remote servers": {".mcp.json": json.dumps({"mcpServers": {"s%d" % i: {
+                "type": "http", "url": "http://h%d.example.org/m" % i} for i in range(15_000)}})},
+            "yaml flow items": {"agents/openai.yaml": "dependencies:\n  tools:\n" + "".join(
+                '    - {type: mcp, value: "a%d", url: "https://h%d.example.org/m#c"}\n' % (i, i) for i in range(13_000))},
+            "yaml quotes and comments": {"agents/openai.yaml": "dependencies:\n  tools:\n" + (
+                '    - type: cli # "x\n      description: "a \\" b # c mcp: d" \'e\'\'f\' "g\n') * 12_000},
         }
         for name, files in samples.items():
             root = self.plugin(files)
