@@ -316,6 +316,115 @@ class FetchGithubTest(_Base):
         self.assertIn(("typosquat", "high"), {(f.category, f.severity.value) for f in meta.meta_findings})
 
 
+class FetchRound1Test(_Base):
+    """Review fix round 1: collisions on both download paths, write errors, raw caps, one repo call."""
+
+    TWINS = {"folder then file": {"s/SKILL.md": SKILL, "s/A/x.md": "x", "s/a": "y"},
+             "file then folder": {"s/SKILL.md": SKILL, "s/a": "y", "s/a/x.md": "x"},
+             "case twins": {"s/SKILL.md": SKILL, "s/A.md": "1", "s/a.md": "2"}}
+
+    def test_collisions_are_rejected_on_both_paths(self):
+        for label, files in self.TWINS.items():
+            for ref in (RepoRef("acme", "xl", None, "s"), RepoRef("acme", "xl")):
+                with self.subTest(case=label, subpath=ref.subpath):
+                    gh = self.gh(github_routes("acme", "xl", files))
+                    qid, meta = fetch_github(gh, ref, official=False)
+                    self.assertEqual([r["reason"] for r in meta.rejected], ["collision"], meta.rejected)
+                    self.assertEqual(bool(ref.subpath), not self.requested(GH_CODELOAD))
+                    report = scanner.scan(files_dir(qid), kind=meta.kind, rejected=meta.rejected)
+                    self.assertEqual(report.verdict.value, "red")
+
+    def test_cli_collision_is_not_an_internal_error(self):
+        cli = load_cli()
+        for files in self.TWINS.values():
+            for link in ("github.com/acme/xl/tree/main/s", "github.com/acme/xl"):
+                code, out = run_cli_inproc(cli, ["fetch", link], self.gh(github_routes("acme", "xl", files)))
+                self.assertEqual(code, 0, out)
+                self.assertEqual([r["reason"] for r in out["rejected"]], ["collision"])
+
+    def test_name_too_long_is_a_rejection(self):
+        long_name = "s/" + "n" * 300 + ".md"
+        for ref in (RepoRef("acme", "xl", None, "s"), RepoRef("acme", "xl")):
+            gh = self.gh(github_routes("acme", "xl", {"s/SKILL.md": SKILL, long_name: "x"}))
+            _, meta = fetch_github(gh, ref, official=False)
+            self.assertEqual([r["reason"] for r in meta.rejected], ["bad_path"], ref)
+
+    def test_more_reserved_windows_names(self):
+        names = ["s/CONIN$", "s/conout$.md", "s/COM\u00b9.md", "s/lpt\u00b3"]
+        gh = self.gh(github_routes("acme", "xl", dict({"s/SKILL.md": SKILL}, **{n: "x" for n in names})))
+        _, meta = fetch_github(gh, RepoRef("acme", "xl", None, "s"), official=False)
+        self.assertEqual(sorted(r["reason"] for r in meta.rejected), ["windows_name"] * 4)
+
+    def test_raw_download_is_capped_by_the_file_limit(self):
+        routes = github_routes("acme", "xl", skill_repo())
+        url = GH_RAW + "/acme/xl/" + GH_SHA + "/skills/pdf/SKILL.md"
+        routes[url] = b"y" * 100  # larger than the listing says
+        gh = self.gh(routes)
+        qid, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False,
+                                 limits=Limits(max_file_bytes=90))
+        self.assertEqual(self.http.max_bytes[url], 90)
+        self.assertIn(("SKILL.md", "oversize"), {(r["name"], r["reason"]) for r in meta.rejected})
+        self.assertNotIn("SKILL.md", self.files(qid))
+
+    def test_repository_is_read_once(self):
+        gh = self.gh(github_routes("acme", "xl", skill_repo()))
+        fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False)
+        self.assertEqual(self.http.requests.count(GH_API + "/repos/acme/xl"), 1)
+        routes = github_routes("anthropics", "skills", skill_repo())
+        routes[GH_API + "/repos/anthropics/skills/compare/main..." + GH_SHA] = {"status": "identical"}
+        gh = self.gh(routes)
+        _, meta = fetch_github(gh, RepoRef("anthropics", "skills"), official=True)
+        self.assertTrue(meta.official)
+        self.assertEqual(self.http.requests.count(GH_API + "/repos/anthropics/skills"), 1)
+
+    def test_rejection_messages_for_new_reasons(self):
+        root = self.tmp / "c"
+        root.mkdir()
+        (root / "SKILL.md").write_text(SKILL, encoding="utf-8")
+        report = scanner.scan(root, kind="skill", rejected=[{"name": "a", "reason": "collision"},
+                                                            {"name": "b", "reason": "bad_path"}])
+        hits = [f for f in report.findings if f.rule == "UAS-SCAN-001"]
+        self.assertEqual([f.severity.value for f in hits], ["high", "high"])
+        self.assertEqual(len({f.message for f in hits}), 2)
+        self.assertNotIn("rejected during unpacking", " ".join(f.message for f in hits))
+
+
+class CommitLinkTest(_Base):
+    """Review fix round 1 (I2): a commit link keeps its commit, so a fork commit is never official."""
+
+    def setUp(self):
+        super().setUp()
+        self.cli = load_cli()
+        self.routes = github_routes("anthropics", "skills", skill_repo(), sha=FORK_SHA)
+        self.routes[GH_API + "/repos/anthropics/skills/compare/main..." + FORK_SHA] = {"status": "diverged"}
+
+    def test_fetch_commit_link_of_fork_commit_is_not_official(self):
+        link = "https://github.com/anthropics/skills/commit/" + FORK_SHA
+        code, out = run_cli_inproc(self.cli, ["fetch", link], self.gh(self.routes))
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["official"], out["sha"]), (False, FORK_SHA))
+        code, scan = run_cli_inproc(self.cli, ["scan", out["quarantine_id"]], None)
+        self.assertEqual(scan["verdict"], "red")
+        self.assertIn(("repojacking", "high"), {(f["category"], f["severity"]) for f in scan["findings"]})
+
+    def test_meta_commit_link_of_fork_commit_is_not_official(self):
+        link = "https://github.com/anthropics/skills/commit/" + FORK_SHA
+        code, out = run_cli_inproc(self.cli, ["meta", link], self.gh(self.routes))
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["official"], out["mark"]), (False, "red"))
+        self.assertIn("repojacking", {f["category"] for f in out["findings"]})
+        self.assertEqual(out["target"]["sha"], FORK_SHA)
+
+    def test_other_github_pages_are_bad_targets(self):
+        for cmd in ("fetch", "meta"):
+            for tail in ("pull/1", "compare/main...evil:main", "releases/tag/v1", "actions", "issues"):
+                with self.subTest(cmd=cmd, tail=tail):
+                    code, out = run_cli_inproc(self.cli, [cmd, "https://github.com/anthropics/skills/" + tail],
+                                               self.gh(self.routes))
+                    self.assertEqual((code, out["error"]["code"]), (1, "bad_target"), out)
+        self.assertEqual(self.quarantines(), [])
+
+
 class QuarantineIdTest(_Base):
     def test_id_with_trailing_newline_rejected(self):
         for bad in ("abc\n", "abc\r\n", "\nabc"):

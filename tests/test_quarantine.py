@@ -94,6 +94,44 @@ class ExtractTests(QuarantineBase):
         self.assertEqual((self.dest / "a" / "b" / "c.txt").read_bytes(), b"x")
 
 
+class CollisionTests(QuarantineBase):
+    """Names one file system treats as the same are rejected, never merged, overwritten or crashed on."""
+
+    def extract(self, files):
+        dest = Path(tempfile.mkdtemp(dir=self.tmp))
+        rej = safe_extract_tar(make_tar(files), dest)
+        return {(r["name"], r["reason"]) for r in rej}, dest
+
+    def test_folder_then_file_case_twin(self):
+        got, dest = self.extract({"r/s/A/x.md": b"x", "r/s/a": b"y"})
+        self.assertEqual(got, {("r/s/a", "collision")})
+        self.assertEqual((dest / "s" / "A" / "x.md").read_bytes(), b"x")
+
+    def test_file_then_folder(self):
+        got, _ = self.extract({"r/s/a": b"y", "r/s/a/x.md": b"x"})
+        self.assertEqual(got, {("r/s/a/x.md", "collision")})
+
+    def test_case_twins(self):
+        got, dest = self.extract({"r/A.md": b"1", "r/a.md": b"2"})
+        self.assertEqual(got, {("r/a.md", "collision")})
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["A.md"])
+
+    def test_folder_case_merge_keeps_both_files(self):
+        got, dest = self.extract({"r/D/x.md": b"1", "r/d/y.md": b"2"})
+        self.assertEqual(got, set())
+        self.assertEqual(len([p for p in dest.rglob("*") if p.is_file()]), 2)
+
+    def test_more_reserved_windows_names(self):
+        got, _ = self.extract({"r/CONIN$": b"x", "r/conout$.md": b"x", "r/COM¹.md": b"x",
+                               "r/lpt³": b"x", "r/LPT².txt": b"x"})
+        self.assertEqual({why for _, why in got}, {"windows_name"})
+        self.assertEqual(len(got), 5)
+
+    def test_name_too_long_is_rejected_not_raised(self):
+        got, _ = self.extract({"r/" + "n" * 300 + ".md": b"x", "r/ok.md": b"y"})
+        self.assertEqual(got, {("r/" + "n" * 300 + ".md", "bad_path")})
+
+
 class HashTests(QuarantineBase):
     def test_tree_hash_stable_and_content_sensitive(self):
         a = make_tree(self.tmp / "a", {"x.md": "1", "d/y.md": "2"})

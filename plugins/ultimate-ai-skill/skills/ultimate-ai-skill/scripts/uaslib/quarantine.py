@@ -14,19 +14,22 @@ import secrets
 import shutil
 import stat
 import tarfile
+import unicodedata
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .github import LINK_MODE, TreeTruncated
+from .http import TooLarge
 from .models import Finding, RepoRef, Severity, to_jsonable
 from .official import load_official
 from .paths import uas_home
 
-_RESERVED = {"CON", "PRN", "AUX", "NUL"}
-_RESERVED |= {"COM%d" % i for i in range(1, 10)}
-_RESERVED |= {"LPT%d" % i for i in range(1, 10)}
+# DOS device names, as Python 3.13's os.path.isreserved lists them (superscript digits included)
+_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+_RESERVED |= {"COM%s" % c for c in "123456789\u00b9\u00b2\u00b3"}
+_RESERVED |= {"LPT%s" % c for c in "123456789\u00b9\u00b2\u00b3"}
 _BAD_CHARS = set('<>:"|?*')
 _ID_RE = re.compile(r"[a-z0-9-]+")  # used with fullmatch: no trailing newline slips through
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -64,6 +67,74 @@ def _within(base: Path, target: Path) -> bool:
     return target.resolve().is_relative_to(base)
 
 
+def path_problem(rel: str):
+    """The reject reason for an untrusted "/"-separated relative path, or None when it may be written."""
+    segs = rel.split("/")
+    if _is_absolute(rel) or ".." in segs:
+        return "traversal"
+    if "\\" in rel or any(s in ("", ".") for s in segs):
+        return "bad_path"
+    if _bad_windows_name(segs):
+        return "windows_name"
+    return None
+
+
+def _key(segs) -> str:
+    return "/".join(unicodedata.normalize("NFC", s).casefold() for s in segs)
+
+
+class NameSet:
+    """The paths written so far, compared the way Windows and macOS compare names (case and Unicode
+    normalization ignored): a file whose name equals a written file or folder, or that would sit
+    inside a written file, is a collision on some file system, so it is rejected on all of them."""
+
+    def __init__(self):
+        self.files, self.dirs = set(), set()
+
+    def clash(self, segs) -> bool:
+        keys = [_key(segs[:i]) for i in range(1, len(segs) + 1)]
+        return keys[-1] in self.files or keys[-1] in self.dirs or any(k in self.files for k in keys[:-1])
+
+    def add(self, segs) -> None:
+        keys = [_key(segs[:i]) for i in range(1, len(segs) + 1)]
+        self.files.add(keys[-1])
+        self.dirs.update(keys[:-1])
+
+
+def write_new(base: Path, segs, names: NameSet, write):
+    """Create ``base/segs`` exclusively and fill it with ``write(file)``: None, or the reject reason.
+
+    A name clash is "collision" whether ``names`` or the file system finds it (on NTFS a folder in
+    the way is a PermissionError); any other refusal of the file system (a path too long, a name it
+    does not allow) is "bad_path".  Nothing is ever overwritten."""
+    if names.clash(segs):
+        return "collision"
+    target = base.joinpath(*segs)
+    created = False
+    try:
+        if not _within(base, target):
+            return "traversal"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not _within(base, target.parent):
+            return "traversal"
+        with open(target, "xb") as out:
+            created = True
+            write(out)
+    except (FileExistsError, IsADirectoryError, NotADirectoryError, PermissionError):
+        reason = "collision"
+    except OSError:
+        reason = "bad_path"
+    else:
+        names.add(segs)
+        return None
+    if created:
+        try:
+            target.unlink()
+        except OSError:
+            pass
+    return reason
+
+
 def safe_extract_tar(data: bytes, dest: Path, *, subpath: str = "",
                      strip_components: int = 1, limits: Limits = Limits()) -> list:
     dest = Path(dest)
@@ -73,6 +144,7 @@ def safe_extract_tar(data: bytes, dest: Path, *, subpath: str = "",
     rejected = []
     files = 0
     total = 0
+    names = NameSet()
 
     def reject(name, reason):
         rejected.append({"name": name, "reason": reason})
@@ -114,23 +186,14 @@ def safe_extract_tar(data: bytes, dest: Path, *, subpath: str = "",
             if total + info.size > limits.max_total_bytes:
                 reject(name, "total_size")
                 continue
-            target = base.joinpath(*segs)
-            if not _within(base, target):
-                reject(name, "traversal")
-                continue
             src = tf.extractfile(info)
             if src is None:
                 reject(name, "special")
                 continue
-            try:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if not _within(base, target.parent):
-                    reject(name, "traversal")
-                    continue
-                with open(target, "xb") as out:
-                    shutil.copyfileobj(src, out)
-            except (FileExistsError, NotADirectoryError):
-                continue  # duplicate entry or file/dir clash: first one wins
+            why = write_new(base, segs, names, lambda out, src=src: shutil.copyfileobj(src, out))
+            if why:
+                reject(name, why)  # a duplicate or clashing name is never dropped silently
+                continue
             files += 1
             total += info.size
     return rejected
@@ -303,6 +366,7 @@ def _fetch_files(gh, owner: str, repo: str, sha: str, sub: str, entries, dest: P
     prefix = sub + "/"
     rejected = []
     files = total = 0
+    names = NameSet()
 
     def reject(name, reason):
         rejected.append({"name": name, "reason": reason})
@@ -317,15 +381,9 @@ def _fetch_files(gh, owner: str, repo: str, sha: str, sub: str, entries, dest: P
         if e.mode == LINK_MODE:
             reject(rel, "link")
             continue
-        segs = rel.split("/")
-        if _is_absolute(rel) or ".." in segs:
-            reject(rel, "traversal")
-            continue
-        if "\\" in rel or any(s in ("", ".") for s in segs):
-            reject(rel, "bad_path")
-            continue
-        if _bad_windows_name(segs):
-            reject(rel, "windows_name")
+        why = path_problem(rel)
+        if why:
+            reject(rel, why)
             continue
         if e.size is not None and e.size > limits.max_file_bytes:
             reject(rel, "oversize")
@@ -336,30 +394,27 @@ def _fetch_files(gh, owner: str, repo: str, sha: str, sub: str, entries, dest: P
         if e.size is not None and total + e.size > limits.max_total_bytes:
             reject(rel, "total_size")
             continue
-        target = base.joinpath(*segs)
-        if not _within(base, target):
-            reject(rel, "traversal")
+        segs = rel.split("/")
+        if names.clash(segs):  # known before the download
+            reject(rel, "collision")
             continue
         try:
-            data = gh.raw(owner, repo, sha, e.path)
+            data = gh.raw(owner, repo, sha, e.path, max_bytes=limits.max_file_bytes)
+        except TooLarge:  # the listing's size is not trusted
+            reject(rel, "oversize")
+            continue
         except ValueError:  # the raw client refuses the path (control characters and the like)
             reject(rel, "bad_path")
             continue
-        if len(data) > limits.max_file_bytes:  # the listing's size is not trusted either
+        if len(data) > limits.max_file_bytes:
             reject(rel, "oversize")
             continue
         if total + len(data) > limits.max_total_bytes:
             reject(rel, "total_size")
             continue
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if not _within(base, target.parent):
-                reject(rel, "traversal")
-                continue
-            with open(target, "xb") as out:
-                out.write(data)
-        except (FileExistsError, NotADirectoryError):
-            reject(rel, "collision")  # a file and a folder, or two names equal on this file system
+        why = write_new(base, segs, names, lambda out, data=data: out.write(data))
+        if why:
+            reject(rel, why)
             continue
         files += 1
         total += len(data)
@@ -397,13 +452,15 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
     lst = official_list if official_list is not None else load_official()
     owner, name = ref.owner, ref.repo
     findings = []
-    moved = quick.renamed_finding(ref, gh.repo(owner, name))
+    info = gh.repo(owner, name)  # read once: its default branch serves the steps below
+    moved = quick.renamed_finding(ref, info)
     if moved is not None:
         findings.append(moved)
         official = False
-    sha = gh.resolve_ref(owner, name, ref.ref)  # resolved once; never re-resolved below
+    # resolved once; never re-resolved below
+    sha = gh.resolve_ref(owner, name, ref.ref, default_branch=info.default_branch)
     if official:
-        bad = quick.default_branch_finding(gh, owner, name, sha)
+        bad = quick.default_branch_finding(gh, owner, name, sha, default_branch=info.default_branch)
         if bad is not None:
             findings.append(bad)
             official = False

@@ -110,6 +110,9 @@ def cmd_fetch(args) -> None:
     if target.kind == "plugin_ref":
         _plugin_ref_error(target, lst)
     if target.kind != "repo":
+        if "://" in args.target or args.target.strip().lower().startswith(("github.com/", "www.github.com/")):
+            jsonout.fail("bad_target", "Not a link to files: give a repository, folder (tree/...), file "
+                         "(blob/...) or commit link")
         jsonout.fail("not_found", "Not an existing folder, a GitHub or skills.sh link, or owner/repo: %s"
                      % args.target)
     ref = target.repo

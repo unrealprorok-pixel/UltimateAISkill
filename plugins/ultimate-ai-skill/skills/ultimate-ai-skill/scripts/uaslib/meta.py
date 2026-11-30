@@ -5,8 +5,11 @@ quarantine fetch shares with it.
 repository from official.json and, for a pinned commit, its place on the official default branch),
 the name GitHub serves the repository under (a renamed or moved repository is a repo-jacking risk),
 the author account's age, an inventory of the file list (code, automatic components, binaries) and
-name impersonation.  MCP configurations are the only files read (over raw.githubusercontent.com,
-bounded); their servers go through the same manifest inspector as ``scan()``.
+name impersonation.  The only files read (over raw.githubusercontent.com, bounded) are the ones the
+manifest inspector of ``scan()`` reads -- plugin and marketplace manifests, the configurations they
+name, MCP/LSP/hook/monitor/app files, SKILL.md and command/agent Markdown -- and they go through that
+same inspector, so the quick mark is never below the scan for what it reads.  It never reads the
+rest (content rules are the scan's job).
 
 The mark is preliminary: "green" means "only text, judging by the file list", never a scan verdict;
 the agent still runs fetch and scan before installing.  Nothing of the candidate is executed or
@@ -15,6 +18,7 @@ imported.  SELF-SCAN SAFETY: no command line or home path is spelled out in this
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import tempfile
 import unicodedata
@@ -28,6 +32,7 @@ from .github import LINK_MODE, RAW, TreeTruncated
 from .http import HttpError, RateLimited
 from .models import Finding, Severity
 from .official import is_official_repo, load_official, official_marketplace_repo
+from .quarantine import NameSet, path_problem, write_new
 from .scanner import manifests, name_findings, typosquat
 from .scanner.evasion import reveal
 from .scanner.files import INERT_MEDIA_EXT, kind_by_name
@@ -39,11 +44,22 @@ PRELIMINARY = "preliminary: fetch and scan before installing"
 YOUNG_DAYS = 30
 MAX_NAME_READS = 30  # SKILL.md files read to find a skill by the name in its front matter
 MAX_SKILL_MD = 256_000  # bytes of a SKILL.md read for its name
-MAX_MCP_FILES = 10  # MCP configurations read by one quick check; more is a high finding
+MAX_MANIFESTS = 30  # manifests and the configurations they name, read by one quick check; more is high
+MAX_COMPONENT_MD = 15  # SKILL.md / command / agent Markdown read; more means "not every component read"
 MAX_INDEX = 5_000_000
+EXEC_MODE = "100755"
 _MARKETPLACE_FILES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
-_PLUGIN_MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
 _MCP_NAMES = (".mcp.json", "mcp.json")
+# what manifests.inspect reads: manifests by path, components by name (at any plugin root)
+_MANIFEST_SUFFIXES = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json") + _MARKETPLACE_FILES + (
+    "agents/openai.yaml",)
+_COMPONENT_NAMES = ("hooks.json", ".mcp.json", "mcp.json", ".lsp.json", ".app.json", "monitors.json")
+_CONFIG_FIELDS = ("hooks", "mcpServers", "lspServers", "monitors", "apps", "experimental")
+_MD_FIELDS = ("commands", "agents")
+# extensionless files that are documents, not programs (LICENSE, LICENSE-MIT, README, ...)
+_DOC_NAME = re.compile(r"(?:LICEN[CS]E|UNLICENSE|COPYING|NOTICE|README|CHANGELOG|CHANGES|HISTORY|AUTHORS|"
+                       r"CONTRIBUTORS|CONTRIBUTING|CODEOWNERS|OWNERS|MAINTAINERS|VERSION|PATENTS|SECURITY|TODO)"
+                       r"(?:[-_][A-Z0-9_-]*)?")
 _RANK = {Severity.LOW: 0, Severity.MEDIUM: 1, Severity.HIGH: 2, Severity.CRITICAL: 3}
 _BARE_REPO = re.compile(rf"({_OWNER})/({_REPO})", re.ASCII)
 _PLUGIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", re.ASCII)
@@ -142,12 +158,12 @@ def renamed_finding(ref, info) -> Finding | None:
                    "can be taken over by someone else", evidence=_ev("%s -> %s" % (ref.full, info.full_name)))
 
 
-def default_branch_finding(gh, owner: str, repo: str, sha: str) -> Finding | None:
+def default_branch_finding(gh, owner: str, repo: str, sha: str, *, default_branch=None) -> Finding | None:
     """None when ``sha`` (the exact commit that is used) is on the official repository's default
     branch.  False or any error makes the target unofficial (T11 contract); a rate limit aborts the
     whole operation instead, so nothing is treated as official either way."""
     try:
-        ok = gh.on_default_branch(owner, repo, sha)
+        ok = gh.on_default_branch(owner, repo, sha, default_branch=default_branch)
     except RateLimited:
         raise
     except Exception as exc:  # fail closed: an unverified commit is not official
@@ -216,11 +232,12 @@ def _skill_md_name(data: bytes) -> str | None:
 
 
 def fetched_name_findings(root, *, owner: str, repo: str, subpath: str, official_list,
-                          popular=None) -> list:
-    """Name checks for a fetched, non-official copy: typosquat on the repository, folder and
-    SKILL.md names, and an official marketplace name in a non-official repository."""
+                          popular=None, extra_names=()) -> list:
+    """Name checks for a fetched (or, in meta, mirrored) non-official copy: typosquat on the
+    repository, folder and SKILL.md names, and an official marketplace name in a non-official
+    repository."""
     root = Path(root)
-    names = [repo, subpath.rsplit("/", 1)[-1] if subpath else ""]
+    names = [repo, subpath.rsplit("/", 1)[-1] if subpath else "", *extra_names]
     skill_md = root / "SKILL.md"
     if skill_md.is_file():
         try:
@@ -306,27 +323,29 @@ def locate_subpath(entries, sub: str, read_name=None) -> str:
 
 
 # ---- inventory and quick-check findings -------------------------------------------------------
-def _file_kind(rel: str) -> str:
-    """As scan() classifies by name: an extensionless file is text, an unknown extension "other"."""
+def _file_kind(rel: str, mode=None) -> str:
+    """As scan() classifies by name, never more leniently: an executable file (mode 100755) is code,
+    and so is an extensionless file other than a known document -- scan() would read its interpreter
+    line, meta cannot.  An unknown extension is "other"."""
+    if mode == EXEC_MODE:
+        return "code"
     kind = kind_by_name(rel)
     if kind:
         return kind
-    name = rel.rsplit("/", 1)[-1].lower()
+    name = rel.rsplit("/", 1)[-1]
     dot = name.rfind(".")
-    ext = name[dot:] if dot > 0 else ""
+    ext = name[dot:].lower() if dot > 0 else ""
     if not ext:
-        return "instructions"
+        return "instructions" if name.startswith(".") or _DOC_NAME.fullmatch(name.upper()) else "code"
     return "media" if ext in INERT_MEDIA_EXT else "other"
 
 
-def inventory(files) -> dict:
+def inventory(files, kind: str = "unknown") -> dict:
     """What the file list says: ``files`` is [(path relative to the candidate, TreeEntry)]."""
     rels = {rel for rel, _ in files}
-    kinds = [_file_kind(rel) for rel, e in files if e.mode != LINK_MODE]
+    kinds = [_file_kind(rel, e.mode) for rel, e in files if e.mode != LINK_MODE]
     dirs = [rel.lower().split("/")[:-1] for rel in rels]
     bases = {rel.lower().rsplit("/", 1)[-1] for rel in rels}
-    kind = ("plugin" if rels & set(_PLUGIN_MANIFESTS) else "marketplace" if rels & set(_MARKETPLACE_FILES)
-            else "skill" if "SKILL.md" in rels else "unknown")
     return {
         "kind": kind, "files": len(files), "code": kinds.count("code"),
         "binaries": kinds.count("binary"), "archives": kinds.count("archive"),
@@ -334,53 +353,145 @@ def inventory(files) -> dict:
         "hooks": "hooks.json" in bases or any("hooks" in d for d in dirs),
         "mcp_json": bool(bases & set(_MCP_NAMES)), "lsp_json": ".lsp.json" in bases,
         "monitors": any("monitors" in d for d in dirs), "bin": any("bin" in d for d in dirs),
+        "autorun": 0, "components_read": True,
     }
 
 
-def _unread_mcp(rel: str, why: str) -> Finding:
+def _unread(rel: str, why: str) -> Finding:
     return Finding("UAS-META-002", Severity.HIGH, "unscannable",
-                   "An MCP configuration could not be checked, so the servers it starts are unknown",
-                   file=rel, evidence=_ev(why))
+                   "A plugin manifest or component could not be checked, so what it starts is unknown",
+                   file=rel or None, evidence=_ev(why))
 
 
-def _inspect_mcp(rel: str, data: bytes) -> list:
-    """The manifest inspector of scan() on one MCP configuration, alone in a temporary folder: every
-    server is read, so an unpinned second package is reported too (Task 8 note).  The copy takes the
-    canonical lower-case name (".MCP.json" opens as ".mcp.json" on Windows and macOS)."""
+def _is_manifest(low: str) -> bool:
+    base = low.rsplit("/", 1)[-1]
+    return (low == "plugin.json" or base in _COMPONENT_NAMES
+            or any(low == m or low.endswith("/" + m) for m in _MANIFEST_SUFFIXES))
+
+
+def _is_component_md(low: str) -> bool:
+    parts = low.split("/")
+    return low.endswith((".md", ".mdx")) and (parts[-1] == "skill.md" or "commands" in parts[:-1]
+                                              or "agents" in parts[:-1])
+
+
+def _strings(value, out: list, depth: int = 0) -> None:
+    if len(out) >= 300 or depth > 12:
+        return
+    if isinstance(value, str):
+        out.append(value)
+    elif isinstance(value, (list, dict)):
+        for v in value.values() if isinstance(value, dict) else value:
+            _strings(v, out, depth + 1)
+
+
+def _resolve(base: str, value: str):
+    """A manifest path relative to ``base`` (as manifests.inspect resolves it), or None."""
+    v = value.strip().replace("\\", "/")
+    for var in ("${CLAUDE_PLUGIN_ROOT}/", "$CLAUDE_PLUGIN_ROOT/"):
+        v = v[len(var):] if v.startswith(var) else v
+    if not v or "://" in v or "\0" in v or v.startswith("/") or re.match(r"[A-Za-z]:", v):
+        return None
+    path = posixpath.normpath(posixpath.join(base or ".", v))
+    return None if path == ".." or path.startswith("../") else "" if path == "." else path
+
+
+def _named_files(rel: str, data: bytes, lower: dict, folders: set) -> tuple:
+    """(configurations, Markdown files) that a plugin or marketplace manifest names and the tree holds;
+    a marketplace's local plugin sources count as plugin roots for the names inside them."""
     try:
-        with tempfile.TemporaryDirectory(prefix="uas-meta-") as tmp:
-            (Path(tmp) / rel.rsplit("/", 1)[-1].lower()).write_bytes(data)
-            found, _ = manifests.inspect(tmp, "plugin")
-    except Exception as exc:  # fail closed: what it starts is unknown
-        return [_unread_mcp(rel, type(exc).__name__)]
-    return [replace(f, file=rel) for f in found]
+        doc = json.loads(data.decode("utf-8", errors="replace"))
+    except (ValueError, RecursionError):
+        return [], []  # inspect reports the manifest itself
+    if not isinstance(doc, dict):
+        return [], []
+    low = rel.lower()
+    base = next((rel[:-len(m)].rstrip("/") for m in _MANIFEST_SUFFIXES if low == m or low.endswith("/" + m)), "")
+    entries = [doc] + [e for e in doc.get("plugins") or () if isinstance(e, dict)] \
+        if isinstance(doc.get("plugins", []), list) else [doc]
+    configs, mds = [], []
+    for entry in entries[:200]:
+        sources = []
+        _strings(entry.get("source"), sources)
+        bases = {base} | {b for b in (_resolve(base, v) for v in sources) if b is not None}
+        for fields, out in ((_CONFIG_FIELDS, configs), (_MD_FIELDS, mds)):
+            values = []
+            for key in fields:
+                _strings(entry.get(key), values)
+            for b in bases:
+                for v in values:
+                    target = _resolve(b, v)
+                    hit = lower.get(target.lower()) if target else None
+                    if hit:
+                        out.append(hit)
+                    elif out is mds and target and target.lower() in folders:
+                        out.extend(lower[k] for k in sorted(lower) if k.startswith(target.lower() + "/")
+                                   and k.endswith((".md", ".mdx")))
+    return configs, mds
 
 
-def _read_findings(gh, owner, repo, sha, files, official_list) -> list:
-    out, mcps = [], [(rel, e) for rel, e in files
-                     if rel.rsplit("/", 1)[-1].lower() in _MCP_NAMES and e.mode != LINK_MODE]
-    for i, (rel, e) in enumerate(mcps):
-        if i >= MAX_MCP_FILES:
-            out.append(_unread_mcp(rel, "more than %d MCP configurations" % MAX_MCP_FILES))
-        elif e.size is not None and e.size > manifests.MAX_MANIFEST:
-            out.append(_unread_mcp(rel, "too large"))
-        else:
-            try:
-                out.extend(_inspect_mcp(rel, gh.raw(owner, repo, sha, e.path)))
-            except (HttpError, ValueError) as exc:
-                out.append(_unread_mcp(rel, type(exc).__name__))
-    for rel, e in files:
-        if rel in _MARKETPLACE_FILES and e.mode != LINK_MODE and (e.size or 0) <= manifests.MAX_MANIFEST:
-            try:
-                hit = marketplace_name_finding(gh.raw(owner, repo, sha, e.path), official_list)
-            except (HttpError, ValueError):
-                continue  # officiality never rests on this file; the scan reads it in full
-            if hit is not None:
-                out.append(replace(hit, file=rel))
-    return out
+def _components(gh, owner: str, repo: str, sha: str, files, root: Path) -> tuple:
+    """Mirror into ``root`` the files manifests.inspect reads, with their relative paths, and run it
+    there: (findings, kind as scan() detects it, automatic entries, every component read).
+
+    A manifest or named configuration that cannot be read (error, too large, unsafe path, more than
+    MAX_MANIFESTS) is a high finding; a Markdown component left unread only stops the mark from being
+    green."""
+    blobs = {rel: e for rel, e in files if e.mode != LINK_MODE}
+    lower = {}
+    for rel in sorted(blobs):
+        lower.setdefault(rel.lower(), rel)
+    folders = {posixpath.dirname(k) for k in lower}
+    folders |= {d.rsplit("/", i)[0] for d in list(folders) for i in range(1, d.count("/") + 1)}
+    order = (lambda r: (r.count("/"), r))
+    base, names, findings, complete = root.resolve(), NameSet(), [], True
+
+    def copy(rel) -> str | None:
+        e = blobs[rel]
+        if e.size is not None and e.size > manifests.MAX_MANIFEST:
+            return "too large"
+        try:
+            data = gh.raw(owner, repo, sha, e.path, max_bytes=manifests.MAX_MANIFEST)
+        except (HttpError, ValueError) as exc:  # TooLarge included
+            return type(exc).__name__
+        why = path_problem(rel) or write_new(base, rel.split("/"), names, lambda out: out.write(data))
+        copied[rel] = data
+        return why
+
+    copied = {}
+    queue = sorted((r for r in blobs if _is_manifest(r.lower())), key=order)
+    mds = sorted((r for r in blobs if _is_component_md(r.lower())), key=order)
+    done = set()
+    for rel in queue:  # grows while manifests name more files
+        if rel in done:
+            continue
+        done.add(rel)
+        if len(done) > MAX_MANIFESTS:
+            findings.append(_unread(rel, "more than %d manifests" % MAX_MANIFESTS))
+            break
+        why = copy(rel)
+        if why:
+            findings.append(_unread(rel, why))
+        elif rel.lower().endswith(("plugin.json", "marketplace.json")):
+            configs, more = _named_files(rel, copied[rel], lower, folders)
+            queue.extend(c for c in configs if c not in done)
+            mds.extend(m for m in more if m not in mds)
+    for k, rel in enumerate(dict.fromkeys(mds)):
+        if k >= MAX_COMPONENT_MD or copy(rel):
+            complete = False
+            if k >= MAX_COMPONENT_MD:
+                break
+    kind = manifests.detect_kind(root)
+    if kind == "unknown" and "SKILL.md" in blobs:
+        kind = "skill"
+    try:
+        found, caps = manifests.inspect(root, kind)
+    except Exception as exc:  # fail closed: what starts automatically is unknown
+        return findings + [_unread("", type(exc).__name__)], kind, 1, complete
+    return findings + found, kind, len(caps.autorun), complete
 
 
-def _file_findings(gh, owner, repo, sha, files, kind, official_list) -> list:
+def _file_findings(files, kind) -> list:
     out = []
     for rel, e in files:
         if e.mode == LINK_MODE:
@@ -389,7 +500,7 @@ def _file_findings(gh, owner, repo, sha, files, kind, official_list) -> list:
                                file=rel))
         else:
             out.extend(name_findings(rel, kind))
-    return out + _read_findings(gh, owner, repo, sha, files, official_list)
+    return out
 
 
 def _mark(findings, inv, age, alternative) -> tuple[str, str]:
@@ -409,13 +520,16 @@ def _mark(findings, inv, age, alternative) -> tuple[str, str]:
             parts.append("no files")
         if inv["code"]:
             parts.append("%d code file%s" % (inv["code"], "" if inv["code"] == 1 else "s"))
-        for key, label in (("hooks", "hooks"), ("mcp_json", "MCP servers"), ("lsp_json", "language servers"),
-                           ("monitors", "monitors"), ("bin", "programs in bin/"), ("archives", "archives"),
-                           ("other", "files of other types")):
+        for key, label in (("autorun", "components that start automatically"), ("hooks", "hooks"),
+                           ("mcp_json", "MCP servers"), ("lsp_json", "language servers"), ("monitors", "monitors"),
+                           ("bin", "programs in bin/"), ("archives", "archives"), ("other", "files of other types")):
             if inv[key]:
                 parts.append(label)
-        if inv["kind"] == "marketplace":
-            parts.append("a plugin marketplace (each plugin is checked on its own)")
+        if inv["kind"] in ("plugin", "marketplace"):  # backstop: a plugin is never green here
+            parts.append("a plugin%s (its components are checked in the deep scan)"
+                         % (" marketplace" if inv["kind"] == "marketplace" else ""))
+        if not inv["components_read"]:
+            parts.append("not every component was read")
     mediums = [f for f in findings if f.severity == Severity.MEDIUM]
     if mediums:
         parts.append("medium risk: " + mediums[0].message)
@@ -495,8 +609,8 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         official = False
     sha = None
     if official and ref.ref is not None:
-        sha = gh.resolve_ref(ref.owner, ref.repo, ref.ref)
-        bad = default_branch_finding(gh, ref.owner, ref.repo, sha)
+        sha = gh.resolve_ref(ref.owner, ref.repo, ref.ref, default_branch=info.default_branch)
+        bad = default_branch_finding(gh, ref.owner, ref.repo, sha, default_branch=info.default_branch)
         if bad is not None:
             findings.append(bad)
             official = False
@@ -505,8 +619,8 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         out.update(official=True, mark="official",
                    reason="Official source %s: not checked by design" % info.full_name)
         return out
-    if sha is None:
-        sha = gh.resolve_ref(ref.owner, ref.repo, ref.ref)
+    if sha is None:  # resolved once, without reading the repository again
+        sha = gh.resolve_ref(ref.owner, ref.repo, ref.ref, default_branch=info.default_branch)
     created = _user_created(gh, info.owner_login)
     age = _age_days(created, now)
     out["owner"] = {"login": info.owner_login, "type": info.owner_type, "created_at": created, "age_days": age}
@@ -518,16 +632,22 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         findings.append(Finding("UAS-META-001", Severity.HIGH, "unscannable",
                                 "The repository has too many files to list, so it could not be checked "
                                 "without downloading it", evidence=_ev(ref.full)))
-    if entries is not None:
+    asked = ref.subpath.rsplit("/", 1)[-1] if ref.subpath else ""
+    if entries is None:
+        findings += typosquat_findings(ref.owner, [ref.repo, asked], popular)
+    else:
         sub = locate_subpath(entries, sub, skill_name_reader(gh, ref.owner, ref.repo, sha, entries))
         prefix = sub + "/" if sub else ""
         files = [(e.path[len(prefix):], e) for e in entries
                  if e.type == "blob" and e.path.startswith(prefix) and len(e.path) > len(prefix)]
-        out["inventory"] = inventory(files)
-        findings += _file_findings(gh, ref.owner, ref.repo, sha, files, out["inventory"]["kind"], lst)
+        with tempfile.TemporaryDirectory(prefix="uas-meta-") as tmp:
+            found, kind, autorun, complete = _components(gh, ref.owner, ref.repo, sha, files, Path(tmp))
+            found += fetched_name_findings(tmp, owner=ref.owner, repo=ref.repo, subpath=sub, official_list=lst,
+                                           popular=popular, extra_names=[asked])
+        out["inventory"] = inventory(files, kind)
+        out["inventory"].update(autorun=autorun, components_read=complete)
+        findings += _file_findings(files, kind) + found
     out["target"].update(sha=sha, subpath=sub)
-    findings += typosquat_findings(ref.owner, [ref.repo] + [s.rsplit("/", 1)[-1] for s in (ref.subpath, sub) if s],
-                                   popular)
     index = official_marketplace_index or {}
     alternative = (index.get("%s/%s" % (ref.full.lower(), sub.lower())) if sub else None) or index.get(ref.full.lower())
     out.update(official_alternative=alternative, findings=findings)

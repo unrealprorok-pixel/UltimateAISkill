@@ -15,6 +15,7 @@ _VALUE_FLAGS = {"--skill", "-s", "--ref", "--branch", "-b", "--agent", "-a"}
 _MAX_LEN = 2000
 _SUB_OK = re.compile(r"^[A-Za-z0-9._@+/-]+\Z", re.ASCII)
 _REF_OK = re.compile(r"^[A-Za-z0-9._/-]+\Z", re.ASCII)
+_COMMIT = re.compile(r"[0-9A-Fa-f]{40}", re.ASCII)
 
 
 def _safe_path(value: str, pattern) -> bool:
@@ -53,6 +54,10 @@ def _repo_from_token(tok: str) -> Optional[RepoRef]:
             if parts[0] in ("tree", "blob") and len(parts) >= 2:
                 ref = parts[1]
                 sub = "/".join(parts[2:])
+            elif parts[0] == "commit" and len(parts) == 2 and _COMMIT.fullmatch(parts[1]):
+                ref = parts[1].lower()  # the commit itself, so an official check sees a fork commit
+            else:
+                return None  # pull requests, releases, issues...: not a link to files
         return RepoRef(m.group(1), repo, ref, sub)
     m = _BARE.match(tok)
     if m:

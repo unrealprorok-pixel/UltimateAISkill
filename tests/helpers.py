@@ -213,19 +213,26 @@ class FakeHttp:
     def __init__(self, routes):
         self.routes = dict(routes)
         self.requests = []
+        self.max_bytes = {}  # url -> the cap the caller asked for
 
     def get_bytes(self, url, *, use_cache=True, max_bytes=50_000_000):
         self.requests.append(url)
+        self.max_bytes[url] = max_bytes
         if url not in self.routes:
             raise KeyError("FakeHttp: no route for " + url)
         value = self.routes[url]
         if isinstance(value, Exception):
             raise value
         if isinstance(value, bytes):
-            return value
-        if isinstance(value, str):
-            return value.encode("utf-8")
-        return json.dumps(value).encode("utf-8")
+            data = value
+        elif isinstance(value, str):
+            data = value.encode("utf-8")
+        else:
+            data = json.dumps(value).encode("utf-8")
+        if len(data) > max_bytes:  # as Http does
+            from uaslib.http import TooLarge
+            raise TooLarge("response too large", None, url)
+        return data
 
     def get_text(self, url, **kw):
         return self.get_bytes(url, **kw).decode("utf-8")

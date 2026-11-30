@@ -147,15 +147,17 @@ class GitHub:
             raise
         return _field(d, "created_at", str, url)
 
-    def resolve_ref(self, owner: str, repo: str, ref: str | None) -> str:
-        """Commit sha for a branch/tag/sha; None means the default branch.
+    def resolve_ref(self, owner: str, repo: str, ref: str | None, *,
+                    default_branch: str | None = None) -> str:
+        """Commit sha for a branch/tag/sha; None means the default branch (``default_branch``: the
+        one ``repo()`` already returned, which saves a second request).
 
         Contract for an official-source target (T12): resolve once, then call
         ``on_default_branch(owner, repo, sha)`` with the exact sha that is downloaded, never
         re-resolve, and treat False or any exception as not official."""
         from_api = ref is None
         if from_api:
-            ref = self.repo(owner, repo).default_branch
+            ref = default_branch if default_branch is not None else self.repo(owner, repo).default_branch
         elif isinstance(ref, str) and _SHA_RE.fullmatch(ref.lower()):
             _owner(owner), _repo_name(repo)
             return ref.lower()
@@ -185,13 +187,13 @@ class GitHub:
             out.append(TreeEntry(item["path"], item["type"], size, mode))
         return out
 
-    def on_default_branch(self, owner: str, repo: str, sha: str) -> bool:
+    def on_default_branch(self, owner: str, repo: str, sha: str, *, default_branch: str | None = None) -> bool:
         """True when the commit is in the default branch's history (compare: identical/behind).
 
         False for diverged/ahead (e.g. a fork commit opened through the official URL) and when
         GitHub cannot compare (404/422: the commit is not reachable from this repository)."""
         sha = _sha(sha)
-        branch = self.repo(owner, repo).default_branch
+        branch = default_branch if default_branch is not None else self.repo(owner, repo).default_branch
         base = _quote_ref(_ref(branch, from_api=True))
         url = "%s/repos/%s/%s/compare/%s...%s" % (API, _owner(owner), _repo_name(repo), base, sha)
         try:
@@ -202,9 +204,10 @@ class GitHub:
             raise
         return _field(d, "status", str, url) in _ON_DEFAULT
 
-    def raw(self, owner: str, repo: str, sha: str, path: str) -> bytes:
+    def raw(self, owner: str, repo: str, sha: str, path: str, *, max_bytes: int = 50_000_000) -> bytes:
+        """One file at ``sha``; more than ``max_bytes`` raises http.TooLarge."""
         url = "%s/%s/%s/%s/%s" % (RAW, _owner(owner), _repo_name(repo), _sha(sha), _path(path))
-        return self.http.get_bytes(url)
+        return self.http.get_bytes(url, max_bytes=max_bytes)
 
     def tarball(self, owner: str, repo: str, sha: str, max_bytes: int = 50_000_000) -> bytes:
         """Compressed archive; ``max_bytes`` caps the download (quarantine limits the extracted size)."""

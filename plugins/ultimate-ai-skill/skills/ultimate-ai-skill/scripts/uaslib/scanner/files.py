@@ -26,6 +26,11 @@ ARCHIVE_EXT = {
 SHELL_DOTFILES = {
     ".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".zshenv", ".bash_login",
 }
+# build and task files without an extension: their recipes are commands that a tool runs
+CODE_NAMES = {
+    "makefile", "gnumakefile", "dockerfile", "containerfile", "justfile", "rakefile", "vagrantfile",
+    "jenkinsfile",
+}
 
 # (signature, name) -- only trusted together with a NUL byte in the first KiB,
 # so text files that merely start with "MZ" are not mistaken for programs.
@@ -119,7 +124,7 @@ def kind_by_name(name):
         return "archive"
     if ext in BINARY_EXT:
         return "binary"
-    if lname in SHELL_DOTFILES:
+    if lname in SHELL_DOTFILES or lname in CODE_NAMES:
         return "code"
     if lname == ".env" or lname.startswith(".env."):
         return "config"
@@ -146,7 +151,7 @@ def classify_name(name, head):
         return "archive"  # office documents, packages, or an archive under another name
     if head.startswith(b"#!"):
         return "code"  # any script with an interpreter line
-    if lname in SHELL_DOTFILES:
+    if lname in SHELL_DOTFILES or lname in CODE_NAMES:
         return "code"
     if lname == ".env" or lname.startswith(".env."):
         return "config"

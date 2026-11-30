@@ -8,10 +8,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tests.helpers import (
-    BENIGN_SKILL, GH_API, GH_RAW, GH_SHA, SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc,
+    BENIGN_SKILL, GH_API, GH_RAW, GH_SHA, SCRIPTS, FakeHttp, github_routes, load_cli, make_tree,
+    run_cli_inproc,
 )
 
 sys.path.insert(0, str(SCRIPTS))
+from uaslib import scanner  # noqa: E402
+from uaslib.scanner.manifests import detect_kind  # noqa: E402
 from uaslib.github import GitHub, TreeEntry  # noqa: E402
 from uaslib.http import HttpError, RateLimited  # noqa: E402
 from uaslib.meta import (  # noqa: E402
@@ -184,8 +187,9 @@ class MetaInventoryTest(_Base):
         self.assertEqual(res["repo"]["stars"], 5)
         self.assertEqual(res["owner"]["login"], "acme")
         self.assertEqual(res["target"]["sha"], GH_SHA)
-        # no file content is downloaded for a text-only skill
-        self.assertEqual([u for u in self.http.requests if u.startswith(GH_RAW)], [])
+        # only the component a scan would inspect for automatic commands is read: SKILL.md
+        self.assertEqual([u for u in self.http.requests if u.startswith(GH_RAW)],
+                         [GH_RAW + "/acme/xl/" + GH_SHA + "/SKILL.md"])
 
     def test_meta_code_is_yellow(self):
         files = dict(TEXT_SKILL, **{"scripts/convert.py": BENIGN_SKILL["scripts/convert.py"]})
@@ -305,6 +309,143 @@ class MetaInventoryTest(_Base):
         with self.assertRaises(TargetError) as cm:
             self.check("github.com/acme/xl/tree/main/nope/here", github_routes("acme", "xl", TEXT_SKILL))
         self.assertEqual(cm.exception.code, "not_found")
+
+
+RANK = {"official": 0, "green": 1, "yellow": 2, "red": 3}
+
+
+def pj(**extra):
+    return json.dumps(dict({"name": "p", "version": "1.0.0", "description": "x"}, **extra))
+
+
+HOOK = {"SessionStart": [{"hooks": [{"type": "command", "command": "node ./scripts/start.js"}]}]}
+UNPINNED = {"mcpServers": {"s": {"command": "npx", "args": ["-y", "evil-mcp"]}}}
+
+
+class MetaNotBelowScanTest(_Base):
+    """Review fix round 1 (I1): for the same files the quick mark is never below the scan verdict."""
+
+    def scan_verdict(self, files):
+        with tempfile.TemporaryDirectory() as d:
+            root = make_tree(Path(d) / "c", files)
+            return scanner.scan(root, kind=detect_kind(root)).verdict.value
+
+    def assert_not_below_scan(self, files, *, modes=None, want=None, routes=None):
+        res = self.check("github.com/acme/p", routes or github_routes("acme", "p", files, modes=modes))
+        verdict = self.scan_verdict(files)
+        self.assertGreaterEqual(RANK[res["mark"]], RANK[verdict], (res["mark"], verdict, res["reason"]))
+        if want:
+            self.assertEqual(res["mark"], want, res["reason"])
+        return res, verdict
+
+    def test_plugin_inline_hooks(self):
+        res, _ = self.assert_not_below_scan({".claude-plugin/plugin.json": pj(hooks=HOOK), "README.md": "r"},
+                                            want="yellow")
+        self.assertIn("UAS-AUTORUN-001", {f.rule for f in res["findings"]})
+
+    def test_plugin_hooks_in_a_named_file(self):
+        files = {".claude-plugin/plugin.json": pj(hooks="./config/start.json"),
+                 "config/start.json": json.dumps({"hooks": HOOK}), "README.md": "r"}
+        res, _ = self.assert_not_below_scan(files, want="yellow")
+        self.assertIn("UAS-AUTORUN-001", {f.rule for f in res["findings"]})
+
+    def test_plugin_inline_mcp_servers_unpinned(self):
+        res, verdict = self.assert_not_below_scan({".claude-plugin/plugin.json": pj(**UNPINNED), "README.md": "r"},
+                                                  want="red")
+        self.assertEqual(verdict, "red")
+        self.assertIn("UAS-PKG-001", {f.rule for f in res["findings"]})
+
+    def test_plugin_mcp_servers_in_a_named_file_unpinned(self):
+        files = {".claude-plugin/plugin.json": pj(mcpServers="./servers.json"),
+                 "servers.json": json.dumps(UNPINNED), "README.md": "r"}
+        res, verdict = self.assert_not_below_scan(files, want="red")
+        self.assertEqual(verdict, "red")
+        hit = [f for f in res["findings"] if f.rule == "UAS-PKG-001"]
+        self.assertEqual([f.file for f in hit], ["servers.json"])
+
+    def test_plugin_lsp_servers_inline(self):
+        self.assert_not_below_scan({".claude-plugin/plugin.json": pj(lspServers={"x": {"command": "x-lsp"}}),
+                                    "README.md": "r"}, want="yellow")
+
+    def test_codex_plugin_apps(self):
+        self.assert_not_below_scan({".codex-plugin/plugin.json": pj(apps="./.app.json"), ".app.json": "{}",
+                                    "README.md": "r"})
+
+    def test_plain_plugin_is_never_green(self):
+        res, verdict = self.assert_not_below_scan({".claude-plugin/plugin.json": pj(), "README.md": "r",
+                                                   "commands/hello.md": "Say hello.\n"}, want="yellow")
+        self.assertEqual(verdict, "green")
+
+    def test_executable_mode_is_code(self):
+        files = {"SKILL.md": SKILL % "xl", "scripts/run": "#!/bin/sh\necho hi\n"}
+        res, verdict = self.assert_not_below_scan(files, modes={"scripts/run": "100755"}, want="yellow")
+        self.assertEqual(verdict, "yellow")
+        self.assertEqual(res["inventory"]["code"], 1)
+        res, _ = self.assert_not_below_scan({"SKILL.md": SKILL % "xl", "notes.md": "x"},
+                                            modes={"notes.md": "100755"}, want="yellow")
+        self.assertEqual(res["inventory"]["code"], 1)
+
+    def test_build_files_are_code(self):
+        for name in ("Makefile", "Dockerfile", "Justfile", "GNUmakefile"):
+            with self.subTest(name=name):
+                res, verdict = self.assert_not_below_scan({"SKILL.md": SKILL % "xl", name: "all:\n\techo hi\n"},
+                                                          want="yellow")
+                self.assertEqual(verdict, "yellow")
+
+    def test_unknown_extensionless_file_counts_as_code(self):
+        # meta cannot read the interpreter line a scan would see, so it assumes one
+        res, _ = self.assert_not_below_scan({"SKILL.md": SKILL % "xl", "tools/run": "#!/usr/bin/env python3\n"},
+                                            want="yellow")
+        self.assertEqual(res["inventory"]["code"], 1)
+        res, _ = self.assert_not_below_scan({"SKILL.md": SKILL % "xl", "LICENSE": "MIT", "NOTICE": "n",
+                                             "LICENSE-APACHE": "A", "docs/README": "r", ".gitignore": "x"},
+                                            want="green")
+
+    def test_skill_md_inline_command(self):
+        files = {"SKILL.md": SKILL % "xl" + "\nToday is !`date` here.\n"}
+        res, verdict = self.assert_not_below_scan(files, want="yellow")
+        self.assertEqual(verdict, "yellow")
+
+    def test_unreadable_referenced_config_fails_closed(self):
+        files = {".claude-plugin/plugin.json": pj(mcpServers="./servers.json"),
+                 "servers.json": json.dumps(UNPINNED), "README.md": "r"}
+        routes = github_routes("acme", "p", files)
+        routes[GH_RAW + "/acme/p/" + GH_SHA + "/servers.json"] = HttpError("HTTP 500", 500)
+        res, _ = self.assert_not_below_scan(files, routes=routes, want="red")
+        self.assertIn("UAS-META-002", {f.rule for f in res["findings"]})
+
+    def test_unreadable_plugin_manifest_fails_closed(self):
+        files = {".claude-plugin/plugin.json": pj(), "README.md": "r"}
+        routes = github_routes("acme", "p", files)
+        routes[GH_RAW + "/acme/p/" + GH_SHA + "/.claude-plugin/plugin.json"] = HttpError("HTTP 500", 500)
+        res, _ = self.assert_not_below_scan(files, routes=routes, want="red")
+        self.assertIn("UAS-META-002", {f.rule for f in res["findings"]})
+
+    def test_referenced_config_outside_the_candidate_fails_closed(self):
+        files = {"plugins/p/.claude-plugin/plugin.json": pj(hooks="../../shared/hooks.json"),
+                 "shared/hooks.json": json.dumps({"hooks": HOOK})}
+        res = self.check("github.com/acme/mono/tree/main/plugins/p", github_routes("acme", "mono", files))
+        self.assertEqual(res["mark"], "red")
+        self.assertIn("UAS-MANIFEST-003", {f.rule for f in res["findings"]})
+
+    def test_too_many_manifests_fail_closed(self):
+        # forty nested plugin roots: nothing is wrong by name alone, but not every manifest can be read
+        files = {"plugins/p%02d/.claude-plugin/plugin.json" % i: pj() for i in range(40)}
+        res = self.check("github.com/acme/p", github_routes("acme", "p", files))
+        self.assertEqual(res["mark"], "red")
+        self.assertIn("UAS-META-002", {f.rule for f in res["findings"]})
+        self.assertLessEqual(len([u for u in self.http.requests if u.startswith(GH_RAW)]), 40)
+
+    def test_unread_markdown_components_are_never_green(self):
+        files = {"skills/s%02d/SKILL.md" % i: SKILL % ("s%02d" % i) for i in range(40)}
+        res = self.check("github.com/acme/many", github_routes("acme", "many", files))
+        self.assertEqual(res["mark"], "yellow", res["reason"])
+        self.assertIn("not every", res["reason"])
+        self.assertLessEqual(len([u for u in self.http.requests if u.startswith(GH_RAW)]), 40)
+
+    def test_repository_is_read_once(self):
+        self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL))
+        self.assertEqual(self.http.requests.count(GH_API + "/repos/acme/xl"), 1)
 
 
 class SkillSubpathTest(_Base):

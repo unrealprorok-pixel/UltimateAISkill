@@ -73,6 +73,32 @@ class TargetsTest(unittest.TestCase):
         t = parse_target("acme/xl --skill pdf-tools --ref feature/x-1.0")
         self.assertEqual((t.repo.ref, t.repo.subpath), ("feature/x-1.0", "pdf-tools"))
 
+    def test_commit_link_keeps_the_commit(self):
+        # a fork commit opened through the official URL must reach the default-branch check
+        sha = "F" * 40
+        for text in ("https://github.com/anthropics/skills/commit/" + sha,
+                     "github.com/anthropics/skills/commit/%s/" % sha,
+                     "https://github.com/anthropics/skills/commit/%s?diff=split#x" % sha):
+            t = parse_target(text)
+            self.assertEqual((t.kind, t.repo.full, t.repo.ref, t.repo.subpath),
+                             ("repo", "anthropics/skills", "f" * 40, ""), text)
+
+    def test_unrecognized_github_pages_are_unknown(self):
+        sha = "a" * 40
+        for tail in ("pull/1", "pull/1/files", "compare/main...evil:main", "releases/tag/v1", "releases",
+                     "actions", "issues", "issues/3", "wiki", "commits/main", "commit/abc123",
+                     "commit/%s/extra" % sha, "tree", "blob", "security", "discussions/1"):
+            text = "https://github.com/anthropics/skills/" + tail
+            self.assertEqual(parse_target(text).kind, "unknown", text)
+
+    def test_tree_and_blob_links_unchanged(self):
+        for text, want in (("github.com/a/b/tree/main", ("main", "")),
+                           ("github.com/a/b/tree/main/skills/x", ("main", "skills/x")),
+                           ("github.com/a/b/blob/main/skills/x/SKILL.md", ("main", "skills/x/SKILL.md")),
+                           ("https://github.com/a/b/", (None, ""))):
+            t = parse_target(text)
+            self.assertEqual((t.kind, t.repo.ref, t.repo.subpath), ("repo",) + want, text)
+
     def test_nonexistent_path_is_unknown(self):
         self.assertEqual(parse_target("/no/such/dir/anywhere/xyz").kind, "unknown")
 

@@ -38,6 +38,10 @@ REJECT_MESSAGES = {
     "too_many_files": "Too many files: some were rejected and could not be inspected",
     "total_size": "Total size limit exceeded: some files were rejected and could not be inspected",
     "traversal": "A path escaping the package folder was rejected and could not be inspected",
+    "collision": "A file whose name clashes with another file or folder (names that differ only in case "
+                 "count as the same) was rejected and could not be inspected",
+    "bad_path": "A file whose path cannot be stored safely on this system was rejected and could not be "
+                "inspected",
 }
 
 _MCP_NAMES = {".mcp.json", "mcp.json"}

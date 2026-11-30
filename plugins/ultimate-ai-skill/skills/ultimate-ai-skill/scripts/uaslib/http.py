@@ -28,6 +28,10 @@ class HttpError(Exception):
         self.url = url
 
 
+class TooLarge(HttpError):
+    """The response is larger than the caller's ``max_bytes`` (a size limit, not a network failure)."""
+
+
 class RateLimited(HttpError):
     def __init__(self, message: str, status: int | None = None, url: str = "",
                  reset_at: int | None = None):
@@ -171,7 +175,7 @@ class Http:
                 self._note_headers(host, resp.headers)
                 length = _int_or_none(resp.headers.get("Content-Length"))
                 if length is not None and length > max_bytes:
-                    raise HttpError("response too large", resp.status, url)
+                    raise TooLarge("response too large", resp.status, url)
                 data = resp.read(max_bytes + 1)
         except urllib.error.HTTPError as e:
             e.close()
@@ -184,7 +188,7 @@ class Http:
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
             raise HttpError("request failed: %s" % e, None, url) from None
         if len(data) > max_bytes:
-            raise HttpError("response too large", None, url)
+            raise TooLarge("response too large", None, url)
         if use_cache:
             self._cache_write(url, data)
         return data
