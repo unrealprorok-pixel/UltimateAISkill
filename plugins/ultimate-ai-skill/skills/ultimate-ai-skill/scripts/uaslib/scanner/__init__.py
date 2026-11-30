@@ -8,6 +8,8 @@ analyzed again as code.
 Findings inside an archive carry the path ``archive!member``; findings inside
 decoded data carry the line of the encoded block in the outer file, and their
 evidence starts with the decoding chain (``base64+gzip: ...``).
+Plugin manifests (``manifests.inspect``) add the autorun inventory, packages fetched at start and
+remote servers; a finding they share with a file (same rule, file and line) is kept once.
 """
 import os
 import re
@@ -16,7 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
-from . import archives, evasion, network
+from . import archives, evasion, manifests, network
 from .files import BINARY_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
 
@@ -344,17 +346,29 @@ def scan(root, *, kind, rejected=(), extra_findings=()):
             file=name.replace("\\", "/") or None, evidence=reason[:EVIDENCE_MAX]))
     findings.extend(extra_findings or ())
 
+    try:
+        found, caps = manifests.inspect(root, kind)
+    except Exception as exc:  # fail closed: what starts automatically is then unknown
+        found = [Finding("UAS-SCAN-007", Severity.HIGH, "unscannable",
+                         "The scanner failed on the plugin manifests, so what starts automatically is unknown",
+                         evidence=type(exc).__name__)]
+        caps = Capabilities(autorun=[{"type": "unknown", "name": "(not inspected)", "command": ""}])
+    seen = {(f.rule, f.file, f.line) for f in findings}
+    findings.extend(f for f in found if (f.rule, f.file, f.line) not in seen)
+    hosts.update(caps.network)
+    runs.update(caps.runs_programs)
+
     exec_hit = any(f.category == "remote_exec" for f in findings)
-    # Task 8 adds "no autorun" to this condition.
     # Every file must be plain instructions, config or inert media; "other" (unknown) files,
-    # code, binaries and archives all disqualify.
-    text_only = not exec_hit and all(k in ("instructions", "config", "media") for k in file_kinds)
+    # code, binaries and archives all disqualify, and so does anything that starts automatically.
+    text_only = (not exec_hit and not caps.autorun
+                 and all(k in ("instructions", "config", "media") for k in file_kinds))
     return ScanReport(
         # Placeholder: verdict.compute_verdict (Task 10) replaces this value.
         verdict=Verdict.YELLOW,
         findings=findings,
         capabilities=Capabilities(network=sorted(hosts), runs_programs=sorted(runs),
-                                  reads_outside_project=sorted(outside)),
+                                  reads_outside_project=sorted(outside), autorun=caps.autorun),
         text_only=text_only,
         stats={"files": n_files, "bytes": n_bytes},
     )
