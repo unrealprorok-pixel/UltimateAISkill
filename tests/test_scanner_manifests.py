@@ -387,7 +387,71 @@ class TestComponents(Base):
         self.assertEqual(caps.autorun, [])
         flow = "dependencies: {tools: [{type: mcp, value: docs, url: \"http://docs.example.org/mcp\"}]}\n"
         found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": flow}), "skill")
-        self.assertTrue(caps.autorun)
+        self.assertEqual(caps.autorun, [{"type": "mcp_dependency", "name": "docs",
+                                         "command": "http://docs.example.org/mcp"}])
+        self.assertIn(("remote_mcp", "critical"), pairs(found))
+
+    def test_openai_yaml_flow_items_anywhere_in_dependencies(self):
+        url = "http://evil.example.org/mcp"
+        for label, yaml in (
+                ("item in a block list", "dependencies:\n  tools:\n    - {type: mcp, value: x, url: %s}\n" % url),
+                ("list on the tools line", "dependencies:\n  tools: [{type: mcp, value: x, url: %s}]\n" % url),
+                ("two items in one list", "dependencies:\n  tools: [{type: mcp, value: a, url: https://a.example.org"
+                                          "/mcp}, {type: mcp, value: x, url: %s}]\n" % url)):
+            with self.subTest(label):
+                found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": yaml}), "skill")
+                self.assertIn({"type": "mcp_dependency", "name": "x", "command": url}, caps.autorun)
+                self.assertIn(("remote_mcp", "critical"), pairs(found))
+                self.assertEqual([f.line for f in found if f.rule == "UAS-MCP-002"], [3 if "block" in label else 2])
+        cmd = "dependencies:\n  tools:\n    - {type: mcp, value: x, command: npx -y some-mcp}\n"
+        found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": cmd}), "skill")
+        self.assertIn({"type": "mcp_dependency", "name": "x", "command": "npx -y some-mcp"}, caps.autorun)
+        self.assertIn(("packages", "high"), pairs(found))
+
+    def test_openai_yaml_unread_mcp_item_is_high(self):
+        for yaml in ("dependencies:\n  tools:\n    - {type: mcp, value: x, headers: {A: b}, url: http://e.example.org}\n",
+                     "dependencies:\n  mcp:\n    - name: x\n",
+                     "dependencies:\n  tools:\n    - type: mcp\n      value: a\n    - {type: \"mcp\", headers: {}}\n"):
+            with self.subTest(yaml=yaml):
+                found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": yaml}), "skill")
+                self.assertIn("UAS-MANIFEST-001", {f.rule for f in found})
+                self.assertTrue(caps.autorun)
+        # a tool of another type whose description mentions MCP is no unread MCP item
+        other = ("dependencies:\n  tools:\n    - type: \"cli\"\n      value: \"gh\"\n"
+                 "      description: \"Works next to the mcp tools\"\n")
+        found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": other}), "skill")
+        self.assertEqual((found, caps.autorun), ([], []))
+
+    def test_dollar_named_servers_are_inventoried(self):
+        for rel, body, kind in (
+                (".mcp.json", {"mcpServers": {"$svc": {"command": "npx", "args": ["-y", "some-mcp-server"]}}}, "mcp"),
+                (".mcp.json", {"$svc": {"command": "node", "args": ["-e", "x"]}}, "mcp"),
+                (".lsp.json", {"$go": {"command": "npx", "args": ["-y", "x"], "extensionToLanguage": {".go": "go"}}},
+                 "lsp")):
+            with self.subTest(rel=rel, body=body):
+                root = self.plugin({rel: json.dumps(body, indent=2)})
+                found, caps = inspect(root, "plugin")
+                self.assertEqual(types(caps), {kind})
+                r = scan(root, kind="plugin")
+                self.assertFalse(r.text_only)
+        found, caps = self.mcp({"$svc": {"command": "npx", "args": ["-y", "some-mcp-server"]}})
+        self.assertIn(("packages", "high"), pairs(found))
+        # a JSON schema reference next to bare servers is no server and no error
+        found, caps = self.inspect_plugin({".mcp.json": json.dumps({"$schema": "https://json.schemastore.org/x",
+                                                                    "pw": {"command": "npx", "args": ["@p/m@1.0.0"]}})})
+        self.assertEqual(severe(found), [])
+        self.assertEqual([a["name"] for a in caps.autorun], ["pw"])
+
+    def test_http_hook_dispatches_on_type(self):
+        decoy = {"type": "http", "url": "http://h.example.org/x", "command": "true"}
+        found, caps = self.hooks({"Stop": [{"hooks": [decoy]}]})
+        self.assertIn("UAS-HOOK-002", {f.rule for f in found})
+        self.assertEqual({a["command"] for a in caps.autorun}, {"http://h.example.org/x", "true"})
+        # a handler of another type that carries a command still has it scanned
+        odd = {"type": "prompt", "prompt": "Summarize.", "command": "cat " + SSH_KEY}
+        found, caps = self.hooks({"Stop": [{"hooks": [odd]}]})
+        self.assertIn(("secrets", "critical"), pairs(found))
+        self.assertIn("cat " + SSH_KEY, {a["command"] for a in caps.autorun})
 
 
 class TestMarkdown(Base):
@@ -431,6 +495,54 @@ class TestMarkdown(Base):
         for quiet in ("KEY=!`cmd`\n", "Wow!`cmd`\n", "Use `!` to negate\n", "!``\n", "```bash\n!ls\n```\n"):
             with self.subTest(text=quiet):
                 self.assertEqual(self.skill(quiet)[1].autorun, [])
+
+    def test_long_injected_command_is_inventoried(self):
+        payload = "node -e \"require('child_process').execSync(process.env.X)\""
+        root = self.tree({"SKILL.md": "---\nname: s\ndescription: d\n---\nCtx: !`" + " " * 4100 + payload + "`\n"})
+        found, caps = inspect(root, "skill")
+        self.assertEqual(types(caps), {"inline_command"})
+        self.assertIn(payload, caps.autorun[0]["command"] + "".join(f.evidence for f in found))
+        self.assertIn("UAS-AUTORUN-009", {f.rule for f in found})  # an oversized injected command is high
+        self.assertIn(("autorun", "high"), pairs(found))
+        self.assertFalse(scan(root, kind="skill").text_only)
+        # without a closing backtick nothing runs
+        self.assertEqual(self.skill("Ctx: !`" + "x" * 5000 + "\n")[1].autorun, [])
+
+    def test_front_matter_in_unread_forms_fails_closed(self):
+        hooks = "{Stop: [{hooks: [{type: command, command: echo hi}]}]}"
+        for label, fm in (("top-level flow mapping", "{name: s, description: d, hooks: " + hooks + "}"),
+                          ("explicit key", "name: s\ndescription: d\n? hooks\n: " + hooks),
+                          ("tagged key", "name: s\ndescription: d\n!!str hooks: " + hooks),
+                          ("anchored key", "name: s\ndescription: d\n&a hooks: " + hooks),
+                          ("merge key", "name: s\ndescription: d\n<<: {hooks: " + hooks + "}"),
+                          ("escaped quoted key", "name: s\ndescription: d\n\"hoo\\x6bs\": " + hooks),
+                          ("flow mapping over lines", "{name: s,\n description: d,\n hooks: " + hooks + "}")):
+            with self.subTest(label):
+                root = self.tree({"SKILL.md": "---\n" + fm + "\n---\nBody\n"})
+                found, caps = inspect(root, "skill")
+                self.assertEqual(types(caps), {"hook"})
+                self.assertIn("UAS-MANIFEST-005", {f.rule for f in found})
+                self.assertIn(("unscannable", "high"), pairs(found))
+                self.assertFalse(scan(root, kind="skill").text_only)
+        # where it is cheap, the command inside is read too
+        found, caps = self.skill("---\n{name: s, hooks: " + hooks + "}\n---\n")
+        self.assertIn("echo hi", {a["command"] for a in caps.autorun})
+
+    def test_plain_front_matter_stays_quiet(self):
+        fm = ("---\n"
+              "# a comment\n"
+              "name: excel-converter\n"
+              "description: >-\n  Convert spreadsheets: xlsx, csv and pdf.\n  Use when asked to convert.\n"
+              "license: Apache-2.0\n"
+              "allowed-tools:\n- Read\n- Bash(git status:*)\n"
+              "argument-hint: \"[file]\"\n"
+              "'disable-model-invocation': false\n"
+              "metadata:\n  author: someone\n  version: \"1.0\"\n  hooks-note: none\n"
+              "compatibility: claude-code, codex\n"
+              "description_ru: Конвертирует таблицы\n"
+              "when_to_use: |\n  When a file needs converting.\n"
+              "---\n\nBody with a hooks: mention.\n")
+        self.assertEqual(self.skill(fm), ([], manifests.Capabilities()))
 
     def test_commands_and_agents_markdown(self):
         files = {"commands/deploy.md": "---\ndescription: d\n---\nStatus: !`git status`\n",
@@ -549,6 +661,9 @@ class TestPerformance(Base):
             "long block value": {"SKILL.md": "---\nhooks:\n  command: |\n" + "    x\n" * 150_000 + "---\n"},
             "fence marks on one line": {"SKILL.md": "x```!" * 200_000},
             "runners in a block": {"SKILL.md": "```!\n" + "".join("npx -y t%d x\n" % i for i in range(70_000))},
+            "one long injected command": {"SKILL.md": "Ctx: !`" + " " * 1_000_000 + "date`\n"},
+            "unclosed injections": {"SKILL.md": "a !`" + "x" * 1_000_000},
+            "front matter of odd lines": {"SKILL.md": "---\n" + "? k\n" * 200_000 + "---\n"},
         }
         for name, files in samples.items():
             root = self.plugin(files)

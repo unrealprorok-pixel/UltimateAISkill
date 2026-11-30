@@ -64,7 +64,7 @@ from ..paths import data_dir
 from .evasion import (EVIDENCE_MAX, MAX_PER_RULE, _LINE_BACK, _STRIP, _TLDS, _TO_LAT, _label_text, _line_before,
                       _single_form, clean, make_evidence)
 
-__all__ = ["extract_hosts", "network_findings"]
+__all__ = ["extract_hosts", "host_class", "network_findings"]
 
 C, M = Severity.CRITICAL, Severity.MEDIUM
 EXFIL, NETWORK = "exfiltration", "network"
@@ -882,6 +882,13 @@ def _maybe(text):
 
 
 # ---- public API ----------------------------------------------------------------------
+def host_class(host):
+    """The class of a host as ``extract_hosts`` returns it: "ip_public", "ordinary", "known",
+    "private", "loopback", "reserved", "ident" or "invalid" (the exfiltration lists also need the
+    path, so network_findings checks them)."""
+    return _host_class(host)[0]
+
+
 def extract_hosts(text):
     """(scheme, host, line) for every address of ``text`` in order: URLs with a scheme,
     scheme-relative links in a strict context ("" as the scheme) and host arguments of network

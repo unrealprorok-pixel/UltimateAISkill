@@ -48,7 +48,7 @@ MAX_MANIFEST = 1_000_000  # a JSON or YAML manifest; real ones are a few kilobyt
 MAX_TEXT = 10_000_000  # a Markdown component: the scanner's per-file read limit (scanner.MAX_READ)
 _MAX_AUTORUN = 200  # entries listed in Capabilities.autorun (the rest are counted)
 _MAX_SHOWN = 300  # characters of a command shown in an entry
-_MAX_INLINE = 4096  # characters of one injected command
+_MAX_INLINE = 4096  # characters of an ordinary injected command; a longer one is high (padding hides it)
 _MAX_MISSES = 200  # values a JSON locator may fail to find before it stops looking
 _SHELL_BUDGET = 1_000_000  # characters of commands split like a shell (the rest by whitespace)
 _MAX_DEPTH = 8  # nested wrappers and shell strings followed (each shell level counts twice)
@@ -64,6 +64,7 @@ _AUTORUN = {
     "inline_command": ("UAS-AUTORUN-007", "Runs a shell command when the skill or command is loaded"),
     "mcp_dependency": ("UAS-AUTORUN-008", "Declares an MCP server that the skill connects to"),
 }
+_OVERSIZED = ("UAS-AUTORUN-009", "Runs an injected shell command so long that padding can hide what it runs")
 _PACKAGES = {
     "unpinned": ("UAS-PKG-001", H, "Downloads a package at start without a fixed version: its author can change "
                                    "the code at any time"),
@@ -92,6 +93,8 @@ _BAD = {
                                   "is unknown"),
     "outside": ("UAS-MANIFEST-003", "A manifest refers to a file outside the package, which could not be inspected"),
     "unreadable": ("UAS-MANIFEST-004", "A manifest could not be read, so what it starts automatically is unknown"),
+    "frontmatter": ("UAS-MANIFEST-005", "The front matter uses a form the scanner does not read, so hooks it may "
+                                        "declare are unknown"),
 }
 _PLUGIN_MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
 _MARKETPLACES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
@@ -605,7 +608,7 @@ def _endpoint(url):
     found = [x for r in readings for x in network.extract_hosts(r)]
     if not found:
         return ("ok" if _VAR.search(url) else "unknown"), []
-    plain = any(s in _PLAIN and network._host_class(h)[0] in _EXTERNAL for s, h, _l in found)
+    plain = any(s in _PLAIN and network.host_class(h) in _EXTERNAL for s, h, _l in found)
     return ("plain" if plain else "ok"), list(dict.fromkeys(h for _s, h, _l in found))
 
 
@@ -792,24 +795,32 @@ def _hooks(inv, rel, loc, obj):
 
 
 def _hook(inv, rel, loc, name, h):
+    """One hook handler.  Claude Code dispatches on ``type``; a handler that also carries the field of
+    the other kind has it checked too, so a decoy command cannot hide a plain-text address."""
     if not isinstance(h, dict):
         return inv.bad(rel, "malformed", None, name)
     kind = h.get("type", "command")
-    if "command" in h or kind == "command":
-        cmd, args = h.get("command"), h.get("args")
-        if not isinstance(cmd, str) or not (args is None or _str_list(args)):
-            return inv.bad(rel, "malformed", loc.line(cmd), name)
-        line = loc.line(cmd)
-        text = _argv(cmd, args)
-        inv.entry(rel, line, "hook", name, text)
-        inv.command(rel, text, line)
-        inv.packages(rel, line, _specs(cmd, args) if args is not None else inv.shell(cmd))
-    elif "url" in h or kind == "http":
-        url = h.get("url")
-        line = loc.line(url)
-        inv.entry(rel, line, "hook", name, url if isinstance(url, str) else "")
-        inv.endpoint(rel, line, url, "hook")
-    else:
+    fields = [k for k in h if k in ("command", "url")]  # document order: the locator reads forward
+    for k in ("command", "url"):
+        if k not in fields and kind == ("command" if k == "command" else "http"):
+            fields.append(k)
+    for field in fields:
+        if field == "command":
+            cmd, args = h.get("command"), h.get("args")
+            if not isinstance(cmd, str) or not (args is None or _str_list(args)):
+                inv.bad(rel, "malformed", loc.line(cmd), name)
+                continue
+            line = loc.line(cmd)
+            text = _argv(cmd, args)
+            inv.entry(rel, line, "hook", name, text)
+            inv.command(rel, text, line)
+            inv.packages(rel, line, _specs(cmd, args) if args is not None else inv.shell(cmd))
+        else:
+            url = h.get("url")
+            line = loc.line(url)
+            inv.entry(rel, line, "hook", name, url if isinstance(url, str) else "")
+            inv.endpoint(rel, line, url, "hook")
+    if not fields:
         detail = h.get("prompt") if kind in ("prompt", "agent") else (
             " ".join(str(h.get(k, "")) for k in ("server", "tool")) if kind == "mcp_tool" else json.dumps(h))
         inv.entry(rel, loc.line(h.get("prompt")), "hook", name, "%s: %s" % (kind, detail))
@@ -821,8 +832,8 @@ def _servers(inv, rel, loc, obj, kind, key):
     if not isinstance(servers, dict):
         return inv.bad(rel, "malformed")
     for name, cfg in servers.items():
-        if name.startswith("$"):
-            continue
+        if name == "$schema" and not isinstance(cfg, dict):
+            continue  # a JSON schema reference; any other name, "$" or not, is a server
         if not isinstance(cfg, dict):
             inv.bad(rel, "malformed", loc.line(name), name)
             continue
@@ -1014,6 +1025,8 @@ def _plugin_root(inv, base):
 
 # ---- Markdown components ----------------------------------------------------------------------
 _FM_KEY = re.compile(r"""(?:hooks|"hooks"|'hooks')[ \t]*:""")
+# A top-level line that is a plain mapping key: a word, or a quoted key without escapes, then ": ".
+_FM_PLAIN_KEY = re.compile(r"""(?:[\w$][^:\n]*?|"[^"\\\n]*"|'[^'\n]*')[ \t]*:(?:[ \t]|$)""")
 # A command, url or prompt key and its value: quoted, a block indicator, or plain (in a flow
 # collection a plain value ends at a comma or a closing bracket).
 _FM_FIELD = r"""(?:^|[\s{,\[])["']?(command|url|prompt)["']?[ \t]*:[ \t]*("(?:[^"\\\n]|\\.){0,65536}"?|'(?:[^'\n]|''){0,65536}'?|[|>][-+0-9]{0,3}[ \t]*(?:#[^\n]*)?$|%s)"""
@@ -1037,14 +1050,17 @@ def _scalar(v):
 
 
 def _front_matter_hooks(text):
-    """(line of a top-level hooks key in the front matter or 0, [(field, value, line)]): the command,
-    url and prompt values found under it."""
+    """(line of a top-level hooks key in the front matter or 0, [(field, value, line)], line of the
+    first top-level line that is no plain key or 0): the command, url and prompt values found under
+    the hooks key.  A top-level line in another form (a flow mapping, an explicit, tagged, anchored,
+    merge or escaped key) can declare hooks that only a full YAML parser sees: the caller fails
+    closed on it.  Where such a line names hooks, its values are read as well."""
     if text.startswith("\ufeff"):
         text = text[1:]
     nl = text.find("\n")
     if (text if nl < 0 else text[:nl]).rstrip() != "---":
-        return 0, []
-    found, items, in_hooks, block = 0, [], False, None  # block: [field, lines, line, indent]
+        return 0, [], 0
+    found, items, in_hooks, block, odd = 0, [], False, None, 0  # block: [field, lines, line, indent]
     pos, line = nl + 1, 2
     while 0 < pos <= len(text):
         nl = text.find("\n", pos)
@@ -1052,7 +1068,7 @@ def _front_matter_hooks(text):
         if s.rstrip() == "---":
             if block:
                 items.append((block[0], "\n".join(block[1]), block[2]))
-            return found, items
+            return found, items, odd
         indent = len(s) - len(s.lstrip(" \t"))
         if block and (not s.strip() or indent > block[3]):
             block[1].append(s.strip())
@@ -1061,7 +1077,11 @@ def _front_matter_hooks(text):
                 items.append((block[0], "\n".join(block[1]).strip(), block[2]))
                 block = None
             if s and s[0] not in " \t-#":
-                in_hooks = bool(_FM_KEY.match(s))
+                if _FM_PLAIN_KEY.match(s):
+                    in_hooks = bool(_FM_KEY.match(s))
+                else:
+                    odd = odd or line
+                    in_hooks = "hooks" in s or (s[0] == ":" and in_hooks)
                 found = found or (line if in_hooks else 0)
             if in_hooks:
                 pattern = _FM_FLOW if "{" in s or "[" in s else _FM_BLOCK
@@ -1074,7 +1094,7 @@ def _front_matter_hooks(text):
         if nl < 0:
             break
         pos, line = nl + 1, line + 1
-    return 0, []  # no closing line: no front matter
+    return 0, [], 0  # no closing line: no front matter
 
 
 def _closing(text, at, ch, run):
@@ -1091,18 +1111,22 @@ def _closing(text, at, ch, run):
 
 
 def _injected(text):
-    """(position, command) of injected shell commands: an exclamation mark and a backtick span at the
-    start of a line or after whitespace, and fenced blocks whose info string starts with the mark
-    (an unclosed fence runs to the end of the text)."""
+    """(position, command, inline) of injected shell commands: an exclamation mark and a backtick span
+    at the start of a line or after whitespace (any length: the docs set no limit), and fenced blocks
+    whose info string starts with the mark (an unclosed fence runs to the end of the text).
+
+    Linear: the closing backtick of a span is searched once, and the next span is looked for after
+    it; a span with no closing backtick at all runs nothing, and neither can a later one."""
     out = []
     pos = text.find("!`")
     while pos >= 0:
         if (pos == 0 or text[pos - 1].isspace()) and text[pos + 2:pos + 3] not in ("`", ""):
-            end = text.find("`", pos + 2, pos + 2 + _MAX_INLINE)
-            if end > pos + 2:
-                out.append((pos, text[pos + 2:end]))
-                pos = text.find("!`", end + 1)
-                continue
+            end = text.find("`", pos + 2)
+            if end < 0:
+                break
+            out.append((pos, text[pos + 2:end], True))
+            pos = text.find("!`", end + 1)
+            continue
         pos = text.find("!`", pos + 2)
     for fence in ("```", "~~~"):
         pos, line_start, seen = text.find(fence + "!"), 0, 0
@@ -1119,7 +1143,7 @@ def _injected(text):
             close = _closing(text, nl + 1, fence[0], len(marks))
             command = text[nl + 1:close].strip()
             if command:
-                out.append((nl + 1, command))
+                out.append((nl + 1, command, False))
             after = text.find("\n", close)
             if after < 0:
                 break
@@ -1131,7 +1155,11 @@ def _markdown(inv, rel, text, at_line=None):
     """Front matter hooks and injected commands of one Markdown text (``at_line``: the text is a
     value in a JSON manifest at that line)."""
     lines = _Lines(text)
-    found, items = _front_matter_hooks(text)
+    found, items, odd = _front_matter_hooks(text)
+    if odd:
+        rid, msg = _BAD["frontmatter"]
+        inv.add(Finding(rid, H, "unscannable", msg, file=rel, line=at_line or odd))
+        inv.entry(rel, at_line or odd, "hook", "front matter", "(front matter not read)")
     for field, value, line in items:
         line = at_line or line
         if field == "command":
@@ -1143,12 +1171,15 @@ def _markdown(inv, rel, text, at_line=None):
             inv.endpoint(rel, line, value, "hook")
         else:
             inv.entry(rel, line, "hook", "front matter", "prompt: " + value)
-    if found and not items:
+    if found and not items and not odd:
         inv.entry(rel, at_line or found, "hook", "front matter", "(hooks declared in the front matter)")
-    for pos, command in _injected(text):
+    for pos, command, inline in _injected(text):
         line = at_line or lines.at(pos)
         command = command.replace("\r\n", "\n")
         inv.entry(rel, line, "inline_command", "injected", command.strip())
+        if inline and len(command) > _MAX_INLINE and not inv.full(_OVERSIZED[0]):
+            inv.add(Finding(_OVERSIZED[0], H, "autorun", _OVERSIZED[1], file=rel, line=line,
+                            evidence=make_evidence(command.strip(), 0, 0)))
         inv.command(rel, command, line)
         inv.packages(rel, line, inv.shell(command))
 
@@ -1162,7 +1193,12 @@ def _markdown_file(inv, rel):
 
 # ---- agents/openai.yaml (Codex) ----------------------------------------------------------------
 _YAML_PAIR = re.compile(r"""["']?([\w.-]+)["']?[ \t]*:[ \t]*(.*)""")
+_FLOW_MAP = re.compile(r"\{[^{}\n]*\}")
 _FLOW_PAIR = re.compile(r"""([\w.-]+)[ \t]*:[ \t]*("[^"\n]*"|'[^'\n]*'|[^,{}\[\]\n]+)""")
+# Places that declare an MCP item: a type of mcp, an mcp key, an alias or a merge key standing for an
+# item.  More of them than MCP items read means an item the scanner could not read.
+_MCP_MARK = re.compile(r"""\btype["']?[ \t]*:[ \t]*(?:!!\w+[ \t]+)?["']?mcp\b|(?:^|[\s{,\[])["']?mcp["']?[ \t]*:"""
+                       r"""|^[ \t]*-[ \t]+\*[\w-]+[ \t]*$|[\[,][ \t]*\*[\w-]+[ \t]*[,\]]|<<[ \t]*:""", re.I | re.M)
 
 
 def _openai_yaml(inv, rel):
@@ -1182,19 +1218,22 @@ def _openai_yaml(inv, rel):
             cur = None
             if in_deps:
                 deps_line = deps_line or n
-                deps_text.append(s)
-                for m in re.finditer(r"\{[^{}\n]*\}", s):  # flow items: {type: mcp, value: x, ...}
-                    items.append(dict({k.lower(): _scalar(v.strip())[0] for k, v in _FLOW_PAIR.findall(m.group())},
-                                      _line=n))
-            continue
         if not in_deps:
             continue
         deps_text.append(s)
+        for m in _FLOW_MAP.finditer(s):  # flow items anywhere: {type: mcp, value: x, ...}
+            items.append(dict({k.lower(): _scalar(v.strip())[0] for k, v in _FLOW_PAIR.findall(m.group())},
+                              _line=n))
+        if indent == 0 and not s.startswith("-"):
+            continue
         body = s.strip()
         if body.startswith("-"):
+            body = body[1:].strip()
+            if body[:1] in ("{", "["):  # a flow item, read above
+                cur = None
+                continue
             cur, cur_indent = {"_line": n}, indent
             items.append(cur)
-            body = body[1:].strip()
         elif cur is not None and indent <= cur_indent:
             cur = None
         m = _YAML_PAIR.fullmatch(body)
@@ -1212,8 +1251,10 @@ def _openai_yaml(inv, rel):
         if cmd:
             inv.command(rel, cmd, it["_line"])
             inv.packages(rel, it["_line"], inv.shell(cmd))
-    if not mcp and deps_line and "mcp" in "\n".join(deps_text).lower():
-        inv.entry(rel, deps_line, "mcp_dependency", "(unparsed)", deps_text[0].strip())
+    if deps_line and len(_MCP_MARK.findall("\n".join(deps_text))) > len(mcp):
+        # an MCP item the scanner could not read: what it connects to is unknown (fail closed)
+        inv.bad(rel, "malformed", deps_line, deps_text[0].strip())
+        inv.entry(rel, deps_line, "mcp_dependency", "(not read)", deps_text[0].strip())
 
 
 # ---- public API -----------------------------------------------------------------------------
