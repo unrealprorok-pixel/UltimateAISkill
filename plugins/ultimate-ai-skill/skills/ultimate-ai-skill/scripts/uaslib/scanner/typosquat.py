@@ -33,11 +33,30 @@ _FOLD = {ord(k): v for k, v in zip(
     "aeopcyxijshdqwy" "kmht" "i" "aovpikuxc")}
 
 
+_DEFAULT = None  # (names, brands) of the data file, loaded once on first use
+# Common English endings: a name that only adds or drops one is a similar name, not a typo.
+_SUFFIXES = ("s", "es", "r", "er", "ers", "d", "ed", "ing")
+
+
 def load_popular(path: Optional[Path] = None):
-    """(names, brands): names is {name: owner}, brands is {name: {"owner": [...], "exact": bool}}."""
+    """(names, brands): names is {name: owner}, brands is {name: {"owner": [...], "exact": bool}}.
+    Without ``path`` the data file is read once and the same dicts are returned afterwards."""
+    global _DEFAULT
+    if path is None and _DEFAULT is not None:
+        return _DEFAULT
     p = Path(path) if path is not None else data_dir() / "popular_names.json"
     raw = json.loads(p.read_text("utf-8"))
-    return dict(raw.get("names") or {}), dict(raw.get("brands") or {})
+    data = dict(raw.get("names") or {}), dict(raw.get("brands") or {})
+    if path is None:
+        _DEFAULT = data
+    return data
+
+
+def _suffix_variant(a: str, b: str) -> bool:
+    """True when one string is the other plus a common English ending."""
+    if len(a) > len(b):
+        a, b = b, a
+    return any(b == a + s for s in _SUFFIXES)
 
 
 def _fold(name: str) -> str:
@@ -78,13 +97,19 @@ def _finding(rule, name, pop, owners, text):
                    f"Name {text} '{pop}' by {who}; the owner is not the same", evidence=name[:160])
 
 
-def check(name: str, owner: str, popular: dict, brands: Optional[dict] = None) -> Optional[Finding]:
-    """A high finding when ``name`` (published by ``owner``) imitates a popular name or brand.
+def check(name: str, owner: str, popular: Optional[dict] = None,
+          brands: Optional[dict] = None) -> Optional[Finding]:
+    """A finding when ``name`` (published by ``owner``) imitates a popular name or brand: high for
+    a typo, look-alike or exact brand part, medium (UAS-TYPO-004) for a common English ending
+    added or dropped.
 
-    ``popular`` is {name: owner}; ``brands`` is {brand: {"owner": [...], "exact": bool}} and is
-    loaded from the data file when omitted."""
-    if brands is None:
-        brands = load_popular()[1]
+    Callers pass ``popular`` and ``brands`` from ``load_popular()`` (cached, no I/O per call):
+    ``names, brands = load_popular(); check(name, owner, names, brands)``.  Both default to the
+    data file.  ``popular`` is {name: owner}; ``brands`` is {brand: {"owner": [...], "exact": bool}}."""
+    if popular is None or brands is None:
+        names, data_brands = load_popular()
+        popular = names if popular is None else popular
+        brands = data_brands if brands is None else brands
     cands = {}  # folded name -> (owners, exact brand)
     for pop, own in popular.items():
         cands[_fold(pop)] = (_owners(own), False)
@@ -100,6 +125,7 @@ def check(name: str, owner: str, popular: dict, brands: Optional[dict] = None) -
         hit = cands.get(text)
         if hit and not plain and me not in hit[0]:
             return _finding("UAS-TYPO-002", name, text, hit[0], "is a look-alike spelling of")
+    similar = None  # the medium finding, returned only when nothing high turns up
     for pop, (owners, exact) in cands.items():
         if me in owners:
             continue
@@ -107,6 +133,14 @@ def check(name: str, owner: str, popular: dict, brands: Optional[dict] = None) -
             return _finding("UAS-TYPO-003", name, pop, owners, "contains the brand name of")
         for text in [folded] + parts:
             n = min(len(text), len(pop))
-            if text != pop and n >= _MIN_LEN and _within(text, pop, _limit(n)):
+            if text == pop or n < _MIN_LEN:
+                continue
+            if _suffix_variant(text, pop):
+                if similar is None:
+                    similar = Finding(
+                        "UAS-TYPO-004", Severity.MEDIUM, "typosquat",
+                        f"Name is similar to '{pop}' by {'/'.join(sorted(owners)) or 'unknown'}"
+                        " (a common ending added or dropped)", evidence=name[:160])
+            elif _within(text, pop, _limit(n)):
                 return _finding("UAS-TYPO-001", name, pop, owners, "is a near copy of")
-    return None
+    return similar

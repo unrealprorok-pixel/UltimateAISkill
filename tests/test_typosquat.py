@@ -45,7 +45,6 @@ class TyposquatTest(unittest.TestCase):
 
     def test_homoglyph_of_brand_and_short_name(self):
         self.assertIsNotNone(check(CYR_C + "laude", "x", P))
-        self.assertIsNotNone(check("p\u0501f".replace("\u0501", "d"), "x", P) or check("\u0440df", "x", P))
         self.assertIsNotNone(check("\u0440df", "x", P))  # short, but a look-alike copy
         self.assertIsNotNone(check("cl" + GRK_O + "ud-" + CYR_C + "laude-helper", "x", P))
 
@@ -98,9 +97,14 @@ class TyposquatTest(unittest.TestCase):
             self.assertIsNone(check(name, "x", P), name)
 
     def test_generic_brand_typos_and_lookalikes_are_high(self):
-        for name in ("cluade-helper", "anthropics-skills", CYR_C + "laude", "opnai-tools"):
+        for name in ("cluade-helper", "antrhopic-skills", CYR_C + "laude", "opnai-tools"):
             self.assertIsNotNone(check(name, "x", P), name)
         self.assertIsNone(check("anthropics-skills", "anthropics", P))
+
+    def test_plural_of_brand_is_medium(self):
+        for name in ("anthropics-skills", "anthropics"):
+            f = check(name, "x", P)
+            self.assertEqual((f.rule, f.severity), ("UAS-TYPO-004", Severity.MEDIUM), name)
 
     def test_unrelated_names_are_quiet(self):
         for name in ("my-notes-helper", "todo-list-manager", "weather", "code-formatter"):
@@ -119,6 +123,56 @@ class TyposquatTest(unittest.TestCase):
         self.assertFalse(brands["claude"]["exact"])
         self.assertIsNotNone(check("clawwhub", "x", {}))
         self.assertIsNotNone(check("find-skils", "x", names))
+
+    # fix round 1: suffix variants are medium, everything else stays high
+    def test_suffix_names_are_medium(self):
+        names, brands = load_popular()
+        for name in ("code-reviewer", "frontend-designer", "agent-browsers", "mcp-builders",
+                     "plugin-devs", "feature-devs", "session-reports", "code-reviews",
+                     "web-design-guideline", "claude-code-setups"):
+            f = check(name, "x", names, brands)
+            self.assertIsNotNone(f, name)
+            self.assertEqual((f.rule, f.severity, f.category),
+                             ("UAS-TYPO-004", Severity.MEDIUM, "typosquat"), name)
+            self.assertIn("by ", f.message)
+
+    def test_high_beats_medium(self):
+        # "agent-browsers" is a plural of one name and a one-letter typo of the other
+        p = {"agent-browser": "a", "agent-browsar": "b"}
+        self.assertEqual(check("agent-browsers", "x", p, {}).severity, Severity.HIGH)
+        self.assertEqual(check("agent-browsers", "x", {"agent-browser": "a"}, {}).severity,
+                         Severity.MEDIUM)
+
+    def test_transposition_and_leetspeak_stay_high(self):
+        for name in ("antrhopic", "cl4ude", "0penai", "clawhbu", "fidn-skills"):
+            f = check(name, "x", P)
+            self.assertIsNotNone(f, name)
+        for name in ("cl4ude", "0penai", "agent-brwoser"):
+            self.assertEqual(check(name, "x", P).severity, Severity.HIGH, name)
+
+    def test_five_char_transposition_is_high(self):
+        f = check("pdfxl", "x", {"pdflx": "a"}, {})
+        self.assertEqual(f.severity, Severity.HIGH)
+
+    def test_mixed_separators(self):
+        self.assertIsNotNone(check("frontend_desing", "x", P))
+        self.assertIsNotNone(check("frontend.desing", "x", P))
+
+    def test_degenerate_input(self):
+        self.assertIsNone(check("", "x", P))
+        self.assertIsNone(check("", None, P))
+        self.assertIsNotNone(check("frontend-desing", None, P))
+        self.assertIsNotNone(check("frontend-desing", "", P))
+        self.assertIsNone(check("a" * 10000, "x", P))
+        self.assertIsNone(check("a-" * 5000, "x", P))
+
+    def test_quiet_names_stay_quiet(self):
+        names, brands = load_popular()
+        for name in ("trading-bot", "claude-helper"):
+            self.assertIsNone(check(name, "x", names, brands), name)
+
+    def test_default_data_is_cached(self):
+        self.assertIs(load_popular()[0], load_popular()[0])
 
 
 if __name__ == "__main__":
