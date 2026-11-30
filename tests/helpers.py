@@ -232,3 +232,77 @@ class FakeHttp:
 
     def get_json(self, url, **kw):
         return json.loads(self.get_text(url, **kw))
+
+
+# ---- GitHub fixtures (Task 12): FakeHttp routes for one repository at one commit ----------------
+GH_API = "https://api.github.com"
+GH_RAW = "https://raw.githubusercontent.com"
+GH_CODELOAD = "https://codeload.github.com"
+GH_SHA = "1" * 40
+
+
+def _quote_path(path):
+    import urllib.parse
+    return "/".join(urllib.parse.quote(seg, safe="") for seg in path.split("/"))
+
+
+def github_routes(owner, repo, files, *, sha=GH_SHA, full_name=None, branch="main",
+                  user_created="2020-01-01T00:00:00Z", modes=None, tree_extra=(), fork=False,
+                  truncated=False):
+    """Routes for ``FakeHttp``: the repository, its default branch, the recursive tree, every
+    file over raw and the codeload tarball of ``sha``, and the owner's account."""
+    full = full_name or "%s/%s" % (owner, repo)
+    login = full.split("/")[0]
+    base = "%s/repos/%s/%s" % (GH_API, owner, repo)
+    routes = {
+        base: {"full_name": full, "owner": {"login": login, "type": "User"}, "stargazers_count": 5,
+               "forks_count": 1, "created_at": "2024-01-01T00:00:00Z",
+               "pushed_at": "2026-11-01T00:00:00Z", "archived": False, "fork": fork,
+               "default_branch": branch, "description": "test repository"},
+        base + "/commits/" + branch: {"sha": sha},
+        "%s/users/%s" % (GH_API, login): {"login": login, "created_at": user_created},
+    }
+    tree, dirs, blobs = [], set(), {}
+    for path, content in files.items():
+        data = content.encode("utf-8") if isinstance(content, str) else content
+        blobs[path] = data
+        parts = path.split("/")
+        for i in range(1, len(parts)):
+            dirs.add("/".join(parts[:i]))
+        tree.append({"path": path, "type": "blob", "mode": (modes or {}).get(path, "100644"),
+                     "size": len(data), "sha": "0" * 40})
+        routes["%s/%s/%s/%s/%s" % (GH_RAW, owner, repo, sha, _quote_path(path))] = data
+    tree += [{"path": d, "type": "tree", "mode": "040000", "sha": "0" * 40} for d in dirs]
+    tree += list(tree_extra)
+    tree.sort(key=lambda e: e["path"])
+    routes["%s/git/trees/%s?recursive=1" % (base, sha)] = {"sha": sha, "truncated": truncated,
+                                                           "tree": tree}
+    top = "%s-%s-%s/" % (owner, repo, sha[:7])
+    routes["%s/%s/%s/tar.gz/%s" % (GH_CODELOAD, owner, repo, sha)] = make_tar(
+        {top + p: d for p, d in blobs.items()})
+    return routes
+
+
+def load_cli():
+    """The uas.py module, imported in-process (tests patch its ``_github`` factory)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("uas_cli_under_test", str(UAS))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def run_cli_inproc(cli, argv, gh=None):
+    """Run ``cli.main(argv)`` with ``gh`` as its GitHub client; returns (exit code, JSON output)."""
+    from unittest import mock
+    buf = io.BytesIO()
+    out = io.TextIOWrapper(buf, encoding="utf-8")
+    with mock.patch.object(cli, "_github", lambda: gh), mock.patch("sys.stdout", out):
+        try:
+            code = cli.main(argv)
+        except SystemExit as e:
+            code = e.code
+        out.flush()
+        raw = buf.getvalue()
+    out.detach()
+    return code, json.loads(raw.decode("utf-8"))

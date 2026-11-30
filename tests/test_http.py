@@ -220,6 +220,16 @@ class DefaultHttpTest(unittest.TestCase):
             self.assertEqual(uhttp.default_http().min_interval["habr.com"], 10.0)
 
 
+class JsonDepthTest(unittest.TestCase):
+    def test_deeply_nested_json_is_http_error(self):
+        # untrusted JSON (a marketplace.json, an API body) must not escape as RecursionError
+        h = Http(cache_dir=None, user_agent="UltimateAISkill/0.1.0 (+x)", github_token=None, min_interval={})
+        for deep in ("[" * 200000 + "]" * 200000, '{"a":' * 200000 + "1" + "}" * 200000):
+            with mock.patch.object(h, "get_text", return_value=deep):
+                with self.assertRaises(HttpError):
+                    h.get_json("https://example.invalid/x")
+
+
 class FakeHttpTest(unittest.TestCase):
     def test_routes(self):
         f = FakeHttp({"u1": b"raw", "u2": "txt", "u3": {"k": 1}, "u4": HttpError("boom", url="u4")})

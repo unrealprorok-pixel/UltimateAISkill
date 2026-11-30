@@ -12,6 +12,7 @@ from .paths import data_dir
 class OfficialList:
     repos: set = field(default_factory=set)  # lowercase "owner/repo"
     marketplaces: dict = field(default_factory=dict)  # {"claude": set, "codex": set}
+    marketplace_repos: dict = field(default_factory=dict)  # marketplace name -> lowercase "owner/repo"
 
 
 def load_official(path: Optional[Path] = None) -> OfficialList:
@@ -21,7 +22,8 @@ def load_official(path: Optional[Path] = None) -> OfficialList:
     mk = {"claude": set(), "codex": set()}
     for app, names in (raw.get("marketplaces") or {}).items():
         mk[str(app)] = {str(n) for n in names}
-    return OfficialList(repos=repos, marketplaces=mk)
+    homes = {str(k): str(v).strip().lower() for k, v in (raw.get("marketplace_repos") or {}).items()}
+    return OfficialList(repos=repos, marketplaces=mk, marketplace_repos=homes)
 
 
 def is_official_repo(ref: RepoRef, lst: OfficialList) -> bool:
@@ -33,3 +35,15 @@ def is_official_repo(ref: RepoRef, lst: OfficialList) -> bool:
 
 def is_official_marketplace(app: str, name: str, lst: OfficialList) -> bool:
     return name in lst.marketplaces.get(app, set())
+
+
+def official_marketplace_repo(name: str, lst: OfficialList) -> Optional[str]:
+    """The official repository of an official marketplace, or None.
+
+    Spec 6.1: the marketplace name alone proves nothing (anyone can call a marketplace
+    "claude-plugins-official"); it is official only when the name is listed AND its home
+    repository is one of the official repositories."""
+    if not any(is_official_marketplace(app, name, lst) for app in lst.marketplaces):
+        return None
+    home = lst.marketplace_repos.get(name)
+    return home if home and home in lst.repos else None

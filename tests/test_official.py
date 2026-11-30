@@ -8,7 +8,9 @@ from tests.helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.models import RepoRef  # noqa: E402
-from uaslib.official import is_official_marketplace, is_official_repo, load_official  # noqa: E402
+from uaslib.official import (  # noqa: E402
+    is_official_marketplace, is_official_repo, load_official, official_marketplace_repo,
+)
 
 
 class OfficialTest(unittest.TestCase):
@@ -36,6 +38,23 @@ class OfficialTest(unittest.TestCase):
         self.assertFalse(is_official_marketplace("claude", "claude-community", self.lst))
         self.assertFalse(is_official_marketplace("claude", "openai-curated", self.lst))
         self.assertFalse(is_official_marketplace("unknown", "claude-plugins-official", self.lst))
+
+    def test_marketplace_needs_name_and_official_home(self):
+        # spec 6.1: the marketplace name alone is not enough; its repository must be official too
+        self.assertEqual(official_marketplace_repo("claude-plugins-official", self.lst),
+                         "anthropics/claude-plugins-official")
+        self.assertEqual(official_marketplace_repo("openai-curated", self.lst), "openai/plugins")
+        self.assertIsNone(official_marketplace_repo("claude-community", self.lst))
+        self.assertIsNone(official_marketplace_repo("Claude-Plugins-Official", self.lst))
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "o.json"
+            p.write_text(json.dumps({"repos": ["anthropics/skills"],
+                                     "marketplaces": {"claude": ["claude-plugins-official"]},
+                                     "marketplace_repos": {"claude-plugins-official": "evil/market"}}), "utf-8")
+            self.assertIsNone(official_marketplace_repo("claude-plugins-official", load_official(p)))
+            p.write_text(json.dumps({"repos": ["anthropics/skills"],
+                                     "marketplaces": {"claude": ["claude-plugins-official"]}}), "utf-8")
+            self.assertIsNone(official_marketplace_repo("claude-plugins-official", load_official(p)))
 
     def test_custom_path(self):
         with tempfile.TemporaryDirectory() as d:

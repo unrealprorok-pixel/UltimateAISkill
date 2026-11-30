@@ -195,7 +195,7 @@ class Http:
     def get_json(self, url: str, **kw) -> Any:
         try:
             return json.loads(self.get_text(url, **kw))
-        except ValueError as e:
+        except (ValueError, RecursionError) as e:  # deeply nested untrusted JSON overflows the parser
             raise HttpError("invalid JSON: %s" % e, None, url) from None
 
 

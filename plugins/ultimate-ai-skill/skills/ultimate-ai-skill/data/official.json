@@ -8,5 +8,9 @@
   "marketplaces": {
     "claude": ["claude-plugins-official"],
     "codex": ["openai-curated"]
+  },
+  "marketplace_repos": {
+    "claude-plugins-official": "anthropics/claude-plugins-official",
+    "openai-curated": "openai/plugins"
   }
 }

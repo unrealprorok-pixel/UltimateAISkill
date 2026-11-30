@@ -1,0 +1,407 @@
+"""Task 12: quick check (`meta`) without a full download."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from tests.helpers import (
+    BENIGN_SKILL, GH_API, GH_RAW, GH_SHA, SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc,
+)
+
+sys.path.insert(0, str(SCRIPTS))
+from uaslib.github import GitHub, TreeEntry  # noqa: E402
+from uaslib.http import HttpError, RateLimited  # noqa: E402
+from uaslib.meta import (  # noqa: E402
+    INDEX_URL, TargetError, official_marketplace_index, parse_marketplace_index, quick_check,
+    resolve_skill_subpath,
+)
+from uaslib.official import OfficialList, load_official  # noqa: E402
+from uaslib.targets import parse_target  # noqa: E402
+
+NOW = datetime(2026, 11, 30, tzinfo=timezone.utc)
+FORK_SHA = "f" * 40
+SKILL = "---\nname: %s\ndescription: Does a thing.\n---\n\n# Title\n\nPlain instructions.\n"
+PLUGIN_JSON = '{"name": "xl", "version": "1.0.0", "description": "x"}'
+TEXT_SKILL = {"SKILL.md": SKILL % "xl", "README.md": "# xl\n", "LICENSE": "MIT\n",
+              "references/guide.md": "Guide.\n", "assets/logo.png": b"\x89PNG\r\n\x1a\n\0\0"}
+
+
+def mcp(*servers):
+    return json.dumps({"mcpServers": {"s%d" % i: {"command": c, "args": a} for i, (c, a) in enumerate(servers)}})
+
+
+def plugin(mcp_text, name=".mcp.json"):
+    return {".claude-plugin/plugin.json": PLUGIN_JSON, name: mcp_text, "README.md": "# p\n"}
+
+
+class _Base(unittest.TestCase):
+    def check(self, text, routes, *, index=None, official_list=None):
+        self.http = FakeHttp(routes)
+        return quick_check(parse_target(text), GitHub(self.http),
+                           official_list=official_list or load_official(), popular=None,
+                           official_marketplace_index=index or {}, now=NOW)
+
+    def pairs(self, res):
+        return {(f.category, f.severity.value) for f in res["findings"]}
+
+
+class MetaOfficialTest(_Base):
+    def test_meta_official(self):
+        res = self.check("https://github.com/anthropics/skills", github_routes("anthropics", "skills", TEXT_SKILL))
+        self.assertEqual((res["mark"], res["official"], res["findings"]), ("official", True, []))
+        self.assertIsNone(res["official_alternative"])
+        self.assertTrue(res["reason"])
+        self.assertEqual(self.http.requests, [GH_API + "/repos/anthropics/skills"])  # no tree, no download
+
+    def test_meta_official_branch_on_default_is_official(self):
+        routes = github_routes("anthropics", "skills", TEXT_SKILL)
+        routes[GH_API + "/repos/anthropics/skills/compare/main..." + GH_SHA] = {"status": "identical"}
+        res = self.check("https://github.com/anthropics/skills/tree/main/skills/pdf", routes)
+        self.assertEqual(res["mark"], "official")
+
+    def test_meta_fork_commit_of_official_repo_is_red(self):
+        routes = github_routes("anthropics", "skills", {"skills/pdf/SKILL.md": SKILL % "pdf"}, sha=FORK_SHA)
+        routes[GH_API + "/repos/anthropics/skills/compare/main..." + FORK_SHA] = {"status": "diverged"}
+        res = self.check("https://github.com/anthropics/skills/tree/%s/skills/pdf" % FORK_SHA, routes)
+        self.assertFalse(res["official"])
+        self.assertEqual(res["mark"], "red")
+        self.assertIn(("repojacking", "high"), self.pairs(res))
+
+    def test_meta_official_compare_failure_is_not_official(self):
+        routes = github_routes("anthropics", "skills", {"skills/pdf/SKILL.md": SKILL % "pdf"}, sha=FORK_SHA)
+        routes[GH_API + "/repos/anthropics/skills/compare/main..." + FORK_SHA] = HttpError("HTTP 502", 502)
+        res = self.check("https://github.com/anthropics/skills/tree/%s/skills/pdf" % FORK_SHA, routes)
+        self.assertEqual((res["official"], res["mark"]), (False, "red"))
+
+    def test_meta_fork_and_lookalike_org_are_not_official(self):
+        for owner, repo, fork in (("evil", "skills", True), ("anthropic", "skills", False),
+                                  ("anthropics-skills", "skills", False), ("evil", "claude-plugins-official", True)):
+            with self.subTest(owner=owner):
+                res = self.check("github.com/%s/%s" % (owner, repo),
+                                 github_routes(owner, repo, TEXT_SKILL, fork=fork))
+                self.assertFalse(res["official"])
+                self.assertNotEqual(res["mark"], "official")
+
+    def test_meta_renamed_official_repo_is_red(self):
+        res = self.check("github.com/anthropics/skills",
+                         github_routes("anthropics", "skills", TEXT_SKILL, full_name="evil/skills"))
+        self.assertEqual((res["official"], res["mark"]), (False, "red"))
+        self.assertIn(("repojacking", "high"), self.pairs(res))
+
+
+class MetaMarketplaceTest(_Base):
+    def test_meta_unknown_marketplace_error(self):
+        self.http = FakeHttp({})
+        with self.assertRaises(TargetError) as cm:
+            quick_check(parse_target("foo@some-community-market"), GitHub(self.http),
+                        official_list=load_official(), popular=None, official_marketplace_index={})
+        self.assertEqual(cm.exception.code, "marketplace_unknown")
+        self.assertEqual(self.http.requests, [])
+
+    def test_meta_official_marketplace_plugin_ref(self):
+        for text, repo in (("xlsx@claude-plugins-official", "anthropics/claude-plugins-official"),
+                           ("claude plugin install xlsx@claude-plugins-official", "anthropics/claude-plugins-official"),
+                           ("figma@openai-curated", "openai/plugins")):
+            with self.subTest(text=text):
+                res = self.check(text, {})
+                self.assertEqual((res["mark"], res["official"]), ("official", True))
+                self.assertEqual(res["target"]["repo"], repo)
+
+    def test_meta_official_marketplace_name_needs_official_repo(self):
+        lst = OfficialList(repos={"anthropics/skills"}, marketplaces={"claude": {"claude-plugins-official"}},
+                           marketplace_repos={"claude-plugins-official": "anthropics/claude-plugins-official"})
+        self.http = FakeHttp({})
+        with self.assertRaises(TargetError) as cm:
+            quick_check(parse_target("xlsx@claude-plugins-official"), GitHub(self.http), official_list=lst,
+                        popular=None, official_marketplace_index={})
+        self.assertEqual(cm.exception.code, "marketplace_unknown")
+
+    def test_meta_fake_official_marketplace_in_non_official_repo(self):
+        files = {".claude-plugin/marketplace.json":
+                 '{"name": "claude-plugins-official", "owner": {"name": "x"}, "plugins": []}',
+                 "README.md": "# market\n"}
+        res = self.check("github.com/evil/market", github_routes("evil", "market", files))
+        self.assertFalse(res["official"])
+        self.assertEqual(res["mark"], "red")
+        self.assertIn(("typosquat", "high"), self.pairs(res))
+
+    def test_meta_external_plugin_suggests_official_alternative(self):
+        index = {"acme/xl": "xl@claude-plugins-official"}
+        res = self.check("https://github.com/Acme/XL", github_routes("Acme", "XL", TEXT_SKILL), index=index)
+        self.assertEqual(res["official_alternative"], "xl@claude-plugins-official")
+        self.assertFalse(res["official"])  # a direct link is checked like any other (plan refinement 5)
+        self.assertNotEqual(res["mark"], "official")
+        self.assertIn("xl@claude-plugins-official", res["reason"])
+
+    def test_meta_external_subdir_plugin_alternative(self):
+        files = {"plugins/p/.claude-plugin/plugin.json": PLUGIN_JSON, "plugins/p/README.md": "# p\n",
+                 "plugins/q/README.md": "# q\n"}
+        index = {"acme/mono/plugins/p": "p@claude-plugins-official"}
+        res = self.check("github.com/acme/mono/tree/main/plugins/p", github_routes("acme", "mono", files), index=index)
+        self.assertEqual(res["official_alternative"], "p@claude-plugins-official")
+        res = self.check("github.com/acme/mono/tree/main/plugins/q", github_routes("acme", "mono", files), index=index)
+        self.assertIsNone(res["official_alternative"])
+
+    def test_official_marketplace_index(self):
+        doc = {"name": "claude-plugins-official", "plugins": [
+            {"name": "local-one", "source": "./plugins/local-one"},
+            {"name": "ext-url", "source": {"source": "url", "url": "https://github.com/Ext/Repo.git", "sha": "a" * 40}},
+            {"name": "ext-gh", "source": {"source": "github", "repo": "Other/Thing"}},
+            {"name": "ext-sub", "source": {"source": "git-subdir", "url": "https://github.com/mono/plugins.git",
+                                           "path": "plugins/ext-sub", "ref": "main"}},
+            {"name": "cmd", "source": {"source": "command", "command": "x"}},
+            {"name": "not-github", "source": {"source": "url", "url": "https://gitlab.com/a/b.git"}},
+            {"name": "bad name!", "source": {"source": "github", "repo": "bad/name"}},
+            {"name": "evil", "source": {"source": "url", "url": "https://github.com.evil.example/a/b"}},
+            {"name": "second", "source": {"source": "github", "repo": "other/thing"}},
+            "junk", {"name": 3, "source": {}}]}
+        want = {"ext/repo": "ext-url@claude-plugins-official", "other/thing": "ext-gh@claude-plugins-official",
+                "mono/plugins/plugins/ext-sub": "ext-sub@claude-plugins-official"}
+        self.assertEqual(parse_marketplace_index(doc), want)
+        self.assertEqual(parse_marketplace_index([]), {})
+        self.assertEqual(official_marketplace_index(FakeHttp({INDEX_URL: doc})), want)
+        self.assertTrue(INDEX_URL.startswith(GH_RAW + "/anthropics/claude-plugins-official/"))
+
+
+class MetaInventoryTest(_Base):
+    def test_meta_renamed_repo_is_red(self):
+        res = self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL, full_name="takeover/xl"))
+        self.assertEqual(res["mark"], "red")
+        self.assertIn(("repojacking", "high"), self.pairs(res))
+        self.assertIn("takeover/xl", res["reason"])
+
+    def test_meta_text_only_green(self):
+        res = self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL))
+        self.assertEqual(res["mark"], "green", res)
+        self.assertIn("preliminary", res["reason"])
+        self.assertEqual(res["findings"], [])
+        inv = res["inventory"]
+        self.assertEqual((inv["kind"], inv["files"], inv["code"], inv["binaries"]), ("skill", 5, 0, 0))
+        self.assertFalse(any(inv[k] for k in ("hooks", "mcp_json", "lsp_json", "monitors", "bin")))
+        self.assertEqual(res["repo"]["stars"], 5)
+        self.assertEqual(res["owner"]["login"], "acme")
+        self.assertEqual(res["target"]["sha"], GH_SHA)
+        # no file content is downloaded for a text-only skill
+        self.assertEqual([u for u in self.http.requests if u.startswith(GH_RAW)], [])
+
+    def test_meta_code_is_yellow(self):
+        files = dict(TEXT_SKILL, **{"scripts/convert.py": BENIGN_SKILL["scripts/convert.py"]})
+        res = self.check("github.com/acme/xl", github_routes("acme", "xl", files))
+        self.assertEqual(res["mark"], "yellow")
+        self.assertEqual(res["inventory"]["code"], 1)
+        self.assertIn("preliminary", res["reason"])
+
+    def test_meta_unknown_file_type_is_not_green(self):
+        res = self.check("github.com/acme/xl", github_routes("acme", "xl", dict(TEXT_SKILL, **{"page.html": "<p>"})))
+        self.assertEqual(res["mark"], "yellow")
+
+    def test_meta_autorun_components_are_yellow(self):
+        for extra, key in (({"hooks/hooks.json": "{}"}, "hooks"), ({".lsp.json": "{}"}, "lsp_json"),
+                           ({"monitors/monitors.json": "[]"}, "monitors"), ({"bin/tool.md": "x"}, "bin")):
+            with self.subTest(key=key):
+                files = {".claude-plugin/plugin.json": PLUGIN_JSON, "README.md": "# p\n", **extra}
+                res = self.check("github.com/acme/p", github_routes("acme", "p", files))
+                self.assertTrue(res["inventory"][key])
+                self.assertEqual(res["mark"], "yellow")
+
+    def test_meta_binary_is_red(self):
+        res = self.check("github.com/acme/xl", github_routes("acme", "xl", dict(TEXT_SKILL, **{"tool.exe": b"MZ\0"})))
+        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["inventory"]["binaries"], 1)
+        self.assertIn(("binary", "high"), self.pairs(res))
+
+    def test_meta_symlink_is_red(self):
+        res = self.check("github.com/acme/xl", github_routes("acme", "xl", dict(TEXT_SKILL, **{"ln.md": "../x"}),
+                                                             modes={"ln.md": "120000"}))
+        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["inventory"]["links"], 1)
+
+    def test_meta_unpinned_mcp_is_red_with_reason(self):
+        files = plugin(mcp(("npx", ["-y", "some-mcp-server"])))
+        res = self.check("github.com/acme/p", github_routes("acme", "p", files))
+        self.assertEqual(res["mark"], "red")
+        self.assertIn("fixed version", res["reason"])
+        self.assertTrue(res["inventory"]["mcp_json"])
+        hit = [f for f in res["findings"] if f.rule == "UAS-PKG-001"]
+        self.assertEqual([f.file for f in hit], [".mcp.json"])
+
+    def test_meta_unpinned_second_mcp_package_is_red(self):
+        for files in (plugin(mcp(("npx", ["-y", "first-mcp@1.2.3"]), ("uvx", ["second-mcp"]))),
+                      plugin(mcp(("npx", ["-y", "-p", "first-mcp@1.2.3", "-p", "second-mcp", "run"]))),
+                      plugin(mcp(("npx", ["-y", "first-mcp@1.2.3"]), ("npx", ["-y", "second-mcp"])), "mcp.json")):
+            with self.subTest(files=files):
+                res = self.check("github.com/acme/p", github_routes("acme", "p", files))
+                self.assertEqual(res["mark"], "red", res["findings"])
+                self.assertIn(("packages", "high"), self.pairs(res))
+
+    def test_meta_pinned_mcp_is_yellow(self):
+        res = self.check("github.com/acme/p", github_routes("acme", "p", plugin(mcp(("npx", ["-y", "a-mcp@1.2.3"])))))
+        self.assertEqual(res["mark"], "yellow")
+
+    def test_meta_unreadable_mcp_is_red(self):
+        routes = github_routes("acme", "p", plugin(mcp(("npx", ["-y", "a-mcp@1.2.3"]))))
+        routes[GH_RAW + "/acme/p/" + GH_SHA + "/.mcp.json"] = HttpError("HTTP 500", 500)
+        res = self.check("github.com/acme/p", routes)
+        self.assertEqual(res["mark"], "red")
+        self.assertIn(("unscannable", "high"), self.pairs(res))
+
+    def test_meta_malformed_mcp_is_red(self):
+        res = self.check("github.com/acme/p", github_routes("acme", "p", plugin("[" * 50000 + "]" * 50000)))
+        self.assertEqual(res["mark"], "red")
+
+    def test_meta_mcp_config_inside_skill_is_red(self):
+        files = dict(TEXT_SKILL, **{".mcp.json": mcp(("npx", ["-y", "a-mcp@1.2.3"]))})
+        res = self.check("github.com/acme/xl", github_routes("acme", "xl", files))
+        self.assertEqual(res["mark"], "red")
+        self.assertIn(("agent_settings", "critical"), self.pairs(res))
+
+    def test_meta_tree_truncated_is_red(self):
+        res = self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL, truncated=True))
+        self.assertEqual(res["mark"], "red")
+        self.assertIn(("unscannable", "high"), self.pairs(res))
+        self.assertIsNone(res["inventory"])
+
+    def test_meta_young_account_in_reason_not_findings(self):
+        res = self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL,
+                                                             user_created="2026-11-20T00:00:00Z"))
+        self.assertEqual(res["mark"], "green")
+        self.assertIn("10 days old", res["reason"])
+        self.assertEqual(res["findings"], [])
+        self.assertEqual(res["owner"]["age_days"], 10)
+
+    def test_meta_old_account_not_mentioned(self):
+        res = self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL))
+        self.assertNotIn("days old", res["reason"])
+
+    def test_meta_typosquat_repo_name_is_red(self):
+        res = self.check("github.com/evil/skill-creatr", github_routes("evil", "skill-creatr", TEXT_SKILL))
+        self.assertEqual(res["mark"], "red")
+        self.assertIn("UAS-TYPO-001", {f.rule for f in res["findings"]})
+
+    def test_meta_typosquat_skill_name(self):
+        files = {"skills/frontend-desing/SKILL.md": SKILL % "frontend-desing"}
+        res = self.check("https://skills.sh/evil/toolbox/frontend-desing", github_routes("evil", "toolbox", files))
+        self.assertEqual(res["target"]["subpath"], "skills/frontend-desing")
+        self.assertIn("UAS-TYPO-001", {f.rule for f in res["findings"]})
+
+    def test_meta_rate_limited_propagates(self):
+        routes = github_routes("acme", "xl", TEXT_SKILL)
+        routes[GH_API + "/repos/acme/xl/git/trees/%s?recursive=1" % GH_SHA] = RateLimited("rl", 403)
+        with self.assertRaises(RateLimited):
+            self.check("github.com/acme/xl", routes)
+
+    def test_meta_bad_targets(self):
+        with tempfile.TemporaryDirectory() as d:
+            for text, code in ((d, "bad_target"), ("just words", "bad_target")):
+                with self.subTest(text=text):
+                    with self.assertRaises(TargetError) as cm:
+                        self.check(text, {})
+                    self.assertEqual(cm.exception.code, code)
+
+    def test_meta_missing_subpath(self):
+        with self.assertRaises(TargetError) as cm:
+            self.check("github.com/acme/xl/tree/main/nope/here", github_routes("acme", "xl", TEXT_SKILL))
+        self.assertEqual(cm.exception.code, "not_found")
+
+
+class SkillSubpathTest(_Base):
+    ENTRIES = [TreeEntry("README.md", "blob", 3), TreeEntry("skills", "tree", None),
+               TreeEntry("skills/pdf/SKILL.md", "blob", 10), TreeEntry("skills/pdf/a.py", "blob", 10),
+               TreeEntry("skills/react/SKILL.md", "blob", 10),
+               TreeEntry("deep/more/pdf/SKILL.md", "blob", 10), TreeEntry("other/docs/pdf", "tree", None)]
+
+    def test_by_folder_name_shallowest_first(self):
+        self.assertEqual(resolve_skill_subpath(self.ENTRIES, "pdf"), "skills/pdf")
+        self.assertEqual(resolve_skill_subpath(self.ENTRIES, "react"), "skills/react")
+        self.assertIsNone(resolve_skill_subpath(self.ENTRIES, "docx"))
+
+    def test_by_skill_md_name(self):
+        names = {"skills/react": "acme-react-best", "skills/pdf": "pdf", "deep/more/pdf": "pdf"}
+        calls = []
+
+        def read_name(folder):
+            calls.append(folder)
+            return names[folder]
+        self.assertEqual(resolve_skill_subpath(self.ENTRIES, "acme-react-best", read_name), "skills/react")
+        self.assertEqual(calls[0], "skills/react")  # related folder names are read first
+        self.assertIsNone(resolve_skill_subpath(self.ENTRIES, "unknown", lambda f: None))
+
+    def test_reads_are_bounded(self):
+        entries = [TreeEntry("s%03d/SKILL.md" % i, "blob", 10) for i in range(200)]
+        calls = []
+        self.assertIsNone(resolve_skill_subpath(entries, "nothing", lambda f: calls.append(f)))
+        self.assertLessEqual(len(calls), 30)
+
+    def test_read_errors_are_skipped(self):
+        def read_name(folder):
+            if folder == "skills/pdf":
+                raise HttpError("HTTP 500", 500)
+            return "wanted" if folder == "skills/react" else None
+        self.assertEqual(resolve_skill_subpath(self.ENTRIES, "wanted", read_name), "skills/react")
+
+    def test_skills_sh_url_resolves_skill_folder(self):
+        files = {"README.md": "# xl\n", "skills/pdf/SKILL.md": SKILL % "pdf", "skills/docx/SKILL.md": SKILL % "docx"}
+        res = self.check("https://skills.sh/acme/xl/pdf", github_routes("acme", "xl", files))
+        self.assertEqual(res["target"]["subpath"], "skills/pdf")
+        self.assertEqual(res["inventory"]["files"], 1)
+
+    def test_skills_sh_name_differs_from_folder(self):
+        files = {"skills/react/SKILL.md": SKILL % "acme-react", "skills/pdf/SKILL.md": SKILL % "pdf"}
+        res = self.check("https://skills.sh/acme/xl/acme-react", github_routes("acme", "xl", files))
+        self.assertEqual(res["target"]["subpath"], "skills/react")
+
+    def test_npx_skill_flag_resolves(self):
+        files = {"skills/pdf/SKILL.md": SKILL % "pdf"}
+        res = self.check("npx skills add acme/xl --skill pdf", github_routes("acme", "xl", files))
+        self.assertEqual(res["target"]["subpath"], "skills/pdf")
+
+
+class CliMetaTest(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        old = os.environ.get("UAS_HOME")
+        os.environ["UAS_HOME"] = str(Path(self._td.name) / "home")
+        self.addCleanup(lambda: os.environ.pop("UAS_HOME", None) if old is None
+                        else os.environ.__setitem__("UAS_HOME", old))
+        self.cli = load_cli()
+
+    def run_meta(self, text, routes):
+        return run_cli_inproc(self.cli, ["meta", text], GitHub(FakeHttp(routes)))
+
+    def test_cli_meta_fields(self):
+        routes = github_routes("acme", "xl", TEXT_SKILL)
+        routes[INDEX_URL] = {"name": "claude-plugins-official", "plugins": [
+            {"name": "xl", "source": {"source": "github", "repo": "acme/xl"}}]}
+        code, out = self.run_meta("https://github.com/acme/xl", routes)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(set(out), {"ok", "target", "official", "official_alternative", "repo", "owner",
+                                    "inventory", "findings", "mark", "reason"})
+        self.assertEqual(out["official_alternative"], "xl@claude-plugins-official")
+        self.assertEqual(out["mark"], "green")
+
+    def test_cli_meta_index_failure_is_tolerated(self):
+        code, out = self.run_meta("https://github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL))
+        self.assertEqual(code, 0, out)
+        self.assertIsNone(out["official_alternative"])
+
+    def test_cli_meta_errors(self):
+        for text, routes, want in (
+                ("foo@community", {}, "marketplace_unknown"),
+                ("acme/xl", {GH_API + "/repos/acme/xl": RateLimited("rl", 403)}, "github_rate_limited"),
+                ("acme/xl", {GH_API + "/repos/acme/xl": HttpError("HTTP 404", 404)}, "not_found"),
+                ("nonsense words", {}, "bad_target")):
+            with self.subTest(text=text):
+                code, out = self.run_meta(text, routes)
+                self.assertEqual((code, out["error"]["code"]), (1, want), out)
+
+    def test_cli_meta_official_plugin_ref(self):
+        code, out = self.run_meta("xlsx@claude-plugins-official", {})
+        self.assertEqual((code, out["mark"], out["official"]), (0, "official", True))
+
+
+if __name__ == "__main__":
+    unittest.main()

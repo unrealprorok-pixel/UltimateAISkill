@@ -21,6 +21,7 @@ _OWNER_RE = re.compile(rf"^{_OWNER}$", re.ASCII)
 _REPO_RE = re.compile(rf"^{_REPO}$", re.ASCII)
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _ON_DEFAULT = {"identical", "behind"}
+LINK_MODE = "120000"  # git file mode of a symbolic link (TreeEntry.mode)
 
 
 class TreeTruncated(HttpError):
@@ -47,6 +48,7 @@ class TreeEntry:
     path: str
     type: str
     size: int | None
+    mode: str | None = None  # git file mode: "120000" is a symbolic link, "160000" a submodule
 
 
 def _bad(what: str, url: str = "") -> HttpError:
@@ -174,11 +176,13 @@ class GitHub:
         out = []
         for item in items:
             size = item.get("size") if isinstance(item, dict) else None
+            mode = item.get("mode") if isinstance(item, dict) else None
             if (not isinstance(item, dict) or not isinstance(item.get("path"), str)
                     or not isinstance(item.get("type"), str)
-                    or (size is not None and (isinstance(size, bool) or not isinstance(size, int)))):
+                    or (size is not None and (isinstance(size, bool) or not isinstance(size, int)))
+                    or (mode is not None and not isinstance(mode, str))):
                 raise _bad("bad tree entry", url)
-            out.append(TreeEntry(item["path"], item["type"], size))
+            out.append(TreeEntry(item["path"], item["type"], size, mode))
         return out
 
     def on_default_branch(self, owner: str, repo: str, sha: str) -> bool:

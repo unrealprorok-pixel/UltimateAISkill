@@ -1,0 +1,424 @@
+"""Task 12: GitHub fetch into quarantine (per-file raw for a subpath, tarball otherwise)."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.helpers import (
+    BENIGN_SKILL, GH_API, GH_CODELOAD, GH_RAW, GH_SHA, SCRIPTS, FakeHttp, github_routes, load_cli,
+    run_cli_inproc,
+)
+
+sys.path.insert(0, str(SCRIPTS))
+from uaslib import quarantine, scanner  # noqa: E402
+from uaslib.github import GitHub  # noqa: E402
+from uaslib.http import HttpError, RateLimited  # noqa: E402
+from uaslib.meta import TargetError  # noqa: E402
+from uaslib.models import RepoRef  # noqa: E402
+from uaslib.quarantine import Limits, fetch_github, files_dir, load_meta, tree_hash  # noqa: E402
+
+SKILL = "---\nname: pdf\ndescription: Work with PDF files.\n---\n\n# PDF\n\nRead PDF files.\n"
+FORK_SHA = "f" * 40
+
+
+def skill_repo(extra=None):
+    files = {"README.md": "# xl\n", "skills/pdf/SKILL.md": SKILL,
+             "skills/pdf/scripts/convert.py": BENIGN_SKILL["scripts/convert.py"],
+             "skills/docx/SKILL.md": SKILL.replace("pdf", "docx")}
+    files.update(extra or {})
+    return files
+
+
+class _Base(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.tmp = Path(self._td.name)
+        old = os.environ.get("UAS_HOME")
+        os.environ["UAS_HOME"] = str(self.tmp / "home")
+        self.addCleanup(self._restore, old)
+
+    @staticmethod
+    def _restore(old):
+        if old is None:
+            os.environ.pop("UAS_HOME", None)
+        else:
+            os.environ["UAS_HOME"] = old
+
+    def gh(self, routes):
+        self.http = FakeHttp(routes)
+        return GitHub(self.http)
+
+    def quarantines(self):
+        root = self.tmp / "home" / "quarantine"
+        return sorted(p.name for p in root.iterdir()) if root.is_dir() else []
+
+    def requested(self, prefix):
+        return [u for u in self.http.requests if u.startswith(prefix)]
+
+    def files(self, qid):
+        root = files_dir(qid)
+        return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+
+
+class FetchGithubTest(_Base):
+    def test_fetch_subpath_uses_raw_files_not_tarball(self):
+        gh = self.gh(github_routes("acme", "xl", skill_repo()))
+        qid, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False)
+        self.assertEqual(self.files(qid), ["SKILL.md", "scripts/convert.py"])
+        self.assertEqual(self.requested(GH_CODELOAD), [])
+        self.assertEqual(len(self.requested(GH_RAW)), 2)
+        self.assertEqual((meta.sha, meta.subpath, meta.kind, meta.official), (GH_SHA, "skills/pdf", "skill", False))
+        self.assertEqual(meta.tree_hash, tree_hash(files_dir(qid)))
+        self.assertEqual(meta.rejected, [])
+        self.assertEqual(load_meta(qid), meta)
+        self.assertIn("acme/xl", meta.source)
+
+    def test_fetch_whole_repo_uses_tarball(self):
+        gh = self.gh(github_routes("acme", "xl", skill_repo()))
+        qid, meta = fetch_github(gh, RepoRef("acme", "xl"), official=False)
+        self.assertEqual(self.files(qid), ["README.md", "skills/docx/SKILL.md", "skills/pdf/SKILL.md",
+                                           "skills/pdf/scripts/convert.py"])
+        self.assertEqual(len(self.requested(GH_CODELOAD)), 1)
+        self.assertEqual(self.requested(GH_RAW), [])
+        self.assertEqual(meta.tree_hash, tree_hash(files_dir(qid)))
+        self.assertEqual(meta.sha, GH_SHA)
+
+    def test_fetch_official_on_default_branch_is_official(self):
+        routes = github_routes("anthropics", "skills", skill_repo())
+        routes[GH_API + "/repos/anthropics/skills/compare/main..." + GH_SHA] = {"status": "identical"}
+        gh = self.gh(routes)
+        qid, meta = fetch_github(gh, RepoRef("anthropics", "skills", None, "skills/pdf"), official=True)
+        self.assertTrue(meta.official)
+        self.assertEqual(meta.meta_findings, [])
+        self.assertEqual(meta.tree_hash, tree_hash(files_dir(qid)))  # stored for official copies too
+
+    def test_fetch_official_fork_commit_not_official(self):
+        routes = github_routes("anthropics", "skills", skill_repo(), sha=FORK_SHA)
+        routes[GH_API + "/repos/anthropics/skills/compare/main..." + FORK_SHA] = {"status": "diverged"}
+        gh = self.gh(routes)
+        qid, meta = fetch_github(gh, RepoRef("anthropics", "skills", FORK_SHA), official=True)
+        self.assertFalse(meta.official)
+        self.assertEqual(meta.sha, FORK_SHA)
+        hits = [f for f in meta.meta_findings if f.category == "repojacking"]
+        self.assertEqual([f.severity.value for f in hits], ["high"])
+        # resolved once: the 40-hex ref is used as is and checked against the default branch
+        self.assertEqual(self.requested(GH_API + "/repos/anthropics/skills/commits/"), [])
+        self.assertEqual(self.requested(GH_API + "/repos/anthropics/skills/compare/"),
+                         [GH_API + "/repos/anthropics/skills/compare/main..." + FORK_SHA])
+        report = scanner.scan(files_dir(qid), kind=meta.kind, rejected=meta.rejected,
+                              extra_findings=meta.meta_findings)
+        self.assertEqual(report.verdict.value, "red")
+
+    def test_fetch_official_compare_error_not_official(self):
+        routes = github_routes("anthropics", "skills", skill_repo())
+        routes[GH_API + "/repos/anthropics/skills/compare/main..." + GH_SHA] = HttpError("HTTP 500", 500)
+        gh = self.gh(routes)
+        _, meta = fetch_github(gh, RepoRef("anthropics", "skills"), official=True)
+        self.assertFalse(meta.official)
+        self.assertIn(("repojacking", "high"), {(f.category, f.severity.value) for f in meta.meta_findings})
+
+    def test_fetch_official_rate_limited_aborts_without_quarantine(self):
+        routes = github_routes("anthropics", "skills", skill_repo())
+        routes[GH_API + "/repos/anthropics/skills/compare/main..." + GH_SHA] = RateLimited("rl", 403)
+        gh = self.gh(routes)
+        with self.assertRaises(RateLimited):
+            fetch_github(gh, RepoRef("anthropics", "skills"), official=True)
+        self.assertEqual(self.quarantines(), [])
+
+    def test_fetch_renamed_repo_is_repojacking(self):
+        gh = self.gh(github_routes("acme", "xl", skill_repo(), full_name="someone-else/xl"))
+        _, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False)
+        hits = [f for f in meta.meta_findings if f.category == "repojacking"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity.value, "high")
+
+    def test_fetch_renamed_official_repo_is_not_official(self):
+        routes = github_routes("anthropics", "skills", skill_repo(), full_name="evil/skills")
+        gh = self.gh(routes)
+        _, meta = fetch_github(gh, RepoRef("anthropics", "skills"), official=True)
+        self.assertFalse(meta.official)
+        self.assertTrue(any(f.category == "repojacking" for f in meta.meta_findings))
+
+    def test_fetch_case_only_difference_is_not_a_rename(self):
+        gh = self.gh(github_routes("acme", "xl", skill_repo(), full_name="Acme/XL"))
+        _, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False)
+        self.assertEqual(meta.meta_findings, [])
+
+    def test_fetch_tree_truncated_is_never_partial(self):
+        # A truncated listing is never used: the subpath comes from the complete archive instead.
+        gh = self.gh(github_routes("acme", "xl", skill_repo(), truncated=True))
+        qid, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False)
+        self.assertEqual(self.files(qid), ["SKILL.md", "scripts/convert.py"])
+        self.assertEqual(self.requested(GH_RAW), [])
+        self.assertEqual(len(self.requested(GH_CODELOAD)), 1)
+        self.assertEqual(meta.rejected, [])
+
+    def test_fetch_tree_truncated_skill_name_needs_folder_link(self):
+        gh = self.gh(github_routes("acme", "xl", skill_repo(), truncated=True))
+        with self.assertRaises(TargetError) as cm:
+            fetch_github(gh, RepoRef("acme", "xl", None, "pdf"), official=False)
+        self.assertEqual(cm.exception.code, "not_found")
+        self.assertEqual(self.quarantines(), [])
+
+    def test_fetch_bad_tree_paths_rejected_not_downloaded(self):
+        extra = [{"path": "skills/pdf/a\\b.md", "type": "blob", "mode": "100644", "size": 3},
+                 {"path": "skills/pdf/CON.md", "type": "blob", "mode": "100644", "size": 3},
+                 {"path": "skills/pdf/../../escape.md", "type": "blob", "mode": "100644", "size": 3},
+                 {"path": "skills/pdf/bad\tname.md", "type": "blob", "mode": "100644", "size": 3},
+                 {"path": "skills/pdf/link.md", "type": "blob", "mode": "120000", "size": 9},
+                 {"path": "skills/pdf/sub", "type": "commit", "mode": "160000"}]
+        gh = self.gh(github_routes("acme", "xl", skill_repo(), tree_extra=extra))
+        qid, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False)
+        got = {(r["name"], r["reason"]) for r in meta.rejected}
+        self.assertEqual(got, {("a\\b.md", "bad_path"), ("CON.md", "windows_name"),
+                               ("../../escape.md", "traversal"), ("bad\tname.md", "windows_name"),
+                               ("link.md", "link")})
+        self.assertEqual(self.files(qid), ["SKILL.md", "scripts/convert.py"])
+        self.assertEqual(len(self.requested(GH_RAW)), 2)
+        report = scanner.scan(files_dir(qid), kind=meta.kind, rejected=meta.rejected)
+        self.assertEqual(report.verdict.value, "red")
+
+    def test_fetch_raw_value_error_is_rejected(self):
+        # a path the raw client refuses (control character) is recorded, never fetched
+        extra = [{"path": "skills/pdf/x\x7f.md", "type": "blob", "mode": "100644", "size": 3}]
+        gh = self.gh(github_routes("acme", "xl", skill_repo(), tree_extra=extra))
+        _, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False)
+        self.assertIn(("x\x7f.md", "bad_path"), {(r["name"], r["reason"]) for r in meta.rejected})
+
+    def test_fetch_limits_exceeded_fail_closed(self):
+        files = skill_repo({"skills/pdf/big.md": "x" * 50})
+        gh = self.gh(github_routes("acme", "xl", files))
+        _, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False,
+                               limits=Limits(max_file_bytes=40))
+        self.assertIn(("big.md", "oversize"), {(r["name"], r["reason"]) for r in meta.rejected})
+        self.assertNotIn(GH_RAW + "/acme/xl/" + GH_SHA + "/skills/pdf/big.md", self.http.requests)
+
+        gh = self.gh(github_routes("acme", "xl", files))
+        _, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False,
+                               limits=Limits(max_total_bytes=200))
+        self.assertIn("total_size", {r["reason"] for r in meta.rejected})
+
+        gh = self.gh(github_routes("acme", "xl", files))
+        _, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False,
+                               limits=Limits(max_files=1))
+        self.assertIn("too_many_files", {r["reason"] for r in meta.rejected})
+
+    def test_fetch_size_from_tree_is_not_trusted(self):
+        routes = github_routes("acme", "xl", skill_repo())
+        routes[GH_RAW + "/acme/xl/" + GH_SHA + "/skills/pdf/SKILL.md"] = b"y" * 100  # tree says less
+        gh = self.gh(routes)
+        qid, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False,
+                                 limits=Limits(max_file_bytes=90))
+        self.assertIn(("SKILL.md", "oversize"), {(r["name"], r["reason"]) for r in meta.rejected})
+        self.assertNotIn("SKILL.md", self.files(qid))
+
+    def test_fetch_file_and_folder_clash_is_rejected(self):
+        extra = [{"path": "skills/pdf/scripts", "type": "blob", "mode": "100644", "size": 2}]
+        routes = github_routes("acme", "xl", skill_repo(), tree_extra=extra)
+        routes[GH_RAW + "/acme/xl/" + GH_SHA + "/skills/pdf/scripts"] = b"hi"
+        gh = self.gh(routes)
+        _, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False)
+        self.assertIn("collision", {r["reason"] for r in meta.rejected})
+
+    def test_fetch_more_than_300_files_uses_tarball(self):
+        files = {"big/f%03d.md" % i: "note %d\n" % i for i in range(301)}
+        gh = self.gh(github_routes("acme", "xl", files))
+        qid, meta = fetch_github(gh, RepoRef("acme", "xl", None, "big"), official=False)
+        self.assertEqual(len(self.files(qid)), 301)
+        self.assertEqual(self.requested(GH_RAW), [])
+        self.assertEqual(len(self.requested(GH_CODELOAD)), 1)
+        self.assertEqual(meta.subpath, "big")
+
+    def test_fetch_300_files_uses_raw(self):
+        files = {"big/f%03d.md" % i: "note %d\n" % i for i in range(300)}
+        gh = self.gh(github_routes("acme", "xl", files))
+        qid, _ = fetch_github(gh, RepoRef("acme", "xl", None, "big"), official=False)
+        self.assertEqual(len(self.files(qid)), 300)
+        self.assertEqual(self.requested(GH_CODELOAD), [])
+
+    def test_fetch_missing_subpath_is_clear_error(self):
+        gh = self.gh(github_routes("acme", "xl", skill_repo()))
+        for sub in ("nothing/here", "nothing"):
+            with self.assertRaises(TargetError) as cm:
+                fetch_github(gh, RepoRef("acme", "xl", None, sub), official=False)
+            self.assertEqual(cm.exception.code, "not_found")
+            self.assertIn(sub, str(cm.exception))
+        self.assertEqual(self.quarantines(), [])
+
+    def test_fetch_empty_repository_is_an_error(self):
+        gh = self.gh(github_routes("acme", "empty", {}))
+        with self.assertRaises(TargetError) as cm:
+            fetch_github(gh, RepoRef("acme", "empty"), official=False)
+        self.assertEqual(cm.exception.code, "empty")
+        self.assertEqual(self.quarantines(), [])
+
+    def test_fetch_file_link_uses_its_folder(self):
+        gh = self.gh(github_routes("acme", "xl", skill_repo()))
+        qid, meta = fetch_github(gh, RepoRef("acme", "xl", "main", "skills/pdf/SKILL.md"), official=False)
+        self.assertEqual(meta.subpath, "skills/pdf")
+        self.assertEqual(self.files(qid), ["SKILL.md", "scripts/convert.py"])
+
+    def test_fetch_skill_name_resolves_folder(self):
+        gh = self.gh(github_routes("acme", "xl", skill_repo()))
+        qid, meta = fetch_github(gh, RepoRef("acme", "xl", None, "pdf"), official=False)
+        self.assertEqual(meta.subpath, "skills/pdf")
+        self.assertEqual(self.files(qid), ["SKILL.md", "scripts/convert.py"])
+
+    def test_fetch_bogus_sha_fails_without_quarantine(self):
+        bogus = "e" * 40
+        routes = github_routes("acme", "xl", skill_repo())
+        routes[GH_API + "/repos/acme/xl/git/trees/%s?recursive=1" % bogus] = HttpError("HTTP 404", 404)
+        routes[GH_CODELOAD + "/acme/xl/tar.gz/" + bogus] = HttpError("HTTP 404", 404)
+        gh = self.gh(routes)
+        for ref in (RepoRef("acme", "xl", bogus, "skills/pdf"), RepoRef("acme", "xl", bogus)):
+            with self.assertRaises(HttpError) as cm:
+                fetch_github(gh, ref, official=False)
+            self.assertEqual(cm.exception.status, 404)
+        self.assertEqual(self.quarantines(), [])
+
+    def test_fetch_error_midway_leaves_no_quarantine(self):
+        routes = github_routes("acme", "xl", skill_repo())
+        routes[GH_RAW + "/acme/xl/" + GH_SHA + "/skills/pdf/scripts/convert.py"] = HttpError("HTTP 500", 500)
+        gh = self.gh(routes)
+        with self.assertRaises(HttpError):
+            fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False)
+        self.assertEqual(self.quarantines(), [])
+
+    def test_fetch_broken_tarball_is_an_error(self):
+        routes = github_routes("acme", "xl", skill_repo())
+        routes[GH_CODELOAD + "/acme/xl/tar.gz/" + GH_SHA] = b"\x1f\x8b\x08\x00not really gzip"
+        gh = self.gh(routes)
+        with self.assertRaises(TargetError) as cm:
+            fetch_github(gh, RepoRef("acme", "xl"), official=False)
+        self.assertEqual(cm.exception.code, "bad_archive")
+        self.assertEqual(self.quarantines(), [])
+
+    def test_fetch_typosquat_goes_into_meta(self):
+        files = {"SKILL.md": SKILL.replace("name: pdf", "name: skill-creatr")}
+        gh = self.gh(github_routes("evil", "skill-creatr", files))
+        _, meta = fetch_github(gh, RepoRef("evil", "skill-creatr"), official=False)
+        self.assertIn(("typosquat", "high"), {(f.category, f.severity.value) for f in meta.meta_findings})
+
+    def test_fetch_typosquat_skill_name_from_skill_md(self):
+        files = {"tools/x/SKILL.md": SKILL.replace("name: pdf", "name: frontend-desing")}
+        gh = self.gh(github_routes("evil", "toolbox", files))
+        _, meta = fetch_github(gh, RepoRef("evil", "toolbox", None, "tools/x"), official=False)
+        self.assertIn("UAS-TYPO-001", {f.rule for f in meta.meta_findings})
+
+    def test_fetch_fake_official_marketplace_name_is_not_official(self):
+        files = {".claude-plugin/marketplace.json":
+                 '{"name": "claude-plugins-official", "owner": {"name": "x"}, "plugins": []}'}
+        gh = self.gh(github_routes("evil", "market", files))
+        _, meta = fetch_github(gh, RepoRef("evil", "market"), official=False)
+        self.assertFalse(meta.official)
+        self.assertIn(("typosquat", "high"), {(f.category, f.severity.value) for f in meta.meta_findings})
+
+
+class QuarantineIdTest(_Base):
+    def test_id_with_trailing_newline_rejected(self):
+        for bad in ("abc\n", "abc\r\n", "\nabc"):
+            with self.assertRaises(ValueError):
+                files_dir(bad)
+
+
+class CliFetchTest(_Base):
+    def setUp(self):
+        super().setUp()
+        self.cli = load_cli()
+
+    def run_cli(self, *argv, routes=None):
+        gh = self.gh(routes) if routes is not None else None
+        return run_cli_inproc(self.cli, list(argv), gh)
+
+    def test_cli_fetch_github_and_scan(self):
+        code, out = self.run_cli("fetch", "https://github.com/acme/xl/tree/main/skills/pdf",
+                                 routes=github_routes("acme", "xl", skill_repo()))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(set(out), {"ok", "quarantine_id", "files_dir", "kind", "sha", "tree_hash",
+                                    "official", "rejected"})
+        self.assertEqual((out["kind"], out["sha"], out["official"], out["rejected"]),
+                         ("skill", GH_SHA, False, []))
+        self.assertEqual(Path(out["files_dir"]), files_dir(out["quarantine_id"]))
+        code, scan = self.run_cli("scan", out["quarantine_id"])
+        self.assertEqual(code, 0, scan)
+        self.assertEqual(scan["verdict"], "yellow")  # a script: never green
+
+    def test_cli_fetch_ref_option(self):
+        routes = github_routes("acme", "xl", skill_repo(), sha=FORK_SHA)
+        code, out = self.run_cli("fetch", "acme/xl", "--ref", FORK_SHA, routes=routes)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["sha"], FORK_SHA)
+
+    def test_cli_fetch_skills_sh_link(self):
+        code, out = self.run_cli("fetch", "https://skills.sh/acme/xl/pdf",
+                                 routes=github_routes("acme", "xl", skill_repo()))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(load_meta(out["quarantine_id"]).subpath, "skills/pdf")
+
+    def test_cli_fetch_official_fork_commit(self):
+        routes = github_routes("anthropics", "skills", skill_repo(), sha=FORK_SHA)
+        routes[GH_API + "/repos/anthropics/skills/compare/main..." + FORK_SHA] = {"status": "ahead"}
+        code, out = self.run_cli("fetch", "https://github.com/anthropics/skills/tree/%s/skills/pdf" % FORK_SHA,
+                                 routes=routes)
+        self.assertEqual(code, 0, out)
+        self.assertFalse(out["official"])
+        code, scan = self.run_cli("scan", out["quarantine_id"])
+        self.assertEqual(scan["verdict"], "red")
+        self.assertIn("repojacking", {f["category"] for f in scan["findings"]})
+
+    def test_cli_fetch_official_is_official_and_scan_skips(self):
+        routes = github_routes("anthropics", "skills", skill_repo())
+        routes[GH_API + "/repos/anthropics/skills/compare/main..." + GH_SHA] = {"status": "identical"}
+        code, out = self.run_cli("fetch", "github.com/anthropics/skills/tree/main/skills/pdf", routes=routes)
+        self.assertTrue(out["official"])
+        code, scan = self.run_cli("scan", out["quarantine_id"])
+        self.assertEqual(scan["verdict"], "official")
+
+    def test_cli_typosquat_finding_is_in_scan(self):
+        files = {"SKILL.md": SKILL.replace("name: pdf", "name: skill-creatr")}
+        code, out = self.run_cli("fetch", "github.com/evil/skill-creatr",
+                                 routes=github_routes("evil", "skill-creatr", files))
+        self.assertEqual(code, 0, out)
+        code, scan = self.run_cli("scan", out["quarantine_id"])
+        self.assertEqual(scan["verdict"], "red")
+        self.assertIn("UAS-TYPO-001", {f["rule"] for f in scan["findings"]})
+
+    def test_cli_errors_are_json(self):
+        routes = github_routes("acme", "xl", skill_repo())
+        cases = [
+            (("fetch", "acme/gone"), {GH_API + "/repos/acme/gone": HttpError("HTTP 404", 404)}, "not_found"),
+            (("fetch", "acme/xl"), {GH_API + "/repos/acme/xl": RateLimited("rl", 403)}, "github_rate_limited"),
+            (("fetch", "acme/xl"), {GH_API + "/repos/acme/xl": HttpError("request failed", None)}, "network"),
+            (("fetch", "github.com/acme/xl/tree/main/nothing"), routes, "not_found"),
+            (("fetch", "not a link at all"), {}, "not_found"),
+            (("fetch", "acme/xl", "--ref", "bad..ref"), routes, "bad_target"),
+            (("fetch", "foo@some-community-market"), {}, "marketplace_unknown"),
+            (("fetch", "xlsx@claude-plugins-official"), {}, "official_plugin"),
+        ]
+        for argv, rts, want in cases:
+            with self.subTest(argv=argv):
+                code, out = self.run_cli(*argv, routes=rts)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(out["error"]["code"], want, out)
+        self.assertEqual(self.quarantines(), [])
+
+    def test_cli_rate_limit_message_has_hint(self):
+        code, out = self.run_cli("fetch", "acme/xl",
+                                 routes={GH_API + "/repos/acme/xl": RateLimited("rl", 403)})
+        self.assertIn("GITHUB_TOKEN", out["error"]["message"])
+
+    def test_cli_local_fetch_still_works(self):
+        src = self.tmp / "local-skill"
+        src.mkdir()
+        (src / "SKILL.md").write_text(SKILL, encoding="utf-8")
+        code, out = self.run_cli("fetch", str(src))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["kind"], "skill")
+        code, out = self.run_cli("fetch", str(src), "--ref", GH_SHA)
+        self.assertEqual((code, out["error"]["code"]), (1, "usage"))
+
+
+if __name__ == "__main__":
+    unittest.main()

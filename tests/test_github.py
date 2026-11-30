@@ -167,6 +167,16 @@ class TreeTest(unittest.TestCase):
             {"path": "d", "type": "tree"}]}})
         self.assertEqual(g.tree("o", "r", SHA), [TreeEntry("a.md", "blob", 5), TreeEntry("d", "tree", None)])
 
+    def test_entry_mode_kept(self):
+        g, _ = gh({self.URL: {"truncated": False, "tree": [
+            {"path": "ln", "type": "blob", "mode": "120000", "size": 4},
+            {"path": "sub", "type": "commit", "mode": "160000"}]}})
+        self.assertEqual(g.tree("o", "r", SHA), [TreeEntry("ln", "blob", 4, "120000"),
+                                                 TreeEntry("sub", "commit", None, "160000")])
+        g, _ = gh({self.URL: {"tree": [{"path": "a", "type": "blob", "mode": 100644}]}})
+        with self.assertRaises(HttpError):
+            g.tree("o", "r", SHA)
+
     def test_truncated_raises(self):
         g, _ = gh({self.URL: {"truncated": True, "tree": []}})
         with self.assertRaises(TreeTruncated):

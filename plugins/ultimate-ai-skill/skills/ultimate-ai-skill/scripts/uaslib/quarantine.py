@@ -1,9 +1,10 @@
-"""Quarantine: safe extraction of untrusted archives/folders, tree hash, metadata.
+"""Quarantine: safe extraction of untrusted archives/folders, GitHub fetch, tree hash, metadata.
 
 Nothing here executes or imports candidate code. Archives are never extracted
 with ``tarfile.extract``/``extractall``; every entry is checked first and
 files are written explicitly with exclusive creation.
 """
+import gzip
 import hashlib
 import io
 import json
@@ -13,17 +14,21 @@ import secrets
 import shutil
 import stat
 import tarfile
+import zlib
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
+from .github import LINK_MODE, TreeTruncated
 from .models import Finding, RepoRef, Severity, to_jsonable
+from .official import load_official
 from .paths import uas_home
 
 _RESERVED = {"CON", "PRN", "AUX", "NUL"}
 _RESERVED |= {"COM%d" % i for i in range(1, 10)}
 _RESERVED |= {"LPT%d" % i for i in range(1, 10)}
 _BAD_CHARS = set('<>:"|?*')
-_ID_RE = re.compile(r"^[a-z0-9-]+$")
+_ID_RE = re.compile(r"[a-z0-9-]+")  # used with fullmatch: no trailing newline slips through
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _REPARSE_POINT = 0x400
 
@@ -239,7 +244,7 @@ def _qroot() -> Path:
 
 
 def _check_id(qid: str) -> None:
-    if not isinstance(qid, str) or not _ID_RE.match(qid):
+    if not isinstance(qid, str) or not _ID_RE.fullmatch(qid):
         raise ValueError("invalid quarantine id")
 
 
@@ -277,3 +282,164 @@ def load_meta(qid: str) -> QuarantineMeta:
         for f in raw.get("meta_findings", [])
     ]
     return QuarantineMeta(**raw)
+
+
+# ---- GitHub fetch ------------------------------------------------------------------------------
+MAX_RAW_FILES = 300  # a subpath with more files comes from the commit archive (one request)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _fetch_files(gh, owner: str, repo: str, sha: str, sub: str, entries, dest: Path, limits: Limits) -> list:
+    """Write the files of ``entries`` (all under ``sub``) one by one from raw.githubusercontent.com.
+
+    Tree paths are untrusted: each one is checked like an archive member (same reject reasons, so
+    scan() reports every one as unscannable) before it is fetched or written.  A symbolic link
+    (mode 120000) is rejected, not fetched; a submodule is not part of the repository's files (the
+    commit archive leaves it out too)."""
+    base = Path(dest).resolve()
+    prefix = sub + "/"
+    rejected = []
+    files = total = 0
+
+    def reject(name, reason):
+        rejected.append({"name": name, "reason": reason})
+
+    for e in entries:
+        rel = e.path[len(prefix):]
+        if e.type in ("tree", "commit"):
+            continue
+        if e.type != "blob":
+            reject(rel, "special")
+            continue
+        if e.mode == LINK_MODE:
+            reject(rel, "link")
+            continue
+        segs = rel.split("/")
+        if _is_absolute(rel) or ".." in segs:
+            reject(rel, "traversal")
+            continue
+        if "\\" in rel or any(s in ("", ".") for s in segs):
+            reject(rel, "bad_path")
+            continue
+        if _bad_windows_name(segs):
+            reject(rel, "windows_name")
+            continue
+        if e.size is not None and e.size > limits.max_file_bytes:
+            reject(rel, "oversize")
+            continue
+        if files >= limits.max_files:
+            reject(rel, "too_many_files")
+            continue
+        if e.size is not None and total + e.size > limits.max_total_bytes:
+            reject(rel, "total_size")
+            continue
+        target = base.joinpath(*segs)
+        if not _within(base, target):
+            reject(rel, "traversal")
+            continue
+        try:
+            data = gh.raw(owner, repo, sha, e.path)
+        except ValueError:  # the raw client refuses the path (control characters and the like)
+            reject(rel, "bad_path")
+            continue
+        if len(data) > limits.max_file_bytes:  # the listing's size is not trusted either
+            reject(rel, "oversize")
+            continue
+        if total + len(data) > limits.max_total_bytes:
+            reject(rel, "total_size")
+            continue
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not _within(base, target.parent):
+                reject(rel, "traversal")
+                continue
+            with open(target, "xb") as out:
+                out.write(data)
+        except (FileExistsError, NotADirectoryError):
+            reject(rel, "collision")  # a file and a folder, or two names equal on this file system
+            continue
+        files += 1
+        total += len(data)
+    return rejected
+
+
+def _fetch_archive(gh, owner: str, repo: str, sha: str, sub: str, dest: Path, limits: Limits) -> list:
+    from .meta import TargetError
+    data = gh.tarball(owner, repo, sha)
+    try:
+        return safe_extract_tar(data, dest, subpath=sub, limits=limits)
+    except (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile) as exc:
+        raise TargetError("bad_archive", "The downloaded archive could not be read (%s)"
+                          % type(exc).__name__) from None
+
+
+def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popular=None,
+                 limits: Limits = Limits()) -> tuple:
+    """Fetch ``ref`` at one commit into a new quarantine: (quarantine id, QuarantineMeta).
+
+    The commit is resolved once and that sha is used for everything: the default-branch check of an
+    official source (``official``: the repository is on the official list), the listing and the
+    download.  A renamed or moved repository, or an official one whose commit is not on its default
+    branch (or cannot be confirmed), is not official and gets a high repo-jacking finding.  With a
+    subpath (a folder, a file link, or a skill name from skills.sh / ``--skill``), up to
+    MAX_RAW_FILES files come one by one over raw.githubusercontent.com; more files, no subpath, or a
+    listing GitHub truncated (never used partially) take the commit archive.  Non-official copies get
+    the name checks (typosquat, official marketplace name) in ``meta_findings``, which scan()
+    includes.  The tree hash is stored for every copy, official ones too.  Any failure leaves no
+    quarantine behind."""
+    # imported here: the scanner imports this module (Limits), and meta imports the scanner
+    from . import meta as quick
+    from .meta import TargetError
+    from .scanner.manifests import detect_kind
+    lst = official_list if official_list is not None else load_official()
+    owner, name = ref.owner, ref.repo
+    findings = []
+    moved = quick.renamed_finding(ref, gh.repo(owner, name))
+    if moved is not None:
+        findings.append(moved)
+        official = False
+    sha = gh.resolve_ref(owner, name, ref.ref)  # resolved once; never re-resolved below
+    if official:
+        bad = quick.default_branch_finding(gh, owner, name, sha)
+        if bad is not None:
+            findings.append(bad)
+            official = False
+    sub, listed, files = ref.subpath, False, None
+    if sub:
+        try:
+            entries = gh.tree(owner, name, sha)
+        except TreeTruncated:
+            entries = None
+        if entries is not None:
+            listed = True
+            sub = quick.locate_subpath(entries, sub, quick.skill_name_reader(gh, owner, name, sha, entries))
+            if sub:
+                files = [e for e in entries if e.path.startswith(sub + "/")]
+    qid, dest = new_quarantine(sub.rsplit("/", 1)[-1] if sub else name)
+    try:
+        if files is not None and sum(1 for e in files if e.type == "blob") <= MAX_RAW_FILES:
+            rejected = _fetch_files(gh, owner, name, sha, sub, files, dest, limits)
+        else:
+            rejected = _fetch_archive(gh, owner, name, sha, sub, dest, limits)
+        if not rejected and not any(dest.iterdir()):
+            if not sub:
+                raise TargetError("empty", "The repository has no files to fetch")
+            hint = "" if listed else ("; the file list is too large to search for a skill by name, "
+                                      "give the folder link")
+            raise TargetError("not_found", "Nothing found at '%s' in this repository%s" % (sub, hint))
+        if not official:
+            findings += quick.fetched_name_findings(dest, owner=owner, repo=name, subpath=sub,
+                                                    official_list=lst, popular=popular)
+        source = "https://github.com/%s/%s/tree/%s%s" % (owner, name, sha, "/" + sub if sub else "")
+        meta = QuarantineMeta(
+            id=qid, source=source, kind=detect_kind(dest), repo=RepoRef(owner, name, ref.ref, sub),
+            sha=sha, subpath=sub, official=official, tree_hash=tree_hash(dest), fetched_at=_now(),
+            rejected=rejected, patches=[], meta_findings=findings, agent_raise=None)
+        save_meta(qid, meta)
+    except BaseException:
+        shutil.rmtree(_qroot() / qid, ignore_errors=True)
+        raise
+    return qid, meta

@@ -15,9 +15,12 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-from uaslib import jsonout, paths, quarantine, scanner  # noqa: E402
+from uaslib import jsonout, official, paths, quarantine, scanner  # noqa: E402
+from uaslib import meta as quick  # noqa: E402
+from uaslib.http import HttpError, RateLimited  # noqa: E402
 from uaslib.models import Capabilities, Finding, Severity, Verdict  # noqa: E402
-from uaslib.scanner import evasion, manifests  # noqa: E402
+from uaslib.scanner import evasion, manifests, typosquat  # noqa: E402
+from uaslib.targets import parse_target  # noqa: E402
 from uaslib.verdict import apply_raise, compute_verdict  # noqa: E402
 
 SHOW_LIMIT = 20000
@@ -58,12 +61,91 @@ def _load(qid):
         jsonout.fail("not_found", "No such quarantine: %s" % qid)
 
 
+def _github():
+    """The GitHub client of a command (tests replace this factory)."""
+    from uaslib.github import GitHub
+    from uaslib.http import default_http
+    return GitHub(default_http())
+
+
+RATE_LIMIT_HINT = ("GitHub API rate limit reached. Sign in with gh auth login or set GITHUB_TOKEN "
+                   "(or GH_TOKEN), then try again")
+
+
+def _remote(step, what: str):
+    """Run a GitHub-backed step; target and network errors become JSON errors (exit code 1)."""
+    try:
+        return step()
+    except quick.TargetError as e:
+        jsonout.fail(e.code, e.message)
+    except RateLimited:
+        jsonout.fail("github_rate_limited", RATE_LIMIT_HINT)
+    except HttpError as e:
+        if e.status in (404, 422):
+            jsonout.fail("not_found", "GitHub has no such repository, commit or path: %s" % what)
+        jsonout.fail("network", "GitHub request failed (%s): %s" % (what, e))
+    except ValueError as e:
+        jsonout.fail("bad_target", "Invalid repository, reference or path: %s" % e)
+
+
+def _plugin_ref_error(target, lst):
+    if official.official_marketplace_repo(target.marketplace, lst):
+        jsonout.fail("official_plugin", "%s@%s is an official plugin: it is installed with the app's own "
+                     "plugin command, not fetched or checked" % (target.plugin, target.marketplace))
+    jsonout.fail("marketplace_unknown", "Unknown marketplace '%s': give the link to its GitHub repository"
+                 % target.marketplace)
+
+
 def cmd_fetch(args) -> None:
     src = Path(args.target)
-    if not src.exists():
-        jsonout.fail("not_found", "Not an existing folder: %s" % args.target)
-    if not src.is_dir():
+    if src.is_dir():
+        if args.ref:
+            jsonout.fail("usage", "--ref applies to GitHub links only, not to a local folder")
+        _fetch_local(src)
+        return
+    if src.exists():
         jsonout.fail("bad_path", "A folder is expected, not a file: %s" % args.target)
+    target = parse_target(args.target)
+    lst = official.load_official()
+    if target.kind == "plugin_ref":
+        _plugin_ref_error(target, lst)
+    if target.kind != "repo":
+        jsonout.fail("not_found", "Not an existing folder, a GitHub or skills.sh link, or owner/repo: %s"
+                     % args.target)
+    ref = target.repo
+    if args.ref:
+        ref.ref = args.ref
+    gh = _github()
+    qid, meta = _remote(lambda: quarantine.fetch_github(
+        gh, ref, official=official.is_official_repo(ref, lst), official_list=lst,
+        popular=typosquat.load_popular()), ref.full)
+    jsonout.emit({"quarantine_id": qid, "files_dir": quarantine.files_dir(qid), "kind": meta.kind,
+                  "sha": meta.sha, "tree_hash": meta.tree_hash, "official": meta.official,
+                  "rejected": meta.rejected})
+
+
+def _official_index(gh) -> dict:
+    try:
+        return quick.official_marketplace_index(gh.http)
+    except Exception:  # only a suggestion: without it the check is the same, just without the hint
+        return {}
+
+
+def cmd_meta(args) -> None:
+    target = parse_target(args.target)
+    lst = official.load_official()
+    gh, index = None, {}
+    if target.kind == "repo":
+        gh = _github()
+        if not official.is_official_repo(target.repo, lst):
+            index = _official_index(gh)
+    what = target.repo.full if target.repo else args.target
+    result = _remote(lambda: quick.quick_check(target, gh, official_list=lst, popular=typosquat.load_popular(),
+                                               official_marketplace_index=index), what)
+    jsonout.emit(result)
+
+
+def _fetch_local(src: Path) -> None:
     qid, fdir = quarantine.new_quarantine(src.resolve().name)
     rejected = quarantine.copy_local(src, fdir)
     kind = manifests.detect_kind(fdir)
@@ -178,8 +260,12 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser("doctor", help="environment diagnostics")
     doctor.add_argument("--echo", default=None, help=argparse.SUPPRESS)
     doctor.set_defaults(func=cmd_doctor)
-    fetch = sub.add_parser("fetch", help="copy a local folder into quarantine")
+    meta = sub.add_parser("meta", help="quick check of a GitHub link or plugin name, without downloading it")
+    meta.add_argument("target")
+    meta.set_defaults(func=cmd_meta)
+    fetch = sub.add_parser("fetch", help="fetch a GitHub link or copy a local folder into quarantine")
     fetch.add_argument("target")
+    fetch.add_argument("--ref", default=None, help="branch, tag or commit sha of a GitHub link")
     fetch.set_defaults(func=cmd_fetch)
     scan = sub.add_parser("scan", help="scan a quarantined candidate and give a verdict")
     scan.add_argument("qid")
