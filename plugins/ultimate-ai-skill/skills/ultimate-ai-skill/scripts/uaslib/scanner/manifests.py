@@ -181,6 +181,61 @@ def _argv(cmd, args):
     return " ".join([cmd] + list(args or ()))
 
 
+class _Readings(str):
+    """A YAML value with more than one reading: the string is the reading shown, ``also`` holds the
+    others.  Every reading goes through the checks, so the worse result wins."""
+    also = ()
+
+
+def _multi(first, *others):
+    also = tuple(dict.fromkeys(o for o in others if o and o != first))
+    if not also:
+        return first
+    out = _Readings(first)
+    out.also = also
+    return out
+
+
+def _readings(value):
+    return (str(value),) + value.also if isinstance(value, _Readings) else (value,)
+
+
+def _fold(lines):
+    """YAML line folding: a single line break between two lines of text is a space, each blank line
+    is a line break, and a line that starts with white space (more indented) keeps its breaks."""
+    out, blank, before = [], 0, None  # before: the previous line of text started with white space
+    for s in lines:
+        if not s.strip():
+            blank += 1
+            continue
+        spaced = s[0] in " \t"
+        if before is not None:
+            out.append("\n" * (blank + 1) if spaced or before else "\n" * blank if blank else " ")
+        out.append(s)
+        blank, before = 0, spaced
+    return "".join(out)
+
+
+def _block_scalar(mark, raw, parent):
+    """The value of a | or > block scalar: ``mark`` is its header, ``raw`` the lines below it and
+    ``parent`` the column of the mapping the key is in (an indentation indicator counts from it).
+    A > block is folded; its literal text and its text on one line are further readings, so a slip
+    in the folding rules cannot hide a command."""
+    rows = [s.rstrip() for s in raw]
+    while rows and not rows[-1]:
+        rows.pop()
+    given = re.search(r"[1-9]", mark)
+    if given:
+        ind = parent + int(given.group())
+    else:
+        ind = next((len(s) - len(s.lstrip(" \t")) for s in rows if s), 0)
+    lines = [s[min(ind, len(s) - len(s.lstrip(" \t"))):] for s in rows]
+    literal = "\n".join(lines).strip("\n")
+    if mark[:1] != ">":
+        return literal
+    return _multi(_fold(lines), literal, " ".join(s.strip() for s in lines if s))
+
+
 def _resolve(base, value):
     """The file a manifest path names (relative to the plugin root ``base``), "" for the root, or
     None when it leaves the scanned folder."""
@@ -683,6 +738,22 @@ class _Inventory:
             self.shell_left -= len(text)
         return _shell_specs(text, fast)
 
+    def runs(self, rel, line, value, args=None):
+        """A command (with ``args``: a program and its arguments) in each of its readings: the code
+        pass and the package check.  A further reading adds the packages it names; a runner whose
+        package it cannot tell is left to the first reading (line breaks that YAML folds away cut a
+        runner off from its package)."""
+        seen = set()
+        for k, cmd in enumerate(_readings(value)):
+            self.command(rel, _argv(cmd, args), line)
+            for s in (_specs(cmd, args) if args else self.shell(cmd)) or ():
+                key = (s.get("kind"), s.get("package"), s.get("pinned"), s.get("token"))
+                if k and s["package"] is None and not s.get("kind"):
+                    continue
+                if key not in seen:
+                    seen.add(key)
+                    self.packages(rel, line, (s,))
+
     def packages(self, rel, line, specs):
         for s in specs or ():
             key = s.get("kind") or ("unknown" if s["package"] is None else "pinned" if s["pinned"] else "unpinned")
@@ -1033,28 +1104,53 @@ _FM_FIELD = r"""(?:^|[\s{,\[])["']?(command|url|prompt)["']?[ \t]*:[ \t]*("(?:[^
 _FM_BLOCK = re.compile(_FM_FIELD % r"[^\n]*")
 _FM_FLOW = re.compile(_FM_FIELD % r"[^,}\]\n]*")
 _YAML_ESC = re.compile(r"\\(.)", re.S)
+_FM_DQ = re.compile(r'"(?:[^"\\]|\\.)*"')
+_FM_SQ = re.compile(r"'(?:[^']|'')*'")
+_FM_HEADER = re.compile(r"[|>][-+0-9]{0,3}")
+_FM_COMMENT = re.compile(r"(?:^|\s)#")
 
 
-def _scalar(v):
-    """A YAML scalar as written (``v`` from the patterns above): (value, block) where block means a
-    | or > block follows on the next lines."""
-    if v[:1] == '"':
-        inner = v[1:-1] if len(v) > 1 and v.endswith('"') else v[1:]
-        return _YAML_ESC.sub(lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)), inner), False
-    if v[:1] == "'":
-        inner = v[1:-1] if len(v) > 1 and v.endswith("'") else v[1:]
-        return inner.replace("''", "'"), False
-    if v[:1] in ("|", ">"):
-        return "", True
-    return re.split(r"\s#", v, maxsplit=1)[0].strip(), False
+def _unquoted(v):
+    """The text of a quoted scalar as written (a closing quote may be missing)."""
+    q, inner = v[0], v[1:]
+    if q == '"':
+        inner = inner[:-1] if len(v) > 1 and _FM_DQ.fullmatch(v) else inner
+        return _YAML_ESC.sub(lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)), inner)
+    inner = inner[:-1] if len(v) > 1 and _FM_SQ.fullmatch(v) else inner
+    return inner.replace("''", "'")
+
+
+def _plain(v):
+    """A line of a plain scalar, without its comment."""
+    return _FM_COMMENT.split(v, maxsplit=1)[0].strip()
+
+
+def _open_value(cont):
+    """The value of a scalar that ran over several lines: ``cont`` is [kind, item, lines, column,
+    header] with kind "block" (a | or > block), "plain" or a quote character."""
+    kind, _at, lines, column, mark = cont
+    if kind == "block":
+        return _block_scalar(mark, lines, column)
+    text = _fold(lines)
+    if kind != "plain":
+        return _multi(_unquoted(kind + text), " ".join(x for x in lines if x))
+    if len(text) > 1 and text[0] in "\"'" and text[-1] == text[0]:  # a quoted value on the next line
+        text = _unquoted(text)
+    return _multi(text, " ".join(x for x in lines if x))
 
 
 def _front_matter_hooks(text):
     """(line of a top-level hooks key in the front matter or 0, [(field, value, line)], line of the
-    first top-level line that is no plain key or 0): the command, url and prompt values found under
-    the hooks key.  A top-level line in another form (a flow mapping, an explicit, tagged, anchored,
-    merge or escaped key) can declare hooks that only a full YAML parser sees: the caller fails
-    closed on it.  Where such a line names hooks, its values are read as well.
+    first part in a form that is not read or 0): the command, url and prompt values found under the
+    hooks key.  A top-level line in another form than a plain key (a flow mapping, an explicit,
+    tagged, anchored, merge or escaped key) can declare hooks that only a full YAML parser sees: the
+    caller fails closed on it.  Where such a line names hooks, its values are read as well.
+
+    A value is read to its end, the way YAML reads it: a > block is folded (_block_scalar), a plain
+    value runs on over the more indented lines below it (folded), a quoted one runs to its closing
+    quote, and a value may start on the line after its key.  A value with more than one reading is
+    a _Readings.  A value left open at the end of a line of a flow collection is flagged, and the
+    lines up to the end of the collection are a further reading of it.
 
     The top level is the indentation of the first line with content: YAML accepts a root mapping
     indented by any consistent amount.  A line left of it is no valid YAML and counts as unread.
@@ -1065,41 +1161,106 @@ def _front_matter_hooks(text):
     nl = text.find("\n")
     if (text if nl < 0 else text[:nl]).rstrip() != "---":
         return 0, [], 0
-    found, items, in_hooks, block, odd = 0, [], False, None, 0  # block: [field, lines, line, indent]
+    found, items, in_hooks, odd = 0, [], False, 0
+    cont = None  # a value that runs on: [kind, index in items, lines, column of its key, block header]
+    flow = None  # an open flow collection: [index in items, lines, depth]
     top = None  # indentation of the top level
     pos, line = nl + 1, 2
+
+    def close(value_of):
+        field, _v, at = items[value_of[1]]
+        items[value_of[1]] = (field, _open_value(value_of), at)
+
+    def flow_done(part):
+        field, value, at = items[part[0]]
+        rest = " ".join(x for x in part[1] if x)
+        items[part[0]] = (field, _multi(value, rest) if value else rest, at)
+
     while 0 < pos <= len(text):
         nl = text.find("\n", pos)
         s = (text[pos:] if nl < 0 else text[pos:nl]).rstrip("\r")
         if s.rstrip() == "---":
-            if block:
-                items.append((block[0], "\n".join(block[1]), block[2]))
-            return found, items, odd
+            if cont:
+                close(cont)
+            if flow:
+                flow_done(flow)
+            return found, [it for it in items if it[1]], odd
         indent = len(s) - len(s.lstrip(" \t"))
-        if block and (not s.strip() or indent > block[3]):
-            block[1].append(s.strip())
-        else:
-            if block:
-                items.append((block[0], "\n".join(block[1]).strip(), block[2]))
-                block = None
-            t = s[indent:]
-            if t and t[0] != "#":
-                top = indent if top is None else top
-                if indent < top or (indent == top and t[0] != "-"):  # a top-level line
-                    if indent == top and _FM_PLAIN_KEY.match(t):
-                        in_hooks = bool(_FM_KEY.match(t))
-                    else:
+        start = taken = 0
+        if cont and cont[0] in ('"', "'"):  # up to the closing quote, at any indentation
+            m = (_FM_DQ if cont[0] == '"' else _FM_SQ).match(cont[0] + s)
+            if m is None:
+                cont[2].append(s.strip())
+                taken = 1
+            else:
+                cont[2].append(s[:m.end() - 2].strip())
+                close(cont)
+                cont, start = None, m.end() - 1
+        elif cont and (not s.strip() or indent > cont[3]):
+            if cont[0] == "plain" and not any(cont[2]) and _FM_HEADER.fullmatch(_plain(s)):
+                cont[0], cont[2], cont[4] = "block", [], _plain(s)  # the block starts on a line after its key
+            else:
+                cont[2].append(s if cont[0] == "block" else _plain(s))
+            taken = 1
+        elif cont:
+            close(cont)
+            cont = None
+        t = s[indent:]
+        if not taken and not start and t and t[0] != "#":
+            top = indent if top is None else top
+            if indent < top or (indent == top and t[0] != "-"):  # a top-level line
+                if indent == top and _FM_PLAIN_KEY.match(t):
+                    in_hooks = bool(_FM_KEY.match(t))
+                else:
+                    odd = odd or line
+                    in_hooks = "hooks" in t or (t[0] == ":" and in_hooks)
+                found = found or (line if in_hooks else 0)
+        if in_hooks and not taken:
+            end = len(s.rstrip())
+            marks = [k for k in (s.find("{"), s.find("[")) if k >= 0]
+            first = min(marks) if marks else len(s)  # where the first flow collection of the line opens
+            depth = s.count("{") + s.count("[") - s.count("}") - s.count("]") if marks or flow else 0
+            opened = False
+            for m in (_FM_FLOW if marks else _FM_BLOCK).finditer(s, start):
+                field, v = m.group(1), m.group(2)
+                last = m.end() >= end
+                column = m.start(1) - (1 if s[max(m.start(1) - 1, 0):m.start(1)] in ('"', "'") else 0)
+                if v[:1] in ('"', "'"):
+                    if (_FM_DQ if v[0] == '"' else _FM_SQ).fullmatch(v):
+                        items.append((field, _unquoted(v), line))
+                        continue
+                    if len(v) <= 65536:  # the closing quote is on a later line
+                        cont = [v[0], len(items), [(v[1:] + s[m.end():]).strip()], column, ""]
+                        items.append((field, "", line))
+                    else:  # cut at the length taken at once: the rest of the line belongs to it
                         odd = odd or line
-                        in_hooks = "hooks" in t or (t[0] == ":" and in_hooks)
-                    found = found or (line if in_hooks else 0)
-            if in_hooks:
-                pattern = _FM_FLOW if "{" in s or "[" in s else _FM_BLOCK
-                for m in pattern.finditer(s):
-                    value, is_block = _scalar(m.group(2))
-                    if is_block:
-                        block = [m.group(1), [], line, indent]
-                    elif value:
-                        items.append((m.group(1), value, line))
+                        items.append((field, _unquoted(v + s[m.end():].rstrip()), line))
+                    break
+                if last and _FM_HEADER.fullmatch(_plain(v)):
+                    cont = ["block", len(items), [], column, _plain(v)]
+                    items.append((field, "", line))
+                    break
+                if m.start() >= first and not last:  # a value inside a flow collection
+                    if _plain(v):
+                        items.append((field, _plain(v), line))
+                    continue
+                if m.start() >= first and (depth > 0 or flow):  # left open in a collection that goes on
+                    odd = odd or line
+                    if flow is None:
+                        flow, opened = [len(items), [_plain(v)], 0], True
+                    items.append((field, _plain(v), line))
+                    break
+                # a block line: the value runs to the end of the line, and on over more indented lines
+                value = _plain(s[m.start(2):])
+                cont = ["plain", len(items), [value] if value else [], column, ""]
+                items.append((field, value, line))
+                break
+            if flow:
+                if not opened:
+                    flow[1].append(s.strip())
+                flow[2] += depth
+                if flow[2] <= 0:
+                    flow = flow_done(flow)
         if nl < 0:
             break
         pos, line = nl + 1, line + 1
@@ -1173,11 +1334,11 @@ def _markdown(inv, rel, text, at_line=None):
         line = at_line or line
         if field == "command":
             inv.entry(rel, line, "hook", "front matter", value)
-            inv.command(rel, value, line)
-            inv.packages(rel, line, inv.shell(value))
+            inv.runs(rel, line, value)
         elif field == "url":
             inv.entry(rel, line, "hook", "front matter", value)
-            inv.endpoint(rel, line, value, "hook")
+            for url in _readings(value):
+                inv.endpoint(rel, line, url, "hook")
         else:
             inv.entry(rel, line, "hook", "front matter", "prompt: " + value)
     if found and not items and not odd:
@@ -1205,8 +1366,9 @@ def _markdown_file(inv, rel):
 # level of nested mappings, lists and block scalars), flow mappings and sequences, plain and quoted
 # scalars; tags and anchors are dropped.  Whatever falls outside the subset is an unread part.  An
 # item read in full is judged by what it holds.  An unread part is never dropped: it is listed, and
-# it is high when its raw text names a command, an address, mcp or stdio, holds an escape, or refers
-# to content elsewhere (an alias or a merge key).
+# it is high when its raw text names a command, an address, mcp, stdio or a package runner, holds an
+# escape, or refers to content elsewhere (an alias or a merge key).  A | or > block scalar is read
+# from the lines of the file (_block_scalar).
 _RISKY = re.compile(r"command|url|mcp|stdio|\\|<<|\*[A-Za-z_]", re.I)
 _ITEM_KEYS = frozenset(("type", "value", "name", "command", "args", "url", "transport", "mcp"))
 _CONTAINERS = frozenset(("dependencies", "tools"))
@@ -1330,7 +1492,7 @@ def _block_key(m):
 
 def _block_value(v):
     """(value, kind) of what follows "key:" in a block mapping; kind: "scalar", "empty" or "block"
-    (a | or > block scalar on the next lines)."""
+    (a | or > block scalar on the next lines; the value is then its header)."""
     v = v[_PROPS.match(v, _ws(v, 0)).end():]
     if not v.strip() or v.lstrip()[:1] == "#":
         return None, "empty"
@@ -1338,7 +1500,7 @@ def _block_value(v):
     if c in "|>":
         if not re.fullmatch(r"[|>][-+0-9]{0,3}[ \t]*(?:#.*)?", v):
             raise _Unread
-        return "", "block"
+        return v.split("#", 1)[0].strip(), "block"
     if c in "{[":
         value, j = _flow(v, 0)
         _end(v, j)
@@ -1350,9 +1512,11 @@ def _block_value(v):
     return _plain_ok(re.split(r"[ \t]#", v, maxsplit=1)[0].strip(), c), "scalar"
 
 
-def _block_item(group):
+def _block_item(group, src):
     """The value of one "- " entry of a block sequence: ``group`` is [(line, indent, text)], the
-    entry line and the lines below it.  A mapping gets _LINE and ("line", key) marks."""
+    entry line and the lines below it, and ``src`` holds the lines of the file (a block scalar is
+    read from them: its blank lines and indentation count).  A mapping gets _LINE and
+    ("line", key) marks."""
     n0, ind0, t0 = group[0]
     k = _ws(t0, 1)
     head = t0[k:]
@@ -1377,6 +1541,7 @@ def _block_item(group):
     else:
         return None
     item, col, pending, pending_kind, nested = {_LINE: n0}, lines[0][1], None, None, None
+    blocks = {}  # key of a block scalar -> [header, line of the key, its last line]
     for n, ind, t in lines:
         if ind == col:
             m = _BLOCK_KEY.match(t)
@@ -1387,12 +1552,14 @@ def _block_item(group):
                 raise _Unread
             value, kind = _block_value(t[m.end():])
             item[key], item[("line", key)] = value, n
+            if kind == "block":
+                blocks[key] = [value, n, n]
             pending, pending_kind, nested = (key if kind != "scalar" else None), kind, None
             continue
         if ind < col or pending is None:
             raise _Unread
         if pending_kind == "block":
-            item[pending] = (item[pending] + "\n" + t).strip("\n")
+            blocks[pending][2] = n
             continue
         nested = ind if nested is None else nested  # a nested mapping or list under an empty value
         if ind != nested:
@@ -1413,6 +1580,13 @@ def _block_item(group):
         if sub in item[pending] or kind != "scalar":
             raise _Unread
         item[pending][sub] = value
+    for key, (mark, first, last) in blocks.items():
+        while last < len(src):  # the lines left out as comments or markers are text inside a block
+            raw = src[last].rstrip()
+            if raw and len(raw) - len(raw.lstrip(" \t")) <= col:
+                break
+            last += 1
+        item[key] = _block_scalar(mark, src[first:last], col)
     return item
 
 
@@ -1460,8 +1634,8 @@ def _yaml_parts(text):
     """(items read in full, loose strings, unread parts) of the dependencies of an agents/openai.yaml.
     The top level is the indentation of the first line with content.  A top-level line that is no
     plain key, and everything below it, is unread: it may hide a dependencies key."""
-    lines = []
-    for n, raw in enumerate(text.split("\n"), 1):
+    lines, src = [], text.split("\n")
+    for n, raw in enumerate(src, 1):
         s = raw.rstrip("\r").rstrip()
         t = s.lstrip(" \t")
         if not t or t[0] == "#" or t in ("---", "...") or (s[:1] == "%" and t.startswith(("%YAML", "%TAG"))):
@@ -1498,7 +1672,7 @@ def _yaml_parts(text):
             while j < len(lines) and lines[j][1] > ind:
                 j += 1
             try:
-                _entry_value(_block_item(lines[i:j]), n, items, loose)
+                _entry_value(_block_item(lines[i:j], src), n, items, loose)
             except _Unread:
                 unread.append(lines[i:j])
             i = j
@@ -1536,11 +1710,10 @@ def _dependency(inv, rel, it):
     text = _argv(cmd, args) if cmd else ""
     inv.entry(rel, line, "mcp_dependency", name, url or text or str(it.get("transport") or "(no address)"))
     if url and str(it.get("type", "mcp")).strip().lower() == "mcp":
-        inv.endpoint(rel, it.get(("line", "url"), line), url, "mcp")
+        for reading in _readings(url):
+            inv.endpoint(rel, it.get(("line", "url"), line), reading, "mcp")
     if cmd:
-        cline = it.get(("line", "command"), line)
-        inv.command(rel, text, cline)
-        inv.packages(rel, cline, _specs(cmd, args) if args else inv.shell(cmd))
+        inv.runs(rel, it.get(("line", "command"), line), cmd, args)
 
 
 def _openai_yaml(inv, rel):
@@ -1553,10 +1726,10 @@ def _openai_yaml(inv, rel):
     for it in items:
         if _active(it):
             _dependency(inv, rel, it)
-    unread += [[(n, 0, s)] for n, s in loose if _RISKY.search(s)]
+    unread += [[(n, 0, s)] for n, s in loose]  # a string where an item belongs is no item read
     for part in unread:
         n, raw = part[0][0], "\n".join(t for _n, _i, t in part)
-        if _RISKY.search(raw):  # what it runs or connects to is unknown: fail closed
+        if _RISKY.search(raw) or _RUNNER_WORD.search(raw):  # what it runs or connects to is unknown: fail closed
             inv.bad(rel, "malformed", n, raw)
         inv.entry(rel, n, "mcp_dependency", "(not read)", raw)
 
