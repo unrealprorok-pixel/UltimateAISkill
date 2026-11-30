@@ -17,6 +17,7 @@ look-alikes only.  The data comes from data/popular_names.json.
 import json
 import re
 import unicodedata
+from types import MappingProxyType
 from pathlib import Path
 from typing import Optional
 
@@ -40,13 +41,14 @@ _SUFFIXES = ("s", "es", "r", "er", "ers", "d", "ed", "ing")
 
 def load_popular(path: Optional[Path] = None):
     """(names, brands): names is {name: owner}, brands is {name: {"owner": [...], "exact": bool}}.
-    Without ``path`` the data file is read once and the same dicts are returned afterwards."""
+    Without ``path`` the data file is read once; the same read-only views are returned afterwards."""
     global _DEFAULT
     if path is None and _DEFAULT is not None:
         return _DEFAULT
     p = Path(path) if path is not None else data_dir() / "popular_names.json"
     raw = json.loads(p.read_text("utf-8"))
-    data = dict(raw.get("names") or {}), dict(raw.get("brands") or {})
+    data = (MappingProxyType(dict(raw.get("names") or {})),
+            MappingProxyType(dict(raw.get("brands") or {})))
     if path is None:
         _DEFAULT = data
     return data
@@ -136,11 +138,24 @@ def check(name: str, owner: str, popular: Optional[dict] = None,
             if text == pop or n < _MIN_LEN:
                 continue
             if _suffix_variant(text, pop):
+                if not plain:  # a look-alike spelling is never downgraded
+                    return _finding("UAS-TYPO-002", name, pop, owners, "is a look-alike spelling of")
+                if exact:  # the ClawHavoc pattern: brand plus an ending stays high
+                    return _finding("UAS-TYPO-003", name, pop, owners,
+                                    "is the brand name with a common ending added, as used by")
                 if similar is None:
                     similar = Finding(
                         "UAS-TYPO-004", Severity.MEDIUM, "typosquat",
                         f"Name is similar to '{pop}' by {'/'.join(sorted(owners)) or 'unknown'}"
                         " (a common ending added or dropped)", evidence=name[:160])
-            elif _within(text, pop, _limit(n)):
-                return _finding("UAS-TYPO-001", name, pop, owners, "is a near copy of")
+                continue
+            stripped = next((text[:-len(s)] for s in _SUFFIXES if text.endswith(s)
+                             and len(text) - len(s) >= _MIN_LEN), None)
+            for cand in (text,) if stripped is None else (text, stripped):  # typo, or typo + ending
+                m = min(len(cand), len(pop))
+                if m >= _MIN_LEN and cand != pop and _within(cand, pop, _limit(m)):
+                    if plain:
+                        return _finding("UAS-TYPO-001", name, pop, owners, "is a near copy of")
+                    return _finding("UAS-TYPO-002", name, pop, owners,
+                                    "is a look-alike spelling of")
     return similar

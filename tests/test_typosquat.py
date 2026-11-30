@@ -174,6 +174,38 @@ class TyposquatTest(unittest.TestCase):
     def test_default_data_is_cached(self):
         self.assertIs(load_popular()[0], load_popular()[0])
 
+    # fix round 2 (R22b)
+    def test_lookalike_plus_ending_is_high(self):
+        for name in (CYR_C + "laudes", "рolymarkets-bot", CYR_C + "luades"):
+            f = check(name, "x", P)
+            self.assertEqual((f.rule, f.severity), ("UAS-TYPO-002", Severity.HIGH), name)
+
+    def test_exact_brand_with_ending_is_high(self):
+        for name in ("polymarkets-bot", "clawhubs", "clawhubs-bot", "polymarketed-bot",
+                     "clawhubr"):
+            f = check(name, "x", P)
+            self.assertEqual((f.rule, f.severity), ("UAS-TYPO-003", Severity.HIGH), name)
+
+    def test_generic_brand_with_ending_is_medium(self):
+        for name in ("codexes", "openais", "claudes-helper", "anthropics-skills"):
+            f = check(name, "x", P)
+            self.assertEqual((f.rule, f.severity), ("UAS-TYPO-004", Severity.MEDIUM), name)
+
+    def test_typo_plus_ending_is_high(self):
+        for name in ("cluades", "clawwhubs", "frontend-desings"):
+            f = check(name, "x", P)
+            self.assertEqual((f.rule, f.severity), ("UAS-TYPO-001", Severity.HIGH), name)
+        self.assertIsNone(check("claude-helpers", "x", P))
+
+    def test_cache_is_not_poisoned(self):
+        names, brands = load_popular()
+        with self.assertRaises(TypeError):
+            names["zzzzzz-skill"] = "q"
+        with self.assertRaises(TypeError):
+            brands["zzzzzz"] = {}
+        self.assertNotIn("zzzzzz-skill", load_popular()[0])
+        self.assertIsNotNone(check("frontend-desing", "x", names, brands))
+
 
 if __name__ == "__main__":
     unittest.main()
