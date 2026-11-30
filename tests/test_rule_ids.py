@@ -1,0 +1,90 @@
+import ast
+import re
+import unittest
+from collections import defaultdict
+
+from tests.helpers import SCRIPTS
+
+UASLIB = SCRIPTS / "uaslib"
+ID_RE = re.compile(r"^UAS-[A-Z]+-\d{3}$")
+SEVERITIES = {"low", "medium", "high", "critical"}
+# UAS-SCAN-006 is reused on purpose: a scan-wide and a per-file failure, both high and unscannable.
+ALLOWED_REUSE = {"UAS-SCAN-006"}
+
+
+def _member(value):
+    if (isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name)
+            and value.value.id == "Severity" and value.attr.lower() in SEVERITIES):
+        return value.attr.lower()
+    return None
+
+
+def _aliases(tree):
+    """Module-level names bound to a Severity member: ``H = Severity.HIGH`` or ``C, H = ...``."""
+    out = {}
+    for node in tree.body:
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
+            continue
+        target, value = node.targets[0], node.value
+        if isinstance(target, ast.Name) and _member(value):
+            out[target.id] = _member(value)
+        elif isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple):
+            for name, val in zip(target.elts, value.elts):
+                if isinstance(name, ast.Name) and _member(val):
+                    out[name.id] = _member(val)
+    return out
+
+
+def _severities(node, aliases):
+    found = set()
+    for sub in ast.walk(node):
+        if (isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name)
+                and sub.value.id == "Severity" and sub.attr.lower() in SEVERITIES):
+            found.add(sub.attr.lower())
+        elif isinstance(sub, ast.Name) and sub.id in aliases:
+            found.add(aliases[sub.id])
+    return found
+
+
+def collect():
+    """rule id -> {severity: [file, ...]} for every id literal whose severity is written next to it."""
+    result = defaultdict(lambda: defaultdict(list))
+    files = list(UASLIB.glob("*.py")) + list((UASLIB / "scanner").glob("*.py")) + [SCRIPTS / "uas.py"]
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        aliases = _aliases(tree)
+        parents = {}
+        for parent in ast.walk(tree):
+            for child in ast.iter_child_nodes(parent):
+                parents[child] = parent
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                    and ID_RE.match(node.value)):
+                continue
+            holder = parents.get(node)
+            if isinstance(holder, ast.Dict) and node in holder.keys:
+                scope = holder.values[holder.keys.index(node)]
+            else:
+                while holder is not None and not isinstance(holder, (ast.Tuple, ast.Call)):
+                    holder = parents.get(holder)
+                scope = holder
+            if scope is None:
+                continue
+            for sev in _severities(scope, aliases):
+                result[node.value][sev].append(path.name)
+    return result
+
+
+class RuleIdUniquenessTest(unittest.TestCase):
+    def test_every_rule_id_has_one_severity(self):
+        found = collect()
+        self.assertGreater(len(found), 50, "the collector found too few rule ids")
+        self.assertIn("UAS-SCAN-006", found)
+        clashes = {rid: dict(sev) for rid, sev in found.items()
+                   if len(sev) > 1 and rid not in ALLOWED_REUSE}
+        self.assertEqual(clashes, {}, "one rule id with several severities")
+        self.assertEqual(set(found["UAS-SCAN-006"]), {"high"})
+
+
+if __name__ == "__main__":
+    unittest.main()

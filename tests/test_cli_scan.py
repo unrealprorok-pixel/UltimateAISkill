@@ -128,7 +128,7 @@ class CliScanTest(_Base):
         (Path(f["files_dir"]) / "SKILL.md").write_text(HEAD + "changed", encoding="utf-8")
         _, s = run_cli("scan", f["quarantine_id"], env=self.env)
         self.assertEqual(s["verdict"], "red")
-        self.assertTrue(any(x["rule"] == "UAS-SCAN-008" for x in s["findings"]))
+        self.assertTrue(any(x["rule"] == "UAS-SCAN-009" for x in s["findings"]))
 
     def test_rejected_entries_reported_and_red(self):
         src = make_tree(self.tmp / "r", {"SKILL.md": HEAD + "hello"})
@@ -227,6 +227,14 @@ class ShowTest(_Base):
         self.assertTrue(r["truncated"])
         self.assertLess(len(r["content"]), 20500)
         self.assertTrue(r["content"].rstrip().endswith("=== END ==="))
+
+    def test_show_truncation_does_not_cut_a_reveal_sequence(self):
+        qid = self.fetch({"SKILL.md": HEAD + "a" + "​" * 5000})["quarantine_id"]
+        _, r = self.show(qid, "SKILL.md")
+        self.assertTrue(r["truncated"])
+        body = r["content"].split("\n[... truncated ...]")[0]
+        self.assertTrue(body.endswith("}"), body[-12:])
+        self.assertIn("\\u{200B}", body)
 
     def test_show_binary_and_bad_encoding(self):
         qid = self.fetch({"SKILL.md": HEAD + "x", "b.bin": b"\x00\x01\x02" * 50,

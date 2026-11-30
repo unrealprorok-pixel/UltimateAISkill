@@ -302,6 +302,8 @@ def _scan_file(full, rel, ftype, size, state, hosts=None):
 
 def _scan(root, *, kind, rejected=(), extra_findings=()):
     root = Path(root)
+    if not root.is_dir():  # os.walk would yield nothing silently; that must not look like a clean scan
+        raise NotADirectoryError("the scan root is not a folder")
     findings = []
     runs, outside, hosts = set(), set(), set()
     file_kinds = []

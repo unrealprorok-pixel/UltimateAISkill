@@ -20,7 +20,12 @@ def compute_verdict(findings: list, *, official: bool, text_only: bool,
     if official:
         base = Verdict.OFFICIAL
     else:
-        severities = {f.severity for f in findings}
+        severities = set()
+        for f in findings:
+            try:
+                severities.add(Severity(f.severity))
+            except ValueError:
+                severities.add(Severity.CRITICAL)  # fail closed: an unknown severity is never ignored
         if severities & {Severity.HIGH, Severity.CRITICAL}:
             base = Verdict.RED
         elif Severity.MEDIUM in severities or not text_only:

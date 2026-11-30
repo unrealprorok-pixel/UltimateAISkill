@@ -93,7 +93,7 @@ def cmd_scan(args) -> None:
     except Exception:  # fail closed: treated as changed
         current = None
     if current != meta.tree_hash:
-        extra.append(Finding("UAS-SCAN-008", Severity.HIGH, "unscannable",
+        extra.append(Finding("UAS-SCAN-009", Severity.HIGH, "unscannable",
                              "The files differ from the fetched copy, so this is not the checked one"))
     report = scanner.scan(fdir, kind=meta.kind, rejected=meta.rejected, extra_findings=extra)
     verdict = compute_verdict(report.findings, official=False, text_only=report.text_only,
@@ -135,7 +135,11 @@ def cmd_show(args) -> None:
     text = _MARK_RE.sub(lambda m: m.group().replace("=", "\\="), text)
     truncated = size > len(raw) or len(text) > SHOW_LIMIT
     if truncated:
-        text = text[:SHOW_LIMIT] + "\n[... truncated ...]"
+        text = text[:SHOW_LIMIT]
+        cut = text.rfind("\\u{")
+        if cut != -1 and "}" not in text[cut:]:
+            text = text[:cut]  # do not leave half of a revealed \u{XXXX} sequence
+        text += "\n[... truncated ...]"
     jsonout.emit({"path": args.relpath, "binary": False, "size": size, "truncated": truncated,
                   "content": "%s\n%s\n%s" % (START_MARK, text, END_MARK)})
 

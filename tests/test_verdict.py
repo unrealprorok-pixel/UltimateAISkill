@@ -33,6 +33,14 @@ class VerdictTableTest(unittest.TestCase):
                 self.assertEqual(compute_verdict(findings, official=official, text_only=text_only),
                                  expected)
 
+    def test_unknown_severity_fails_closed(self):
+        for bad in ("bogus", None, 7):
+            with self.subTest(bad=bad):
+                self.assertEqual(compute_verdict([Finding("R", bad, "c", "m")], official=False,
+                                                 text_only=True), Verdict.RED)
+        self.assertEqual(compute_verdict([Finding("R", "high", "c", "m")], official=False,
+                                         text_only=True), Verdict.RED)
+
     def test_official_ignores_findings(self):
         self.assertEqual(compute_verdict([F("critical")], official=True, text_only=False),
                          Verdict.OFFICIAL)
@@ -93,6 +101,14 @@ class ScanVerdictWiringTest(unittest.TestCase):
                 self.assertFalse(report.text_only)
                 self.assertTrue(any(f.rule == "UAS-SCAN-006" and f.severity == Severity.HIGH
                                     for f in report.findings))
+
+    def test_missing_or_non_folder_root_is_red(self):
+        (self.tmp / "f.txt").write_text("x", encoding="utf-8")
+        for root in (self.tmp / "nope", self.tmp / "f.txt"):
+            with self.subTest(root=root.name):
+                report = scanner.scan(root, kind="skill")
+                self.assertEqual(report.verdict, Verdict.RED)
+                self.assertTrue(any(f.rule == "UAS-SCAN-006" for f in report.findings))
 
     def test_scan_fails_closed_when_manifests_raise(self):
         root = make_tree(self.tmp / "d", {"SKILL.md": BENIGN_SKILL["SKILL.md"]})
