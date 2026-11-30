@@ -1,0 +1,94 @@
+{
+  "_comment": "Starter list of popular skill/plugin names and brands, refreshed by a script later. names: name -> owner (GitHub user or org). brands: name -> {owner: [owners], exact: true when a non-owner using the brand as a whole part of a compound name is already suspicious (the ClawHavoc pattern); false for platform words the community uses generically, flagged only on a typo or a look-alike spelling}. Names under 5 characters are never compared by distance.",
+  "names": {
+    "algorithmic-art": "anthropics",
+    "brand-guidelines": "anthropics",
+    "canvas-design": "anthropics",
+    "doc-coauthoring": "anthropics",
+    "docx": "anthropics",
+    "frontend-design": "anthropics",
+    "internal-comms": "anthropics",
+    "mcp-builder": "anthropics",
+    "pdf": "anthropics",
+    "pptx": "anthropics",
+    "skill-creator": "anthropics",
+    "slack-gif-creator": "anthropics",
+    "theme-factory": "anthropics",
+    "web-artifacts-builder": "anthropics",
+    "webapp-testing": "anthropics",
+    "xlsx": "anthropics",
+    "claude-api": "anthropics",
+    "claude-md-management": "anthropics",
+    "claude-code-setup": "anthropics",
+    "code-review": "anthropics",
+    "code-simplifier": "anthropics",
+    "commit-commands": "anthropics",
+    "feature-dev": "anthropics",
+    "hookify": "anthropics",
+    "plugin-dev": "anthropics",
+    "pr-review-toolkit": "anthropics",
+    "security-guidance": "anthropics",
+    "ralph-loop": "anthropics",
+    "skill-development": "anthropics",
+    "agent-sdk-dev": "anthropics",
+    "explanatory-output-style": "anthropics",
+    "learning-output-style": "anthropics",
+    "mcp-server-dev": "anthropics",
+    "session-report": "anthropics",
+    "find-skills": "vercel-labs",
+    "agent-browser": "vercel-labs",
+    "vercel-react-best-practices": "vercel-labs",
+    "web-design-guidelines": "vercel-labs",
+    "hyperframes": "heygen-com",
+    "remotion-best-practices": "remotion-dev",
+    "superpowers": "obra",
+    "brainstorming": "obra",
+    "systematic-debugging": "obra",
+    "test-driven-development": "obra",
+    "writing-plans": "obra",
+    "skill-vetter": "openclaw",
+    "self-improving-agent": "openclaw",
+    "gog": "openclaw",
+    "wacli": "openclaw"
+  },
+  "brands": {
+    "clawhub": {
+      "owner": [
+        "openclaw"
+      ],
+      "exact": true
+    },
+    "polymarket": {
+      "owner": [
+        "polymarket"
+      ],
+      "exact": true
+    },
+    "claude": {
+      "owner": [
+        "anthropics",
+        "anthropic"
+      ],
+      "exact": false
+    },
+    "codex": {
+      "owner": [
+        "openai"
+      ],
+      "exact": false
+    },
+    "anthropic": {
+      "owner": [
+        "anthropics",
+        "anthropic"
+      ],
+      "exact": false
+    },
+    "openai": {
+      "owner": [
+        "openai"
+      ],
+      "exact": false
+    }
+  }
+}

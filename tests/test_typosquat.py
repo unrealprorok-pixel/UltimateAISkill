@@ -1,0 +1,125 @@
+import sys
+import unittest
+
+from tests.helpers import SCRIPTS
+
+sys.path.insert(0, str(SCRIPTS))
+from uaslib.models import Severity  # noqa: E402
+from uaslib.scanner.typosquat import check, load_popular  # noqa: E402
+
+P = {"frontend-design": "anthropics", "find-skills": "vercel-labs", "agent-browser": "vercel-labs",
+     "hyperframes": "heygen-com", "pdf": "anthropics", "docx": "anthropics"}
+CYR_C = "\u0441"  # Cyrillic es, looks like a Latin c
+GRK_O = "\u03bf"  # Greek omicron, looks like a Latin o
+
+
+class TyposquatTest(unittest.TestCase):
+    def test_one_or_two_edits_from_popular_by_other_owner(self):
+        self.assertIsNotNone(check("clawwhub", "x", P))
+        self.assertIsNotNone(check("frontend-desing", "x", P))
+
+    def test_same_owner_is_fine(self):
+        self.assertIsNone(check("frontend-design", "anthropics", P))
+        self.assertIsNone(check("frontend-desing", "Anthropics", P))
+
+    def test_short_names_ignored(self):
+        self.assertIsNone(check("pdfs", "x", P))
+
+    def test_brand_with_typo_in_compound(self):
+        self.assertIsNotNone(check("polymarket-traiding-bot", "x", P))
+
+    def test_finding_shape(self):
+        f = check("frontend-desing", "x", P)
+        self.assertEqual((f.category, f.severity), ("typosquat", Severity.HIGH))
+        self.assertTrue(f.rule.startswith("UAS-TYPO-"))
+        self.assertIn("frontend-design", f.message)
+        self.assertIn("anthropics", f.message)
+        self.assertEqual(f.evidence, "frontend-desing")
+
+    # R22 clause 1: look-alike folding
+    def test_homoglyph_of_popular_name_is_high(self):
+        f = check("hyperframes".replace("e", "\u0435"), "x", P)
+        self.assertIsNotNone(f)
+        self.assertEqual(f.severity, Severity.HIGH)
+        self.assertIsNotNone(check("find-skills".replace("i", "\u0456"), "x", P))
+
+    def test_homoglyph_of_brand_and_short_name(self):
+        self.assertIsNotNone(check(CYR_C + "laude", "x", P))
+        self.assertIsNotNone(check("p\u0501f".replace("\u0501", "d"), "x", P) or check("\u0440df", "x", P))
+        self.assertIsNotNone(check("\u0440df", "x", P))  # short, but a look-alike copy
+        self.assertIsNotNone(check("cl" + GRK_O + "ud-" + CYR_C + "laude-helper", "x", P))
+
+    def test_fullwidth_and_nfkc(self):
+        self.assertIsNotNone(check("\uff43laude", "x", P))
+        self.assertIsNotNone(check("\uff50\uff44\uff46", "x", P))
+
+    def test_same_owner_homoglyph_not_exempt_by_case_only(self):
+        self.assertIsNone(check("frontend-design", "ANTHROPICS", P))
+
+    def test_plain_non_latin_name_is_quiet(self):
+        self.assertIsNone(check("\u043e\u0442\u0447\u0451\u0442\u044b", "x", P))
+
+    # R22 clause 2: length dependent threshold
+    def test_threshold_by_length(self):
+        self.assertIsNotNone(check("agent-browsr", "x", P))  # d=1
+        self.assertIsNotNone(check("hyperfremes", "x", P))  # d=1
+        self.assertIsNotNone(check("hyperfrmaes", "x", P))  # one transposition, len 11
+        self.assertIsNone(check("hyperframxyz", "x", P))  # d=3
+        self.assertIsNone(check("find-skills", "vercel-labs", P))
+
+    def test_part_distance(self):
+        self.assertIsNotNone(check("my-hyperfrmes-tool", "x", P))
+        self.assertIsNone(check("my-hyperframes-tool", "x", P))  # exact part of a non-brand name
+
+    def test_two_edits_on_short_part_is_quiet(self):
+        self.assertIsNone(check("file-opener", "x", P))  # 6 chars, d=2 from openai
+        self.assertIsNone(check("openers", "x", P))
+
+    def test_exact_copy_by_other_owner_is_not_typosquat(self):
+        self.assertIsNone(check("frontend-design", "x", P))
+
+    def test_short_parts_not_compared(self):
+        self.assertIsNone(check("trading-bot", "x", P))
+        self.assertIsNone(check("pdf-tools", "x", P))
+        self.assertIsNone(check("docs", "x", P))
+
+    # R22 clause 3: exact vs generic brands
+    def test_exact_brand_part_is_high(self):
+        self.assertIsNotNone(check("polymarket-trading-bot", "x", P))
+        self.assertIsNotNone(check("clawhub-helper", "x", P))
+        self.assertIsNone(check("polymarket-trading-bot", "polymarket", P))
+
+    def test_whole_exact_brand_copy_is_quiet(self):
+        self.assertIsNone(check("polymarket", "x", P))
+
+    def test_generic_brand_parts_are_quiet(self):
+        for name in ("claude-helper", "codex-tools", "openai-cookbook-notes", "claude_notes",
+                     "my.codex.kit", "anthropic-notes"):
+            self.assertIsNone(check(name, "x", P), name)
+
+    def test_generic_brand_typos_and_lookalikes_are_high(self):
+        for name in ("cluade-helper", "anthropics-skills", CYR_C + "laude", "opnai-tools"):
+            self.assertIsNotNone(check(name, "x", P), name)
+        self.assertIsNone(check("anthropics-skills", "anthropics", P))
+
+    def test_unrelated_names_are_quiet(self):
+        for name in ("my-notes-helper", "todo-list-manager", "weather", "code-formatter"):
+            self.assertIsNone(check(name, "x", P), name)
+
+    # R22 clause 4: owners
+    def test_owner_aliases_and_case(self):
+        self.assertIsNone(check("cluade-helper", "Anthropic", P))
+        self.assertIsNone(check("cluade-helper", "anthropics", P))
+        self.assertIsNotNone(check("cluade-helper", "openai", P))
+
+    def test_data_file(self):
+        names, brands = load_popular()
+        self.assertEqual(names["frontend-design"], "anthropics")
+        self.assertTrue(brands["clawhub"]["exact"])
+        self.assertFalse(brands["claude"]["exact"])
+        self.assertIsNotNone(check("clawwhub", "x", {}))
+        self.assertIsNotNone(check("find-skils", "x", names))
+
+
+if __name__ == "__main__":
+    unittest.main()
