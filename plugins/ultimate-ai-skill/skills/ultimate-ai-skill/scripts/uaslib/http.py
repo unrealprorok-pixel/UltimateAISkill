@@ -48,15 +48,27 @@ def _int_or_none(value: str | None) -> int | None:
         return None
 
 
+def _token_allowed(url: str, github_host: str) -> bool:
+    """True only for https, exactly the GitHub API host, no userinfo, default port."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        return (parts.scheme == "https" and (parts.hostname or "").lower() == github_host.lower()
+                and "@" not in parts.netloc and parts.port in (None, 443))
+    except ValueError:
+        return False
+
+
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
-    """Never carry the Authorization header to a different host."""
+    """Refuse https->http downgrades; never carry Authorization anywhere but the API host."""
 
     def __init__(self, github_host: str = GITHUB_API_HOST):
         self.github_host = github_host
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(req.full_url).scheme == "https"                 and urllib.parse.urlsplit(newurl).scheme.lower() != "https":
+            raise HttpError("refusing redirect from https to a non-https URL", code, req.full_url)
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and _host(newurl) != self.github_host:
+        if new is not None and not _token_allowed(newurl, self.github_host):
             for name in list(new.headers):
                 if name.lower() == "authorization":
                     del new.headers[name]
@@ -87,8 +99,10 @@ class Http:
 
     def _headers_for(self, url: str) -> dict[str, str]:
         headers = {"User-Agent": self.user_agent, "Accept": "*/*"}
-        if self.github_token and _host(url) == self.github_host:
-            headers["Authorization"] = "Bearer " + self.github_token
+        if _token_allowed(url, self.github_host):
+            headers["Accept"] = "application/vnd.github+json"
+            if self.github_token:
+                headers["Authorization"] = "Bearer " + self.github_token
         return headers
 
     def _cache_paths(self, url: str) -> tuple[Path, Path] | None:
@@ -156,6 +170,7 @@ class Http:
                     raise HttpError("response too large", resp.status, url)
                 data = resp.read(max_bytes + 1)
         except urllib.error.HTTPError as e:
+            e.close()
             self._note_headers(host, e.headers)
             remaining = _int_or_none(e.headers.get("X-RateLimit-Remaining"))
             if host == self.github_host and e.code in (403, 429) and remaining == 0:

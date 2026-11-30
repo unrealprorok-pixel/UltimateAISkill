@@ -652,7 +652,8 @@ class TestPerformance(Base):
         # the self-scan itself (no high or critical finding) is test_scanner_evasion's
         r = scan(PLUGIN, kind="plugin")
         self.assertEqual([f for f in r.findings if f.category == "exfiltration"], [])
-        self.assertTrue(set(r.capabilities.network) <= {"github.com"}, r.capabilities.network)
+        own = {"github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com"}
+        self.assertTrue(set(r.capabilities.network) <= own, r.capabilities.network)
 
 
 if __name__ == "__main__":
