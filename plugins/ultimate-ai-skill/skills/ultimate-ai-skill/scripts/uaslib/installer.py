@@ -5,10 +5,15 @@ Rules (controller ruling R25):
   hash and, for a non-official source, the hash the stored scan saw; the copy is hashed again
   before it is moved into place.
 - A folder that is not recorded in the ledger is never overwritten or removed (``name_conflict``).
-- Links and junctions are never followed: a link as the app folder, the skills folder, the skill
-  folder or anywhere inside a copy that would be replaced or removed is refused (``unsafe_path``).
-- Only the skill's own folder and staging folders next to it are written; besides them, only the
-  app and skills folders are created when missing, and the ledger is updated.
+- Links (R25a): the app folder and the skills folder may be the user's own links (dotfiles), and
+  they are followed. The skill folder itself, and everything in it, never may: a skill folder that
+  is a link, or a copy to replace or remove with a link inside, is refused (``unsafe_path``) and
+  nothing is deleted. Every file operation uses the resolved skill folder, which must sit directly
+  in the resolved skills folder and, for a recorded copy, be where it was at install time
+  (``real_path``) -- so a relinked app folder never exposes another folder of the same name.
+- Only the skill's own folder and staging folders next to it (in the resolved skills folder, so
+  every rename stays on one volume) are written; besides them, only the app and skills folders are
+  created when missing, and the ledger is updated.
 - Several targets are all-or-nothing: a failure undoes the targets already moved into place.
 """
 import os
@@ -22,7 +27,7 @@ from . import frontmatter, quarantine
 from .ledger import APP_DIRS, InstallError, Ledger, LedgerEntry, skills_dir, valid_name  # noqa: F401
 from .models import Verdict
 from .paths import user_home
-from .safefs import is_link, plain_tree, remove_tree, rename, sibling
+from .safefs import is_link, plain_tree, remove_tree, rename, resolved, same_path, sibling
 from .verdict import apply_raise
 
 HINTS = {"claude": "если скилл не появился — `/reload-skills`",
@@ -92,23 +97,37 @@ def _unsafe(path, why: str) -> InstallError:
 
 
 def _check_parents(dest: Path) -> None:
-    """The app and skills folders above ``dest`` must be real folders when they exist (R25.2)."""
+    """The app and skills folders above ``dest``, when they exist, must be folders; they may be the
+    user's own links to folders (R25a), but not dangling links or files."""
     for d in (dest.parent.parent, dest.parent):
-        if is_link(d):
-            raise _unsafe(d, "this folder is a link or junction, so it is not written through")
         if os.path.lexists(d) and not d.is_dir():
-            raise _unsafe(d, "this is not a folder")
+            raise _unsafe(d, "this is not a folder, or a link that leads to no folder")
 
 
-def _check_ours(dest: Path) -> None:
-    """A recorded copy may be replaced or removed only if it is a real folder of plain files, right
-    inside its skills folder."""
+def _real_dest(dest: Path) -> Path:
+    """Where ``dest`` is on disk: its name in the resolved skills folder (the folder must exist)."""
+    try:
+        return dest.parent.resolve(strict=True) / dest.name
+    except (OSError, RuntimeError):
+        raise _unsafe(dest.parent, "this folder cannot be resolved") from None
+
+
+def _check_ours(dest: Path, real_path=None) -> Path:
+    """The resolved folder of a recorded copy that may be replaced or removed: ``dest`` is not a
+    link, holds only plain files and folders, sits directly in its resolved skills folder and, when
+    ``real_path`` is given, is still the folder installed there."""
     if is_link(dest) or not dest.is_dir():
-        raise _unsafe(dest, "the recorded folder is a link, a junction or not a folder")
-    if not plain_tree(dest):
-        raise _unsafe(dest, "there is a link, junction or special file inside the recorded folder")
-    if os.path.normcase(str(dest.resolve().parent)) != os.path.normcase(str(dest.parent.resolve())):
-        raise _unsafe(dest, "the recorded folder is not inside its skills folder")
+        raise _unsafe(dest, "the skill folder is a link, a junction or not a folder")
+    real = _real_dest(dest)
+    if not same_path(resolved(dest), real):
+        raise _unsafe(dest, "the skill folder is not inside its skills folder")
+    if real_path is not None and not same_path(real, real_path):
+        raise _unsafe(dest, "it now leads to %s, not to the folder installed at %s: a linked folder "
+                      "above it was changed, so this may be another program's or person's folder"
+                      % (real, real_path))
+    if not plain_tree(real):
+        raise _unsafe(dest, "there is a link, junction or special file inside the skill folder")
+    return real
 
 
 def _hash_or_none(root) -> "str | None":
@@ -186,7 +205,8 @@ def _skill_name(fdir: Path) -> str:
 @dataclass
 class _Step:
     target: InstallTarget
-    dest: Path
+    dest: Path  # as written for the app and scope (recorded as "path")
+    real: "Path | None" = None  # the same folder with the links above it resolved ("real_path")
     replaced: bool = False
     modified: bool = False
     tmp: "Path | None" = None
@@ -224,7 +244,7 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
             if not replace:
                 raise InstallError("exists_use_replace", "%s was installed earlier; to reinstall it, "
                                    "ask again with replace" % dest)
-            _check_ours(dest)
+            step.real = _check_ours(dest, rec["real_path"])
             step.replaced = True
             step.modified = _hash_or_none(dest) != old.tree_hash
         steps.append(step)
@@ -245,7 +265,11 @@ def _stage(step: _Step, fdir: Path, thash: str) -> None:
             os.mkdir(d)
             step.created.append(d)
     _check_parents(step.dest)
-    step.tmp = sibling(step.dest, "new")
+    real = _real_dest(step.dest)
+    if step.real is not None and not same_path(real, step.real):
+        raise _unsafe(step.dest, "the skills folder changed during the install")
+    step.real = real
+    step.tmp = sibling(real, "new")
     shutil.copytree(str(fdir), str(step.tmp), symlinks=True)  # a link would be copied, never followed
     if not plain_tree(step.tmp) or _hash_or_none(step.tmp) != thash:
         raise InstallError("hash_mismatch", "The copy differs from the checked files; nothing was installed")
@@ -253,17 +277,18 @@ def _stage(step: _Step, fdir: Path, thash: str) -> None:
 
 def _swap_in(step: _Step) -> None:
     """Old folder -> backup, new copy -> destination; the old folder is put back on failure."""
+    real = step.real
     if step.replaced:
-        _check_ours(step.dest)
-        step.backup = sibling(step.dest, "old")
-        rename(step.dest, step.backup)
-    elif os.path.lexists(step.dest):  # it appeared after the checks
+        _check_ours(real, real)  # once more, right before the move
+        step.backup = sibling(real, "old")
+        rename(real, step.backup)
+    elif os.path.lexists(real):  # it appeared after the checks
         raise InstallError("name_conflict", "%s appeared during the install; it is left as it is" % step.dest)
     try:
-        rename(step.tmp, step.dest)
+        rename(step.tmp, real)
     except BaseException:
         if step.backup is not None:
-            rename(step.backup, step.dest)
+            rename(step.backup, real)
             step.backup = None
         raise
     step.tmp, step.swapped = None, True
@@ -274,10 +299,10 @@ def _rollback(steps: list) -> None:
     for step in reversed(steps):
         try:
             if step.swapped:
-                trash = sibling(step.dest, "undo")
-                rename(step.dest, trash)
+                trash = sibling(step.real, "undo")
+                rename(step.real, trash)
                 if step.backup is not None:
-                    rename(step.backup, step.dest)
+                    rename(step.backup, step.real)
                     step.backup = None
                 remove_tree(trash)
             if step.tmp is not None and os.path.lexists(step.tmp):
@@ -324,7 +349,7 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
             sha=meta.sha, subpath=meta.subpath, tree_hash=thash, patches=list(meta.patches),
             verdict=recorded.value, override_red=recorded_reason, installed_at=now,
             targets=kept + [{"app": s.target.app, "scope": s.target.scope, "path": str(s.dest),
-                             "installed_at": now} for s in steps]))
+                             "real_path": str(s.real), "installed_at": now} for s in steps]))
     except BaseException:
         _rollback(steps)
         raise
@@ -337,7 +362,8 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
                 leftovers.append(str(step.backup))
     result = {"name": name, "verdict": verdict.value, "manual_commands": [],
               "installed": [{"app": s.target.app, "scope": s.target.scope, "path": str(s.dest),
-                             "hint": HINTS[s.target.app], "replaced": s.replaced, "modified": s.modified}
+                             "real_path": str(s.real), "hint": HINTS[s.target.app],
+                             "replaced": s.replaced, "modified": s.modified}
                             for s in steps]}
     if leftovers:
         result["leftovers"] = leftovers
@@ -365,24 +391,24 @@ def uninstall_skill(name: str, *, ledger: Ledger) -> dict:
         if not os.path.lexists(dest):
             skipped.append({"app": t["app"], "scope": t["scope"], "path": t["path"], "reason": "missing"})
             continue
-        _check_ours(dest)
-        todo.append((t, dest, _hash_or_none(dest) != entry.tree_hash))
+        real = _check_ours(dest, t["real_path"])
+        todo.append((t, real, _hash_or_none(real) != entry.tree_hash))
     moved = []
     try:  # every copy is moved out of sight first, so a failure leaves all of them in place
-        for t, dest, modified in todo:
-            trash = sibling(dest, "del")
-            rename(dest, trash)
-            moved.append((t, dest, trash, modified))
+        for t, real, modified in todo:
+            trash = sibling(real, "del")
+            rename(real, trash)
+            moved.append((t, real, trash, modified))
         ledger.remove(name)
     except BaseException:
-        for _t, dest, trash, _m in reversed(moved):
+        for _t, real, trash, _m in reversed(moved):
             try:
-                rename(trash, dest)
+                rename(trash, real)
             except OSError:
                 pass
         raise
     removed, leftovers = [], []
-    for t, _dest, trash, modified in moved:
+    for t, _real, trash, modified in moved:
         try:
             remove_tree(trash)
         except OSError:

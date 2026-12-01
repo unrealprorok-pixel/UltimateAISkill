@@ -33,6 +33,8 @@ class _Base(unittest.TestCase):
             targets = [{"app": "claude", "scope": "user",
                         "path": str(self.home / ".claude" / "skills" / name),
                         "installed_at": "2026-12-01T00:00:00Z"}]
+        targets = [t if "real_path" in t or not isinstance(t, dict) else dict(t, real_path=t.get("path"))
+                   for t in targets]
         fields = dict(name=name, kind="skill", source="https://github.com/o/r/tree/%s" % ("1" * 40),
                       repo="o/r", sha="1" * 40, subpath="", tree_hash=HASH, patches=[],
                       verdict="green", override_red=None, installed_at="2026-12-01T00:00:00Z",
@@ -192,9 +194,12 @@ class LedgerCorruptTest(_Base):
             {"app": "cursor", "scope": "user", "path": str(skills / "xl")},
             {"app": "claude", "scope": "global", "path": str(skills / "xl")},
             {"app": "claude", "scope": "user", "path": None},
+            {"app": "claude", "scope": "user", "path": str(skills / "xl"), "real_path": "relative/xl"},
+            {"app": "claude", "scope": "user", "path": str(skills / "xl"), "real_path": None},
+            {"app": "claude", "scope": "user", "path": str(skills / "xl"), "real_path": str(skills / ".." / "xl")},
         ]
         for t in bad_targets:
-            t = dict(t, installed_at="2026-12-01T00:00:00Z")
+            t = dict({"real_path": t["path"]}, **t, installed_at="2026-12-01T00:00:00Z")
             with self.subTest(target=t):
                 self.assert_corrupt({"version": 1, "entries": [self.raw_entry(targets=[t])]})
 
@@ -214,3 +219,40 @@ class LedgerCorruptTest(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LedgerLinkedFoldersTest(_Base):
+    """R25a: the app and skills folders may be the user's own links; paths are checked resolved."""
+
+    def link(self, at, to):
+        from tests.helpers import make_dir_link, remove_dir_link
+        Path(at).parent.mkdir(parents=True, exist_ok=True)
+        make_dir_link(at, to)
+        self.addCleanup(remove_dir_link, at)
+
+    def test_linked_app_folder_is_not_corrupt(self):
+        dot = self.tmp / "dotfiles" / "claude"
+        (dot / "skills").mkdir(parents=True)
+        self.link(self.home / ".claude", dot)
+        e = self.entry()
+        Ledger(self.path).upsert(e)
+        self.assertEqual(Ledger(self.path).get("xl"), e)
+
+    def test_other_spelling_of_the_same_skills_folder_is_accepted(self):
+        alias = self.tmp / "alias-home"
+        self.link(alias, self.home)  # e.g. an 8.3 short name or a linked profile folder
+        e = self.entry(targets=[{"app": "claude", "scope": "user",
+                                 "path": str(alias / ".claude" / "skills" / "xl"),
+                                 "installed_at": "2026-12-01T00:00:00Z"}])
+        Ledger(self.path).upsert(e)
+        self.assertEqual(Ledger(self.path).get("xl"), e)
+
+    def test_path_resolving_outside_the_skills_folder_is_corrupt(self):
+        victim = self.tmp / "victim"
+        (victim / "skills").mkdir(parents=True)
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        self.link(elsewhere / ".claude", victim)  # right layout, but it leads to another folder
+        t = {"app": "claude", "scope": "user", "path": str(elsewhere / ".claude" / "skills" / "xl"),
+             "real_path": str(victim / "skills" / "xl"), "installed_at": "2026-12-01T00:00:00Z"}
+        self.assert_corrupt({"version": 1, "entries": [self.raw_entry(targets=[t])]})

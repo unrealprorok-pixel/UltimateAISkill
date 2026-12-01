@@ -403,18 +403,103 @@ class LinkSafetyTest(_Base):
         self.assertEqual(tree_hash(v), before)
         self.assertEqual(sorted(p.name for p in v.iterdir()), ["keep.txt", "sub"])
 
-    def test_link_as_skills_folder_is_refused(self):
-        v, before = self.victim()
-        self.link(self.home / ".claude/skills", v)
-        self.refused("unsafe_path", self.install, self.make_q())
-        self.assertEqual(sorted(p.name for p in v.iterdir()), ["keep.txt", "sub"])
-        self.assertEqual(tree_hash(v), before)
+    def dotfiles(self):
+        """A dotfiles folder with a foreign skill in it, as users link it into their home (R25a)."""
+        return make_tree(self.tmp / "dotfiles", {"claude/skills/other/SKILL.md": "mine",
+                                                 "agents/note.txt": "mine"})
 
-    def test_link_as_app_folder_is_refused(self):
+    def assert_ancestor_link_works(self, link_at, link_to, real_skills, target):
+        self.link(link_at, link_to)
+        res = self.install(self.make_q(), [target])
+        real = real_skills / "xl"
+        self.assertTrue((real / "SKILL.md").is_file())  # the files land in the link's target
+        self.assertEqual(Path(res["installed"][0]["real_path"]).resolve(), real.resolve())
+        self.assertEqual(Ledger(self.uas / "installed.json").get("xl").targets[0]["path"],
+                         str(skill_dest(target, "xl")))  # a fresh read: the linked path is not corrupt
+        self.assertEqual(self.leftovers(real_skills), [])
+        two = self.make_q({"SKILL.md": skill_md(body="Version two.")})
+        self.refused("exists_use_replace", self.install, two, [target])
+        self.install(two, [target], replace=True)
+        self.assertIn("Version two.", (real / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.leftovers(real_skills), [])
+        uninstall_skill("xl", ledger=self.L)
+        self.assertFalse(real.exists())
+        self.assertTrue(os.path.lexists(link_at))  # the user's link stays
+        self.assertIsNone(self.L.get("xl"))
+
+    def test_linked_app_folder_is_used(self):
+        d = self.dotfiles()
+        self.assert_ancestor_link_works(self.home / ".claude", d / "claude", d / "claude" / "skills", CLAUDE)
+        self.assertEqual((d / "claude/skills/other/SKILL.md").read_text(), "mine")
+
+    def test_linked_app_folder_without_skills_folder(self):
+        d = self.dotfiles()
+        self.assert_ancestor_link_works(self.home / ".agents", d / "agents", d / "agents" / "skills", CODEX)
+        self.assertEqual((d / "agents/note.txt").read_text(), "mine")
+        self.assertTrue((d / "agents" / "skills").is_dir())  # created inside the link's target
+
+    def test_linked_skills_folder_is_used(self):
+        d = self.dotfiles()
+        (self.home / ".claude").mkdir()
+        self.assert_ancestor_link_works(self.home / ".claude/skills", d / "claude/skills",
+                                        d / "claude" / "skills", CLAUDE)
+        self.assertEqual((d / "claude/skills/other/SKILL.md").read_text(), "mine")
+
+    def test_foreign_skill_behind_linked_folder_is_not_overwritten(self):
+        d = self.dotfiles()
+        self.link(self.home / ".claude", d / "claude")
+        make_tree(d / "claude/skills/xl", {"SKILL.md": "mine"})
+        self.refused("name_conflict", self.install, self.make_q(), [CLAUDE], replace=True)
+        self.assertEqual((d / "claude/skills/xl/SKILL.md").read_text(), "mine")
+
+    def test_dangling_ancestor_link_is_refused(self):
+        gone = self.tmp / "gone"
+        gone.mkdir()
+        self.link(self.home / ".claude", gone)
+        gone.rmdir()
+        self.refused("unsafe_path", self.install, self.make_q())
+        self.assertFalse(gone.exists())
+
+    def test_relinked_app_folder_never_touches_the_other_folders_skill(self):
+        a = make_tree(self.tmp / "a", {"skills/keep.txt": "a"})
+        b = make_tree(self.tmp / "b", {"skills/xl/SKILL.md": "foreign in b"})
+        self.link(self.home / ".claude", a)
+        self.install(self.make_q(), [CLAUDE])
+        remove_dir_link(self.home / ".claude")
+        self.link(self.home / ".claude", b)  # now ~/.claude/skills/xl is someone else's folder
+        self.refused("unsafe_path", self.install, self.make_q(), [CLAUDE], replace=True)
+        self.refused("unsafe_path", uninstall_skill, "xl", ledger=self.L)
+        self.assertEqual((b / "skills/xl/SKILL.md").read_text(), "foreign in b")
+        self.assertTrue((a / "skills/xl/SKILL.md").is_file())
+        self.assertIsNotNone(self.L.get("xl"))
+
+    def test_link_inside_copy_under_linked_folder_blocks_uninstall(self):
+        d = self.dotfiles()
+        self.link(self.home / ".claude", d / "claude")
+        self.install(self.make_q(), [CLAUDE])
         v, before = self.victim()
-        self.link(self.home / ".agents", v)
-        self.refused("unsafe_path", self.install, self.make_q(), [CODEX])
-        self.assertEqual(sorted(p.name for p in v.iterdir()), ["keep.txt", "sub"])
+        self.link(d / "claude/skills/xl/notes/more", v)
+        self.refused("unsafe_path", uninstall_skill, "xl", ledger=self.L)
+        self.refused("unsafe_path", self.install, self.make_q(), [CLAUDE], replace=True)
+        self.assertEqual(tree_hash(v), before)
+        self.assertTrue((d / "claude/skills/xl/SKILL.md").exists())
+
+    def test_tampered_real_path_is_refused(self):
+        self.install(self.make_q(), [CLAUDE])
+        v, before = self.victim()
+        other = make_tree(self.tmp / "other place" / "xl", {"SKILL.md": "someone else's"})
+        ledger = self.uas / "installed.json"
+        data = json.loads(ledger.read_text(encoding="utf-8"))
+        for real, code in ((v, "ledger_corrupt"),       # not even a folder named xl: refused on load
+                           (other, "unsafe_path")):     # well-formed, but not where the path leads
+            data["entries"][0]["targets"][0]["real_path"] = str(real)
+            ledger.write_text(json.dumps(data), encoding="utf-8")
+            with self.subTest(code=code):
+                self.refused(code, uninstall_skill, "xl", ledger=self.L)
+                self.refused(code, self.install, self.make_q(), [CLAUDE], replace=True)
+        self.assertEqual(tree_hash(v), before)
+        self.assertEqual((other / "SKILL.md").read_text(encoding="utf-8"), "someone else's")
+        self.assertTrue((self.home / ".claude/skills/xl/SKILL.md").exists())
 
     def test_recorded_dest_replaced_by_link_is_never_deleted(self):
         self.install(self.make_q(), [CLAUDE])

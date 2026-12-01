@@ -87,3 +87,16 @@ def remove_tree(path) -> None:
 def sibling(dest: Path, tag: str) -> Path:
     """A staging name next to ``dest``; short, so it fits wherever the quarantine path fitted."""
     return dest.with_name(".uas-%s-%s" % (tag, secrets.token_hex(4)))
+
+
+def same_path(a, b) -> bool:
+    """The two paths are spelled the same way (case-insensitively where the system is)."""
+    return os.path.normcase(str(a)) == os.path.normcase(str(b))
+
+
+def resolved(path) -> "Path | None":
+    """``path`` with every link resolved (a missing tail is kept as written); None if impossible."""
+    try:
+        return Path(path).resolve()
+    except (OSError, RuntimeError):  # RuntimeError: a link loop on Python 3.10-3.12
+        return None

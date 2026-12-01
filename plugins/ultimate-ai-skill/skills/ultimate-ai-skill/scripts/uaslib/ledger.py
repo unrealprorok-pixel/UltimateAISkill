@@ -2,8 +2,9 @@
 
 Only a folder recorded here is ever replaced or removed, so the file is checked every time it is
 read: a file that cannot be read, has the wrong shape, or records a path that is not the skill's
-own folder in the skills folder of its app and scope is ``ledger_corrupt`` -- it is reported and
-never overwritten.  Writes are atomic (a temporary file in the same folder, then ``os.replace``).
+own folder in the skills folder of its app and scope -- compared with every link resolved, since the
+app and skills folders may be the user's own links (ruling R25a) -- is ``ledger_corrupt``: it is
+reported and never overwritten.  Writes are atomic (a temporary file in the same folder, then ``os.replace``).
 """
 import json
 import os
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from .models import Verdict
 from .paths import user_home
-from .safefs import is_link
+from .safefs import is_link, resolved, same_path
 
 VERSION = 1
 APP_DIRS = {"claude": ".claude", "codex": ".agents"}  # <root>/<dir>/skills/<name> (spec 8.1, 8.2)
@@ -23,7 +24,7 @@ _NAME_RE = re.compile(r"[a-z0-9-]{1,64}")  # fullmatch: a trailing newline does 
 _HASH_RE = re.compile(r"[0-9a-f]{64}")
 # DOS device names: such a folder cannot be created on Windows, so the name is refused everywhere
 _RESERVED = {"con", "prn", "aux", "nul"} | {"%s%d" % (p, i) for p in ("com", "lpt") for i in range(1, 10)}
-_TARGET_KEYS = {"app", "scope", "path", "installed_at"}
+_TARGET_KEYS = {"app", "scope", "path", "real_path", "installed_at"}
 _VERDICTS = {v.value for v in Verdict}
 
 
@@ -53,10 +54,6 @@ def skills_dir(app: str, scope: str, project_dir=None) -> Path:
     return Path(os.path.abspath(root)) / APP_DIRS[app] / "skills"
 
 
-def _same(a, b) -> bool:
-    return os.path.normcase(str(a)) == os.path.normcase(str(b))
-
-
 @dataclass
 class LedgerEntry:
     name: str
@@ -70,7 +67,9 @@ class LedgerEntry:
     verdict: str
     override_red: "str | None"
     installed_at: str
-    targets: list  # {"app", "scope", "path", "installed_at"}; every copy is the version tree_hash names
+    # {"app", "scope", "path", "real_path", "installed_at"}: ``path`` as written for the app and scope,
+    # ``real_path`` where it led at install time; every copy is the version tree_hash names
+    targets: list
 
 
 _ENTRY_KEYS = {f.name for f in fields(LedgerEntry)}
@@ -85,17 +84,22 @@ def _check_skill_target(name: str, t) -> "str | None":
     """Why the target ``t`` of skill ``name`` is not acceptable, or None (ruling R25.3)."""
     if not isinstance(t, dict) or set(t) != _TARGET_KEYS:
         return "a target has wrong fields"
-    app, scope, path = t["app"], t["scope"], t["path"]
-    if app not in APP_DIRS or scope not in SCOPES or not isinstance(path, str):
+    app, scope, path, real = t["app"], t["scope"], t["path"], t["real_path"]
+    if app not in APP_DIRS or scope not in SCOPES or not isinstance(path, str) or not isinstance(real, str):
         return "a target has an unknown app or scope, or no path"
     if not isinstance(t["installed_at"], str):
         return "a target has a wrong date"
-    p = Path(path)
-    if not p.is_absolute() or ".." in p.parts or len(p.parts) < 4:
+    p, r = Path(path), Path(real)
+    if any(not x.is_absolute() or ".." in x.parts for x in (p, r)) or len(p.parts) < 4:
         return "a recorded path is not absolute"
-    root = None if scope == "user" else p.parents[2]  # <project>/<app dir>/skills/<name>
-    if not _same(p, skills_dir(app, scope, root) / name):
-        return "a recorded path is not the skill's folder in the %s %s skills folder" % (app, scope)
+    # <root>/<app dir>/skills/<name>, root being the home (user) or the project folder
+    if (p.name != name or not same_path(r.name, name) or p.parent.name != "skills"
+            or not same_path(p.parent.parent.name, APP_DIRS[app])):
+        return "a recorded path is not a %s skill folder named %s" % (app, name)
+    root = None if scope == "user" else p.parents[2]
+    here, expected = resolved(p.parent), resolved(skills_dir(app, scope, root))
+    if here is None or expected is None or not same_path(here, expected):
+        return "a recorded path leads outside the %s %s skills folder" % (app, scope)
     return None
 
 
