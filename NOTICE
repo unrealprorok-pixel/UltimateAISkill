@@ -1,6 +1,15 @@
 UltimateAISkill
-Copyright (c) 2026 UltimateAISkill contributors. Licensed under the MIT License.
+Copyright (c) 2026 unrealprorok-pixel. Licensed under the MIT License.
 
 Third-party rules and ideas
 ---------------------------
-(Borrowed detection rules and their licenses are listed here as they are added.)
+The detection rules, the scanner and the search code in this repository were written for this
+project; no third-party source code is included. The rule design draws on published research
+on malicious agent skills (for example the 2026 ToxicSkills study by Snyk and the ClawHavoc
+reports on the ClawHub catalog).
+
+If detection rules from other open-source projects are adopted later, each is listed here with
+its author, source and license (for example Apache-2.0), as that license requires.
+
+Catalog and review sites queried at run time are not part of this software; their data stays
+under their own terms.

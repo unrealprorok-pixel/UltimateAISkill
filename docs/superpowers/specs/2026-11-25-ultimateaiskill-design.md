@@ -634,10 +634,10 @@ claudemarketplaces, buildwithclaude, aitmpl и шесть awesome-списков
 - Windows, macOS, Linux.
 - Python 3.10+, без сторонних пакетов во время работы.
 - Сеть: github.com, api.github.com, codeload.github.com, raw.githubusercontent.com;
-  каталоги и отзывы из раздела 6 (skills.sh, skillselion.com,
-  claudeskills.info, www.aitmpl.com, skillsmp.com, api.claude-plugins.dev,
-  claudepluginhub.com, skillsllm.com, habr.com, api.vc.ru, hn.algolia.com,
-  dev.to); registry.npmjs.org и pypi.org — только чтобы узнать текущую
+  каталоги и отзывы из раздела 6 (skills.sh, www.skills.sh,
+  skillselion.com, claudeskills.info, www.aitmpl.com, skillsmp.com,
+  api.claude-plugins.dev, claudepluginhub.com, skillsllm.com, hol.org,
+  habr.com, api.vc.ru, hn.algolia.com, news.ycombinator.com, dev.to); registry.npmjs.org и pypi.org — только чтобы узнать текущую
   версию пакета. Без авторизации GitHub API
   даёт 60 запросов в час; если есть `gh auth` или `GITHUB_TOKEN`/`GH_TOKEN` —
   используются они. Любой источник может быть недоступен — поиск работает с

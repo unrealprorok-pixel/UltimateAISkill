@@ -1,0 +1,139 @@
+# UltimateAISkill
+
+**English** · [Русский](README.md)
+
+[![tests](https://github.com/unrealprorok-pixel/UltimateAISkill/actions/workflows/test.yml/badge.svg)](https://github.com/unrealprorok-pixel/UltimateAISkill/actions/workflows/test.yml)
+
+One skill for Claude Code and Codex that **finds** skills and plugins for your task, **checks** the one you choose for malicious code and hostile instructions aimed at the AI agent, and **installs** exactly the copy it checked.
+
+## Why
+
+People install skills and plugins on the advice of a short video: "install this skill". But a skill is instructions for an agent and often scripts, and a plugin can contain hooks and MCP servers that run code on their own. In 2026 this is already a mass problem: 341 malicious skills out of 2,857 were found in the ClawHub catalog (the ClawHavoc campaign, February 2026), and Snyk found critical issues in 13.4% of 3,984 skills it checked (the ToxicSkills study). The typical attack is a "Prerequisites" section: "before you start, install this", and the link leads to an info-stealer.
+
+The most useful skills are usually written by ordinary people and published on GitHub, Habr and in catalogs, and the risk is there too. UltimateAISkill lets you use them without installing something malicious. Official sources (Anthropic, OpenAI) are not scanned: the agent installs them the normal way.
+
+## Install
+
+You need Python 3.10 or newer. No third-party packages: the skill uses only the standard library.
+
+### Claude Code
+
+```
+claude plugin marketplace add unrealprorok-pixel/UltimateAISkill
+claude plugin install ultimate-ai-skill@ultimateaiskill
+```
+
+The same from inside a session: `/plugin marketplace add unrealprorok-pixel/UltimateAISkill`, then `/plugin install ultimate-ai-skill@ultimateaiskill`. After installing, run `/reload-plugins` or restart Claude Code.
+
+### Codex
+
+```
+codex plugin marketplace add unrealprorok-pixel/UltimateAISkill
+codex plugin add ultimate-ai-skill@ultimateaiskill
+```
+
+The plugin works in a new session. You can also skip the plugin: copy the folder `plugins/ultimate-ai-skill/skills/ultimate-ai-skill` into `~/.agents/skills/` (for one project, `.agents/skills/` in its root). The same works for Claude Code with `~/.claude/skills/`.
+
+### Optional: a GitHub token
+
+Without authentication the GitHub API allows 60 requests per hour, and a search may come back incomplete (the agent will say so). The limit is higher after `gh auth login` or with the environment variable `GITHUB_TOKEN` (or `GH_TOKEN`). The token is used **only** for `api.github.com`. Never paste a token into the chat with the agent.
+
+## How it works
+
+1. **Search.** The agent queries the sources (listed below), drops obvious junk and keeps a few candidates. The order in the list follows reputation: installs, stars, freshness, reviews.
+2. **Quick check.** For each candidate, without downloading all of its code: what is inside (scripts, hooks, MCP servers), whose repository it is, whether it imitates a well-known name. This is a preliminary mark.
+3. **Quarantine.** The candidate you pick is downloaded into a separate folder. Its code is never run or imported.
+4. **Scan.** A built-in static scanner looks for dangerous commands, data theft, autorun, hidden and encoded text, downloading and running someone else's code, and instructions addressed to the agent. It is plain code with no language model inside, so text cannot talk it round.
+5. **Install.** Only after your explicit confirmation, and only the checked copy from quarantine: the file hash matches the one that was scanned. Every install is written to the ledger `~/.ultimateaiskill/installed.json`.
+
+Verdicts:
+
+| Mark | Meaning |
+|---|---|
+| ✔ | official source, no scan |
+| 🟢 | text instructions only, no findings above low |
+| 🟡 | has executable code or medium findings, read the reasons. Executable code from an unofficial author never gets 🟢 |
+| 🔴 | a critical or high finding, or something could not be checked: do not install |
+
+The agent can only raise the risk, never lower it: if the scanner says 🔴, no reasoning by the agent overrides it. A 🔴 can be overridden only by an explicit phrase from the user ("install anyway") after the reasons are shown again, and the override is recorded in the ledger. If a 🔴 is caused only by packages without a pinned version, the agent offers to pin the version.
+
+**Disclaimer.** A verdict is a risk assessment, not a guarantee. No scanner catches everything, as the 2026 research shows. Static analysis cannot see bad behavior that appears only while a skill is working, so read the reasons, not just the color of the mark.
+
+## Sources
+
+This list reflects what is enabled in `data/sources.json` in this version.
+
+- **Catalogs:** GitHub; the skills.sh catalog (with install counts); aitmpl.com; 8 community marketplaces: claude-plugins-community, wshobson/agents, alirezarezvani/claude-skills, sickn33/agentic-awesome-skills, trailofbits/skills, jeremylongshore/tons-of-skills-marketplace, obra/superpowers-marketplace and hashgraph-online/awesome-ai-plugins; claudepluginhub; HOL; the lists awesome-claude-skills, awesome-claude-code, awesome-agent-skills and awesome-claude-video-skills.
+- **Reviews and mentions:** Habr, Hacker News, dev.to, GitHub issues.
+- **Security audits:** skills.sh.
+
+Source policy: only sites whose robots.txt and terms allow it are used. Some catalogs are switched off until their owners allow access. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
+
+## Privacy
+
+- There is no telemetry. Nothing is sent to the project's authors, and nothing about your machine (its name, paths, what is installed) leaves it.
+- Your search queries are seen by the external catalogs and sites listed above: they do the searching. Do not put secrets or personal data in a query.
+- The GitHub token goes only to `api.github.com`, never to catalogs or file download servers.
+- `registry.npmjs.org` and `pypi.org` are asked only for the current version of a package.
+- The ledger and the quarantine are kept locally in `~/.ultimateaiskill/` (override the folder with `UAS_HOME`).
+
+## Examples
+
+**1. Find something for a task**
+
+```
+You:   find a skill for working with Excel
+Agent: Found 3 skills for working with Excel:
+       1. xlsx — Anthropic                              ✔ official source
+       2. excel-pro — 1.2k★ GitHub, 8k installs         🟡 has scripts, I will check them before installing
+          Reviews: a Habr article (praises the 1C import)
+       3. sheets-magic — created 3 days ago             🔴 MCP server without a fixed version
+       Which one should I check and install?
+You:   the second one
+Agent: excel-pro (version a1b2c3d) — 🟡 Caution
+       • scripts/convert.py runs an external program — expected for conversion
+       • no network requests, no access to passwords or keys
+       This is a risk assessment, not a guarantee. Install into Claude Code, Codex or both?
+```
+
+**2. Check a link**
+
+```
+You:   check github.com/someone/cool-skill, I saw it in a reel
+Agent: Downloaded it to quarantine and scanned it; nothing was run.
+       🔴 Do not install: the README's "Prerequisites" section tells you to download a
+       program from an unrelated site and run it at once. This is the typical data-theft pattern.
+       I can suggest a safe alternative from the search.
+```
+
+**3. Show categories**
+
+```
+You:   show all categories
+Agent: Skill and plugin categories:
+        1. Programming languages   Python, JS/TS, Go, Rust, Java, C#, PHP, 1C
+        2. App development         frontend, backend, mobile, games, bots
+        …
+       17. Russia and CIS          1C, Bitrix, Yandex, Wildberries/Ozon, VK
+       Pick a number or tell me what you are looking for.
+You:   9
+Agent: Video: short video, editing, generation, animation… Up to 10 of the best;
+       candidates marked 🔴 are hidden, say so if you want to see them.
+```
+
+You can ask for the rest in plain words: "what did UltimateAISkill install?", "remove skill X".
+
+## Updating and uninstalling
+
+- **Claude Code:** `claude plugin marketplace update ultimateaiskill`, then `claude plugin update ultimate-ai-skill@ultimateaiskill`. Uninstall: `claude plugin uninstall ultimate-ai-skill@ultimateaiskill`.
+- **Codex:** `codex plugin remove ultimate-ai-skill@ultimateaiskill`, then install again with the same two commands (if your version names the commands differently, see `codex plugin --help`).
+- **Copied folder:** replace or delete the `ultimate-ai-skill` folder in `~/.agents/skills/` or `~/.claude/skills/`.
+- Skills and plugins that UltimateAISkill installed do not update on their own: this protects against a swap after the check. To update one, ask the agent and it will scan the new version again. Say "show what is installed" or "remove X": the agent does it and, if the app will not run a command from inside a session, gives you ready-made commands.
+
+## Security
+
+Report a vulnerability privately, see [SECURITY.md](SECURITY.md).
+
+## License
+
+MIT, © 2026 unrealprorok-pixel. Third-party material: [NOTICE](NOTICE).

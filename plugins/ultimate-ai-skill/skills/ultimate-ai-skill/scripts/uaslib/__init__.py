@@ -1,2 +1,2 @@
 __version__ = "0.1.0"
-PROJECT_URL = "https://github.com/<owner>/UltimateAISkill"
+PROJECT_URL = "https://github.com/unrealprorok-pixel/UltimateAISkill"
