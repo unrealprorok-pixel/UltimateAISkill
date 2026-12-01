@@ -170,12 +170,44 @@ class LocalMarketplaceTest(_Base):
         res = self.install(self.make_q(), runner=runner)
         self.assertEqual(runner.calls, [LIST_C])
         self.assertEqual(res["installed"], [])
-        self.assertEqual([m["argv"] for m in res["manual_commands"]],
-                         [["claude", "plugin", "marketplace", "remove", LOCAL_MARKETPLACE],
-                          ["claude", "plugin", "marketplace", "add", str(self.mkt)], c_install()])
-        self.assertIn("another folder", res["manual_commands"][0]["note"])
-        self.assertEqual([(e["app"], e["reason"]) for e in res["errors"]], [("claude", "marketplace_conflict")])
+        # fix round 2, N2: the choice is the user's -- nothing destructive is put among the commands to run
+        self.assertEqual(res["manual_commands"], [])
+        [err] = res["errors"]
+        self.assertEqual((err["app"], err["reason"], err["folder"]), ("claude", "marketplace_conflict", str(self.tmp / "old")))
+        self.assertIn(str(self.mkt), err["message"])
+        self.assertIn("uninstalls", err["message"])  # the warning, before any removal
+        self.assertEqual(err["option"]["argv"], ["claude", "plugin", "marketplace", "remove", LOCAL_MARKETPLACE])
+        self.assertIn("uninstalls", err["option"]["note"])
         self.assertEqual(self.statuses(), {("claude", "user"): "manual_pending"})
+
+    def test_unrecognised_listing_never_offers_a_removal(self):
+        # fix round 2, N2: probe_list2's layouts that are not read -- maybe our own marketplace
+        m = str(self.mkt)
+        layouts = {
+            "table, columns after the path": "NAME  SOURCE  TYPE\n%s   %s   directory   2026-12-01\n" % (LOCAL_MARKETPLACE, m),
+            "name (directory: path)": "%s (directory: %s)\n" % (LOCAL_MARKETPLACE, m),
+            "key/value block": "Name: %s\nSource: %s\n" % (LOCAL_MARKETPLACE, m),
+            "key/value block indented": "  name: %s\n  path: %s\n" % (LOCAL_MARKETPLACE, m),
+            "text after the path": "%s  %s  (root: %s)\n" % (LOCAL_MARKETPLACE, m, m),
+            "codex-like name  path  (local)": "%s  %s  (local)\n" % (LOCAL_MARKETPLACE, m),
+            "~ abbreviated": "%s  ~/.ultimateaiskill/marketplace\n" % LOCAL_MARKETPLACE,
+            "file:// URL": "%s  file:///%s\n" % (LOCAL_MARKETPLACE, m.replace("\\", "/")),
+            "path followed by a period": "Added %s from %s.\n" % (LOCAL_MARKETPLACE, m),
+            "name in prose only": "note: %s is not configured\n" % LOCAL_MARKETPLACE,
+        }
+        qid = self.make_q()
+        for label, text in layouts.items():
+            with self.subTest(label):
+                runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (0, text, "")})
+                res = self.install(qid, runner=runner)
+                self.assertEqual(runner.calls, [LIST_C])  # not read: nothing runs
+                self.assertEqual([m_["argv"] for m_ in res["manual_commands"]],
+                                 [["claude", "plugin", "marketplace", "add", str(self.mkt)], c_install()])
+                self.assertIn("already", res["manual_commands"][0]["note"])
+                [err] = res["errors"]
+                self.assertEqual(err["reason"], "listing_unrecognised")
+                self.assertNotIn("option", err)
+                self.assertNotIn("remove", json.dumps(res))
 
     def test_listing_that_fails_gives_manual_commands(self):
         runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (1, "", "unknown command")})
@@ -374,10 +406,12 @@ class OfficialPluginTest(_Base):
 class UninstallPluginTest(_Base):
     def test_uninstall_plugin_commands_and_marketplace_cleanup(self):
         self.install(self.make_q(), [CLAUDE])
-        runner = FakeRunner(found=BOTH_CLIS)
+        # fix round 2, N1: the empty marketplace is removed from each app whose own listing shows it
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (0, self.listing(), "")})
         res = uninstall_plugin("xl", runner=runner, ledger=self.L)
         self.assertEqual(runner.calls, [["claude", "plugin", "uninstall", "xl@ultimateaiskill-local", "--scope", "user"],
-                                        ["claude", "plugin", "marketplace", "remove", "ultimateaiskill-local"]])
+                                        LIST_C, ["claude", "plugin", "marketplace", "remove", "ultimateaiskill-local"],
+                                        LIST_X])  # codex never had it: its listing shows nothing, nothing removed
         self.assertFalse(self.dest.exists())
         self.assertEqual(self.listed(), [])
         self.assertIsNone(self.L.get("xl"))
@@ -434,13 +468,35 @@ class UninstallPluginTest(_Base):
         self.assertEqual(self.listed(), ["xl"])
         self.assertEqual(self.statuses(), {("codex", "user"): "removal_pending"})
         self.assertEqual([m["argv"] for m in res["manual_commands"]], [x_rm])
-        # a later uninstall retries only what is left
-        runner = FakeRunner(found=BOTH_CLIS)
+        # a later uninstall retries only what is left -- and, fix round 2 N1, still takes the empty
+        # marketplace out of Claude, which no longer has a target in the entry (review probe M4-A)
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (0, self.listing(), ""),
+                                                       tuple(LIST_X): (0, self.listing(), "")})
         res = uninstall_plugin("xl", runner=runner, ledger=self.L)
-        self.assertEqual(runner.calls, [x_rm, ["codex", "plugin", "marketplace", "remove", LOCAL_MARKETPLACE]])
+        self.assertEqual(runner.calls, [x_rm, LIST_C, ["claude", "plugin", "marketplace", "remove", LOCAL_MARKETPLACE],
+                                        LIST_X, ["codex", "plugin", "marketplace", "remove", LOCAL_MARKETPLACE]])
         self.assertEqual([r["app"] for r in res["removed"]], ["codex"])
         self.assertIsNone(self.L.get("xl"))
         self.assertFalse(self.dest.exists())
+
+    def test_cleanup_removes_only_our_own_registration(self):
+        other = self.listing(self.tmp / "someone else")
+        unreadable = "%s  %s  (local)\n" % (LOCAL_MARKETPLACE, self.mkt)
+        for label, shown in (("another folder", other), ("unreadable", unreadable), ("absent", "")):
+            with self.subTest(label):
+                self.use_uas(self.tmp / ("uas " + label))
+                self.install(self.make_q(), [CLAUDE])
+                runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (0, shown, "")})
+                res = uninstall_plugin("xl", runner=runner, ledger=self.L)
+                self.assertNotIn(["claude", "plugin", "marketplace", "remove", LOCAL_MARKETPLACE], runner.calls)
+                self.assertEqual(res["manual_commands"], [])  # not ours, or not readable: left alone
+        self.use_uas(self.tmp / "uas list fails")
+        self.install(self.make_q(), [CLAUDE])
+        res = uninstall_plugin("xl", runner=FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (1, "", "x")}),
+                               ledger=self.L)
+        self.assertEqual([m["argv"] for m in res["manual_commands"]],
+                         [["claude", "plugin", "marketplace", "remove", LOCAL_MARKETPLACE]])  # it had it: the user decides
+        self.assertIn("list", res["manual_commands"][0]["note"])
 
     def test_removal_that_fails_twice_is_let_go(self):
         self.install(self.make_q(), [CODEX])
@@ -779,6 +835,25 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(len(out), procrun.OUTPUT_MAX)
         self.assertTrue(err.endswith("END"))  # the end of stderr is what explains a failure
 
+    def test_batch_check_is_not_fooled_by_a_trailing_space_or_dot(self):
+        # fix round 2: Windows drops a trailing space or dot from a file name, so "tool.cmd " runs tool.cmd
+        for exe in ("C:/x/tool.cmd ", "C:/x/tool.cmd.", "C:/x/TOOL.BAT . ", "tool.cmd "):
+            self.assertTrue(procrun.is_batch(exe), exe)  # what Runner.run calls
+        cmd, inj = self.tmp / "tool.cmd", self.tmp / "inj.txt"
+        cmd.write_text('@echo off\r\necho ran> "%~dp0ran.txt"\r\n', encoding="ascii")
+        os.chmod(cmd, 0o755)
+        r = Runner()
+        for suffix in (" ", ".", ". ", "::$DATA"):
+            with self.subTest(suffix=suffix):
+                self.assertIsNone(r.which(str(cmd) + suffix))  # such a program path is never used
+                code, _out, err = r.run([str(cmd) + suffix, "a&echo INJECTED>%s" % inj])
+                self.assertEqual(code, 127, err)
+        self.assertFalse(inj.exists())
+        self.assertFalse((self.tmp / "ran.txt").exists())
+        if os.name == "nt":  # a PATHEXT entry with a trailing dot builds such a name too
+            with mock.patch.dict(os.environ, {"PATH": str(self.tmp), "PATHEXT": ".CMD.;."}):
+                self.assertIsNone(r.which("tool"))
+
 
 CHILD = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
 PARENT = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', %r, sys.argv[1]]).wait()" % CHILD
@@ -827,17 +902,27 @@ class ListingTest(_Base):
 
     def test_listings_from_the_review_are_not_ours(self):
         m, sep = str(self.mkt), os.sep
-        conflicts = {
+        other = os.path.abspath(os.sep + "other place") if os.name != "nt" else "C:\\other\\place"
+        # fix round 2, N2: "other" only when the entry's folder is read and differs; else "unrecognised"
+        others = {
             "our name for another folder, our folder under another name":
-                "> %s\n  Source: Directory (C:\\other\\place)\n> evil\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
-            "our name only in prose": "note: %s is not configured\n> evil\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
-            "a sibling folder: our folder and more": "> %s\n  Source: Directory (%s old)\n" % (LOCAL_MARKETPLACE, m),
-            "a sibling folder at the end of the line": "%s  %s (copy)\n" % (LOCAL_MARKETPLACE, m),
-            "a folder inside ours": "> %s\n  Source: Directory (%s%splugins%sx)\n" % (LOCAL_MARKETPLACE, m, sep, sep),
+                ("> %s\n  Source: Directory (%s)\n> evil\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, other, m), other),
+            "a sibling folder: our folder and more": ("> %s\n  Source: Directory (%s old)\n" % (LOCAL_MARKETPLACE, m), m + " old"),
+            "a folder inside ours": ("> %s\n  Source: Directory (%s%splugins%sx)\n" % (LOCAL_MARKETPLACE, m, sep, sep),
+                                     "%s%splugins%sx" % (m, sep, sep)),
+            "another folder at the end of the line": ("%s  %s\n" % (LOCAL_MARKETPLACE, other), other),
         }
-        for label, text in conflicts.items():
+        for label, (text, folder) in others.items():
             with self.subTest(label):
-                self.assertEqual(self.state(text), "conflict")
+                self.assertEqual(plugin_installer._read_listing(text, self.mkt), ("other", folder))
+        unrecognised = {
+            "our name only in prose": "note: %s is not configured\n> evil\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
+            "a sibling folder at the end of the line": "%s  %s (copy)\n" % (LOCAL_MARKETPLACE, m),
+            "JSON without a path": json.dumps([{"name": LOCAL_MARKETPLACE, "source": "directory"}]),
+        }
+        for label, text in unrecognised.items():
+            with self.subTest(label):
+                self.assertEqual(self.state(text), "unrecognised")
         absent = {"a longer name": "> %s2\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
                   "a .bak name": "> %s.bak\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
                   "our name inside a path": "> foo/%s\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
@@ -847,8 +932,19 @@ class ListingTest(_Base):
                 self.assertEqual(self.state(text), "absent")
         posix = PurePosixPath("/home/u/.ultimateaiskill/marketplace")
         backup = "> %s\n  Source: Directory (/mnt/backup/home/u/.ultimateaiskill/marketplace)\n" % LOCAL_MARKETPLACE
-        self.assertEqual(self.state(backup, posix), "conflict")  # a folder that only ends with ours
+        self.assertEqual(self.state(backup, posix), "other")  # a folder that only ends with ours
         self.assertEqual(self.state(backup.replace("/mnt/backup", ""), posix), "ours")
+
+    def test_json_listings_are_read_as_json(self):
+        m = str(self.mkt)
+        ours = [{"name": "claude-plugins-official", "source": "github"},
+                {"name": LOCAL_MARKETPLACE, "source": {"source": "directory", "path": m}}]
+        self.assertEqual(self.state(json.dumps(ours)), "ours")  # backslashes escaped on one line
+        self.assertEqual(self.state(json.dumps(ours, indent=2)), "ours")
+        elsewhere = [{"name": LOCAL_MARKETPLACE, "path": os.path.join(os.path.dirname(m), "old")}]
+        self.assertEqual(plugin_installer._read_listing(json.dumps(elsewhere), self.mkt),
+                         ("other", os.path.join(os.path.dirname(m), "old")))
+        self.assertEqual(self.state(json.dumps([{"name": "x", "path": m}])), "absent")
 
 
 class ManualCommandTest(_Base):

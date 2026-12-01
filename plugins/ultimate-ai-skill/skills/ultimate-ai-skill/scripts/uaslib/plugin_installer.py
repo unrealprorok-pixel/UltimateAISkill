@@ -172,10 +172,10 @@ def _cannot_run(app: str, exe, argvs: list) -> "dict | None":
     return None
 
 
-def _give(app: str, cmds: list, out: dict, note=None) -> None:
+def _give(app: str, cmds: list, out: dict, note=None, add_note=_ADD_NOTE) -> None:
     for argv, cwd, _route in cmds:
         add = argv[2:4] == ["marketplace", "add"]
-        out["manual_commands"].append(manual_command(app, argv, cwd, _ADD_NOTE if add else note))
+        out["manual_commands"].append(manual_command(app, argv, cwd, add_note if add else note))
 
 
 def _run(runner, argv, cwd):
@@ -201,8 +201,14 @@ def _run_cmds(app: str, cmds: list, runner, out: dict, note=None) -> set:
 # "ultimateaiskill-local" as a whole name: not "...-local2", "...-local.bak" or "foo/ultimateaiskill-local"
 _NAME_TOKEN = re.compile(r"(?<![\w.\-/\\@])%s(?![\w.\-/\\@])" % re.escape(LOCAL_MARKETPLACE))
 _CLOSING = {"(": ")", "[": "]", "<": ">", '"': '"', "'": "'"}
-_CONFLICT_NOTE = ("a marketplace named %s is already added from another folder (see `marketplace list`); "
-                  "removing it also uninstalls the plugins installed from it" % LOCAL_MARKETPLACE)
+_REMOVE_WARNING = ("only if you no longer use that folder: removing the marketplace also uninstalls every "
+                   "plugin installed from it")
+_EXISTS_NOTE = ("if it says this marketplace is already added or already exists, skip this step and run "
+                "the next one")
+# a folder we can read with confidence: absolute (a drive, a UNC share or "/"), nothing around it
+_ABSOLUTE = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|/)")
+_DELIMITED = re.compile(r"\(([^()]*)\)|\[([^\[\]]*)\]|\"([^\"]*)\"|'([^']*)'|<([^<>]*)>")
+_LEADING = re.compile(r"^(?:\s|:|=|->|=>)+")
 
 
 def _norm(s: str) -> str:
@@ -227,19 +233,86 @@ def _shows_path(line: str, path: str) -> bool:
     return False
 
 
-def _listing_state(text, mroot) -> str:
-    """What ``marketplace list`` says about the local marketplace (fix round 1, M3):
-    - "ours": an entry -- the line with the name, plus the more indented lines under it -- names
-      "ultimateaiskill-local" and shows this marketplace's folder;
-    - "conflict": the name shows up, but never in an entry with this folder (another folder under our
-      name, or a mention we cannot read): nothing is installed from it automatically;
-    - "absent": the name does not show up: the marketplace is added."""
-    lines = (text if isinstance(text, str) else "").replace("\r\n", "\n").split("\n")
+def _clean_folder(s: str) -> bool:
+    """``s`` is an absolute folder and nothing else: no run of spaces, tab or bracket that could mean a
+    column or a note after it (a folder name may hold single spaces)."""
+    s = s.strip()
+    return (bool(s) and bool(_ABSOLUTE.match(s)) and "  " not in s and "\t" not in s
+            and not any(c in s for c in "()[]<>\"'"))
+
+
+def _entry_folders(entry: list) -> list:
+    """The folders an entry (its name line first) shows that can be read with confidence: inside
+    brackets or quotes, or alone after the name (``name  C:\\x``, ``name: /x``), or alone on a line."""
+    found = []
+    for k, line in enumerate(entry):
+        for m in _DELIMITED.finditer(line):
+            inside = next(g for g in m.groups() if g is not None)
+            if _clean_folder(inside):
+                found.append(inside.strip())
+        rest = line[_NAME_TOKEN.search(line).end():] if k == 0 else line
+        rest = _LEADING.sub("", rest).rstrip()
+        if _clean_folder(rest):
+            found.append(rest)
+    return found
+
+
+def _json_entries(data, depth=0):
+    """The objects named "ultimateaiskill-local" anywhere in a JSON listing."""
+    if depth > 20:
+        return
+    if isinstance(data, dict):
+        if data.get("name") == LOCAL_MARKETPLACE:
+            yield data
+        values = data.values()
+    elif isinstance(data, list):
+        values = data
+    else:
+        return
+    for v in values:
+        yield from _json_entries(v, depth + 1)
+
+
+def _json_strings(data, depth=0):
+    if depth > 20:
+        return
+    if isinstance(data, str):
+        yield data
+    elif isinstance(data, dict):
+        for v in data.values():
+            yield from _json_strings(v, depth + 1)
+    elif isinstance(data, list):
+        for v in data:
+            yield from _json_strings(v, depth + 1)
+
+
+def _read_listing(text, mroot) -> tuple:
+    """(state, folder): what ``marketplace list`` says about the local marketplace.
+    - "ours": an entry -- the line with the name, plus the more indented lines under it, or a JSON
+      object -- names "ultimateaiskill-local" and shows this marketplace's folder;
+    - "other": the name is listed with another folder that can be read with confidence (``folder``);
+    - "unrecognised": the name shows up, but its folder cannot be read (a layout we do not know):
+      it may be ours, so nothing destructive is ever suggested for it (fix round 2, N2);
+    - "absent": the name does not show up."""
+    text = text if isinstance(text, str) else ""
     paths = {_norm(str(mroot)).rstrip("/")}
     real = resolved(mroot)
     if real is not None:
         paths.add(_norm(str(real)).rstrip("/"))
-    named = False
+    try:
+        data = json.loads(text) if text.strip()[:1] in ("[", "{") else None
+    except (ValueError, RecursionError):
+        data = None
+    if isinstance(data, (list, dict)):
+        entries = list(_json_entries(data))
+        if not entries:
+            return "absent", None
+        folders = [s for e in entries for s in _json_strings(e) if _ABSOLUTE.match(s)]
+        if any(_norm(f).rstrip("/") in paths for f in folders):
+            return "ours", None
+        return ("other", folders[0]) if folders else ("unrecognised", None)
+    lines = text.replace("\r\n", "\n").split("\n")
+    named, others = False, []
     for i, line in enumerate(lines):
         if not _NAME_TOKEN.search(line):
             continue
@@ -251,8 +324,15 @@ def _listing_state(text, mroot) -> str:
                 break
             entry.append(below)
         if any(_shows_path(_norm(e), p) for e in entry for p in paths if p):
-            return "ours"
-    return "conflict" if named else "absent"
+            return "ours", None
+        others += [f for f in _entry_folders(entry) if _norm(f).rstrip("/") not in paths]
+    if others:
+        return "other", others[0]
+    return ("unrecognised", None) if named else ("absent", None)
+
+
+def _listing_state(text, mroot) -> str:
+    return _read_listing(text, mroot)[0]
 
 
 def _item(r: _Route, name: str, replaced: bool) -> dict:
@@ -266,8 +346,10 @@ def _item(r: _Route, name: str, replaced: bool) -> dict:
 def _install_local(app: str, name: str, routes: list, mroot: Path, runner, refresh: set, out: dict) -> set:
     """Claude: ``marketplace list``, ``add`` unless it shows ours, ``install --scope``. Codex: the same
     with ``plugin add``; Codex keeps its own copy, so a replaced copy is removed there and added again.
-    When the listing fails, or shows our name for another folder, nothing more runs: an install from
-    the wrong folder would not be the checked copy, so the user gets the commands (and why)."""
+    When the listing fails or cannot be read, or shows our name for another folder, nothing more
+    runs: an install from the wrong folder would not be the checked copy. The user gets the commands,
+    and why -- but never a ``marketplace remove`` to run: removing a marketplace uninstalls every
+    plugin from it, so for another folder it is only offered as an option, with that warning."""
     add = [app, "plugin", "marketplace", "add", str(mroot)]
     cmds = []
     for r in routes:
@@ -284,7 +366,7 @@ def _install_local(app: str, name: str, routes: list, mroot: Path, runner, refre
         _give(app, [(add, None, None)] + cmds, out)
         return set()
     code, shown, stderr = runner.run(probe)
-    state = _listing_state(shown, mroot) if code == 0 else None
+    state, folder = _read_listing(shown, mroot) if code == 0 else (None, None)
     if state == "ours":
         return _run_cmds(app, cmds, runner, out)
     if state == "absent":
@@ -294,11 +376,22 @@ def _install_local(app: str, name: str, routes: list, mroot: Path, runner, refre
                               "exit_code": code, "stderr": (stderr or "")[-_STDERR_MAX:]})
         _give(app, [(add, None, None)] + cmds, out)
         return set()
-    out["errors"].append({"app": app, "reason": "marketplace_conflict", "message": "%s lists a marketplace "
-                          "named %s that is not added from %s, so nothing was installed from it" % (app, LOCAL_MARKETPLACE, mroot)})
+    if state == "unrecognised":  # quite possibly our own marketplace, in a layout we cannot read
+        out["errors"].append({"app": app, "reason": "listing_unrecognised", "message": "`%s` mentions %s, "
+                              "but which folder it is added from could not be read, so nothing was run. "
+                              "Check that it shows %s, then run these commands"
+                              % (" ".join(probe), LOCAL_MARKETPLACE, mroot)})
+        _give(app, [(add, None, None)] + cmds, out, add_note=_EXISTS_NOTE)
+        return set()
     remove = [app, "plugin", "marketplace", "remove", LOCAL_MARKETPLACE]
-    out["manual_commands"].append(manual_command(app, remove, note=_CONFLICT_NOTE))
-    _give(app, [(add, None, None)] + cmds, out)
+    out["errors"].append({
+        "app": app, "reason": "marketplace_conflict", "folder": folder,
+        "message": "%s already has a marketplace named %s added from %s, not from %s, so nothing was "
+                   "installed. If that folder is not one you use any more (an old UltimateAISkill home, "
+                   "say), the user can remove it with the command in `option` -- this also uninstalls "
+                   "every plugin installed from it -- and then ask to install again; otherwise leave it"
+                   % (app, LOCAL_MARKETPLACE, folder, mroot),
+        "option": manual_command(app, remove, note=_REMOVE_WARNING)})
     return set()
 
 
@@ -626,11 +719,31 @@ def uninstall_plugin(name: str, *, runner, ledger: Ledger) -> dict:
         except OSError:
             out["leftovers"] = [{"path": str(trash), "note": "the removed copy: it could not be deleted, "
                                  "delete it yourself"}]
-    if drop_copy and not remaining:  # the local marketplace is empty now: out of the apps that had it
-        for app in dict.fromkeys(t["app"] for t in local if t["status"] in ("installed", "removal_pending")):
-            argv = [app, "plugin", "marketplace", "remove", LOCAL_MARKETPLACE]
-            if app in failed or _cannot_run(app, runner.which(app), [argv]):
-                _give(app, [(argv, None, None)], out)  # after the uninstall above has been run by hand
-            else:
-                _run_cmds(app, [(argv, None, None)], runner, out)
+    if drop_copy and not remaining:
+        _remove_empty_marketplace(mroot, {t["app"] for t in local}, failed, runner, out)
     return out
+
+
+def _remove_empty_marketplace(mroot: Path, had: set, failed: set, runner, out: dict) -> None:
+    """The local marketplace is empty now: take it out of every app that has it added (fix round 2,
+    N1). Which apps those are is asked of the apps themselves -- their own ``marketplace list`` --
+    rather than remembered: an app may have got it from an earlier plugin whose targets are gone, or
+    from a command the user ran by hand. It is removed only where the listing shows it from this
+    folder. Where that cannot be asked (no CLI, the uninstall above not run, the listing failed),
+    an app that had a target of this plugin gets the removal as a command to run by hand."""
+    for app in APP_DIRS:
+        rm = [app, "plugin", "marketplace", "remove", LOCAL_MARKETPLACE]
+        probe = [app, "plugin", "marketplace", "list"]
+        if app in failed or _cannot_run(app, runner.which(app), [probe, rm]):
+            if app in had:  # after the uninstall above has been run by hand
+                _give(app, [(rm, None, None)], out, note="once the plugin is uninstalled there, and only if "
+                      "`%s` shows %s added from %s" % (" ".join(probe), LOCAL_MARKETPLACE, mroot))
+            continue
+        code, shown, _err = runner.run(probe)
+        if code == 0:
+            if _listing_state(shown, mroot) == "ours":
+                _run_cmds(app, [(rm, None, None)], runner, out)
+            continue  # absent, another folder's, or unreadable: not ours to remove
+        if app in had:
+            _give(app, [(rm, None, None)], out, note="only if `%s` shows %s added from %s"
+                  % (" ".join(probe), LOCAL_MARKETPLACE, mroot))

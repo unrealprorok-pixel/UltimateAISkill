@@ -31,7 +31,8 @@ _BATCH_SAFE_PUNCT = frozenset(" -_.:/\\@+~")
 
 
 def is_batch(exe) -> bool:
-    return str(exe).lower().endswith((".cmd", ".bat"))
+    # Windows drops a trailing space or dot from a file name: "tool.cmd ." still runs tool.cmd
+    return str(exe).rstrip(" .").lower().endswith((".cmd", ".bat"))
 
 
 def batch_safe(argv) -> bool:
@@ -60,10 +61,14 @@ def _path_folders() -> list:
 
 def find_program(name) -> "str | None":
     """The absolute path of program ``name``: an absolute path as given, or the first match in an
-    absolute PATH folder (with PATHEXT on Windows). Never the current folder, never a relative path."""
+    absolute PATH folder (with PATHEXT on Windows). Never the current folder, never a relative path,
+    never a name that Windows would read as another file: a trailing space or dot is dropped there
+    ("tool.cmd " runs tool.cmd), and a ':' after the drive names a data stream."""
     if not isinstance(name, str) or not name or "\0" in name:
         return None
     given = Path(name)
+    if given.name != given.name.rstrip(" .") or (os.name == "nt" and ":" in given.name):
+        return None
     if given.is_absolute():
         return str(given) if _runnable(given) else None
     if given.name != name or name in (".", ".."):  # "bin/claude", ".\\claude": relative paths are not run
@@ -71,6 +76,7 @@ def find_program(name) -> "str | None":
     if os.name == "nt":
         exts = [e.strip().lower() for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e.strip()]
         names = [name] if name.lower().endswith(tuple(exts)) else [name + e for e in exts]
+        names = [n for n in names if n == n.rstrip(" .") and ":" not in n]  # a PATHEXT of ".CMD." or "."
     else:
         names = [name]
     for folder in _path_folders():
