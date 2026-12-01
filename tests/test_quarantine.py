@@ -196,6 +196,21 @@ class CopyLocalTests(QuarantineBase):
                          {("CON.md", "windows_name"), ("big", "oversize")})
         self.assertEqual((self.dest / "d" / "b.md").read_text(encoding="utf-8"), "yo")
 
+    def test_copy_local_rejects_paths_over_the_budget(self):
+        # fix round 4: a path too long for the destination is a rejection, not a crash on writing
+        from unittest import mock
+        from uaslib import quarantine as q
+        src = make_tree(self.tmp / "src", {"a.md": "hi", "d/b.md": "yo", "d/a-long-file-name.md": "x",
+                                           "a-long-folder-name/c.md": "x", "x\x7f.md": "x"})
+        with mock.patch.object(q, "path_budget", return_value=12) as budget:
+            rej = copy_local(src, self.dest)
+        budget.assert_called_once_with(self.dest.resolve())
+        self.assertEqual({(r["name"], r["reason"]) for r in rej},
+                         {("d/a-long-file-name.md", "bad_path"), ("a-long-folder-name", "bad_path"),
+                          ("x\x7f.md", "bad_path")})
+        self.assertEqual(sorted(p.relative_to(self.dest).as_posix() for p in self.dest.rglob("*")),
+                         ["a.md", "d", "d/b.md"])
+
     @unittest.skipUnless(can_symlink(), "symlinks unavailable")
     def test_copy_local_skips_symlinks(self):
         src = make_tree(self.tmp / "src", {"a.md": "hi"})

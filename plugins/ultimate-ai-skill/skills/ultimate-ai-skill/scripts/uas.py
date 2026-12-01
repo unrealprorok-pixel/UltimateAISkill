@@ -150,13 +150,17 @@ def cmd_meta(args) -> None:
 
 def _fetch_local(src: Path) -> None:
     qid, fdir = quarantine.new_quarantine(src.resolve().name)
-    rejected = quarantine.copy_local(src, fdir)
-    kind = manifests.detect_kind(fdir)
-    thash = quarantine.tree_hash(fdir)
-    quarantine.save_meta(qid, quarantine.QuarantineMeta(
-        id=qid, source=str(src.resolve()), kind=kind, repo=None, sha=None, subpath="",
-        official=False, tree_hash=thash, fetched_at=_now(), rejected=rejected, patches=[],
-        meta_findings=[], agent_raise=None))
+    try:
+        rejected = quarantine.copy_local(src, fdir)
+        kind = manifests.detect_kind(fdir)
+        thash = quarantine.tree_hash(fdir)
+        quarantine.save_meta(qid, quarantine.QuarantineMeta(
+            id=qid, source=str(src.resolve()), kind=kind, repo=None, sha=None, subpath="",
+            official=False, tree_hash=thash, fetched_at=_now(), rejected=rejected, patches=[],
+            meta_findings=[], agent_raise=None))
+    except BaseException:  # any failure leaves no quarantine behind
+        quarantine.discard(qid)
+        raise
     jsonout.emit({"quarantine_id": qid, "files_dir": fdir, "kind": kind, "sha": None,
                   "tree_hash": thash, "official": False, "rejected": rejected})
 

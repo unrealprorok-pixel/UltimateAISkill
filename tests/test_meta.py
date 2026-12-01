@@ -599,6 +599,94 @@ class MetaReferenceBoundsTest(_Base):
         res = self.check("github.com/acme/p", github_routes("acme", "p", files))
         self.assertEqual(res["mark"], "red")
 
+    # ---- fix round 4: no cap drops a reference silently ------------------------------------------
+    def assert_overflow(self, res):
+        self.assertEqual(res["mark"], "red", res["reason"])
+        hit = [f for f in res["findings"] if f.rule == "UAS-META-002" and "references" in f.evidence]
+        self.assertTrue(hit, res["findings"])
+
+    def plugin_check(self, **fields):
+        files = {".claude-plugin/plugin.json": pj(**fields), "servers.json": json.dumps(UNPINNED),
+                 "real.md": "Text.\n", "c.md": "Text.\n", "h.json": "{}"}
+        return self.check("github.com/acme/p", github_routes("acme", "p", files))
+
+    def test_path_hidden_after_identical_strings_fails_closed(self):
+        from uaslib.meta import MAX_REFERENCES
+        more = MAX_REFERENCES + 5
+        for field, junk, real in (("mcpServers", "junk", "./servers.json"), ("hooks", "./h.json", "./servers.json"),
+                                  ("lspServers", "junk", "./servers.json"), ("monitors", "junk", "./servers.json"),
+                                  ("apps", "./h.json", "./servers.json"), ("commands", "./c.md", "./real.md"),
+                                  ("agents", "./c.md", "./real.md")):
+            with self.subTest(field=field):
+                self.assert_overflow(self.plugin_check(**{field: [junk] * more + [real]}))
+
+    def test_exactly_the_reference_limit_is_read(self):
+        from uaslib.meta import MAX_REFERENCES
+        res = self.plugin_check(mcpServers=["junk"] * (MAX_REFERENCES - 1) + ["./servers.json"])
+        self.assertFalse([f for f in res["findings"] if f.rule == "UAS-META-002"], res["findings"])
+        self.assertIn(GH_RAW + "/acme/p/%s/servers.json" % GH_SHA, self.http.requests)
+        self.assertEqual(res["mark"], "red")  # the unpinned package in the named file is found
+
+    def test_strings_spread_over_fields_of_one_group_fail_closed(self):
+        from uaslib.meta import MAX_REFERENCES
+        half = MAX_REFERENCES // 2 + 5
+        self.assert_overflow(self.plugin_check(hooks=["./h.json"] * half, mcpServers=["junk"] * half + ["./servers.json"]))
+
+    def test_too_many_source_strings_fail_closed(self):
+        from uaslib.meta import MAX_REFERENCES
+        entry = {"name": "p", "source": {"source": "local", "path": "./plugins/p", "x": ["junk"] * (MAX_REFERENCES + 5)},
+                 "mcpServers": "./servers.json"}
+        routes = many_files_routes("acme", "m", ".claude-plugin/marketplace.json",
+                                   {"name": "m", "owner": {"name": "o"}, "plugins": [entry]}, ["README.md"])
+        self.assert_overflow(self.check("github.com/acme/m", routes))
+
+    def test_reference_nested_too_deep_fails_closed(self):
+        value = "./servers.json"
+        for _ in range(14):
+            value = [value]
+        self.assert_overflow(self.plugin_check(mcpServers=value))
+        entry = {"name": "p", "source": {"a": {"b": {"c": {"d": {"e": {"f": {"g": {"h": {"i": {"j": {"k": {"l": {
+            "m": "./plugins/p"}}}}}}}}}}}}}}
+        routes = many_files_routes("acme", "m", ".claude-plugin/marketplace.json",
+                                   {"name": "m", "owner": {"name": "o"}, "plugins": [entry]}, ["README.md"])
+        self.assert_overflow(self.check("github.com/acme/m", routes))
+
+    def test_ordinary_nesting_is_not_an_overflow(self):
+        res = self.plugin_check(hooks=HOOK, mcpServers=UNPINNED["mcpServers"])
+        self.assertFalse([f for f in res["findings"] if f.rule == "UAS-META-002"], res["findings"])
+
+    def test_too_many_pairs_looked_at_fail_closed(self):
+        from uaslib.meta import MAX_REFERENCE_CHECKS, MAX_REFERENCES
+
+        def run(entries):  # 70 sources x 70 references per entry, the same ones in every entry
+            plugins = [{"name": "p%d" % i, "source": ["./s%02d" % k for k in range(70)],
+                        "commands": ["./c%02d" % j for j in range(70)]} for i in range(entries)]
+            routes = many_files_routes("acme", "m", ".claude-plugin/marketplace.json",
+                                       {"name": "m", "owner": {"name": "o"}, "plugins": plugins}, ["README.md"])
+            return self.check("github.com/acme/m", routes)
+        self.assertLess(71 * 70, MAX_REFERENCES)  # distinct pairs stay under their own limit
+        under, over = MAX_REFERENCE_CHECKS // (71 * 70), MAX_REFERENCE_CHECKS // (71 * 70) + 1
+        self.assertFalse([f for f in run(under)["findings"] if f.rule == "UAS-META-002"])
+        self.assert_overflow(run(over))
+
+    def test_too_many_manifests_fail_closed(self):
+        from uaslib.meta import MAX_MANIFESTS
+        files = {"p%02d/.claude-plugin/plugin.json" % i: pj() for i in range(MAX_MANIFESTS + 1)}
+        res = self.check("github.com/acme/p", github_routes("acme", "p", files))
+        self.assertEqual(res["mark"], "red")
+        hit = [f for f in res["findings"] if f.rule == "UAS-META-002"]
+        self.assertTrue(hit and "manifests" in hit[0].evidence, res["findings"])
+        self.assertLessEqual(len([u for u in self.http.requests if u.startswith(GH_RAW)]), MAX_MANIFESTS)
+
+    def test_marketplace_plugin_root_prefix_is_followed(self):
+        market = {"name": "m", "owner": {"name": "o"}, "metadata": {"pluginRoot": "./plugins"},
+                  "plugins": [{"name": "p", "source": "p", "strict": False, "mcpServers": "./srv.json"}]}
+        files = {".claude-plugin/marketplace.json": json.dumps(market), "plugins/p/srv.json": json.dumps(UNPINNED),
+                 "plugins/p/README.md": "r\n"}
+        res = self.check("github.com/acme/m", github_routes("acme", "m", files))
+        self.assertIn(GH_RAW + "/acme/m/%s/plugins/p/srv.json" % GH_SHA, self.http.requests)
+        self.assertEqual(res["mark"], "red")
+
 
 class SkillSubpathTest(_Base):
     ENTRIES = [TreeEntry("README.md", "blob", 3), TreeEntry("skills", "tree", None),

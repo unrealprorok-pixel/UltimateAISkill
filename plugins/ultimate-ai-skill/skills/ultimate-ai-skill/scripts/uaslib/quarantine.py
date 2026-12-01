@@ -252,6 +252,7 @@ def copy_local(src: Path, dest: Path, *, limits: Limits = Limits()) -> list:
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     base = dest.resolve()
+    budget = path_budget(base)  # as the download paths: a name that cannot be written is rejected first
     rejected = []
     files = 0
     total = 0
@@ -261,10 +262,9 @@ def copy_local(src: Path, dest: Path, *, limits: Limits = Limits()) -> list:
         for d in sorted(dirnames):
             rel = (rel_root / d).as_posix()
             st = os.lstat(os.path.join(root, d))
-            if _is_link(d, st):
-                rejected.append({"name": rel, "reason": "link"})
-            elif _bad_windows_segment(d):
-                rejected.append({"name": rel, "reason": "windows_name"})
+            why = "link" if _is_link(d, st) else path_problem(rel, budget=budget)
+            if why:
+                rejected.append({"name": rel, "reason": why})
             else:
                 keep.append(d)
         dirnames[:] = keep
@@ -278,8 +278,9 @@ def copy_local(src: Path, dest: Path, *, limits: Limits = Limits()) -> list:
             if not stat.S_ISREG(st.st_mode):
                 rejected.append({"name": rel, "reason": "special"})
                 continue
-            if _bad_windows_segment(f):
-                rejected.append({"name": rel, "reason": "windows_name"})
+            why = path_problem(rel, budget=budget)
+            if why:
+                rejected.append({"name": rel, "reason": why})
                 continue
             if st.st_size > limits.max_file_bytes:
                 rejected.append({"name": rel, "reason": "oversize"})
@@ -364,6 +365,12 @@ def new_quarantine(label: str) -> tuple:
     path = files_dir(qid)
     path.mkdir(parents=True, exist_ok=False)
     return qid, path
+
+
+def discard(qid: str) -> None:
+    """Remove a quarantine whose fetch failed, so no failure leaves a folder behind."""
+    _check_id(qid)
+    shutil.rmtree(_qroot() / qid, ignore_errors=True)
 
 
 def _meta_path(qid: str) -> Path:
@@ -540,6 +547,6 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
             rejected=rejected, patches=[], meta_findings=findings, agent_raise=None)
         save_meta(qid, meta)
     except BaseException:
-        shutil.rmtree(_qroot() / qid, ignore_errors=True)
+        discard(qid)
         raise
     return qid, meta

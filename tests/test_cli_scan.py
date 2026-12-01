@@ -141,6 +141,20 @@ class CliScanTest(_Base):
         _, s = run_cli("scan", f["quarantine_id"], env=self.env)
         self.assertEqual(s["verdict"], "red")
 
+    def test_failed_local_fetch_leaves_no_quarantine(self):
+        from unittest import mock
+        from tests.helpers import load_cli, run_cli_inproc
+        cli = load_cli()
+        src = make_tree(self.tmp / "s", {"SKILL.md": HEAD + "T\n"})
+        with mock.patch.object(cli.quarantine, "copy_local", side_effect=OSError("disk")):
+            try:
+                code, out = run_cli_inproc(cli, ["fetch", str(src)])
+            except OSError:
+                code, out = 1, None
+        self.assertEqual(code, 1, out)
+        root = Path(self.env["UAS_HOME"]) / "quarantine"
+        self.assertEqual([p.name for p in root.iterdir()] if root.is_dir() else [], [])
+
     def test_fetch_missing_path(self):
         code, r = run_cli("fetch", str(self.tmp / "nope"), env=self.env)
         self.assertEqual((code, r["ok"]), (1, False))

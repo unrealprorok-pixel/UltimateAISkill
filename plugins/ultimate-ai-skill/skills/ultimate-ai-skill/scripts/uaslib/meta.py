@@ -46,8 +46,12 @@ MAX_NAME_READS = 30  # SKILL.md files read to find a skill by the name in its fr
 MAX_SKILL_MD = 256_000  # bytes of a SKILL.md read for its name
 MAX_MANIFESTS = 30  # manifests and the configurations they name, read by one quick check; more is high
 MAX_COMPONENT_MD = 15  # SKILL.md / command / agent Markdown read; more means "not every component read"
-MAX_REFERENCES = 5000  # distinct (plugin root, named path) pairs, or strings in one field, per manifest; more is high
+# Limits on the references of one manifest; past any of them the reading stops with a high finding.
+MAX_REFERENCES = 5000  # distinct (plugin root, named path) pairs; strings (repeats included) in one entry's field group
 MAX_REFERENCE_CHECKS = 200_000  # (plugin root, named path) pairs looked at per manifest, repeats included
+MAX_REFERENCE_DEPTH = 12  # nesting of a field that is searched for names
+_TOO_MANY = "more than %d component references" % MAX_REFERENCES
+_TOO_DEEP = "component references nested more than %d deep" % MAX_REFERENCE_DEPTH
 MAX_INDEX = 5_000_000
 MAX_REJECT_FINDINGS = 20  # one finding per file that fetch will reject, then one for the rest
 EXEC_MODE = "100755"
@@ -378,15 +382,22 @@ def _is_component_md(low: str) -> bool:
                                               or "agents" in parts[:-1])
 
 
-def _strings(value, out: list, depth: int = 0) -> None:
-    """The strings in ``value``; collecting stops past MAX_REFERENCES (the caller then fails closed)."""
-    if len(out) > MAX_REFERENCES or depth > 12:
-        return
+def _strings(value, out: list, depth: int = 0) -> str | None:
+    """Append the strings in ``value`` to ``out``, repeats included.  None when every one was taken;
+    otherwise why collecting stopped (``out`` full at MAX_REFERENCES, or nesting past
+    MAX_REFERENCE_DEPTH) -- ``out`` is then incomplete and the caller must fail closed."""
     if isinstance(value, str):
+        if len(out) >= MAX_REFERENCES:
+            return _TOO_MANY
         out.append(value)
-    elif isinstance(value, (list, dict)):
+    elif isinstance(value, (list, dict)) and value:
+        if depth >= MAX_REFERENCE_DEPTH:
+            return _TOO_DEEP
         for v in value.values() if isinstance(value, dict) else value:
-            _strings(v, out, depth + 1)
+            why = _strings(v, out, depth + 1)
+            if why:
+                return why
+    return None
 
 
 def _resolve(base: str, value: str):
@@ -430,41 +441,52 @@ class _Listing:
 
 
 def _named_files(rel: str, data: bytes, listing) -> tuple:
-    """(configurations, Markdown files, too many references) that a plugin or marketplace manifest
-    names and the listing holds; a marketplace's local plugin sources count as plugin roots for the
-    names inside them.  Repeated names cost nothing; more than MAX_REFERENCES distinct names (or
-    MAX_REFERENCE_CHECKS looked at) stops the reading, and the caller fails closed."""
+    """(configurations, Markdown files, why the reading stopped) that a plugin or marketplace manifest
+    names and the listing holds; a marketplace's local plugin sources (also under its pluginRoot)
+    count as plugin roots for the names inside them.
+
+    The third value is None when every reference was looked at.  Otherwise a limit stopped the
+    reading (MAX_REFERENCES strings in an entry's sources or field group, repeats included, or
+    distinct pairs; MAX_REFERENCE_CHECKS pairs; MAX_REFERENCE_DEPTH) and the caller fails closed:
+    no limit drops a name silently.  Markdown files alone stop at MAX_COMPONENT_MD + 1, which the
+    caller reports as "not every component was read"."""
     try:
         doc = json.loads(data.decode("utf-8", errors="replace"))
     except (ValueError, RecursionError):
-        return {}, {}, False  # inspect reports the manifest itself
+        return {}, {}, None  # inspect reports the manifest itself
     if not isinstance(doc, dict):
-        return {}, {}, False
+        return {}, {}, None
     low = rel.lower()
     base = next((rel[:-len(m)].rstrip("/") for m in _MANIFEST_SUFFIXES if low == m or low.endswith("/" + m)), "")
-    plugins = doc.get("plugins")
+    plugins, meta = doc.get("plugins"), doc.get("metadata")
     entries = [doc] + ([e for e in plugins if isinstance(e, dict)] if isinstance(plugins, list) else [])
+    prefix = meta.get("pluginRoot") if isinstance(meta, dict) and isinstance(meta.get("pluginRoot"), str) else None
     configs, mds, seen, checks, cap = {}, {}, set(), 0, MAX_COMPONENT_MD + 1
     for entry in entries:
         sources = []
-        _strings(entry.get("source"), sources)
-        bases = dict.fromkeys([base] + [b for b in map(lambda v: _resolve(base, v), dict.fromkeys(sources))
-                                        if b is not None])
+        why = _strings(entry.get("source"), sources)
+        if why:
+            return configs, mds, why
+        sources = dict.fromkeys(sources)
+        roots = list(sources) + ([posixpath.join(prefix, v) for v in sources] if prefix else [])
+        bases = dict.fromkeys([base] + [b for b in (_resolve(base, v) for v in roots) if b is not None])
         for group, (fields, out) in enumerate(((_CONFIG_FIELDS, configs), (_MD_FIELDS, mds))):
             values = []
             for key in fields:
-                _strings(entry.get(key), values)
+                why = _strings(entry.get(key), values)
+                if why:
+                    return configs, mds, why
             values = dict.fromkeys(values)
             checks += len(bases) * len(values)
-            if len(sources) > MAX_REFERENCES or len(values) > MAX_REFERENCES or checks > MAX_REFERENCE_CHECKS:
-                return configs, mds, True
+            if checks > MAX_REFERENCE_CHECKS:
+                return configs, mds, _TOO_MANY
             for b in bases:
                 for v in values:
                     if (group, b, v) in seen:
                         continue
                     seen.add((group, b, v))
                     if len(seen) > MAX_REFERENCES:
-                        return configs, mds, True
+                        return configs, mds, _TOO_MANY
                     target = _resolve(b, v)
                     if target is None:
                         continue
@@ -478,7 +500,7 @@ def _named_files(rel: str, data: bytes, listing) -> tuple:
                             if len(mds) >= cap:
                                 break
                             mds.setdefault(m)
-    return configs, mds, False
+    return configs, mds, None
 
 
 def _components(gh, owner: str, repo: str, sha: str, files, root: Path) -> tuple:
@@ -521,8 +543,8 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path) -> tuple
             findings.append(_unread(rel, why))
         elif rel.lower().endswith(("plugin.json", "marketplace.json")):
             configs, more, overflow = _named_files(rel, copied[rel], listing)
-            if overflow:
-                findings.append(_unread(rel, "more than %d component references" % MAX_REFERENCES))
+            if overflow:  # some names were not looked at: never a mark from a partial reading
+                findings.append(_unread(rel, overflow))
             queue.extend(c for c in configs if c not in done)
             for m in more:
                 if len(mds) > MAX_COMPONENT_MD:
