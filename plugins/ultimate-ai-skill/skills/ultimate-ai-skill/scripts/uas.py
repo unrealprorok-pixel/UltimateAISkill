@@ -15,9 +15,10 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-from uaslib import jsonout, official, paths, pinning, quarantine, scanner  # noqa: E402
+from uaslib import installer, jsonout, official, paths, pinning, quarantine, scanner  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib.http import HttpError, RateLimited  # noqa: E402
+from uaslib.ledger import InstallError, Ledger  # noqa: E402
 from uaslib.models import Capabilities, Finding, Severity, Verdict  # noqa: E402
 from uaslib.scanner import evasion, manifests, typosquat  # noqa: E402
 from uaslib.targets import parse_target  # noqa: E402
@@ -35,10 +36,22 @@ class _Parser(argparse.ArgumentParser):
         jsonout.fail("usage", message)
 
 
+def _runner():
+    """The program runner of a command (tests replace this factory with FakeRunner)."""
+    return installer.Runner()
+
+
+def _ledger() -> Ledger:
+    return Ledger(paths.uas_home() / "installed.json")
+
+
 def cmd_doctor(args) -> None:
+    runner = _runner()
     info = {
         "python": sys.version.split()[0],
         "uas_home": str(paths.uas_home()),
+        "apps": installer.detect_apps(runner),
+        "second_opinion": {exe: runner.which(exe) for exe in installer.SECOND_OPINION},
     }
     if args.echo is not None:
         info["echo"] = args.echo
@@ -326,6 +339,49 @@ def cmd_raise(args) -> None:
     jsonout.emit({"verdict": verdict})
 
 
+def _refused(e: InstallError):
+    jsonout.fail(e.code, e.message, 3)
+
+
+def cmd_install(args) -> None:
+    meta = _load(args.qid)
+    if args.project_dir is not None and args.scope != "project":
+        jsonout.fail("usage", "--project-dir goes with --scope project")
+    if meta.kind != "skill":  # ruling R8: plugins come with Task 15
+        jsonout.fail("not_implemented_kind", "Only skills can be installed so far; this is a %s" % meta.kind, 3)
+    project = None
+    if args.scope == "project":
+        project = Path(args.project_dir) if args.project_dir is not None else Path.cwd()
+    apps = ["claude", "codex"] if args.target == "both" else [args.target]
+    targets = [installer.InstallTarget(app, args.scope, project) for app in apps]
+    try:
+        result = installer.install_skill(args.qid, targets, replace=args.replace,
+                                         override_red=args.override_red, ledger=_ledger())
+    except InstallError as e:
+        _refused(e)
+    except OSError as e:
+        jsonout.fail("install_failed", "The install failed and was undone: %s" % e)
+    jsonout.emit(result)
+
+
+def cmd_list(args) -> None:
+    try:
+        entries = _ledger().entries()
+    except InstallError as e:
+        _refused(e)
+    jsonout.emit({"entries": entries})
+
+
+def cmd_uninstall(args) -> None:
+    try:
+        result = installer.uninstall_skill(args.name, ledger=_ledger())
+    except InstallError as e:
+        _refused(e)
+    except OSError as e:
+        jsonout.fail("uninstall_failed", "The removal failed and was undone: %s" % e)
+    jsonout.emit(result)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="uas", description="UltimateAISkill helper")
     sub = parser.add_subparsers(dest="command", parser_class=_Parser)
@@ -355,6 +411,20 @@ def build_parser() -> argparse.ArgumentParser:
     rais.add_argument("--to", required=True, choices=["yellow", "red"])
     rais.add_argument("--reason", required=True)
     rais.set_defaults(func=cmd_raise)
+    install = sub.add_parser("install", help="install a scanned skill into Claude Code and/or Codex")
+    install.add_argument("qid")
+    install.add_argument("--target", required=True, choices=["claude", "codex", "both"])
+    install.add_argument("--scope", default="user", choices=["user", "project"])
+    install.add_argument("--project-dir", default=None, help="project folder (default: the current one)")
+    install.add_argument("--replace", action="store_true", help="reinstall over a copy installed earlier")
+    install.add_argument("--override-red", default=None, metavar="REASON",
+                         help="install despite a red verdict; the user's reason is recorded")
+    install.set_defaults(func=cmd_install)
+    lst = sub.add_parser("list", help="what UltimateAISkill installed")
+    lst.set_defaults(func=cmd_list)
+    uninstall = sub.add_parser("uninstall", help="remove a skill UltimateAISkill installed")
+    uninstall.add_argument("name")
+    uninstall.set_defaults(func=cmd_uninstall)
     return parser
 
 

@@ -313,3 +313,57 @@ def run_cli_inproc(cli, argv, gh=None):
         raw = buf.getvalue()
     out.detach()
     return code, json.loads(raw.decode("utf-8"))
+
+
+class FakeRunner:
+    """In-memory stand-in for uaslib.installer.Runner: no program is ever started.
+
+    ``found`` maps a program name to the path ``which`` returns; ``results`` maps an argv tuple to
+    the (exit code, stdout, stderr) ``run`` returns -- an argv not listed succeeds with no output.
+    Every ``run`` call is recorded in ``calls`` (as a list), every ``which`` in ``which_calls``."""
+
+    def __init__(self, found=None, results=None):
+        self.found = dict(found or {})
+        self.results = {tuple(k): v for k, v in (results or {}).items()}
+        self.calls = []
+        self.which_calls = []
+
+    def which(self, exe):
+        self.which_calls.append(exe)
+        return self.found.get(exe)
+
+    def run(self, argv):
+        argv = [str(a) for a in argv]
+        self.calls.append(argv)
+        return self.results.get(tuple(argv), (0, "", ""))
+
+
+def make_dir_link(link, target):
+    """A directory junction (Windows) or symbolic link at ``link`` pointing to ``target``.
+
+    Returns "junction" or "symlink"; raises unittest.SkipTest when neither can be created here."""
+    import unittest
+    link, target = Path(link), Path(target)
+    if os.name == "nt":
+        try:
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+            return "junction"
+        except (ImportError, AttributeError, OSError):
+            pass
+    try:
+        os.symlink(str(target), str(link), target_is_directory=True)
+        return "symlink"
+    except (OSError, NotImplementedError, AttributeError) as e:
+        raise unittest.SkipTest("cannot create a directory link here: %s" % e)
+
+
+def remove_dir_link(link):
+    """Remove the link itself (never what it points to); a missing link is fine."""
+    link = str(link)
+    if not os.path.lexists(link):
+        return
+    try:
+        os.rmdir(link)  # a junction or a directory symlink on Windows
+    except OSError:
+        os.unlink(link)  # a symlink on POSIX
