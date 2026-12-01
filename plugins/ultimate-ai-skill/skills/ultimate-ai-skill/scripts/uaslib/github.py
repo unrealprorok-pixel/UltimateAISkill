@@ -214,10 +214,18 @@ class GitHub:
         url = "%s/%s/%s/tar.gz/%s" % (CODELOAD, _owner(owner), _repo_name(repo), _sha(sha))
         return self.http.get_bytes(url, use_cache=False, max_bytes=max_bytes)
 
-    def search_repos(self, q: str, per_page: int = 20) -> list[dict]:
-        per_page = max(1, min(100, int(per_page)))
-        url = "%s/search/repositories?%s" % (
-            API, urllib.parse.urlencode({"q": q, "per_page": per_page}))
+    @staticmethod
+    def search_repos_url(q: str, per_page: int = 20, sort: str | None = None) -> str:
+        """The repository search URL; ``sort="stars"`` asks for the most starred first."""
+        params = {"q": q, "per_page": max(1, min(100, int(per_page)))}
+        if sort == "stars":
+            params.update(sort="stars", order="desc")
+        elif sort is not None:
+            raise ValueError("unsupported sort: %r" % (sort,))
+        return "%s/search/repositories?%s" % (API, urllib.parse.urlencode(params))
+
+    def search_repos(self, q: str, per_page: int = 20, sort: str | None = None) -> list[dict]:
+        url = self.search_repos_url(q, per_page, sort)
         items = _field(self._json(url), "items", list, url)
         if not all(isinstance(i, dict) for i in items):
             raise _bad("bad search item", url)

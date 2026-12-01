@@ -15,6 +15,17 @@ SCRIPTS = SKILL_DIR / "scripts"
 UAS = SCRIPTS / "uas.py"
 
 
+# The hosts the plugin may talk to (spec section 9, plus HOL from 6.2): the self-scan allow-list.
+# data/sources.json is data, but the scanner lists its hosts as network access, so each of them
+# must be named here on purpose.
+ALLOWED_HOSTS = frozenset({
+    "github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com",
+    "registry.npmjs.org", "pypi.org",
+    "skills.sh", "skillselion.com", "claudeskills.info", "www.aitmpl.com", "skillsmp.com",
+    "api.claude-plugins.dev", "claudepluginhub.com", "skillsllm.com", "hol.org",
+    "habr.com", "api.vc.ru", "hn.algolia.com", "dev.to"})
+
+
 # Dangerous samples are assembled at runtime from fragments so that the test
 # sources themselves do not look malicious when scanned as a whole.
 DANGER = {

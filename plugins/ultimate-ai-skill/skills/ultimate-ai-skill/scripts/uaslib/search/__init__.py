@@ -1,0 +1,255 @@
+"""Search: merge the answers of the sources, rank them, optionally run the quick check.
+
+Provider output is data from strangers (spec 6.5): every candidate goes through
+``sanitize_candidate`` first, ``official`` is decided only from our own list, and the quick check
+never raises out of ``run_search``.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, timezone
+
+from ..http import RateLimited
+from ..models import Candidate, RepoRef
+from ..official import is_official_repo, load_official
+from .registry import (  # noqa: F401  (re-exported: the framework's public names)
+    Provider, SourceSpec, build_providers, clean_text, count_or_none, load_sources, parse_time, register,
+    sanitize_candidate, valid_repo,
+)
+
+RATE_LIMIT_HINT = ("GitHub API rate limit reached. Sign in with gh auth login or set GITHUB_TOKEN "
+                   "(or GH_TOKEN), then try again")
+MIN_MAIN = 5  # fewer merged candidates than this from the main sources: the extra sources are asked
+MAX_QUERIES = 3  # GitHub search allows 10 requests a minute without a token, 3 per query
+MAX_QUERY_LEN = 200
+MAX_PER_PROVIDER = 200
+RECENT_DAYS, STALE_DAYS = 180, 365
+MARKS = ("official", "green", "yellow", "red")
+# Whose description wins when sources disagree: skill-level catalogs before repository-level text.
+DESCRIPTION_ORDER = ("aitmpl", "skillselion", "claudeskills_info", "skillsmp", "claude_plugins_dev",
+                     "claudepluginhub", "skillsllm", "hol", "skills_sh", "github")
+
+
+def per_source(limit: int) -> int:
+    """How many results each source is asked for when the final list has ``limit`` entries."""
+    return max(10, min(50, limit * 2))
+
+
+@dataclass
+class SearchResult:
+    candidates: list[Candidate]
+    missing_sources: list[str] = field(default_factory=list)
+    warnings: list[dict] = field(default_factory=list)
+    hidden_red: int = 0
+
+
+# ---- merge ----------------------------------------------------------------------------------------
+def _key(c: Candidate) -> tuple[str, str]:
+    return (c.repo.lower(), c.subpath.lower()) if c.repo else ("", c.name.lower())
+
+
+def _description_rank(c: Candidate) -> int:
+    unknown = len(DESCRIPTION_ORDER) - 1.5  # between the last catalog and GitHub's repository text
+    ranks = [DESCRIPTION_ORDER.index(s) if s in DESCRIPTION_ORDER else unknown for s in c.sources]
+    return min(ranks) if ranks else len(DESCRIPTION_ORDER)
+
+
+def _union(a: list, b: list) -> list:
+    return a + [x for x in b if x not in a]
+
+
+def _merge_flags(a: dict, b: dict) -> dict:
+    out = {k: (list(v) if isinstance(v, list) else v) for k, v in a.items()}
+    for key, value in b.items():
+        if key not in out or out[key] in ("", None, [], False) and value not in ("", None, []):
+            out[key] = list(value) if isinstance(value, list) else value
+        elif isinstance(out[key], list) and isinstance(value, list):
+            out[key] = _union(out[key], value)
+        elif isinstance(out[key], bool) and isinstance(value, bool):
+            out[key] = out[key] or value
+    return out
+
+
+def _max_count(values):
+    values = [v for v in values if v is not None]
+    return max(values) if values else None
+
+
+def _latest(values):
+    stamps = [(parse_time(v), v) for v in values if isinstance(v, str)]
+    stamps = [s for s in stamps if s[0] is not None]
+    return max(stamps, key=lambda s: s[0])[1] if stamps else None
+
+
+def merge(cands: list[Candidate]) -> list[Candidate]:
+    """One candidate per ``(repo, subpath)`` (case-insensitive; the name when there is no repo), in
+    order of first appearance. Sources, categories and flag lists are united; installs and stars are
+    the largest seen; the description comes from the first source in ``DESCRIPTION_ORDER`` that has one."""
+    groups: dict[tuple[str, str], list[Candidate]] = {}
+    for c in cands:
+        groups.setdefault(_key(c), []).append(c)
+    out = []
+    for members in groups.values():
+        first = members[0]
+        merged = replace(first, sources=list(first.sources), categories=list(first.categories),
+                         flags=_merge_flags({}, first.flags))
+        for m in members[1:]:
+            merged.sources = _union(merged.sources, m.sources)
+            merged.categories = _union(merged.categories, m.categories)
+            merged.flags = _merge_flags(merged.flags, m.flags)
+            merged.official = merged.official or m.official
+            merged.name = merged.name or m.name
+            merged.url = merged.url or m.url
+            merged.quick_check = merged.quick_check or m.quick_check
+        merged.installs = _max_count(m.installs for m in members)
+        merged.stars = _max_count(m.stars for m in members)
+        merged.updated_at = _latest(m.updated_at for m in members)
+        ordered = sorted(enumerate(members), key=lambda p: (_description_rank(p[1]), p[0]))
+        merged.description = next((m.description for _i, m in ordered if m.description), "")
+        out.append(merged)
+    return out
+
+
+# ---- score and rank -------------------------------------------------------------------------------
+def score(c: Candidate, now: datetime) -> float:
+    """Starting weights (spec 6.3 leaves them to the implementation): 1.0*log10(1+installs) +
+    0.8*log10(1+stars) + 0.5 for a commit in the last 180 days + 0.5 per curated list (at most 2) +
+    0.5 for a community marketplace - 1.0 for no commit in over 365 days - 2.0 for an archived
+    repository. A missing field counts as 0; a missing or future date gives neither bonus nor penalty."""
+    total = math.log10(1 + (count_or_none(c.installs) or 0)) + 0.8 * math.log10(1 + (count_or_none(c.stars) or 0))
+    flags = c.flags if isinstance(c.flags, dict) else {}
+    when = parse_time(c.updated_at)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    if when is not None and when <= now + timedelta(days=1):
+        age = (now - when).days
+        if age < RECENT_DAYS:
+            total += 0.5
+        elif age > STALE_DAYS:
+            total -= 1.0
+    curated = flags.get("curated")
+    total += 0.5 * min(2, len(curated) if isinstance(curated, list) else 0)
+    if flags.get("community_marketplace"):
+        total += 0.5
+    if flags.get("archived"):
+        total -= 2.0
+    return total
+
+
+def rank(cands: list[Candidate], now: datetime) -> list[Candidate]:
+    """Official first, then by descending score; ties by repository, subpath and name."""
+    scored = [(c, score(c, now)) for c in cands]
+    scored.sort(key=lambda p: (not p[0].official, -p[1], p[0].repo.lower(), p[0].subpath.lower(),
+                               p[0].name.lower()))
+    return [c for c, _s in scored]
+
+
+# ---- run_search -----------------------------------------------------------------------------------
+def _warning(code: str, message: str, **extra) -> dict:
+    out = {"code": code, "message": message}
+    out.update(extra)
+    return out
+
+
+def _describe(e: Exception) -> str:
+    status = getattr(e, "status", None)
+    return type(e).__name__ + (" (HTTP %d)" % status if isinstance(status, int) else "")
+
+
+def _queries(queries) -> list[str]:
+    out, seen = [], set()
+    for q in queries if isinstance(queries, (list, tuple)) else []:
+        text = " ".join(q.split())[:MAX_QUERY_LEN] if isinstance(q, str) else ""
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            out.append(text)
+    return out[:MAX_QUERIES]
+
+
+def _collect(queries, providers, limit, missing, warnings) -> list[Candidate]:
+    """Every provider answers every query; a failure ends that provider and lists it as missing."""
+    found: list[Candidate] = []
+    for provider in providers:
+        pid = clean_text(getattr(provider, "id", ""), 40) or "unknown"
+        hosts = tuple(h for h in (getattr(provider, "hosts", ()) or ()) if isinstance(h, str))
+        try:
+            for q in queries:
+                got = provider.search(q, per_source(limit))
+                for c in (got if isinstance(got, list) else [])[:MAX_PER_PROVIDER]:
+                    clean = sanitize_candidate(c, hosts)
+                    if clean is not None:
+                        found.append(replace(clean, sources=[pid]))
+        except RateLimited:
+            missing.append(pid)
+            if not any(w["code"] == "github_rate_limited" for w in warnings):
+                warnings.append(_warning("github_rate_limited", RATE_LIMIT_HINT, source=pid))
+        except Exception as e:  # a provider is a stranger's API: its failure never ends the search
+            missing.append(pid)
+            warnings.append(_warning("source_failed", "%s did not answer: %s" % (pid, _describe(e)), source=pid))
+    return found
+
+
+def _mark_official(cands: list[Candidate], official_list) -> None:
+    for c in cands:
+        owner, repo = c.repo.split("/") if valid_repo(c.repo) else ("", "")
+        try:
+            c.official = bool(official_list is not None and owner
+                              and is_official_repo(RepoRef(owner, repo), official_list))
+        except Exception:
+            c.official = False
+
+
+def _check_result(result) -> dict | None:
+    if not isinstance(result, dict) or result.get("mark") not in MARKS or not isinstance(result.get("reason"), str):
+        return None
+    return {"mark": result["mark"], "reason": clean_text(result["reason"], 300)}
+
+
+def _quick_checks(ranked, count, fn, warnings) -> None:
+    for c in ranked[:count]:
+        try:
+            result = fn(c)
+        except RateLimited:  # no more requests: the rest keep quick_check None
+            if not any(w["code"] == "github_rate_limited" for w in warnings):
+                warnings.append(_warning("github_rate_limited", RATE_LIMIT_HINT))
+            return
+        except Exception as e:
+            warnings.append(_warning("quick_check_failed", "The quick check failed: %s" % _describe(e), repo=c.repo))
+            continue
+        c.quick_check = _check_result(result)
+        if c.quick_check is None:
+            warnings.append(_warning("quick_check_failed", "The quick check gave no usable result", repo=c.repo))
+
+
+def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_check: int = 0,
+               quick_check_fn=None, extra_providers=(), hide_red: bool = False,
+               now: datetime | None = None, official_list=None) -> SearchResult:
+    """Ask the providers in order, merge, rank, run the quick check on the top ``quick_check``.
+
+    ``extra_providers`` are asked only when the main ones found fewer than 5 distinct candidates.
+    ``hide_red`` drops candidates whose quick check is red and counts them in ``hidden_red``."""
+    now = now or datetime.now(timezone.utc)
+    limit = limit if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else 10
+    qs = _queries(queries)
+    missing: list[str] = []
+    warnings: list[dict] = []
+    found = _collect(qs, providers, limit, missing, warnings)
+    merged = merge(found)
+    if len(merged) < MIN_MAIN and extra_providers:
+        merged = merge(found + _collect(qs, extra_providers, limit, missing, warnings))
+    if official_list is None:
+        try:
+            official_list = load_official()
+        except Exception:  # without the list nothing is official: the safe side
+            official_list = None
+    _mark_official(merged, official_list)
+    ranked = rank(merged, now)
+    if quick_check_fn is not None and quick_check > 0:
+        _quick_checks(ranked, quick_check, quick_check_fn, warnings)
+    hidden = 0
+    if hide_red:
+        shown = [c for c in ranked if not (c.quick_check and c.quick_check["mark"] == "red")]
+        hidden = len(ranked) - len(shown)
+        ranked = shown
+    return SearchResult(ranked[:limit], missing, warnings, hidden)

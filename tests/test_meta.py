@@ -444,6 +444,21 @@ class MetaNotBelowScanTest(_Base):
         self.assertIn("not every", res["reason"])
         self.assertLessEqual(len([u for u in self.http.requests if u.startswith(GH_RAW)]), 40)
 
+    def test_unread_components_reason_is_a_clause_of_its_own(self):
+        # T12 carry-over (R27): never "Has not every component was read"
+        clause = "not every component was read in the quick check \u2014 run fetch and scan before installing"
+        files = {"skills/s%02d/SKILL.md" % i: SKILL % ("s%02d" % i) for i in range(40)}
+        res = self.check("github.com/acme/many", github_routes("acme", "many", files))
+        self.assertIn(clause, res["reason"])
+        self.assertNotIn("Has not every", res["reason"])
+        self.assertNotIn("Has not", res["reason"])
+        # together with other parts the clause is still separate
+        files["scripts/run.py"] = "print(1)\n"
+        res = self.check("github.com/acme/many", github_routes("acme", "many", files))
+        self.assertIn("Has 1 code file", res["reason"])
+        self.assertIn("; " + clause, res["reason"])
+        self.assertNotIn("code file, not every", res["reason"])
+
     def test_repository_is_read_once(self):
         self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL))
         self.assertEqual(self.http.requests.count(GH_API + "/repos/acme/xl"), 1)

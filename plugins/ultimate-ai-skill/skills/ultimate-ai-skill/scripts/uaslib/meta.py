@@ -41,6 +41,7 @@ from .targets import _OWNER, _REPO
 OFFICIAL_MARKETPLACE = "claude-plugins-official"
 INDEX_URL = RAW + "/anthropics/claude-plugins-official/HEAD/.claude-plugin/marketplace.json"
 PRELIMINARY = "preliminary: fetch and scan before installing"
+UNREAD_CLAUSE = "not every component was read in the quick check \u2014 run fetch and scan before installing"
 YOUNG_DAYS = 30
 MAX_NAME_READS = 30  # SKILL.md files read to find a skill by the name in its front matter
 MAX_SKILL_MD = 256_000  # bytes of a SKILL.md read for its name
@@ -634,13 +635,16 @@ def _mark(findings, inv, age, alternative) -> tuple[str, str]:
         if inv["kind"] in ("plugin", "marketplace"):  # backstop: a plugin is never green here
             parts.append("a plugin%s (its components are checked in the deep scan)"
                          % (" marketplace" if inv["kind"] == "marketplace" else ""))
-        if not inv["components_read"]:
-            parts.append("not every component was read")
+    unread = inv is not None and not inv["components_read"]
     mediums = [f for f in findings if f.severity == Severity.MEDIUM]
     if mediums:
         parts.append("medium risk: " + mediums[0].message)
-    if parts:
-        return "yellow", _one_line("; ".join(["Has " + ", ".join(parts), PRELIMINARY] + notes))
+    if parts or unread:  # the unread-components note is a clause of its own, never part of "Has ..."
+        clauses = ["Has " + ", ".join(parts)] if parts else []
+        clauses.append(PRELIMINARY)
+        if unread:
+            clauses.append(UNREAD_CLAUSE)
+        return "yellow", _one_line("; ".join(clauses + notes))
     return "green", _one_line("; ".join(["Only text instructions", PRELIMINARY] + notes))
 
 

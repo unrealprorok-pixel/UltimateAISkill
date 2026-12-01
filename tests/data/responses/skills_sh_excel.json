@@ -1,0 +1,91 @@
+{
+ "query": "excel",
+ "searchType": "fuzzy",
+ "searchVersion": "algolia",
+ "skills": [
+  {
+   "id": "wshobson/agents/code-review-excellence",
+   "source": "wshobson/agents",
+   "skillId": "code-review-excellence",
+   "name": "code-review-excellence",
+   "installs": 31736
+  },
+  {
+   "id": "claude-office-skills/skills/excel-automation",
+   "source": "claude-office-skills/skills",
+   "skillId": "excel-automation",
+   "name": "excel-automation",
+   "installs": 16537
+  },
+  {
+   "id": "google/skills/google-cloud-waf-operational-excellence",
+   "source": "google/skills",
+   "skillId": "google-cloud-waf-operational-excellence",
+   "name": "google-cloud-waf-operational-excellence",
+   "installs": 11715
+  },
+  {
+   "id": "davila7/claude-code-templates/excel-analysis",
+   "source": "davila7/claude-code-templates",
+   "skillId": "excel-analysis",
+   "name": "excel-analysis",
+   "installs": 2719
+  },
+  {
+   "id": "sbroenne/mcp-server-excel/excel-mcp",
+   "source": "sbroenne/mcp-server-excel",
+   "skillId": "excel-mcp",
+   "name": "excel-mcp",
+   "installs": 1654
+  },
+  {
+   "id": "sbroenne/mcp-server-excel/excel-cli",
+   "source": "sbroenne/mcp-server-excel",
+   "skillId": "excel-cli",
+   "name": "excel-cli",
+   "installs": 1053
+  },
+  {
+   "id": "daymade/claude-code-skills/excel-automation",
+   "source": "daymade/claude-code-skills",
+   "skillId": "excel-automation",
+   "name": "excel-automation",
+   "installs": 1568
+  },
+  {
+   "id": "microsoft/power-platform-skills/add-excel",
+   "source": "microsoft/power-platform-skills",
+   "skillId": "add-excel",
+   "name": "add-excel",
+   "installs": 307
+  },
+  {
+   "id": "lc2panda/wps-skills/wps-excel",
+   "source": "lc2panda/wps-skills",
+   "skillId": "wps-excel",
+   "name": "wps-excel",
+   "installs": 1455
+  },
+  {
+   "id": "onewave-ai/claude-skills/csv-excel-merger",
+   "source": "onewave-ai/claude-skills",
+   "skillId": "csv-excel-merger",
+   "name": "csv-excel-merger",
+   "installs": 1198
+  }
+ ],
+ "count": 100,
+ "duration_ms": 513,
+ "timings_ms": {
+  "rate_limit": 31.506598999956623,
+  "flags": 0.7573130000382662,
+  "visibility": 15.990377999958582,
+  "retrieval": 473.68935799994506,
+  "algolia_processing": 270,
+  "repositories": 31.012841999996454,
+  "ranking": 6.379109000088647,
+  "search": 513,
+  "total": 544.136668000021
+ },
+ "provider_duration_ms": 473.68935799994506
+}

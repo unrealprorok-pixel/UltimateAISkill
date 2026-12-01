@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import (BENIGN_SKILL, CURL_WORD, NET, PLUGIN, SCRIPTS, SKILL_DIR, benign_megabyte, best_time,
+from tests.helpers import (ALLOWED_HOSTS, BENIGN_SKILL, CURL_WORD, NET, PLUGIN, SCRIPTS, SKILL_DIR, benign_megabyte, best_time,
                            check_fast, make_tree, make_zip)
 
 sys.path.insert(0, str(SCRIPTS))
@@ -652,9 +652,7 @@ class TestPerformance(Base):
         # the self-scan itself (no high or critical finding) is test_scanner_evasion's
         r = scan(PLUGIN, kind="plugin")
         self.assertEqual([f for f in r.findings if f.category == "exfiltration"], [])
-        own = {"github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com",
-               "registry.npmjs.org", "pypi.org"}
-        self.assertTrue(set(r.capabilities.network) <= own, r.capabilities.network)
+        self.assertTrue(set(r.capabilities.network) <= ALLOWED_HOSTS, r.capabilities.network)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,256 @@
+{
+  "_comment": "Sources for search and reviews. Data only: nothing here is run. tier: main | marketplace | extra | curated | reviews. min_interval: seconds between requests to the host. documented=false: an unofficial API, its failure never breaks a search.",
+  "sources": [
+    {
+      "id": "skills_sh",
+      "tier": "main",
+      "url": "https://skills.sh/api/search",
+      "documented": true,
+      "enabled": true,
+      "note": "installs; search by q"
+    },
+    {
+      "id": "skillselion",
+      "tier": "main",
+      "url": "https://skillselion.com/api/v1/listings",
+      "documented": true,
+      "enabled": true,
+      "min_interval": 0.5,
+      "note": "documented, 120 requests a minute; riskLevel, trustScore"
+    },
+    {
+      "id": "claudeskills_info",
+      "tier": "main",
+      "url": "https://claudeskills.info/api/v1/search",
+      "documented": true,
+      "enabled": true,
+      "note": "documented; type=skill|plugin"
+    },
+    {
+      "id": "aitmpl",
+      "tier": "main",
+      "url": "https://www.aitmpl.com/api/v1/catalog.json",
+      "documented": true,
+      "enabled": true,
+      "note": "static catalog, cached"
+    },
+    {
+      "id": "github",
+      "tier": "main",
+      "url": "https://api.github.com/search/repositories",
+      "documented": true,
+      "enabled": true,
+      "note": "topic queries: claude-skills, agent-skills, claude-code-plugin"
+    },
+    {
+      "id": "skills_sh_audit",
+      "tier": "extra",
+      "url": "https://skills.sh/tele/audit",
+      "documented": false,
+      "enabled": true,
+      "note": "audits Gen, Socket, Snyk; undocumented"
+    },
+    {
+      "id": "mkt_claude_plugins_community",
+      "tier": "marketplace",
+      "url": "https://github.com/anthropics/claude-plugins-community",
+      "documented": true,
+      "enabled": true,
+      "note": "marketplace.json read from the repository; mirror; passed Anthropic automatic checks, not official"
+    },
+    {
+      "id": "mkt_wshobson_agents",
+      "tier": "marketplace",
+      "url": "https://github.com/wshobson/agents",
+      "documented": true,
+      "enabled": true,
+      "note": "marketplace.json read from the repository"
+    },
+    {
+      "id": "mkt_alirezarezvani_claude_skills",
+      "tier": "marketplace",
+      "url": "https://github.com/alirezarezvani/claude-skills",
+      "documented": true,
+      "enabled": true,
+      "note": "marketplace.json read from the repository"
+    },
+    {
+      "id": "mkt_sickn33_agentic_awesome_skills",
+      "tier": "marketplace",
+      "url": "https://github.com/sickn33/agentic-awesome-skills",
+      "documented": true,
+      "enabled": true,
+      "note": "marketplace.json read from the repository; has a category field"
+    },
+    {
+      "id": "mkt_trailofbits_skills",
+      "tier": "marketplace",
+      "url": "https://github.com/trailofbits/skills",
+      "documented": true,
+      "enabled": true,
+      "note": "marketplace.json read from the repository; from a security company"
+    },
+    {
+      "id": "mkt_jeremylongshore_tons_of_skills",
+      "tier": "marketplace",
+      "url": "https://github.com/jeremylongshore/tons-of-skills-marketplace",
+      "documented": true,
+      "enabled": true,
+      "note": "marketplace.json read from the repository"
+    },
+    {
+      "id": "mkt_obra_superpowers",
+      "tier": "marketplace",
+      "url": "https://github.com/obra/superpowers-marketplace",
+      "documented": true,
+      "enabled": true,
+      "note": "marketplace.json read from the repository"
+    },
+    {
+      "id": "mkt_hashgraph_awesome_ai_plugins",
+      "tier": "marketplace",
+      "url": "https://github.com/hashgraph-online/awesome-ai-plugins",
+      "documented": true,
+      "enabled": true,
+      "note": "marketplace.json read from the repository; for Codex"
+    },
+    {
+      "id": "skillsmp",
+      "tier": "extra",
+      "url": "https://skillsmp.com/api/v1/skills/search",
+      "documented": true,
+      "enabled": true,
+      "min_interval": 2.0,
+      "note": "50 requests a day without a key; at most 21 results"
+    },
+    {
+      "id": "claude_plugins_dev",
+      "tier": "extra",
+      "url": "https://api.claude-plugins.dev/api/skills",
+      "documented": false,
+      "enabled": true,
+      "note": "the site is suspended, the API still works"
+    },
+    {
+      "id": "claudepluginhub",
+      "tier": "extra",
+      "url": "https://claudepluginhub.com/api/plugins",
+      "documented": false,
+      "enabled": true,
+      "note": "flags repositoryMismatch, hasBin, isVerifiedOrg"
+    },
+    {
+      "id": "skillsllm",
+      "tier": "extra",
+      "url": "https://skillsllm.com/api/skills",
+      "documented": false,
+      "enabled": true,
+      "note": "skills from 100 stars; daily securityStatus"
+    },
+    {
+      "id": "hol",
+      "tier": "extra",
+      "url": "https://hol.org/registry/api/v1/search",
+      "documented": false,
+      "enabled": true,
+      "note": "HOL registry"
+    },
+    {
+      "id": "curated_composio",
+      "tier": "curated",
+      "url": "https://github.com/ComposioHQ/awesome-claude-skills",
+      "documented": true,
+      "enabled": true,
+      "note": "curated list: being listed adds to reputation"
+    },
+    {
+      "id": "curated_hesreallyhim",
+      "tier": "curated",
+      "url": "https://github.com/hesreallyhim/awesome-claude-code",
+      "documented": true,
+      "enabled": true,
+      "note": "curated list: being listed adds to reputation"
+    },
+    {
+      "id": "curated_voltagent",
+      "tier": "curated",
+      "url": "https://github.com/VoltAgent/awesome-agent-skills",
+      "documented": true,
+      "enabled": true,
+      "note": "curated list: being listed adds to reputation"
+    },
+    {
+      "id": "curated_travisvn",
+      "tier": "curated",
+      "url": "https://github.com/travisvn/awesome-claude-skills",
+      "documented": true,
+      "enabled": true,
+      "note": "curated list: being listed adds to reputation"
+    },
+    {
+      "id": "curated_behisecc",
+      "tier": "curated",
+      "url": "https://github.com/BehiSecc/awesome-claude-skills",
+      "documented": true,
+      "enabled": true,
+      "note": "curated list: being listed adds to reputation"
+    },
+    {
+      "id": "curated_zhuyansen_video",
+      "tier": "curated",
+      "url": "https://github.com/zhuyansen/awesome-claude-video-skills",
+      "documented": true,
+      "enabled": true,
+      "note": "curated list: being listed adds to reputation; video skills"
+    },
+    {
+      "id": "habr_rss",
+      "tier": "reviews",
+      "url": "https://habr.com/ru/rss/search/",
+      "documented": true,
+      "enabled": true,
+      "min_interval": 10,
+      "note": "RSS search; HTML search is disallowed by robots.txt; at most once in 10 seconds"
+    },
+    {
+      "id": "habr_comments",
+      "tier": "reviews",
+      "url": "https://habr.com/kek/v2/articles/",
+      "documented": false,
+      "enabled": true,
+      "min_interval": 10,
+      "note": "internal API, may disappear"
+    },
+    {
+      "id": "vcru",
+      "tier": "reviews",
+      "url": "https://api.vc.ru/v2.31/search",
+      "documented": false,
+      "enabled": true,
+      "min_interval": 1.0,
+      "note": "not documented"
+    },
+    {
+      "id": "hn",
+      "tier": "reviews",
+      "url": "https://hn.algolia.com/api/v1/search",
+      "documented": true,
+      "enabled": true
+    },
+    {
+      "id": "devto",
+      "tier": "reviews",
+      "url": "https://dev.to/api/articles",
+      "documented": true,
+      "enabled": true
+    },
+    {
+      "id": "github_issues",
+      "tier": "reviews",
+      "url": "https://api.github.com/search/issues",
+      "documented": true,
+      "enabled": true,
+      "note": "complaints; malware, stealer"
+    }
+  ]
+}

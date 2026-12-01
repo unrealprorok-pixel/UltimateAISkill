@@ -16,10 +16,11 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 from uaslib import installer, jsonout, official, paths, pinning, quarantine, scanner  # noqa: E402
+from uaslib import search as finder  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib.http import HttpError, RateLimited  # noqa: E402
 from uaslib.ledger import InstallError, Ledger  # noqa: E402
-from uaslib.models import Capabilities, Finding, Severity, Verdict  # noqa: E402
+from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict  # noqa: E402
 from uaslib.scanner import evasion, manifests, typosquat  # noqa: E402
 from uaslib.targets import parse_target  # noqa: E402
 from uaslib.verdict import apply_raise, compute_verdict  # noqa: E402
@@ -81,8 +82,7 @@ def _github():
     return GitHub(default_http())
 
 
-RATE_LIMIT_HINT = ("GitHub API rate limit reached. Sign in with gh auth login or set GITHUB_TOKEN "
-                   "(or GH_TOKEN), then try again")
+RATE_LIMIT_HINT = finder.RATE_LIMIT_HINT
 
 
 def _remote(step, what: str):
@@ -159,6 +159,49 @@ def cmd_meta(args) -> None:
     result = _remote(lambda: quick.quick_check(target, gh, official_list=lst, popular=typosquat.load_popular(),
                                                official_marketplace_index=index), what)
     jsonout.emit(result)
+
+
+# GitHub allows 60 requests an hour without a token and a quick check costs about 4 of them.
+QUICK_CHECK_CAP_ANONYMOUS = 12
+QUICK_CHECK_CAP_TOKEN = 30
+MAX_SEARCH_LIMIT = 50
+
+
+def cmd_search(args) -> None:
+    queries = [q for q in args.query if q.strip()]
+    if not queries:
+        jsonout.fail("usage", "search needs a query")
+    if not 1 <= args.limit <= MAX_SEARCH_LIMIT:
+        jsonout.fail("usage", "--limit is from 1 to %d" % MAX_SEARCH_LIMIT)
+    if args.quick_check < 0:
+        jsonout.fail("usage", "--quick-check is 0 or more")
+    gh = _github()
+    http = gh.http
+    specs = finder.load_sources()
+    main = finder.build_providers(specs, http, gh, tiers={"main", "marketplace"})
+    extra = finder.build_providers(specs, http, gh, tiers={"extra"})
+    lst = official.load_official()
+    cap = QUICK_CHECK_CAP_TOKEN if getattr(http, "github_token", None) else QUICK_CHECK_CAP_ANONYMOUS
+    count = min(args.quick_check, cap)
+    popular, state = typosquat.load_popular(), {}
+
+    def check(c):  # the candidate's own repository and subpath only: the query never gets here
+        owner, repo = c.repo.split("/")
+        if "index" not in state and not official.is_official_repo(RepoRef(owner, repo), lst):
+            state["index"] = _official_index(gh)  # read once, only when a non-official one is checked
+        target = Target(kind="repo", repo=RepoRef(owner, repo, None, c.subpath), raw=c.repo)
+        return quick.quick_check(target, gh, official_list=lst, popular=popular,
+                                 official_marketplace_index=state.get("index", {}))
+
+    result = finder.run_search(queries, main, limit=args.limit, quick_check=count,
+                               quick_check_fn=check if count else None, extra_providers=extra,
+                               hide_red=args.hide_red, official_list=lst)
+    if count < args.quick_check:
+        result.warnings.append({"code": "quick_check_capped", "message": (
+            "The quick check was limited to %d candidates to stay within GitHub's request limit; sign in "
+            "with gh auth login or set GITHUB_TOKEN (or GH_TOKEN) to check more" % count)})
+    jsonout.emit({"candidates": result.candidates, "missing_sources": result.missing_sources,
+                  "warnings": result.warnings, "hidden_red": result.hidden_red})
 
 
 def _fetch_local(src: Path) -> None:
@@ -396,6 +439,12 @@ def build_parser() -> argparse.ArgumentParser:
     meta = sub.add_parser("meta", help="quick check of a GitHub link or plugin name, without downloading it")
     meta.add_argument("target")
     meta.set_defaults(func=cmd_meta)
+    search = sub.add_parser("search", help="look for skills and plugins in the catalogs and on GitHub")
+    search.add_argument("query", nargs="+", help="what to look for (several phrases: synonyms)")
+    search.add_argument("--quick-check", type=int, default=0, metavar="N", help="quick check of the top N")
+    search.add_argument("--limit", type=int, default=10)
+    search.add_argument("--hide-red", action="store_true", help="drop candidates whose quick check is red")
+    search.set_defaults(func=cmd_search)
     fetch = sub.add_parser("fetch", help="fetch a GitHub link or copy a local folder into quarantine")
     fetch.add_argument("target")
     fetch.add_argument("--ref", default=None, help="branch, tag or commit sha of a GitHub link")
