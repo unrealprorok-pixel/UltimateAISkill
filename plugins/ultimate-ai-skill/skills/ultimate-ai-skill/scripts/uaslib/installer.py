@@ -23,7 +23,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import frontmatter, quarantine
+from .install_checks import (check_ours, check_parents, checked_quarantine, hash_or_none, named_exactly,
+                             real_dest, skill_name, stored_verdict, unsafe)
 from .ledger import APP_DIRS, InstallError, Ledger, LedgerEntry, skills_dir, valid_name  # noqa: F401
 from .models import Verdict
 from .paths import user_home
@@ -106,129 +107,6 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _unsafe(path, why: str) -> InstallError:
-    return InstallError("unsafe_path", "%s: %s. Nothing was changed; check this folder yourself" % (path, why))
-
-
-def _check_parents(dest: Path) -> None:
-    """The app and skills folders above ``dest``, when they exist, must be folders; they may be the
-    user's own links to folders (R25a), but not dangling links or files."""
-    for d in (dest.parent.parent, dest.parent):
-        if os.path.lexists(d) and not d.is_dir():
-            raise _unsafe(d, "this is not a folder, or a link that leads to no folder")
-
-
-def _real_dest(dest: Path) -> Path:
-    """Where ``dest`` is on disk: its name in the resolved skills folder (the folder must exist)."""
-    try:
-        return dest.parent.resolve(strict=True) / dest.name
-    except (OSError, RuntimeError):
-        raise _unsafe(dest.parent, "this folder cannot be resolved") from None
-
-
-def _named_exactly(path: Path) -> bool:
-    """Its folder lists an entry spelled exactly like ``path``. On a case-insensitive file system
-    "xl" also finds "XL" -- a folder UltimateAISkill never creates, so never one of ours."""
-    try:
-        with os.scandir(path.parent) as it:
-            return any(e.name == path.name for e in it)
-    except OSError:
-        return False
-
-
-def _check_ours(dest: Path, real_path=None) -> Path:
-    """The resolved folder of a recorded copy that may be replaced or removed: ``dest`` is not a
-    link, is spelled on disk exactly as recorded, holds only plain files and folders, sits directly
-    in its resolved skills folder and, when ``real_path`` is given, is still the folder installed
-    there."""
-    if is_link(dest) or not dest.is_dir():
-        raise _unsafe(dest, "the skill folder is a link, a junction or not a folder")
-    if not _named_exactly(dest):
-        raise _unsafe(dest, "the folder there is spelled in another case, so it is not the one "
-                      "UltimateAISkill installed (it only creates lower-case names)")
-    real = _real_dest(dest)
-    if not same_path(resolved(dest), real):
-        raise _unsafe(dest, "the skill folder is not inside its skills folder")
-    if real_path is not None and not same_path(real, real_path):
-        raise _unsafe(dest, "it now leads to %s, not to the folder installed at %s: a linked folder "
-                      "above it was changed, so this may be another program's or person's folder"
-                      % (real, real_path))
-    if not plain_tree(real):
-        raise _unsafe(dest, "there is a link, junction or special file inside the skill folder")
-    return real
-
-
-def _hash_or_none(root) -> "str | None":
-    try:
-        return quarantine.tree_hash(root)
-    except OSError:
-        return None
-
-
-# ---- the checked quarantine ----------------------------------------------------------------------
-def _checked_quarantine(qid: str):
-    """(meta, files folder, tree hash) of a scanned skill quarantine whose files are unchanged (R25.1)."""
-    try:
-        quarantine._check_id(qid)
-    except ValueError:
-        raise InstallError("bad_id", "Invalid quarantine id") from None
-    try:
-        meta = quarantine.load_meta(qid)
-    except FileNotFoundError:
-        raise InstallError("not_found", "No such quarantine: %s" % qid) from None
-    except (OSError, ValueError, TypeError, KeyError):
-        raise InstallError("bad_quarantine", "The quarantine's meta.json cannot be read; fetch again") from None
-    if meta.kind != "skill":
-        raise InstallError("not_a_skill", "This quarantine holds a %s, not a skill" % meta.kind)
-    if not isinstance(meta.scan, dict) or "verdict" not in meta.scan:
-        raise InstallError("scan_required", "Run scan on this quarantine first: only a scanned copy is installed")
-    fdir = quarantine.files_dir(qid)
-    try:
-        plain = fdir.is_dir() and plain_tree(fdir)
-    except OSError:
-        plain = False
-    if not plain:
-        raise InstallError("hash_mismatch", "The quarantine holds links or special files that were not "
-                           "checked; nothing was installed")
-    current = _hash_or_none(fdir)
-    if current is None or current != meta.tree_hash:
-        raise InstallError("hash_mismatch", "The quarantined files changed after they were fetched, so "
-                           "they are not the checked copy; fetch and scan again")
-    if not meta.official and meta.scan.get("tree_hash") != current:
-        raise InstallError("scan_required", "The files changed after the last scan; run scan again")
-    return meta, fdir, current
-
-
-def _verdict(meta) -> Verdict:
-    """The stored verdict with the agent's raise applied; a raise is never a lowering."""
-    try:
-        verdict = Verdict(meta.scan["verdict"])
-    except (ValueError, TypeError):
-        raise InstallError("scan_required", "The stored scan result cannot be read; run scan again") from None
-    if meta.agent_raise:
-        try:
-            requested = Verdict(meta.agent_raise.get("to"))
-        except (ValueError, TypeError, AttributeError):
-            requested = Verdict.RED  # an unreadable raise counts as the highest one
-        try:
-            verdict = apply_raise(verdict, requested)
-        except ValueError:
-            pass  # a request below the stored verdict changes nothing
-    return verdict
-
-
-def _skill_name(fdir: Path) -> str:
-    try:
-        fields_, _body = frontmatter.parse((fdir / "SKILL.md").read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
-        fields_ = {}
-    name = fields_.get("name")
-    if not valid_name(name):  # candidate text is not echoed back
-        raise InstallError("invalid_name", "The name in SKILL.md is not a valid skill name "
-                           "(1-64 characters: a-z, 0-9 and '-'; not a device name like con or nul)")
-    return name
-
-
 # ---- install -------------------------------------------------------------------------------------
 @dataclass
 class _Step:
@@ -260,10 +138,10 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
         if not dest.parent.parent.parent.is_dir():
             raise InstallError("bad_target", "The folder to install into does not exist: %s"
                                % dest.parent.parent.parent)
-        _check_parents(dest)
+        check_parents(dest)
         where = resolved(dest.parent)
         if where is None:
-            raise _unsafe(dest.parent, "this folder cannot be resolved")
+            raise unsafe(dest.parent, "this folder cannot be resolved")
         folder = os.path.normcase(str(where / name))
         if folder in folders:  # e.g. ~/.agents/skills is a link to ~/.claude/skills
             first = folders[folder]
@@ -273,7 +151,7 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
         step = _Step(t, dest)
         folders[folder] = step
         if is_link(dest):
-            raise _unsafe(dest, "a link or junction has the skill's name")
+            raise unsafe(dest, "a link or junction has the skill's name")
         if os.path.lexists(dest):
             rec = recorded.get(key)
             if rec is None:
@@ -284,15 +162,15 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
                                        "for %s with replace" % (dest, via["path"], via["app"], via["app"]))
                 raise InstallError("name_conflict", "%s already exists and was not installed by "
                                    "UltimateAISkill; it is left as it is" % dest)
-            if not _named_exactly(dest):
+            if not named_exactly(dest):
                 raise InstallError("name_conflict", "%s is spelled in another case on disk, so it was "
                                    "not installed by UltimateAISkill; it is left as it is" % dest)
             if not replace:
                 raise InstallError("exists_use_replace", "%s was installed earlier; to reinstall it, "
                                    "ask again with replace" % dest)
-            step.real = _check_ours(dest, rec["real_path"])
+            step.real = check_ours(dest, rec["real_path"])
             step.replaced = True
-            step.modified = _hash_or_none(dest) != old.tree_hash
+            step.modified = hash_or_none(dest) != old.tree_hash
         steps.append(step)
     if old is not None and old.tree_hash != thash:  # one name, one version: the entry describes every copy
         others = [t["path"] for t in old.targets
@@ -310,14 +188,14 @@ def _stage(step: _Step, fdir: Path, thash: str) -> None:
         if not os.path.lexists(d):
             os.mkdir(d)
             step.created.append(d)
-    _check_parents(step.dest)
-    real = _real_dest(step.dest)
+    check_parents(step.dest)
+    real = real_dest(step.dest)
     if step.real is not None and not same_path(real, step.real):
-        raise _unsafe(step.dest, "the skills folder changed during the install")
+        raise unsafe(step.dest, "the skills folder changed during the install")
     step.real = real
     step.tmp = sibling(real, "new")
     shutil.copytree(str(fdir), str(step.tmp), symlinks=True)  # a link would be copied, never followed
-    if not plain_tree(step.tmp) or _hash_or_none(step.tmp) != thash:
+    if not plain_tree(step.tmp) or hash_or_none(step.tmp) != thash:
         raise InstallError("hash_mismatch", "The copy differs from the checked files; nothing was installed")
 
 
@@ -325,7 +203,7 @@ def _swap_in(step: _Step) -> None:
     """Old folder -> backup, new copy -> destination; the old folder is put back on failure."""
     real = step.real
     if step.replaced:
-        _check_ours(real, real)  # once more, right before the move
+        check_ours(real, real)  # once more, right before the move
         step.backup = sibling(real, "old")
         rename(real, step.backup)
     elif os.path.lexists(real):  # it appeared after the checks
@@ -390,15 +268,15 @@ def _left_behind(step: _Step, trash) -> list:
 
 def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str | None",
                   ledger: Ledger) -> dict:
-    meta, fdir, thash = _checked_quarantine(qid)
-    verdict = _verdict(meta)
+    meta, fdir, thash = checked_quarantine(qid)
+    verdict = stored_verdict(meta)
     reason = None
     if verdict == Verdict.RED:
         reason = override_red.strip() if isinstance(override_red, str) else ""
         if not reason:
             raise InstallError("red_requires_override", "The verdict is red: it is installed only if the "
                                "user explicitly overrides it and gives a reason")
-    name = _skill_name(fdir)
+    name = skill_name(fdir)
     old = ledger.get(name)  # reads and checks the whole ledger before anything is written
     steps = _plan(name, targets, replace, old, thash)
     now = _now()
@@ -464,13 +342,13 @@ def uninstall_skill(name: str, *, ledger: Ledger) -> dict:
         # the ledger already checked each path (R25.3); this second check does not depend on that code
         if (dest.name != name or dest.parent.name != "skills"
                 or dest.parent.parent.name != APP_DIRS.get(t["app"])):
-            raise _unsafe(dest, "the recorded path is not a skill folder of %s" % t["app"])
-        _check_parents(dest)
+            raise unsafe(dest, "the recorded path is not a skill folder of %s" % t["app"])
+        check_parents(dest)
         if not os.path.lexists(dest):
             skipped.append({"app": t["app"], "scope": t["scope"], "path": t["path"], "reason": "missing"})
             continue
-        real = _check_ours(dest, t["real_path"])
-        todo.append((t, real, _hash_or_none(real) != entry.tree_hash))
+        real = check_ours(dest, t["real_path"])
+        todo.append((t, real, hash_or_none(real) != entry.tree_hash))
     moved = []
     try:  # every copy is moved out of sight first, so a failure leaves all of them in place
         for t, real, modified in todo:
