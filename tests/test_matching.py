@@ -46,6 +46,16 @@ class TokenTest(unittest.TestCase):
                       ("test", "tester", "testers", "testing"), ("convert", "converter", "converting")):
             self.assertEqual({stem(w) for w in group}, {stem(group[0])}, group)
 
+    def test_exceptions_hold_through_inflections_and_short_roots_agree(self):
+        # fix round 2 (NB4)
+        for group in (("letter", "lettering", "letters"), ("border", "bordered"), ("number", "numbered", "numbering"),
+                      ("master", "mastering"), ("summer", "summering"), ("docker", "dockers"),
+                      ("make", "maker", "making", "makes", "makers"), ("code", "coder", "coding", "codes", "coders")):
+            self.assertEqual({stem(w) for w in group}, {stem(group[0])}, group)
+        for a, b in (("lettering", "let"), ("bordered", "bord"), ("numbered", "numb"), ("mastering", "mast"),
+                     ("summering", "sum")):
+            self.assertNotEqual(stem(a), stem(b), (a, b))
+
     def test_stemming_makes_no_false_relatives(self):
         # fix round 1 (M2): a minimum stem length and a few exceptions
         for a, b in (("docker", "dock"), ("string", "str"), ("news", "new"), ("hammer", "ham"),
@@ -223,6 +233,16 @@ class RobotsTest(unittest.TestCase):
         self.assertFalse(robots_allows(parse_robots("User-agent: *\nDisallow: /%c3%a4/\n"), "/\u00e4/x"))
         # a reserved character stays encoded: %2F is not a path separator
         self.assertTrue(robots_allows(parse_robots("User-agent: *\nDisallow: /a%2Fb\n"), "/a/b"))
+
+    def test_a_long_pattern_in_another_agents_group_is_ignored(self):
+        # fix round 2 (NB5): only the groups that apply to us can close everything
+        long = "/" + "a" * 3000
+        others = "User-agent: OtherBot\nDisallow: %s\n\nUser-agent: *\nDisallow: /api/\n" % long
+        rules = parse_robots(others)
+        self.assertTrue(robots_allows(rules, "/sitemap.xml"))
+        self.assertFalse(robots_allows(rules, "/api/x"))
+        ours = "User-agent: *\nDisallow: %s\nAllow: /\n" % long
+        self.assertFalse(robots_allows(parse_robots(ours), "/sitemap.xml"))
 
     def test_our_product_token_with_a_version(self):
         # fix round 1 (M8)

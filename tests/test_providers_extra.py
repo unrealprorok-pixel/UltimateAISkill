@@ -418,6 +418,17 @@ class AuditTest(unittest.TestCase):
             codes = {(w["code"], w["source"]) for w in warnings}
             self.assertIn(("third_party_lookup_failed", "skills_sh_audit"), codes, failure)
 
+    def test_the_audit_never_follows_a_redirect(self):
+        # Task 21b fix round 2: /tele/audit goes through the skills.sh request path (deny-list, no redirect)
+        http = FakeHttp({self.URL: HttpError("redirect refused", 301, self.URL)})
+        warnings = []
+        self.assertEqual(third_party_findings("anthropics/skills", ["xlsx"], http, warnings=warnings), [])
+        self.assertIs(http.redirects[self.URL], False)
+        self.assertIn(("third_party_lookup_failed", "skills_sh_audit"), {(w["code"], w["source"]) for w in warnings})
+        found, http = self.find(audit_body("critical"))  # an ordinary answer still works
+        self.assertEqual(len(found), 1)
+        self.assertIs(http.redirects[self.URL], False)
+
     def test_failure_without_a_warnings_list_does_not_raise(self):
         self.assertEqual(third_party_findings("anthropics/skills", ["xlsx"], FakeHttp({})), [])
 

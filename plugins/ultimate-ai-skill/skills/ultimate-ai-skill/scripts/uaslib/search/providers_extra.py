@@ -28,6 +28,7 @@ from . import merge
 from .providers_main import (
     RISK_LEVELS, MAX_ITEMS, Skillselion, _answer, _github_ref, _items, _json_or_none, _kind, _query_text, _risk, _str,
 )
+from .providers_skills_sh import skills_sh_get
 from .registry import clean_text, load_sources, normalize_repo, register, sanitize_candidate, valid_repo, valid_subpath
 
 SKILLSMP_API = "https://skillsmp.com/api/v1/skills/search"
@@ -564,7 +565,9 @@ def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: 
 
     if "skills_sh_audit" in enabled and names:
         try:
-            data = _json_or_none(http.get_text(audit_url(repo, names), max_bytes=AUDIT_MAX_BYTES))
+            # the same request path as the catalog: no denied path, no redirect followed (a 30x fails)
+            body = skills_sh_get(http, audit_url(repo, names), allow_query=True, max_bytes=AUDIT_MAX_BYTES)
+            data = _json_or_none(body.decode("utf-8", errors="replace"))
             if not isinstance(data, dict):
                 raise HttpError("unexpected response", None, SKILLS_SH_AUDIT)
             seen = set()

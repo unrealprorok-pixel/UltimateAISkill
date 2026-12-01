@@ -7,8 +7,9 @@ and paths alike (RFC 9309 2.2.2: ``%62%61%7A`` is ``baz``; a reserved character 
 encoded). A leading byte order mark is ignored.
 
 Failing closed: a file longer than ``MAX_CHARS`` (more than the 500 KiB the RFC asks a crawler to read),
-with more than ``MAX_RULES`` rules for us, or with a pattern longer than ``MAX_PATTERN`` is never half read:
-it gives a single "disallow everything" rule (only ``/robots.txt`` itself stays allowed).
+with more than ``MAX_RULES`` rules for us, or with a pattern longer than ``MAX_PATTERN`` in a group that
+applies to us is never half read: it gives a single "disallow everything" rule (only ``/robots.txt`` itself
+stays allowed). Other agents' groups are not looked at.
 
 The standard library's ``urllib.robotparser`` is not used because before Python 3.14 it applies the first
 matching rule, so a leading ``Allow: /`` (as on skills.sh) would allow ``/api/`` as well.
@@ -70,17 +71,15 @@ def read_robots(text, product: str = PRODUCT) -> tuple[list[tuple[bool, str]], b
             agents.append(value.strip() if value.strip() == "*" else _token(value))
         elif key in ("allow", "disallow"):
             in_rules = True
-            if agents and value:
-                if len(value) > MAX_PATTERN:
-                    return list(DISALLOW_ALL), True
-                rules.append((key == "allow", normalize(value)))
+            if agents and value:  # an over-long pattern is kept as None: it closes everything only if it is ours
+                rules.append((key == "allow", normalize(value) if len(value) <= MAX_PATTERN else None))
     if agents:
         groups.append((agents, rules))
     token = _token(product)
     named = [rs for names, rs in groups if token in names]
     chosen = named or [rs for names, rs in groups if "*" in names]
     out = [r for rs in chosen for r in rs]
-    if len(out) > MAX_RULES:
+    if len(out) > MAX_RULES or any(pattern is None for _allow, pattern in out):
         return list(DISALLOW_ALL), True
     return out, bool(groups)
 

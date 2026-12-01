@@ -48,6 +48,8 @@ STEM_EXCEPTIONS = frozenset({
     "почти",
 })
 MIN_STEM = 4  # -ing, -ed, -er come off only when at least this much is left (string stays string)
+# Short roots that MIN_STEM would split from their own forms: the whole family gets one stem.
+STEM_MAP = dict.fromkeys(("make", "maker", "making"), "mak") | dict.fromkeys(("code", "coder", "coding", "coded"), "cod")
 _RU_ENDINGS = tuple(sorted((
     "иями", "ями", "ами", "ией", "иям", "иях", "ого", "его", "ому", "ему", "ыми", "ими", "ать", "ять", "ить",
     "еть", "ия", "ии", "ию", "ие", "ий", "ая", "яя", "ое", "ее", "ые", "ой", "ей", "ом", "ем", "ам", "ям",
@@ -84,12 +86,16 @@ def stem(word: str) -> str:
             w = w[:-1]
         if w in STEM_EXCEPTIONS:  # dockers -> docker
             return w
+        if w in STEM_MAP:  # makers -> maker -> mak
+            return STEM_MAP[w]
         stripped = True
         while stripped:
             stripped = False
             for suffix in ("ing", "ed", "er"):
                 if w.endswith(suffix) and len(w) - len(suffix) >= MIN_STEM:
                     w = w[:-len(suffix)]
+                    if w in STEM_EXCEPTIONS:  # lettering -> letter, never let
+                        return w
                     if w[-1] == w[-2] and w[-1] not in "lsz":
                         w = w[:-1]  # running -> run
                     stripped = True

@@ -53,8 +53,11 @@ RAW = "https://raw.githubusercontent.com"
 SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 
 # robots.txt of skills.sh disallows these (checked 2026-12-01); they are never requested whatever robots.txt
-# says now. A prefix match on the lowercased path, so a little wider than robots.txt (/apis/... too).
-DENIED_PREFIXES = ("/api", "/search", "/internal", "/debug-security")
+# says now, on the lowercased path. /api, /internal and /debug-security: the folder itself and everything in
+# it (an owner such as apify or internalai is a real publisher). /search: any path that starts with it, as
+# robots.txt's "Disallow: /search" means (/searchkit/... too).
+DENIED_FOLDERS = ("/api", "/internal", "/debug-security")
+DENIED_PREFIXES = ("/search",)
 ROBOTS_MAX_BYTES = 500_000
 INDEX_MAX_BYTES = 200_000  # 416 bytes today
 FILE_MAX_BYTES = 5_000_000  # 0.9 MB each today
@@ -62,7 +65,8 @@ TOTAL_MAX_BYTES = 10_000_000  # all skills sitemaps together
 MAX_FILES = 10  # 2 today
 MAX_URLS_PER_FILE = 50_000  # the sitemap protocol's own limit (10,000 per file today)
 MAX_ENTRIES = 100_000  # 20,000 today
-MAX_DEPTH = 3  # <urlset><url><loc>: anything deeper refuses the file
+MAX_DEPTH = 3  # <urlset><url><loc>: deeper elements (<image:image><image:loc>, ...) are skipped
+MAX_NESTING = 16  # nesting past this refuses the file (no sitemap nests that deep): memory stays bounded
 MAX_ELEMENTS = 300_000  # elements in one sitemap file (50,000 URLs with loc, lastmod, changefreq, priority)
 PAGE_MAX_BYTES = 1_000_000  # 84 KB today
 MAX_LD_BLOCKS, MAX_LD_CHARS = 10, 100_000
@@ -88,18 +92,23 @@ _KEY_RE = re.compile(r"[a-z0-9._-]{1,100}/[a-z0-9._-]{1,100}/[a-z0-9._-]{1,100}\
 
 
 # ---- addresses ------------------------------------------------------------------------------------
-def _split(url):
-    """``urlsplit`` of a plain https address on our host, or None (userinfo, port, query, fragment, odd
-    characters and other hosts are refused)."""
-    if not isinstance(url, str) or not url or len(url) > 400 or "?" in url or "#" in url:
+def _split(url, allow_query: bool = False):
+    """``urlsplit`` of a plain https address on our host, or None. Userinfo, a port, a fragment, odd
+    characters, other hosts, and a path with ``%``, ``//`` or a ``.``/``..`` segment are refused; a query only
+    with ``allow_query`` (the audit lookup, whose query is built by ``urlencode``)."""
+    if not isinstance(url, str) or not url or len(url) > (2000 if allow_query else 400) or "#" in url:
         return None
-    if any(ord(c) <= 32 or ord(c) >= 127 or c in "\\%<>\"'`{}|^" for c in url):
+    if not allow_query and "?" in url:
+        return None
+    if any(ord(c) <= 32 or ord(c) >= 127 or c in "\\<>\"'`{}|^" for c in url):
         return None
     try:
         parts = urllib.parse.urlsplit(url)
     except ValueError:
         return None
-    if parts.scheme != "https" or parts.netloc.lower() != HOST:
+    if parts.scheme != "https" or parts.netloc.lower() != HOST or "%" in parts.path or "//" in parts.path:
+        return None
+    if any(seg in (".", "..") for seg in parts.path.split("/")):
         return None
     return parts
 
@@ -126,14 +135,29 @@ def page_url(owner: str, repo: str, skill: str) -> str:
     return "%s/%s/%s/%s" % (SITE, owner, repo, skill)
 
 
-def _site_path(url) -> str | None:
-    parts = _split(url)
+def _site_path(url, allow_query: bool = False) -> str | None:
+    parts = _split(url, allow_query)
     return parts.path if parts and parts.path.startswith("/") else None
 
 
 def denied(path) -> bool:
-    """True for a path we never request on skills.sh, whatever its robots.txt says (``DENIED_PREFIXES``)."""
-    return not isinstance(path, str) or not path.startswith("/") or path.lower().startswith(DENIED_PREFIXES)
+    """True for a path we never request on skills.sh, whatever its robots.txt says: ``DENIED_FOLDERS`` and
+    what is in them, anything starting with ``DENIED_PREFIXES``, and any path with ``//`` or a ``.``/``..``
+    segment, or with ``%`` (it could be read as another path; none of our addresses has one)."""
+    if not isinstance(path, str) or not path.startswith("/") or "//" in path or "%" in path:
+        return True
+    if any(seg in (".", "..") for seg in path.split("/")):
+        return True
+    low = path.lower()
+    return low.startswith(DENIED_PREFIXES) or any(low == d or low.startswith(d + "/") for d in DENIED_FOLDERS)
+
+
+def skills_sh_get(http, url: str, *, allow_query: bool = False, **kw) -> bytes:
+    """Every request to www.skills.sh (the catalog and the audit lookup): never a denied path, never a
+    redirect (a 30x is an ``HttpError`` with its status)."""
+    if denied(_site_path(url, allow_query)):
+        raise HttpError("a path skills.sh does not allow", None, str(url)[:200])
+    return http.get_bytes(url, follow_redirects=False, **kw)
 
 
 # ---- sitemaps (XML) -------------------------------------------------------------------------------
@@ -147,8 +171,10 @@ def _local(tag: str) -> tuple[str, str]:
 def _locs(body, root_name: str, item_name: str, limit: int, max_bytes: int) -> list[str]:
     """The ``<loc>`` texts of ``<root><item><loc>`` (at most ``limit``). A body over ``max_bytes``, with a
     NUL, not UTF-8, with a document type or entity declaration, not well-formed, with another root, nested
-    deeper than ``MAX_DEPTH`` or with more than ``MAX_ELEMENTS`` elements is refused with ValueError. The
-    parser is fed in pieces and stops at the limit."""
+    deeper than ``MAX_NESTING`` or with more than ``MAX_ELEMENTS`` elements is refused with ValueError.
+    Elements deeper than ``MAX_DEPTH`` (sitemap extensions such as images) are skipped, and every finished
+    element below an item is dropped at once, so memory stays bounded. The parser is fed in pieces and
+    stops at the limit."""
     if not isinstance(body, (bytes, bytearray)) or not body or len(body) > max_bytes or b"\x00" in body:
         raise ValueError("bad sitemap body")
     try:
@@ -159,30 +185,32 @@ def _locs(body, root_name: str, item_name: str, limit: int, max_bytes: int) -> l
         raise ValueError("a sitemap with a DTD or entities is refused")
     parser = ET.XMLPullParser(events=("start", "end"))
     out: list[str] = []
-    path: list[str] = []
+    stack: list = []  # (local name, element) of the open elements, the root first
     root = None
     elements = 0
     try:
         for i in range(0, len(text), _CHUNK):
             parser.feed(text[i:i + _CHUNK])
             for event, elem in parser.read_events():
-                ns, name = _local(elem.tag)
                 if event == "start":
                     elements += 1
-                    if len(path) >= MAX_DEPTH or elements > MAX_ELEMENTS:
+                    if len(stack) >= MAX_NESTING or elements > MAX_ELEMENTS:
                         raise ValueError("sitemap nested too deep or with too many elements")
-                    if not path:
+                    ns, name = _local(elem.tag)
+                    if not stack:
                         if name != root_name or ns not in ("", SITEMAP_NS):
                             raise ValueError("not a %s" % root_name)
                         root = elem
-                    path.append(name)
+                    stack.append((name, elem))
                     continue
-                if path == [root_name, item_name, "loc"]:
+                if (len(stack) == MAX_DEPTH and stack[1][0] == item_name and stack[2][0] == "loc"):
                     out.append((elem.text or "").strip())
                     if len(out) >= limit:
                         return out
-                path.pop()
-                if len(path) == 1 and root is not None:
+                stack.pop()
+                if len(stack) >= 2:
+                    del stack[-1][1][-1]  # a finished element below an item (loc, image:image, ...): dropped
+                elif len(stack) == 1 and root is not None:
                     root.clear()  # a finished item is not kept: memory stays flat
         parser.close()
     except ET.ParseError:
@@ -436,16 +464,15 @@ class SkillsShSitemap:
         self._rules: list = []
         self._files_failed = False
         self._refused: int | None = None
+        self._redirected: int | None = None
         self._pages_stopped = self._raw_stopped = False
         self._pages_used = self._raw_used = 0
         self._tried: set[str] = set()
 
     # -- the sitemap
     def _get(self, url: str, **kw):
-        """Every skills.sh request: never a denied path, never a redirect (a 30x is an HttpError)."""
-        if denied(_site_path(url)):
-            raise HttpError("a path skills.sh does not allow", None, url)
-        return self.http.get_bytes(url, follow_redirects=False, **kw)
+        """Every skills.sh request of the catalog goes through ``skills_sh_get``."""
+        return skills_sh_get(self.http, url, **kw)
 
     def _robots(self) -> list:
         """The rules for us. Stricter than RFC 9309 on purpose: robots.txt missing (any 4xx), unreachable,
@@ -521,6 +548,8 @@ class SkillsShSitemap:
                 self.cache.block_pages()
             elif err.status is None and not isinstance(err, TooLarge):
                 self._pages_stopped = True  # timeout or network failure: no more pages this run
+            elif isinstance(err.status, int) and 300 <= err.status < 400:
+                self._redirected = err.status  # not followed: reported with the warnings
             return False
         except Exception:  # noqa: BLE001  (a page is extra: its failure never fails the search)
             self._pages_stopped = True
@@ -621,6 +650,9 @@ class SkillsShSitemap:
         if self._refused is not None:
             notes.append("skills.sh refused a skill page (HTTP %d): no install counts from pages for a day"
                          % self._refused)
+        if self._redirected is not None:
+            notes.append("skills.sh answered a skill page with a redirect (HTTP %d), which is not followed: "
+                         "no install count for it" % self._redirected)
         if notes:
             self.warnings.append({"code": "source_partial", "source": self.id,
                                   "message": "skills_sh_sitemap: " + "; ".join(notes)})

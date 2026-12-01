@@ -24,8 +24,8 @@ from uaslib.search import run_search  # noqa: E402
 from uaslib.search import providers_skills_sh as ps  # noqa: E402
 from uaslib.search.matching import load_synonyms  # noqa: E402
 from uaslib.search.providers_skills_sh import (  # noqa: E402
-    DescriptionCache, SkillsShSitemap, page_url, parse_sitemap_index, parse_skill_page, parse_skills_sitemap,
-    skill_from_url, skill_md_description,
+    DescriptionCache, SkillsShSitemap, _site_path, denied, page_url, parse_sitemap_index, parse_skill_page,
+    parse_skills_sitemap, skill_from_url, skill_md_description,
 )
 from uaslib.search.registry import SourceSpec, build_providers, load_sources  # noqa: E402
 
@@ -179,6 +179,21 @@ class HostileSitemapTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_skills_sitemap(body)
             self.assertLess(time.monotonic() - t, 3)
+
+    def test_sitemap_extensions_are_skipped_not_refused(self):
+        # fix round 2 (NB3): <image:image><image:loc> and other deeper elements are ignored, bounded
+        ext = ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+               'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">'
+               '<url><loc>https://www.skills.sh/a/b/c</loc><lastmod>2026-12-01</lastmod>'
+               '<image:image><image:loc>https://www.skills.sh/x/y/not-a-skill</image:loc>'
+               '<image:caption><b><i>deep</i></b></image:caption></image:image></url>'
+               '<url><loc>https://www.skills.sh/d/e/f</loc></url></urlset>').encode()
+        self.assertEqual(parse_skills_sitemap(ext), [("a", "b", "c"), ("d", "e", "f")])
+        many = ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://www.skills.sh/a/b/c'
+                '</loc>' + "<x><y>z</y></x>" * 120_000 + "</url></urlset>").encode()
+        t = time.monotonic()
+        self.assertEqual(parse_skills_sitemap(many), [("a", "b", "c")])
+        self.assertLess(time.monotonic() - t, 5)
 
     def test_more_urls_than_the_cap_within_the_size_cap_are_cut_fast(self):
         n = ps.MAX_URLS_PER_FILE + 10_000
@@ -381,6 +396,52 @@ class ProviderTest(Base):
             with self.assertRaises(HttpError):
                 q.search("excel", 10)
             self.assertEqual(http.requests, [])
+
+    def test_the_deny_list_blocks_the_denied_folders_only(self):
+        # fix round 2 (NB1): owners such as apify or internalai are real publishers that robots.txt allows
+        for path in ("/api", "/api/", "/api/x", "/API/x", "/internal", "/internal/x", "/debug-security",
+                     "/debug-security/x", "/search", "/search/x", "/searchkit/a/b", "/SEARCH"):
+            self.assertTrue(denied(path), path)
+        for path in ("/apify/actor/x", "/apidog/a/b", "/internalai/a/b", "/debug-securityx/k/x", "/x/api/y",
+                     "/sitemap.xml", "/tele/audit"):
+            self.assertFalse(denied(path), path)
+        paths = ["apify/actor/excel-a", "apidog/skills/excel-b", "internalai/kit/excel-c",
+                 "debug-securityx/k/excel-d", "ok/kit/excel-e", "searchkit/kit/excel-f"]
+        routes = self.routes(paths)  # the real robots.txt of skills.sh
+        for path in paths:
+            routes[SKILLS_SH + "/" + path] = page_html(SKILLS_SH + "/" + path)
+        p = self.provider(routes)
+        got = {c.repo: c.installs for c in p.search("excel", 10)}
+        self.assertEqual(self.pages_asked(p.http), [SKILLS_SH + "/" + x for x in paths[:5]])
+        self.assertEqual(got["apify/actor"], 1234)
+        self.assertIsNone(got["searchkit/kit"])  # robots.txt: Disallow: /search is a prefix
+
+    def test_double_slashes_and_dot_segments_are_refused(self):
+        # fix round 2 (NB2)
+        for path in ("//api/x", "/./api/x", "/x/../api/x", "/x//y", "/x/.", "/x/..", "/%61pi/x", "/api%2Fx"):
+            self.assertTrue(denied(path), path)
+        for url in ("https://www.skills.sh//api/sitemap.xml", "https://www.skills.sh/./api/sitemap.xml",
+                    "https://www.skills.sh/x/../api/sitemap.xml", "https://www.skills.sh/x//sitemap.xml"):
+            self.assertIsNone(_site_path(url), url)
+            http = FakeHttp(self.routes())
+            q = SkillsShSitemap(SourceSpec("skills_sh_sitemap", "main", url, True, True), http, None, pages=True,
+                                cache=DescriptionCache(self.cache_file), synonyms=load_synonyms())
+            with self.assertRaises(HttpError):
+                q.search("excel", 10)
+            self.assertEqual(http.requests, [], url)
+
+    def test_a_page_redirect_is_reported(self):
+        # fix round 2 (NB6): not followed, and said so
+        routes = self.routes()
+        routes[SKILLS_SH + "/acme/tools/excel-report"] = HttpError("redirect refused", 301)
+        routes[SKILLS_SH + "/delta/x/csv-cleaner"] = page_html(SKILLS_SH + "/delta/x/csv-cleaner")
+        p = self.provider(routes)
+        got = {c.subpath: c.installs for c in p.search("excel", 10)}
+        self.assertIsNone(got["excel-report"])
+        self.assertEqual(got["csv-cleaner"], 1234)  # a redirect is not a refusal: the next page is read
+        notes = [w for w in p.warnings if w["code"] == "source_partial"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("redirect", notes[0]["message"])
 
     def test_a_byte_order_mark_in_robots_txt_keeps_its_rules(self):
         real = (RESPONSES / "skills_sh_robots.txt").read_text(encoding="utf-8")
