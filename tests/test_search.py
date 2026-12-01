@@ -21,7 +21,7 @@ from uaslib.scanner import scan  # noqa: E402
 from uaslib.search import (  # noqa: E402
     SearchResult, merge, per_source, rank, run_search, score,
 )
-from uaslib.search.providers_main import SkillsSh, skills_sh_url  # noqa: E402
+from uaslib.search.providers_main import AITMPL_API, SkillsSh, skills_sh_url  # noqa: E402
 from uaslib.search.registry import (  # noqa: E402
     SourceSpec, build_providers, clean_text, load_sources, sanitize_candidate,
 )
@@ -441,7 +441,8 @@ class CliSearchTest(unittest.TestCase):
     def setUp(self):
         self.cli = load_cli()
         sample = (RESPONSES / "skills_sh_excel.json").read_text(encoding="utf-8")
-        self.routes = {skills_sh_url("excel"): sample}
+        self.routes = {skills_sh_url("excel"): sample,
+                       AITMPL_API: (RESPONSES / "aitmpl_excel.json").read_text(encoding="utf-8")}
         for topic in ("claude-skills", "agent-skills", "claude-code-plugin"):
             body = (RESPONSES / ("github_excel_%s.json" % topic)).read_text(encoding="utf-8")
             self.routes[GitHub.search_repos_url('"excel" topic:' + topic, per_source(10), sort="stars")] = body
@@ -475,7 +476,8 @@ class CliSearchTest(unittest.TestCase):
 
     def test_the_query_goes_only_to_the_providers(self):
         needle = "needle9"
-        routes = {skills_sh_url(needle): (RESPONSES / "skills_sh_excel.json").read_text(encoding="utf-8")}
+        routes = {skills_sh_url(needle): (RESPONSES / "skills_sh_excel.json").read_text(encoding="utf-8"),
+                  AITMPL_API: (RESPONSES / "aitmpl_excel.json").read_text(encoding="utf-8")}
         for topic in ("claude-skills", "agent-skills", "claude-code-plugin"):
             body = (RESPONSES / ("github_excel_%s.json" % topic)).read_text(encoding="utf-8")
             routes[GitHub.search_repos_url('"%s" topic:%s' % (needle, topic), per_source(10), sort="stars")] = body
@@ -492,7 +494,7 @@ class CliSearchTest(unittest.TestCase):
         self.assertEqual(len(seen), 2)
         self.assertFalse([s for s in seen if needle in s])
         self.assertNotIn(needle, json.dumps(out["candidates"]))
-        self.assertEqual({u.split("/")[2] for u in http.requests}, {"skills.sh", "api.github.com"})
+        self.assertEqual({u.split("/")[2] for u in http.requests}, {"skills.sh", "api.github.com", "www.aitmpl.com"})
 
     def test_quick_check_is_wired_to_meta_through_a_target(self):
         seen = []

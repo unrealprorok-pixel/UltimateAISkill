@@ -1,0 +1,38 @@
+{
+ "_synthetic": "SYNTHETIC sample written by hand from the documented shape (https://claudeskills.info/llms.txt); not recorded: robots.txt of this host disallows its API path for our User-Agent.",
+ "total": 2,
+ "limit": 50,
+ "offset": 0,
+ "results": [
+  {
+   "slug": "anthropics-xlsx",
+   "name": "xlsx",
+   "description": "Create and edit Excel spreadsheets.",
+   "category": "data",
+   "type": "skill",
+   "confidence": "high",
+   "origin": "catalog",
+   "stars": 9876,
+   "featured": 0,
+   "source": {
+    "repo": "anthropics/skills",
+    "url": "https://github.com/anthropics/skills/tree/HEAD/skills/xlsx"
+   }
+  },
+  {
+   "slug": "example-org-excel-helper",
+   "name": "excel-helper",
+   "description": "Excel pivot table helper.",
+   "category": "data",
+   "type": "skill",
+   "confidence": "high",
+   "origin": "catalog",
+   "stars": 14,
+   "featured": 0,
+   "source": {
+    "repo": "example-org/excel-helper",
+    "url": "https://github.com/example-org/excel-helper/tree/HEAD/skills/excel-helper"
+   }
+  }
+ ]
+}

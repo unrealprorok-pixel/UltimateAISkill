@@ -1,0 +1,48 @@
+{
+ "_synthetic": "SYNTHETIC sample written by hand from the documented shape (llms.txt); not recorded: robots.txt of this host disallows its API path for our User-Agent.",
+ "total": 3,
+ "listings": [
+  {
+   "id": "anthropics-skills-xlsx",
+   "name": "xlsx",
+   "type": "skill",
+   "description": "Create and edit Excel spreadsheets with formulas and charts.",
+   "repo": "anthropics/skills",
+   "path": "skills/xlsx",
+   "url": "https://skillselion.com/skills/anthropics/skills/xlsx",
+   "installs": 120345,
+   "stars": 9876,
+   "riskLevel": "low",
+   "verifiedSafe": true,
+   "trustScore": 92
+  },
+  {
+   "id": "example-org-excel-helper",
+   "name": "excel-helper",
+   "type": "skill",
+   "description": "Helps with Excel pivot tables.",
+   "repo": "example-org/excel-helper",
+   "path": "",
+   "url": "https://skillselion.com/skills/example-org/excel-helper",
+   "installs": 512,
+   "stars": 14,
+   "riskLevel": "medium",
+   "verifiedSafe": false,
+   "trustScore": 55
+  },
+  {
+   "id": "example-org-sheet-tools",
+   "name": "sheet-tools",
+   "type": "skill",
+   "description": "Spreadsheet utilities.",
+   "repo": "example-org/tools",
+   "path": "skills/sheet-tools",
+   "url": "https://skillselion.com/skills/example-org/tools/sheet-tools",
+   "installs": 40,
+   "stars": 3,
+   "riskLevel": "high",
+   "verifiedSafe": false,
+   "trustScore": 20
+  }
+ ]
+}

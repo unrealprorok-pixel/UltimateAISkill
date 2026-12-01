@@ -1,0 +1,23 @@
+{
+ "_synthetic": "SYNTHETIC sample written by hand from the documented shape (https://claudeskills.info/llms.txt); not recorded: robots.txt of this host disallows its API path for our User-Agent.",
+ "total": 1,
+ "limit": 50,
+ "offset": 0,
+ "results": [
+  {
+   "slug": "example-org-office-suite",
+   "name": "office-suite",
+   "description": "Plugin with Excel and Word helpers.",
+   "category": "productivity",
+   "type": "plugin",
+   "confidence": "high",
+   "origin": "catalog",
+   "stars": 321,
+   "featured": 0,
+   "source": {
+    "repo": "example-org/office-suite",
+    "url": "https://github.com/example-org/office-suite"
+   }
+  }
+ ]
+}

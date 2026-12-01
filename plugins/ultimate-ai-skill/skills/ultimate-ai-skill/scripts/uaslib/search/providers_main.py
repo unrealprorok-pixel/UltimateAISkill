@@ -1,4 +1,5 @@
-"""Main sources: skills.sh and GitHub topic search.
+"""Main sources: skills.sh, GitHub topic search and the aggregators (skillselion,
+claudeskills.info, aitmpl).
 
 A provider only reads: it asks its catalog for the user's query and turns the answer into
 Candidates, every one passed through ``sanitize_candidate`` (a catalog is a stranger). An empty or
@@ -8,12 +9,13 @@ report as a missing source.
 from __future__ import annotations
 
 import json
+import math
 import urllib.parse
 
 from ..http import HttpError, RateLimited
 from ..models import Candidate
 from . import RATE_LIMIT_HINT, merge
-from .registry import clean_text, register, sanitize_candidate, valid_repo
+from .registry import clean_text, count_or_none, register, sanitize_candidate, valid_repo
 
 SKILLS_SH_API = "https://skills.sh/api/search"
 GITHUB_TOPICS = (("claude-skills", "skill"), ("agent-skills", "skill"), ("claude-code-plugin", "plugin"))
@@ -135,3 +137,315 @@ class GitHubSearch:
             name=item.get("name") if isinstance(item.get("name"), str) else repo.split("/")[1], kind=kind,
             repo=repo, url=item.get("html_url"), description=item.get("description"), sources=[self.id],
             stars=item.get("stargazers_count"), updated_at=item.get("pushed_at"), flags=flags), self.hosts)
+
+
+# ---- aggregators ----------------------------------------------------------------------------------
+# Everything below is third-party data. The risk and trust fields of a catalog go into ``flags`` as
+# information only: they are never read as "safe", never set ``official`` or ``quick_check``, and the
+# verdict (Task 19) can only be raised by them.
+SKILLSELION_API = "https://skillselion.com/api/v1/listings"
+CLAUDESKILLS_API = "https://claudeskills.info/api/v1/search"
+CLAUDESKILLS_TYPES = ("skill", "plugin")
+CLAUDESKILLS_LIMIT = 50
+AITMPL_API = "https://www.aitmpl.com/api/v1/catalog.json"
+AITMPL_MAX_BYTES = 20_000_000
+MAX_ITEMS = 1000  # items read from one answer of a search API
+MAX_CATALOG_ITEMS = 20_000  # items read from the aitmpl catalog (2,100 today)
+ENVELOPE_KEYS = ("results", "data", "items", "listings", "components")
+RISK_LEVELS = {"low": "low", "info": "low", "informational": "low", "medium": "medium", "moderate": "medium",
+               "high": "high", "critical": "critical", "severe": "critical"}
+
+
+def _items(data, depth: int = 0):
+    """The list of entries of an answer: the answer itself, or the list under ``results``, ``data``,
+    ``items``, ``listings`` or ``components`` (``data`` may wrap another envelope). None when the
+    shape is something else; an empty list is a real empty answer."""
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict) and depth < 2:
+        for key in ENVELOPE_KEYS:
+            value = data.get(key)
+            if isinstance(value, list):
+                return value
+            if isinstance(value, dict):
+                found = _items(value, depth + 1)
+                if found is not None:
+                    return found
+    return None
+
+
+def _github_ref(value) -> tuple[str, str] | None:
+    """``(owner/repo, subpath)`` from ``owner/repo``, a github.com address or an object holding one."""
+    if isinstance(value, dict):
+        value = value.get("repo") or value.get("full_name") or value.get("url")
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if valid_repo(text):
+        return text, ""
+    try:
+        parts = urllib.parse.urlsplit(text)
+    except ValueError:
+        return None
+    if parts.scheme != "https" or (parts.hostname or "").lower() not in ("github.com", "www.github.com"):
+        return None
+    segments = [x for x in parts.path.split("/") if x]
+    if len(segments) < 2:
+        return None
+    repo = segments[0] + "/" + (segments[1][:-4] if segments[1].endswith(".git") else segments[1])
+    if not valid_repo(repo):
+        return None
+    sub = "/".join(segments[4:]) if len(segments) > 4 and segments[2] == "tree" else ""
+    return repo, sub
+
+
+def _kind(value, default):
+    """``skill`` or ``plugin`` from a catalog's type word; ``default`` when there is none; None for
+    anything else (an agent, a server, ...)."""
+    if value is None:
+        return default
+    word = value.strip().lower() if isinstance(value, str) else ""
+    return {"skill": "skill", "skills": "skill", "plugin": "plugin", "plugins": "plugin"}.get(word)
+
+
+def _risk(source_id: str, value) -> list[str]:
+    level = RISK_LEVELS.get(value.strip().lower()) if isinstance(value, str) else None
+    return ["%s:%s" % (source_id, level)] if level else []
+
+
+def _trust(value) -> int | None:
+    """A trust score as a whole number from 0 to 100; anything else is left out."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or not 0 <= value <= 100:
+        return None
+    return int(value + 0.5)
+
+
+def _query_text(query: str) -> str:
+    return " ".join(clean_text(query, MAX_QUERY).split())
+
+
+def _str(value) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _answer(text: str, url: str):
+    """The decoded answer; a body that is not JSON or has no list of entries is a failed source."""
+    data = _json_or_none(text)
+    if _items(data) is None:
+        raise HttpError("unexpected response", None, url)
+    return data
+
+
+# -- skillselion
+def skillselion_url(query: str, limit: int) -> str:
+    return "%s?%s" % (SKILLSELION_API, urllib.parse.urlencode([("q", query), ("type", "skill"), ("limit", limit)]))
+
+
+@register("skillselion")
+class Skillselion:
+    """``GET https://skillselion.com/api/v1/listings?q=...&type=skill``: a list of listings (top level,
+    or under ``listings``/``data``/``items``); ``riskLevel``, ``verifiedSafe``, ``trustScore`` and
+    ``installs`` become flags and counts. Off by default: its robots.txt disallows ``/api``."""
+
+    id = "skillselion"
+    hosts = ("skillselion.com",)
+
+    def __init__(self, spec, http, gh):
+        self.spec, self.http = spec, http
+        self.warnings: list[dict] = []
+
+    def search(self, query: str, limit: int) -> list[Candidate]:
+        self.warnings = []
+        q = _query_text(query)
+        if not q:
+            return []
+        url = skillselion_url(q, max(1, min(limit, 50)))
+        return parse_skillselion(_answer(self.http.get_text(url), url), limit, self.id, self.hosts)
+
+
+def parse_skillselion(data, limit: int, source_id: str = "skillselion", hosts=("skillselion.com",)) -> list[Candidate]:
+    """The pure parser: anything that is not a list of listings gives ``[]``, never an exception."""
+    out: list[Candidate] = []
+    for item in (_items(data) or [])[:MAX_ITEMS]:
+        if len(out) >= limit:
+            break
+        if not isinstance(item, dict):
+            continue
+        ref = next((r for r in (_github_ref(item.get(k)) for k in
+                                ("repo", "repository", "source", "githubRepo", "github", "full_name")) if r), None)
+        kind = _kind(item.get("type"), "skill")
+        if ref is None or kind is None:
+            continue
+        repo, sub = ref
+        for key in ("path", "subpath", "skillPath"):
+            if isinstance(item.get(key), str):
+                sub = item[key].strip("/")
+                break
+        flags: dict = {}
+        risk = _risk(source_id, item.get("riskLevel"))
+        if risk:
+            flags["third_party_risk"] = risk
+        if isinstance(item.get("verifiedSafe"), bool):
+            flags["third_party_verified_safe"] = item["verifiedSafe"]  # information only, never a verdict
+        trust = _trust(item.get("trustScore"))
+        if trust is not None:
+            flags["trust_score"] = trust
+        c = sanitize_candidate(Candidate(
+            name=_str(item.get("name")) or _str(item.get("title")) or sub.rsplit("/", 1)[-1] or repo.split("/")[1],
+            kind=kind, repo=repo, subpath=sub, url=_str(item.get("url")), description=_str(item.get("description")),
+            sources=[source_id], installs=item.get("installs"), stars=item.get("stars"),
+            updated_at=_str(item.get("updatedAt")) or _str(item.get("updated_at")) or None, flags=flags), hosts)
+        if c is not None:
+            out.append(c)
+    return out
+
+
+# -- claudeskills.info
+def claudeskills_url(query: str, kind: str, limit: int) -> str:
+    return "%s?%s" % (CLAUDESKILLS_API, urllib.parse.urlencode([("q", query), ("type", kind), ("limit", limit)]))
+
+
+@register("claudeskills_info")
+class ClaudeSkillsInfo:
+    """``GET https://claudeskills.info/api/v1/search?q=...&type=skill|plugin&limit=50``, one request per
+    type. One type failing keeps the other and leaves a ``source_partial`` warning (as GitHub does).
+    Off by default: its robots.txt disallows ``/api`` for agents it does not name."""
+
+    id = "claudeskills_info"
+    hosts = ("claudeskills.info",)
+
+    def __init__(self, spec, http, gh):
+        self.spec, self.http = spec, http
+        self.warnings: list[dict] = []
+
+    def search(self, query: str, limit: int) -> list[Candidate]:
+        self.warnings = []
+        q = _query_text(query)
+        if not q:
+            return []
+        found: list[Candidate] = []
+        failure: HttpError | None = None
+        succeeded = 0
+        for kind in CLAUDESKILLS_TYPES:
+            url = claudeskills_url(q, kind, CLAUDESKILLS_LIMIT)
+            try:
+                data = _answer(self.http.get_text(url), url)
+            except HttpError as e:  # a failed or malformed type keeps the other one
+                failure = failure or e
+                continue
+            succeeded += 1
+            found.extend(parse_claudeskills_info(data, kind, limit, self.id, self.hosts))
+        if failure is not None:
+            if not succeeded:
+                raise failure  # nothing at all: the whole source is missing
+            self.warnings.append({"code": "source_partial", "source": self.id,
+                                  "message": "claudeskills_info: one type failed, the list may be incomplete"})
+        merged = merge(found)
+        merged.sort(key=lambda c: -(c.stars or 0))  # stable: ties keep the order found
+        return merged[:limit]
+
+
+def parse_claudeskills_info(data, kind: str, limit: int, source_id: str = "claudeskills_info",
+                            hosts=("claudeskills.info",)) -> list[Candidate]:
+    """The pure parser: ``results[]{slug, name, description, category, type, stars, source{repo, url}}``."""
+    out: list[Candidate] = []
+    for item in (_items(data) or [])[:MAX_ITEMS]:
+        if len(out) >= limit:
+            break
+        if not isinstance(item, dict) or not isinstance(item.get("source"), dict):
+            continue
+        source = item["source"]
+        ref = _github_ref(source.get("repo"))
+        item_kind = _kind(item.get("type"), kind)
+        if ref is None or item_kind is None:
+            continue
+        repo, sub = ref
+        located = _github_ref(source.get("url"))
+        if located and located[0] == repo:
+            sub = located[1]
+        name = _str(item.get("name"))
+        page = ""
+        if name:
+            page = "https://claudeskills.info/%ss/%s/%s/" % (item_kind, repo, urllib.parse.quote(name, safe=""))
+        category = _str(item.get("category"))
+        c = sanitize_candidate(Candidate(
+            name=name, kind=item_kind, repo=repo, subpath=sub, url=page, description=_str(item.get("description")),
+            sources=[source_id], stars=item.get("stars"), categories=[category] if category else []), hosts)
+        if c is not None:
+            out.append(c)
+    return out
+
+
+# -- aitmpl
+@register("aitmpl")
+class Aitmpl:
+    """The static catalog ``https://www.aitmpl.com/api/v1/catalog.json`` (about 3 MB, ``components[]``)
+    is fetched through ``Http`` (whose cache lasts a day, so the catalog is downloaded once a day) and
+    searched here: every word of the query must occur in the name, description or category. Only skills
+    and plugins are kept."""
+
+    id = "aitmpl"
+    hosts = ("www.aitmpl.com",)
+
+    def __init__(self, spec, http, gh):
+        self.spec, self.http = spec, http
+        self.warnings: list[dict] = []
+
+    def search(self, query: str, limit: int) -> list[Candidate]:
+        self.warnings = []
+        if not _query_text(query):
+            return []
+        data = _answer(self.http.get_text(AITMPL_API, max_bytes=AITMPL_MAX_BYTES), AITMPL_API)
+        return parse_aitmpl(data, query, limit, self.id, self.hosts)
+
+
+def _aitmpl_location(item: dict) -> tuple[str, str] | None:
+    """Where the component lives: its own upstream repository (``source``), else the catalog's copy of it
+    (``urls.source``). A bare ``repo`` link has no folder, so it does not locate anything."""
+    source = item.get("source")
+    if isinstance(source, dict) and valid_repo(source.get("repo")) and isinstance(source.get("path"), str):
+        return source["repo"], source["path"].strip("/")
+    urls = item.get("urls")
+    return _github_ref(urls.get("source")) if isinstance(urls, dict) else None
+
+
+def parse_aitmpl(data, query: str, limit: int, source_id: str = "aitmpl", hosts=("www.aitmpl.com",)) -> list[Candidate]:
+    """The pure parser and the local search. Ranking: 5 for the whole phrase in the name, then per word 3
+    for the name, 2 for the category, 1 for the description; ties by downloads, then id: the same order
+    on every run. At most ``MAX_CATALOG_ITEMS`` entries are looked at."""
+    words = _query_text(query).lower().split()[:8]
+    if not words:
+        return []
+    phrase = " ".join(words)
+    scored = []
+    for item in (_items(data) or [])[:MAX_CATALOG_ITEMS]:
+        if not isinstance(item, dict) or _kind(item.get("type"), None) is None:
+            continue
+        name, category = _str(item.get("name")).lower(), _str(item.get("category")).lower()
+        desc = _str(item.get("description"))[:2000].lower()
+        if not all(w in name or w in category or w in desc for w in words):
+            continue
+        points = (5 if phrase in name else 0) + sum(3 if w in name else 2 if w in category else 1 for w in words)
+        scored.append((-points, -(count_or_none(item.get("downloads")) or 0), _str(item.get("id")), name, item))
+    scored.sort(key=lambda t: t[:4])
+    out: list[Candidate] = []
+    for _p, _d, _i, _n, item in scored:
+        if len(out) >= limit:
+            break
+        where = _aitmpl_location(item)
+        if where is None:
+            continue
+        urls = item.get("urls") if isinstance(item.get("urls"), dict) else {}
+        scan = item.get("scan") if isinstance(item.get("scan"), dict) else {}
+        risk = _risk(source_id, scan.get("severity"))
+        category = _str(item.get("category"))
+        c = sanitize_candidate(Candidate(
+            name=_str(item.get("name")), kind=_kind(item.get("type"), "skill"), repo=where[0], subpath=where[1],
+            url=_str(urls.get("page")), description=_str(item.get("description")), sources=[source_id],
+            installs=item.get("downloads"), categories=[category] if category else [],
+            flags={"third_party_risk": risk} if risk else {}), hosts)
+        if c is not None:
+            out.append(c)
+    return out

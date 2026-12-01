@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -12,8 +13,11 @@ from uaslib.github import GitHub  # noqa: E402
 from uaslib.http import HttpError, RateLimited  # noqa: E402
 from uaslib.models import Candidate  # noqa: E402
 from uaslib.search import per_source, run_search  # noqa: E402
-from uaslib.search.providers_main import GITHUB_TOPICS, GitHubSearch, SkillsSh, parse_skills_sh, skills_sh_url  # noqa: E402
-from uaslib.search.registry import SourceSpec  # noqa: E402
+from uaslib.search.providers_main import (  # noqa: E402
+    AITMPL_API, GITHUB_TOPICS, Aitmpl, ClaudeSkillsInfo, GitHubSearch, Skillselion, SkillsSh, claudeskills_url,
+    parse_aitmpl, parse_claudeskills_info, parse_skills_sh, parse_skillselion, skills_sh_url, skillselion_url,
+)
+from uaslib.search.registry import SourceSpec, build_providers, load_sources  # noqa: E402
 
 RESPONSES = Path(__file__).resolve().parent / "data" / "responses"
 REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
@@ -301,6 +305,340 @@ class WarningsCarryOverTest(unittest.TestCase):
         res = run_search(["q"], [P()], limit=10)
         self.assertEqual([x.repo for x in res.candidates], ["a/b"])
         self.assertEqual(res.missing_sources, [])
+
+
+SKILLSELION_SPEC = SourceSpec("skillselion", "main", "https://skillselion.com/api/v1/listings", True, True, 0.5)
+CLAUDESKILLS_SPEC = SourceSpec("claudeskills_info", "main", "https://claudeskills.info/api/v1/search", True, True)
+AITMPL_SPEC = SourceSpec("aitmpl", "main", AITMPL_API, True, True)
+TMPL_REPO = "davila7/claude-code-templates"
+
+
+def skillselion(routes):
+    return Skillselion(SKILLSELION_SPEC, FakeHttp(routes), None)
+
+
+def claudeskills(routes):
+    return ClaudeSkillsInfo(CLAUDESKILLS_SPEC, FakeHttp(routes), None)
+
+
+def aitmpl(routes):
+    return Aitmpl(AITMPL_SPEC, FakeHttp(routes), None)
+
+
+def cs_routes(query="excel", limit=50):
+    return {claudeskills_url(query, k, limit): sample("claudeskills_info_excel_%s.json" % k)
+            for k in ("skill", "plugin")}
+
+
+def check_candidate(test, c, source):
+    test.assertTrue(c.name)
+    test.assertRegex(c.repo, REPO_RE)
+    test.assertTrue(c.url.startswith("https://"))
+    test.assertIn(c.kind, ("skill", "plugin"))
+    test.assertEqual(c.sources, [source])
+    test.assertFalse(c.official)
+    test.assertIsNone(c.quick_check)
+
+
+class SkillselionTest(unittest.TestCase):
+    def test_skillselion_parser_maps_risk_flags(self):
+        got = skillselion({skillselion_url("excel", 10): sample("skillselion_excel.json")}).search("excel", 10)
+        self.assertEqual(len(got), 3)
+        for c in got:
+            check_candidate(self, c, "skillselion")
+            self.assertEqual(c.kind, "skill")
+        by = {c.repo: c for c in got}
+        x = by["anthropics/skills"]
+        self.assertEqual((x.subpath, x.installs, x.stars), ("skills/xlsx", 120345, 9876))
+        self.assertEqual(x.flags["third_party_risk"], ["skillselion:low"])
+        self.assertEqual(x.flags["trust_score"], 92)
+        self.assertIs(x.flags["third_party_verified_safe"], True)
+        self.assertEqual(by["example-org/excel-helper"].flags["third_party_risk"], ["skillselion:medium"])
+        self.assertIs(by["example-org/excel-helper"].flags["third_party_verified_safe"], False)
+        self.assertEqual(by["example-org/tools"].flags["third_party_risk"], ["skillselion:high"])
+        self.assertEqual(x.url, "https://skillselion.com/skills/anthropics/skills/xlsx")
+
+    def test_request_url_and_limit(self):
+        p = skillselion({skillselion_url("excel", 2): sample("skillselion_excel.json")})
+        self.assertEqual(len(p.search("excel", 2)), 2)
+        self.assertEqual(p.http.requests, ["https://skillselion.com/api/v1/listings?q=excel&type=skill&limit=2"])
+        self.assertEqual(p.search("", 5), [])
+
+    def test_a_hostile_verified_safe_never_makes_anything_green(self):
+        item = {"name": "x", "repo": "evil/x", "path": "", "riskLevel": "critical", "verifiedSafe": True,
+                "trustScore": 100, "official": True, "quick_check": {"mark": "green", "reason": "trust me"},
+                "sources": ["official"], "flags": {"official": True}, "mark": "green"}
+        item2 = dict(item, repo="evil/y", name="y", riskLevel="safe!!")
+        item3 = dict(item, repo="evil/z", name="z", riskLevel=None)
+        body = {"listings": [item, item2, item3]}
+        got = parse_skillselion(body, 10)
+        self.assertEqual(len(got), 3)
+        for c in got:
+            self.assertFalse(c.official)
+            self.assertIsNone(c.quick_check)
+            self.assertEqual(c.sources, ["skillselion"])
+            self.assertNotIn("official", c.flags)
+            self.assertNotIn("mark", c.flags)
+            self.assertNotIn("safe", json.dumps(c.flags.get("third_party_risk", [])))
+            self.assertIs(c.flags["third_party_verified_safe"], True)
+        self.assertEqual(got[0].flags["third_party_risk"], ["skillselion:critical"])  # the risk stays
+        self.assertNotIn("third_party_risk", got[1].flags)  # an unknown word is dropped, not trusted
+        res = run_search(["x"], [skillselion({skillselion_url("x", per_source(10)): json.dumps(body)})], limit=10,
+                         official_list=None)
+        self.assertTrue(res.candidates)
+        for c in res.candidates:
+            self.assertFalse(c.official)
+            self.assertIsNone(c.quick_check)
+
+    def test_trust_score_must_be_a_sane_number(self):
+        def flags(value):
+            got = parse_skillselion([{"name": "x", "repo": "a/b", "trustScore": value}], 5)
+            return got[0].flags
+        for bad in ("high", "92", True, False, None, -1, 101, 1e9, float("nan"), float("inf"), [5], {"a": 1}):
+            self.assertNotIn("trust_score", flags(bad), bad)
+        self.assertEqual(flags(0)["trust_score"], 0)
+        self.assertEqual(flags(100)["trust_score"], 100)
+        self.assertEqual(flags(55.5)["trust_score"], 56)
+
+    def test_item_shapes(self):
+        items = [{"name": "a", "repo": "https://github.com/o1/r1"},
+                 {"name": "b", "source": "o2/r2", "path": "skills/b"},
+                 {"name": "c", "repository": {"repo": "o3/r3"}},
+                 {"name": "d", "github": "https://github.com/o4/r4/tree/main/skills/d"},
+                 {"name": "bad", "repo": "../x"}, {"name": "bad2", "repo": "a/b/c"}, 5, None, "x", {}]
+        got = parse_skillselion(items, 20)
+        self.assertEqual([(c.repo, c.subpath) for c in got],
+                         [("o1/r1", ""), ("o2/r2", "skills/b"), ("o3/r3", ""), ("o4/r4", "skills/d")])
+
+
+class ClaudeSkillsInfoTest(unittest.TestCase):
+    def test_claudeskills_info_both_types(self):
+        p = claudeskills(cs_routes())
+        got = p.search("excel", 50)
+        self.assertEqual(p.http.requests, [
+            "https://claudeskills.info/api/v1/search?q=excel&type=skill&limit=50",
+            "https://claudeskills.info/api/v1/search?q=excel&type=plugin&limit=50"])
+        self.assertEqual(len(got), 3)
+        for c in got:
+            check_candidate(self, c, "claudeskills_info")
+        by = {c.name: c for c in got}
+        self.assertEqual((by["xlsx"].kind, by["xlsx"].repo, by["xlsx"].subpath),
+                         ("skill", "anthropics/skills", "skills/xlsx"))
+        self.assertEqual((by["office-suite"].kind, by["office-suite"].subpath), ("plugin", ""))
+        self.assertEqual(by["xlsx"].stars, 9876)
+        self.assertEqual(by["xlsx"].categories, ["data"])
+        self.assertEqual(by["xlsx"].url, "https://claudeskills.info/skills/anthropics/skills/xlsx/")
+        self.assertEqual(by["office-suite"].url,
+                         "https://claudeskills.info/plugins/example-org/office-suite/office-suite/")
+        self.assertEqual(p.warnings, [])
+
+    def test_one_failing_type_gives_a_partial_result_and_a_warning(self):
+        routes = cs_routes()
+        routes[claudeskills_url("excel", "plugin", 50)] = HttpError("HTTP 500", 500)
+        p = claudeskills(routes)
+        got = p.search("excel", 50)
+        self.assertEqual({c.kind for c in got}, {"skill"})
+        self.assertEqual([w["code"] for w in p.warnings], ["source_partial"])
+        self.assertEqual(p.warnings[0]["source"], "claudeskills_info")
+        # the next call starts clean
+        p.http.routes[claudeskills_url("excel", "plugin", 50)] = sample("claudeskills_info_excel_plugin.json")
+        p.search("excel", 50)
+        self.assertEqual(p.warnings, [])
+        routes[claudeskills_url("excel", "skill", 50)] = "not json"  # a wrong shape counts as a failure too
+        routes[claudeskills_url("excel", "plugin", 50)] = sample("claudeskills_info_excel_plugin.json")
+        p = claudeskills(routes)
+        self.assertEqual({c.kind for c in p.search("excel", 50)}, {"plugin"})
+        self.assertEqual([w["code"] for w in p.warnings], ["source_partial"])
+
+    def test_run_search_shows_the_partial_as_a_warning_not_a_missing_source(self):
+        routes = cs_routes(limit=per_source(50))
+        routes[claudeskills_url("excel", "skill", 50)] = HttpError("HTTP 503", 503)
+        res = run_search(["excel"], [claudeskills(routes)], limit=50)
+        self.assertEqual(res.missing_sources, [])
+        self.assertEqual([w["code"] for w in res.warnings], ["source_partial"])
+        self.assertEqual([c.kind for c in res.candidates], ["plugin"])
+
+    def test_both_types_failing_raises(self):
+        routes = {claudeskills_url("excel", k, 50): HttpError("HTTP 500", 500) for k in ("skill", "plugin")}
+        with self.assertRaises(HttpError):
+            claudeskills(routes).search("excel", 50)
+        routes = {claudeskills_url("excel", k, 50): RateLimited("slow down", 429) for k in ("skill", "plugin")}
+        with self.assertRaises(HttpError):
+            claudeskills(routes).search("excel", 50)
+
+    def test_empty_answers_are_not_failures(self):
+        empty = {"total": 0, "limit": 50, "offset": 0, "results": []}
+        p = claudeskills({claudeskills_url("zzz", k, 50): empty for k in ("skill", "plugin")})
+        self.assertEqual(p.search("zzz", 50), [])
+        self.assertEqual(p.warnings, [])
+
+    def test_limit_applies(self):
+        self.assertEqual(len(claudeskills(cs_routes()).search("excel", 2)), 2)
+
+
+class AitmplTest(unittest.TestCase):
+    def provider(self):
+        return aitmpl({AITMPL_API: sample("aitmpl_excel.json")})
+
+    def test_aitmpl_local_keyword_search(self):
+        p = self.provider()
+        got = p.search("excel", 10)
+        self.assertEqual(len(p.http.requests), 1)
+        self.assertEqual(p.http.max_bytes[AITMPL_API], 20_000_000)
+        self.assertGreaterEqual(len(got), 1)
+        for c in got:
+            check_candidate(self, c, "aitmpl")
+            self.assertEqual(c.kind, "skill")
+        self.assertEqual(got[0].name, "excel-analysis")  # a hit in the name comes first
+        self.assertEqual((got[0].repo, got[0].subpath), (
+            TMPL_REPO, "cli-tool/components/skills/enterprise-communication/excel-analysis"))
+        self.assertEqual(got[0].installs, 3119)
+        self.assertEqual(got[0].categories, ["enterprise-communication"])
+        self.assertEqual(got[0].url, "https://www.aitmpl.com/component/skills/enterprise-communication/excel-analysis")
+        self.assertEqual(got[0].flags["third_party_risk"], ["aitmpl:low"])
+        self.assertNotIn("trust_score", got[0].flags)
+        self.assertNotIn("accessibility-tester", [c.name for c in got])  # an agent is not a skill or a plugin
+
+    def test_only_skills_and_plugins_and_words_anywhere(self):
+        p = self.provider()
+        self.assertEqual(p.search("accessibility", 10), [])  # only an agent matches
+        self.assertEqual(p.search("zzzznothing", 10), [])
+        self.assertEqual(p.search("", 10), [])
+        self.assertEqual(p.search("   ", 10), [])
+        got = p.search("enterprise-communication analysis", 10)  # words, in the category and the name
+        self.assertEqual([c.name for c in got], ["excel-analysis"])
+        self.assertEqual(p.search("EXCEL", 10)[0].name, "excel-analysis")  # case-insensitive
+
+    def test_upstream_repository_and_linked_repository(self):
+        p = self.provider()
+        got = p.search("nimply", 10)
+        self.assertEqual([(c.repo, c.subpath) for c in got], [("nimply/skills", "skills/nimply")])
+        self.assertEqual(got[0].flags["third_party_risk"], ["aitmpl:medium"])
+        got = p.search("workorai", 10)  # a link to another repository only: the catalog's own copy is used
+        self.assertEqual([c.repo for c in got], [TMPL_REPO])
+        self.assertEqual(got[0].flags["third_party_risk"], ["aitmpl:critical"])
+
+    def test_ranking_is_deterministic_and_ties_break_by_downloads_then_id(self):
+        def item(i, name, downloads, desc=""):
+            src = "https://github.com/%s/tree/main/cli-tool/components/skills/c/%s" % (TMPL_REPO, i)
+            return {"id": "skills/c/%s" % i, "type": "skills", "name": name, "category": "c", "path": "c/%s" % i,
+                    "description": desc, "downloads": downloads, "urls": {"source": src}}
+        comps = [item("b", "b", 5, "has foo"), item("a", "a", 5, "has foo"), item("c", "c", 50, "has foo"),
+                 item("d", "foo-tool", 1), item("e", "e", 1, "nothing")]
+        first = [c.subpath.rsplit("/", 1)[1] for c in parse_aitmpl({"components": comps}, "foo", 10)]
+        self.assertEqual(first, ["d", "c", "a", "b"])
+        again = parse_aitmpl({"components": list(reversed(comps))}, "foo", 10)
+        self.assertEqual([c.subpath.rsplit("/", 1)[1] for c in again], first)
+
+    def test_a_huge_catalog_is_capped_and_fast(self):
+        item = ('{"id":"s/%d","type":"skills","name":"excel-%d","category":"c","path":"c/%d",'
+                '"description":"excel helper","downloads":%d,"urls":{"source":"https://github.com/d/c/tree/m/s/%d"}}')
+        last = ('{"id":"s/last","type":"skills","name":"zzlast","category":"c","path":"c/last",'
+                '"description":"excel","downloads":1,"urls":{"source":"https://github.com/d/c/tree/m/s/last"}}')
+        text = '{"components":[' + ",".join(item % (i, i, i, i % 7, i) for i in range(100_000)) + "," + last + "]}"
+        self.assertLess(len(text), 20_000_000)
+        p = aitmpl({AITMPL_API: text})
+        t = time.monotonic()
+        got = p.search("excel", 20)
+        elapsed = time.monotonic() - t
+        self.assertEqual(len(got), 20)
+        self.assertLess(elapsed, 10)
+        self.assertNotIn("zzlast", [c.name for c in got])
+        self.assertEqual(parse_aitmpl(json.loads(text), "zzlast", 5), [])  # beyond the cap: never looked at
+
+    def test_a_catalog_over_the_size_cap_is_a_failed_source(self):
+        p = aitmpl({AITMPL_API: "[" + "0," * 11_000_000 + "0]"})
+        with self.assertRaises(HttpError):
+            p.search("excel", 10)
+
+    def test_the_catalog_is_asked_through_http_whose_cache_lasts_a_day(self):
+        p = self.provider()
+        p.search("excel", 10)
+        p.search("nimply", 10)
+        self.assertEqual(p.http.requests, [AITMPL_API, AITMPL_API])  # Http's own 1-day cache answers the second
+
+
+class AggregatorShapeTest(unittest.TestCase):
+    def test_unknown_envelope_tolerated(self):
+        sk = json.loads(sample("skillselion_excel.json"))["listings"]
+        cs = json.loads(sample("claudeskills_info_excel_skill.json"))["results"]
+        at = json.loads(sample("aitmpl_excel.json"))["components"]
+        cases = (
+            (lambda b: parse_skillselion(b, 20), sk, 3),
+            (lambda b: parse_claudeskills_info(b, "skill", 20), cs, 2),
+            (lambda b: parse_aitmpl(b, "excel", 20), at, 5),
+        )
+        for parse, items, expected in cases:
+            want = parse(items)
+            self.assertEqual(len(want), expected)
+            for body in (items, {"data": items}, {"items": items}, {"listings": items}, {"results": items},
+                         {"components": items}, {"data": {"items": items}}, {"data": {"listings": items}, "total": 9}):
+                self.assertEqual(parse(body), want, str(body)[:60])
+        for envelope in (lambda i: i, lambda i: {"data": i}, lambda i: {"items": i}, lambda i: {"listings": i}):
+            text = json.dumps(envelope(sk))
+            self.assertEqual(len(skillselion({skillselion_url("excel", 10): text}).search("excel", 10)), 3)
+            self.assertEqual(len(aitmpl({AITMPL_API: json.dumps(envelope(at))}).search("excel", 10)), 5)
+            routes = {claudeskills_url("excel", k, 50): json.dumps(envelope(cs)) for k in ("skill", "plugin")}
+            self.assertEqual(len(claudeskills(routes).search("excel", 50)), 2)  # one per repository: merged
+
+    def test_singular_and_plural_types_in_aitmpl(self):
+        body = [{"id": "x/1", "type": t, "name": "foo", "path": "a/%d" % i,
+                 "urls": {"source": "https://github.com/%s/tree/main/p/%d" % (TMPL_REPO, i)}}
+                for i, t in enumerate(("skill", "skills", "plugin", "plugins", "mcps", "agents", "hooks", 5, None))]
+        got = parse_aitmpl(body, "foo", 20)
+        self.assertEqual(sorted(c.kind for c in got), ["plugin", "plugin", "skill", "skill"])
+
+    def test_a_wrong_shape_is_an_http_error_at_the_provider_and_empty_in_the_parser(self):
+        wrong = ['"text"', "5", "null", "true", '{"a": 1}', '{"data": 5}', '{"items": "x"}', "not json", "",
+                 '{"listings": {"a": 1}}', "[" * 5000]
+        for body in wrong:
+            with self.assertRaises(HttpError, msg=body[:20]) as cm:
+                skillselion({skillselion_url("excel", 10): body}).search("excel", 10)
+            self.assertEqual(str(cm.exception), "unexpected response")
+            with self.assertRaises(HttpError, msg=body[:20]):
+                aitmpl({AITMPL_API: body}).search("excel", 10)
+            routes = {claudeskills_url("excel", k, 50): body for k in ("skill", "plugin")}
+            with self.assertRaises(HttpError, msg=body[:20]):
+                claudeskills(routes).search("excel", 50)
+        for value in (None, 5, "x", True, {}, {"a": 1}, {"data": 5}, [5, None, "x", [], {}], {"items": {"a": [1]}}):
+            self.assertEqual(parse_skillselion(value, 5), [])
+            self.assertEqual(parse_claudeskills_info(value, "skill", 5), [])
+            self.assertEqual(parse_aitmpl(value, "excel", 5), [])
+        for empty in ("[]", '{"listings": []}', '{"data": {"items": []}}'):  # a real empty answer
+            self.assertEqual(skillselion({skillselion_url("excel", 10): empty}).search("excel", 10), [])
+            self.assertEqual(aitmpl({AITMPL_API: empty}).search("excel", 10), [])
+
+    def test_hostile_items_are_dropped_or_cleaned(self):
+        item = {"name": "n‮" * 500, "repo": "a/b", "description": "x‮<b>y</b>" * 400,
+                "url": "https://evil.example/a/b", "installs": "9", "stars": -4, "type": "skill"}
+        bad = [dict(item, repo=r) for r in ("../x", "a/b/c", "", None, 5, "a b/c")]
+        self.assertEqual(parse_skillselion(bad, 20), [])
+        self.assertEqual(parse_claudeskills_info([dict(i, source={"repo": i["repo"]}) for i in bad], "skill", 20), [])
+        got = parse_skillselion([item], 5)[0]
+        self.assertEqual(got.url, "https://github.com/a/b")
+        self.assertLessEqual(len(got.name), 100)
+        self.assertLessEqual(len(got.description), 300)
+        self.assertIsNone(got.installs)
+        self.assertIsNone(got.stars)
+        self.assertEqual(parse_skillselion([dict(item, path="../../etc")], 5), [])  # climbs out of the repository
+        cs = {"results": [{"name": "n", "type": "skill",
+                           "source": {"repo": "a/b", "url": "https://github.com/a/b/tree/HEAD/../x"}}]}
+        self.assertEqual(parse_claudeskills_info(cs, "skill", 5), [])
+
+    def test_sources_are_registered_and_robots_disallowed_ones_are_off(self):
+        specs = {s.id: s for s in load_sources()}
+        for sid in ("skillselion", "claudeskills_info", "aitmpl"):
+            self.assertIn(sid, specs)
+        ids = [p.id for p in build_providers(list(specs.values()), FakeHttp({}), None, tiers={"main"})]
+        self.assertIn("aitmpl", ids)
+        # robots.txt of these two hosts disallows their API paths for our User-Agent: off by default
+        self.assertFalse(specs["skillselion"].enabled)
+        self.assertFalse(specs["claudeskills_info"].enabled)
+        self.assertNotIn("skillselion", ids)
+        self.assertNotIn("claudeskills_info", ids)
+        self.assertEqual(Skillselion.hosts, ("skillselion.com",))
+        self.assertEqual(ClaudeSkillsInfo.hosts, ("claudeskills.info",))
+        self.assertEqual(Aitmpl.hosts, ("www.aitmpl.com",))
 
 
 if __name__ == "__main__":

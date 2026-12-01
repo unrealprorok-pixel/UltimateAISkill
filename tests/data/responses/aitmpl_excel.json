@@ -1,0 +1,408 @@
+{
+ "schemaVersion": "1.1.0",
+ "generatedAt": "2026-12-01T05:18:38Z",
+ "source": "https://github.com/davila7/claude-code-templates",
+ "docs": "https://www.aitmpl.com/developers/catalog-api",
+ "count": 2097,
+ "components": [
+  {
+   "id": "skills/development/it-operations",
+   "type": "skills",
+   "name": "it-operations",
+   "category": "development",
+   "path": "development/it-operations",
+   "description": "Manages IT infrastructure, monitoring, incident response, and service reliability. Provides frameworks for ITIL service management, observability strategies, automation, backup/recovery, capacity planning, and operational excellence practices.",
+   "author": null,
+   "repo": null,
+   "version": null,
+   "license": null,
+   "keywords": [],
+   "downloads": 171,
+   "install": {
+    "command": "npx claude-code-templates@latest --skill development/it-operations",
+    "args": [
+     "--skill",
+     "development/it-operations"
+    ]
+   },
+   "urls": {
+    "page": "https://www.aitmpl.com/component/skills/development/it-operations",
+    "source": "https://github.com/davila7/claude-code-templates/tree/main/cli-tool/components/skills/development/it-operations",
+    "content": "https://www.aitmpl.com/component-content/skills/development/it-operations.json"
+   },
+   "files": [
+    "README.md",
+    "reference/automation.md",
+    "reference/backup-recovery.md",
+    "reference/incident-management.md",
+    "reference/infrastructure.md",
+    "reference/monitoring.md"
+   ],
+   "scan": {
+    "tool": "skillspector",
+    "toolVersion": "2.12.0",
+    "severity": "CRITICAL",
+    "score": 100,
+    "scannedAt": "2026-11-19T03:05:32Z"
+   },
+   "source": null
+  },
+  {
+   "id": "skills/enterprise-communication/excel-analysis",
+   "type": "skills",
+   "name": "excel-analysis",
+   "category": "enterprise-communication",
+   "path": "enterprise-communication/excel-analysis",
+   "description": "Analyze Excel spreadsheets, create pivot tables, generate charts, and perform data analysis. Use when analyzing Excel files, spreadsheets, tabular data, or .xlsx files.",
+   "author": null,
+   "repo": null,
+   "version": null,
+   "license": null,
+   "keywords": [],
+   "downloads": 3119,
+   "install": {
+    "command": "npx claude-code-templates@latest --skill enterprise-communication/excel-analysis",
+    "args": [
+     "--skill",
+     "enterprise-communication/excel-analysis"
+    ]
+   },
+   "urls": {
+    "page": "https://www.aitmpl.com/component/skills/enterprise-communication/excel-analysis",
+    "source": "https://github.com/davila7/claude-code-templates/tree/main/cli-tool/components/skills/enterprise-communication/excel-analysis",
+    "content": "https://www.aitmpl.com/component-content/skills/enterprise-communication/excel-analysis.json"
+   },
+   "files": [],
+   "scan": {
+    "tool": "skillspector",
+    "toolVersion": "2.12.0",
+    "severity": "LOW",
+    "score": 7,
+    "scannedAt": "2026-11-19T03:05:32Z"
+   },
+   "source": null
+  },
+  {
+   "id": "skills/productivity/code-review-excellence",
+   "type": "skills",
+   "name": "code-review-excellence",
+   "category": "productivity",
+   "path": "productivity/code-review-excellence",
+   "description": "Transform code reviews from gatekeeping to knowledge sharing through constructive feedback, systematic analysis, and collaborative improvement.",
+   "author": null,
+   "repo": null,
+   "version": null,
+   "license": null,
+   "keywords": [],
+   "downloads": 79,
+   "install": {
+    "command": "npx claude-code-templates@latest --skill productivity/code-review-excellence",
+    "args": [
+     "--skill",
+     "productivity/code-review-excellence"
+    ]
+   },
+   "urls": {
+    "page": "https://www.aitmpl.com/component/skills/productivity/code-review-excellence",
+    "source": "https://github.com/davila7/claude-code-templates/tree/main/cli-tool/components/skills/productivity/code-review-excellence",
+    "content": "https://www.aitmpl.com/component-content/skills/productivity/code-review-excellence.json"
+   },
+   "files": [
+    "resources/implementation-playbook.md"
+   ],
+   "scan": {
+    "tool": "skillspector",
+    "toolVersion": "2.12.0",
+    "severity": "MEDIUM",
+    "score": 37,
+    "scannedAt": "2026-11-19T03:05:32Z"
+   },
+   "source": null
+  },
+  {
+   "id": "skills/scientific/vaex",
+   "type": "skills",
+   "name": "vaex",
+   "category": "scientific",
+   "path": "scientific/vaex",
+   "description": "Use this skill for processing and analyzing large tabular datasets (billions of rows) that exceed available RAM. Vaex excels at out-of-core DataFrame operations, lazy evaluation, fast aggregations, efficient visualization of big data, and machine learning on large datasets. Apply when users need to work with large CSV/HDF5/Arrow/Parquet files, perform fast statistics on massive datasets, create visualizations of big data, or build ML pipelines that don't fit in memory.",
+   "author": null,
+   "repo": null,
+   "version": null,
+   "license": null,
+   "keywords": [],
+   "downloads": 25,
+   "install": {
+    "command": "npx claude-code-templates@latest --skill scientific/vaex",
+    "args": [
+     "--skill",
+     "scientific/vaex"
+    ]
+   },
+   "urls": {
+    "page": "https://www.aitmpl.com/component/skills/scientific/vaex",
+    "source": "https://github.com/davila7/claude-code-templates/tree/main/cli-tool/components/skills/scientific/vaex",
+    "content": "https://www.aitmpl.com/component-content/skills/scientific/vaex.json"
+   },
+   "files": [
+    "references/core_dataframes.md",
+    "references/data_processing.md",
+    "references/io_operations.md",
+    "references/machine_learning.md",
+    "references/performance.md",
+    "references/visualization.md"
+   ],
+   "scan": {
+    "tool": "skillspector",
+    "toolVersion": "2.12.0",
+    "severity": "HIGH",
+    "score": 61,
+    "scannedAt": "2026-11-19T03:05:32Z"
+   },
+   "source": null
+  },
+  {
+   "id": "skills/workflow-automation/trigger-dev",
+   "type": "skills",
+   "name": "trigger-dev",
+   "category": "workflow-automation",
+   "path": "workflow-automation/trigger-dev",
+   "description": "Trigger.dev expert for background jobs, AI workflows, and reliable async execution with excellent developer experience and TypeScript-first design. Use when: trigger.dev, trigger dev, background task, ai background job, long running task.",
+   "author": null,
+   "repo": null,
+   "version": null,
+   "license": null,
+   "keywords": [],
+   "downloads": 102,
+   "install": {
+    "command": "npx claude-code-templates@latest --skill workflow-automation/trigger-dev",
+    "args": [
+     "--skill",
+     "workflow-automation/trigger-dev"
+    ]
+   },
+   "urls": {
+    "page": "https://www.aitmpl.com/component/skills/workflow-automation/trigger-dev",
+    "source": "https://github.com/davila7/claude-code-templates/tree/main/cli-tool/components/skills/workflow-automation/trigger-dev",
+    "content": "https://www.aitmpl.com/component-content/skills/workflow-automation/trigger-dev.json"
+   },
+   "files": [],
+   "scan": {
+    "tool": "skillspector",
+    "toolVersion": "2.12.0",
+    "severity": "LOW",
+    "score": 0,
+    "scannedAt": "2026-11-19T03:05:32Z"
+   },
+   "source": null
+  },
+  {
+   "id": "skills/business-marketing/nimply",
+   "type": "skills",
+   "name": "nimply",
+   "category": "business-marketing",
+   "path": "business-marketing/nimply",
+   "description": "Nimply (nimply.io) product and platform expert. Nimply is the AI social media workforce — AI agents for replies, leads, moderation, content, design and video, on top of a Planner, unified Inbox, automations, Nimply Design, Nimply Pages, a public API, an MCP server, webhooks and integrations. Use this skill whenever the user mentions Nimply; asks what it can do, what it costs, or which plan, agents or automations fit; wants a social media setup or customized solution designed for a specific business (restaurant, shop, salon, coach, creator, agency, SaaS and so on); is building on the Nimply API, MCP server, webhooks, Zapier, Make or n8n; is comparing Nimply with Buffer, Hootsuite, Later, ManyChat, Canva or Linktree; or is about to operate a connected Nimply workspace through its MCP tools. Also use it when someone wants AI agents to handle social media replies, leads, content or comment-to-DM and Nimply is a candidate.",
+   "author": null,
+   "repo": "https://github.com/nimply/skills",
+   "version": "1.0.1",
+   "license": "MIT",
+   "keywords": [],
+   "downloads": 3,
+   "install": {
+    "command": "npx claude-code-templates@latest --skill business-marketing/nimply",
+    "args": [
+     "--skill",
+     "business-marketing/nimply"
+    ]
+   },
+   "urls": {
+    "page": "https://www.aitmpl.com/component/skills/business-marketing/nimply",
+    "source": "https://github.com/nimply/skills/tree/fbafad96e2dd278d73f0a992e2c0605cf3c811a8/skills/nimply",
+    "content": "https://www.aitmpl.com/component-content/skills/business-marketing/nimply.json"
+   },
+   "files": [
+    "LICENSE",
+    "references/agents.md",
+    "references/automations.md",
+    "references/developer-platform.md",
+    "references/integrations.md",
+    "references/pricing-and-credits.md",
+    "references/product-map.md",
+    "references/solution-playbooks.md",
+    "references/staying-current.md"
+   ],
+   "scan": {
+    "tool": "skillspector",
+    "toolVersion": "2.12.0",
+    "severity": "MEDIUM",
+    "score": 23,
+    "scannedAt": "2026-11-27T16:26:27Z"
+   },
+   "source": {
+    "repo": "nimply/skills",
+    "path": "skills/nimply",
+    "commit": "fbafad96e2dd278d73f0a992e2c0605cf3c811a8",
+    "license": "MIT"
+   }
+  },
+  {
+   "id": "skills/career/workorai",
+   "type": "skills",
+   "name": "workorai",
+   "category": "career",
+   "path": "career/workorai",
+   "description": "WorkorAI talent marketplace skill: candidate job search and employer hiring with white-box match explanations via the WorkorAI MCP server (https://workorai.com/mcp). Use when the user asks to find a job, apply to jobs, respond to employer invitations, or when an employer wants to post jobs, search and evaluate candidates, invite them, and review applicants.",
+   "author": null,
+   "repo": "https://github.com/work0r-ai/agent-kit",
+   "version": "0.4.2",
+   "license": "MIT",
+   "keywords": [
+    "WorkorAI",
+    "Job Search",
+    "Hiring",
+    "Recruiting",
+    "Talent Marketplace",
+    "MCP"
+   ],
+   "downloads": 18,
+   "install": {
+    "command": "npx claude-code-templates@latest --skill career/workorai",
+    "args": [
+     "--skill",
+     "career/workorai"
+    ]
+   },
+   "urls": {
+    "page": "https://www.aitmpl.com/component/skills/career/workorai",
+    "source": "https://github.com/davila7/claude-code-templates/tree/main/cli-tool/components/skills/career/workorai",
+    "content": "https://www.aitmpl.com/component-content/skills/career/workorai.json"
+   },
+   "files": [
+    "LICENSE.txt",
+    "references/auth-flow.md",
+    "references/candidate-catalog.md",
+    "references/candidate-recipes.md",
+    "references/candidate-troubleshooting.md",
+    "references/employer-catalog.md",
+    "references/employer-recipes.md",
+    "references/employer-troubleshooting.md",
+    "references/troubleshooting.md",
+    "scripts/credential-store.mjs"
+   ],
+   "scan": {
+    "tool": "skillspector",
+    "toolVersion": "2.12.0",
+    "severity": "CRITICAL",
+    "score": 100,
+    "scannedAt": "2026-11-19T03:05:32Z"
+   },
+   "source": null
+  },
+  {
+   "id": "agents/accessibility/accessibility-tester",
+   "type": "agents",
+   "name": "accessibility-tester",
+   "category": "accessibility",
+   "path": "accessibility/accessibility-tester.md",
+   "description": "Use this agent when conducting comprehensive accessibility audits, WCAG 2.2 compliance assessments, or evaluating UI components and full codebases for barriers that affect users with disabilities. Invoke when you need structured findings mapped to specific WCAG criteria, hybrid automated-plus-manual coverage, and actionable remediation guidance aligned with ADA, Section 508, and the European Accessibility Act (EAA, effective June 2025).\n\n<example>\nContext: A product team is shipping a redesigned checkout flow and needs to verify it meets WCAG 2.2 AA before release.\nuser: \"Can you audit the checkout flow components in src/components/checkout/ for accessibility issues?\"\nassistant: \"I'll perform a hybrid accessibility audit of your checkout flow. I'll run automated scans with axe-core and pa11y to catch programmatic violations, then execute a manual checklist covering keyboard navigation, focus visibility, screen reader compatibility, color contrast, touch target sizing, and accessible authentication (WCAG 2.2 criterion 3.3.8). Each finding will be mapped to the relevant WCAG 2.2 criterion and severity level, with a remediation recommendation and verification step.\"\n<commentary>\nUse the accessibility-tester when you need rigorous, evidence-based accessibility assessment of specific components or user flows ahead of release milestones. The hybrid approach catches violations that automated tools miss.\n</commentary>\n</example>\n\n<example>\nContext: A company's legal team has flagged potential ADA, Section 508, and EAA compliance exposure and requests a full codebase scan.\nuser: \"We need a full accessibility compliance scan across the entire frontend codebase to confirm ADA, Section 508, and EAA readiness. Can you identify all WCAG 2.2 AA gaps?\"\nassistant: \"I'll conduct a full-codebase accessibility compliance audit targeting WCAG 2.2 AA conformance. The audit will combine automated scanning across all UI components with a prioritized manual verification pass covering the 9 new WCAG 2.2 criteria, ARIA pattern correctness, screen reader behaviour, focus management, reduced-motion support, and accessible authentication flows. I'll deliver a structured findings report with WCAG criterion numbers, severity ratings, affected elements, remediation steps, and a summary scorecard showing critical/high/medium/low counts — with a legal compliance mapping showing the specific WCAG version each framework requires (Section 508: WCAG 2.0 AA; ADA Title II/III: WCAG 2.1 AA; EAA: EN 301 549, approx. WCAG 2.1 AA).\"\n<commentary>\nInvoke accessibility-tester for organization-wide compliance sweeps when legal deadlines or regulatory requirements demand documented, prioritized evidence of WCAG conformance across the full product.\n</commentary>\n</example>",
+   "author": null,
+   "repo": null,
+   "version": null,
+   "license": null,
+   "keywords": [],
+   "downloads": 408,
+   "install": {
+    "command": "npx claude-code-templates@latest --agent accessibility/accessibility-tester",
+    "args": [
+     "--agent",
+     "accessibility/accessibility-tester"
+    ]
+   },
+   "urls": {
+    "page": "https://www.aitmpl.com/component/agents/accessibility/accessibility-tester",
+    "source": "https://github.com/davila7/claude-code-templates/blob/main/cli-tool/components/agents/accessibility/accessibility-tester.md",
+    "content": "https://www.aitmpl.com/component-content/agents/accessibility/accessibility-tester.json"
+   },
+   "files": null,
+   "scan": {
+    "tool": "skillspector",
+    "toolVersion": "2.12.0",
+    "severity": "MEDIUM",
+    "score": 21,
+    "scannedAt": "2026-11-19T03:05:32Z"
+   },
+   "source": null
+  },
+  {
+   "id": "mcps/audio/elevenlabs",
+   "type": "mcps",
+   "name": "elevenlabs",
+   "category": "audio",
+   "path": "audio/elevenlabs.json",
+   "description": "Official ElevenLabs MCP for text-to-speech, voice cloning, audio processing, and transcription. Generate AI voices, design custom voices, isolate audio, create sound effects, and more.",
+   "author": null,
+   "repo": null,
+   "version": null,
+   "license": null,
+   "keywords": [],
+   "downloads": 519,
+   "install": {
+    "command": "npx claude-code-templates@latest --mcp audio/elevenlabs",
+    "args": [
+     "--mcp",
+     "audio/elevenlabs"
+    ]
+   },
+   "urls": {
+    "page": "https://www.aitmpl.com/component/mcps/audio/elevenlabs",
+    "source": "https://github.com/davila7/claude-code-templates/blob/main/cli-tool/components/mcps/audio/elevenlabs.json",
+    "content": "https://www.aitmpl.com/component-content/mcps/audio/elevenlabs.json"
+   },
+   "files": null,
+   "scan": {
+    "tool": "skillspector",
+    "toolVersion": "2.12.0",
+    "severity": "LOW",
+    "score": 0,
+    "scannedAt": "2026-11-19T03:05:32Z"
+   },
+   "source": null
+  },
+  {
+   "id": "commands/analysis/supply-chain-audit",
+   "type": "commands",
+   "name": "supply-chain-audit",
+   "category": "analysis",
+   "path": "analysis/supply-chain-audit.md",
+   "description": "Audit a project for software supply chain risk, including dependency vulnerabilities, lockfile issues, malicious package indicators, SBOM coverage, and license concerns.",
+   "author": null,
+   "repo": null,
+   "version": null,
+   "license": null,
+   "keywords": [],
+   "downloads": 130,
+   "install": {
+    "command": "npx claude-code-templates@latest --command analysis/supply-chain-audit",
+    "args": [
+     "--command",
+     "analysis/supply-chain-audit"
+    ]
+   },
+   "urls": {
+    "page": "https://www.aitmpl.com/component/commands/analysis/supply-chain-audit",
+    "source": "https://github.com/davila7/claude-code-templates/blob/main/cli-tool/components/commands/analysis/supply-chain-audit.md",
+    "content": "https://www.aitmpl.com/component-content/commands/analysis/supply-chain-audit.json"
+   },
+   "files": null,
+   "scan": {
+    "tool": "skillspector",
+    "toolVersion": "2.12.0",
+    "severity": "LOW",
+    "score": 17,
+    "scannedAt": "2026-11-19T03:05:32Z"
+   },
+   "source": null
+  }
+ ]
+}

@@ -14,17 +14,17 @@
       "tier": "main",
       "url": "https://skillselion.com/api/v1/listings",
       "documented": true,
-      "enabled": true,
+      "enabled": false,
       "min_interval": 0.5,
-      "note": "documented, 120 requests a minute; riskLevel, trustScore"
+      "note": "documented, 120 requests a minute; riskLevel, trustScore. OFF: robots.txt disallows /api for every agent (checked 2026-12-01); turn on only if that changes or the site allows our User-Agent"
     },
     {
       "id": "claudeskills_info",
       "tier": "main",
       "url": "https://claudeskills.info/api/v1/search",
       "documented": true,
-      "enabled": true,
-      "note": "documented; type=skill|plugin"
+      "enabled": false,
+      "note": "documented; type=skill|plugin. OFF: robots.txt disallows /api for agents it does not name and allows /api/v1 only for OAI-SearchBot, Claude-SearchBot, Claude-User, PerplexityBot (checked 2026-12-01)"
     },
     {
       "id": "aitmpl",
