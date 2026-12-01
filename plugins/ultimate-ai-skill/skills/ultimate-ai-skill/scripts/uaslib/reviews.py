@@ -255,7 +255,7 @@ def _hn(http, query: str) -> list[dict]:
         except ValueError:
             continue
         if title:
-            out.append({"title": title, "url": "https://hn.algolia.com/api/v1/items/" + story,
+            out.append({"title": title, "url": "https://news.ycombinator.com/item?id=" + story,
                         "points": _count(hit.get("points")), "num_comments": _count(hit.get("num_comments"))})
         if len(out) >= MAX_ARTICLES:
             break

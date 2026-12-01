@@ -38,6 +38,8 @@ class _Handler(BaseHTTPRequestHandler):
             status, headers = 429, {"Retry-After": "30"}
         elif self.path == "/stop403":
             status = 403
+        elif self.path == "/stop403ra":
+            status, headers = 403, {"Retry-After": "30"}
         elif self.path == "/big":
             body = b"x" * 1000
         elif self.path == "/remaining":
@@ -124,7 +126,7 @@ class HttpTest(unittest.TestCase):
 
     def test_backs_off_after_429_and_403_without_asking_again(self):
         clock = {"t": 100.0}
-        for path, status in (("/stop429", 429), ("/stop403", 403)):
+        for path, status in (("/stop429", 429), ("/stop403ra", 403)):
             h = self.make(monotonic=lambda: clock["t"], sleep=lambda s: None)
             for _ in range(3):
                 with self.assertRaises(HttpError) as cm:
@@ -136,6 +138,51 @@ class HttpTest(unittest.TestCase):
                 h.get_text(self.url(path), use_cache=False)
             self.assertEqual(self.server.hits[path], 2)
             self.server.hits[path] = 0
+
+    def test_a_plain_403_never_blocks_the_host(self):
+        for kw in ({}, {"github_host": "127.0.0.1"}):
+            h = self.make(**kw)
+            for _ in range(3):
+                with self.assertRaises(HttpError) as cm:
+                    h.get_text(self.url("/stop403"), use_cache=False)
+                self.assertEqual(cm.exception.status, 403)
+                self.assertNotIn("backing off", str(cm.exception))
+            h.get_text(self.url("/remaining"), use_cache=False)  # the next request still goes out
+        self.assertEqual(self.server.hits["/stop403"], 6)
+
+    def test_403_with_retry_after_blocks_even_the_github_host(self):
+        h = self.make(github_host="127.0.0.1")
+        with self.assertRaises(HttpError):
+            h.get_text(self.url("/stop403ra"), use_cache=False)
+        with self.assertRaises(HttpError) as cm:
+            h.get_text(self.url("/remaining"), use_cache=False)
+        self.assertIn("backing off", str(cm.exception))
+        self.assertEqual(self.server.hits.get("/remaining", 0), 0)
+
+    def test_429_blocks_a_plain_host_but_not_on_github_without_a_signal(self):
+        h = self.make()
+        with self.assertRaises(HttpError):
+            h.get_text(self.url("/stop429"), use_cache=False)
+        with self.assertRaises(HttpError) as cm:
+            h.get_text(self.url("/remaining"), use_cache=False)
+        self.assertIn("backing off", str(cm.exception))
+
+    def test_retry_after_as_a_date_and_garbage(self):
+        from email.utils import format_datetime
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+        secs = uhttp._retry_after_seconds
+        self.assertEqual(secs(format_datetime(datetime(2026, 12, 1, 12, 2, 0, tzinfo=timezone.utc), usegmt=True),
+                              now.timestamp()), 120)
+        self.assertEqual(secs(format_datetime(datetime(2026, 12, 1, 11, 0, 0, tzinfo=timezone.utc), usegmt=True),
+                              now.timestamp()), 1)  # in the past: at least 1
+        self.assertEqual(secs(format_datetime(datetime(2027, 1, 1, tzinfo=timezone.utc), usegmt=True),
+                              now.timestamp()), 3600)
+        self.assertEqual(secs("45", 0), 45)
+        self.assertEqual(secs("999999", 0), 3600)
+        self.assertEqual(secs("0", 0), 1)
+        for bad in ("soon", "", "-5", "12.5", "Mon, 99 Foo 2026", None, "٣"):
+            self.assertEqual(secs(bad, 0), uhttp.BACKOFF_SECONDS, bad)
 
     def test_github_remaining_tracked(self):
         h = self.make(github_host="127.0.0.1")

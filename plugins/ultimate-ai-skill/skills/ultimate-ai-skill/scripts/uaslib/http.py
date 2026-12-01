@@ -1,6 +1,7 @@
 """The single HTTP layer: User-Agent, disk cache, per-host throttling, scoped GitHub token."""
 from __future__ import annotations
 
+import email.utils
 import hashlib
 import http.client
 import json
@@ -38,6 +39,21 @@ class RateLimited(HttpError):
                  reset_at: int | None = None):
         super().__init__(message, status, url)
         self.reset_at = reset_at
+
+
+def _retry_after_seconds(value, now: float) -> float:
+    """Seconds to wait from a Retry-After header (a number or an HTTP date), clamped to 1..3600;
+    absent or unparseable gives ``BACKOFF_SECONDS``."""
+    if not isinstance(value, str) or not value.strip():
+        return BACKOFF_SECONDS
+    text = value.strip()
+    if text.isascii() and text.isdigit():
+        return min(max(int(text), 1), 3600)
+    try:
+        when = email.utils.parsedate_to_datetime(text).timestamp()
+    except (TypeError, ValueError, IndexError, OverflowError, OSError):
+        return BACKOFF_SECONDS
+    return min(max(when - now, 1), 3600)
 
 
 def _host(url: str) -> str:
@@ -191,9 +207,13 @@ class Http:
             if host == self.github_host and e.code in (403, 429) and remaining == 0:
                 raise RateLimited("rate limit exceeded", e.code, url,
                                   _int_or_none(e.headers.get("X-RateLimit-Reset"))) from None
-            if e.code in (403, 429):  # the host said stop: no more requests to it for a while
-                wait = _int_or_none(e.headers.get("Retry-After"))
-                wait = min(max(wait, 1), 3600) if wait is not None else BACKOFF_SECONDS
+            retry_after = e.headers.get("Retry-After")
+            # The host said stop: no more requests to it for a while. A plain 403 is a refusal of
+            # one request (too large, blocked repository, forbidden path), never a reason to block the
+            # host; on the GitHub API host only Retry-After (the secondary limit) counts, remaining == 0
+            # was handled above.
+            if e.code == 429 and host != self.github_host or e.code in (403, 429) and retry_after is not None:
+                wait = _retry_after_seconds(retry_after, self._now())
                 self._blocked[host] = (self._monotonic() + wait, e.code)
             raise HttpError("HTTP %d" % e.code, e.code, url) from None
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:

@@ -253,7 +253,7 @@ class OtherSourcesTests(unittest.TestCase):
         first = r["hn"][0]
         self.assertEqual(first["points"], 467)
         self.assertEqual(first["num_comments"], 210)
-        self.assertEqual(first["url"], "https://hn.algolia.com/api/v1/items/41173335")
+        self.assertEqual(first["url"], "https://news.ycombinator.com/item?id=41173335")
         self.assertTrue(first["title"])
 
     def test_hn_skips_bad_ids_and_caps_at_five(self):
