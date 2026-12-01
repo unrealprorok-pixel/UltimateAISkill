@@ -15,7 +15,7 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-from uaslib import jsonout, official, paths, quarantine, scanner  # noqa: E402
+from uaslib import jsonout, official, paths, pinning, quarantine, scanner  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib.http import HttpError, RateLimited  # noqa: E402
 from uaslib.models import Capabilities, Finding, Severity, Verdict  # noqa: E402
@@ -165,17 +165,16 @@ def _fetch_local(src: Path) -> None:
                   "tree_hash": thash, "official": False, "rejected": rejected})
 
 
-def cmd_scan(args) -> None:
-    meta = _load(args.qid)
+def _run_scan(qid, meta):
+    """Scan the quarantine (or skip an official one), store the result in meta; (report, verdict).
+    The report is None for an official source."""
     raise_to = Verdict(meta.agent_raise["to"]) if meta.agent_raise else None
     if meta.official:  # spec 7.3: official sources are not checked; the agent may still raise
         verdict = compute_verdict([], official=True, text_only=True, agent_raise=raise_to)
         meta.scan = {"verdict": verdict.value, "tree_hash": None, "at": _now()}
-        quarantine.save_meta(args.qid, meta)
-        jsonout.emit({"verdict": verdict, "findings": [], "capabilities": Capabilities(),
-                      "text_only": None, "stats": {}, "skipped": "official"})
-        return
-    fdir = quarantine.files_dir(args.qid)
+        quarantine.save_meta(qid, meta)
+        return None, verdict
+    fdir = quarantine.files_dir(qid)
     extra = list(meta.meta_findings)
     try:
         current = quarantine.tree_hash(fdir)
@@ -188,10 +187,77 @@ def cmd_scan(args) -> None:
     verdict = compute_verdict(report.findings, official=False, text_only=report.text_only,
                               agent_raise=raise_to)
     meta.scan = {"verdict": verdict.value, "tree_hash": current, "at": _now()}
-    quarantine.save_meta(args.qid, meta)
+    quarantine.save_meta(qid, meta)
+    return report, verdict
+
+
+def cmd_scan(args) -> None:
+    meta = _load(args.qid)
+    report, verdict = _run_scan(args.qid, meta)
+    if report is None:
+        jsonout.emit({"verdict": verdict, "findings": [], "capabilities": Capabilities(),
+                      "text_only": None, "stats": {}, "skipped": "official"})
+        return
     jsonout.emit({"verdict": verdict, "findings": report.findings,
                   "capabilities": report.capabilities, "text_only": report.text_only,
                   "stats": report.stats})
+
+
+def cmd_pin(args) -> None:
+    """Fix the version of unpinned packages in MCP/LSP server arguments (R24); the rest stays high."""
+    meta = _load(args.qid)
+    if meta.official:
+        jsonout.fail("not_needed", "This is an official source: it is not checked, so nothing is pinned")
+    report, _verdict = _run_scan(args.qid, meta)
+    blocking = sorted({f.rule for f in report.findings
+                       if f.severity in (Severity.HIGH, Severity.CRITICAL) and f.category != "packages"})
+    if blocking:
+        jsonout.fail("not_pinnable", "Pinning versions cannot make this safe: there are other serious "
+                     "findings (%s). Show them to the user instead" % ", ".join(blocking[:10]))
+    fdir = quarantine.files_dir(args.qid)
+    targets, skipped = pinning.scan_manifests(fdir)
+    gh = _github()
+    http = gh.http
+    pins, cache = [], {}
+    try:  # every version is resolved before the first file is written
+        for t in targets:
+            key = (t.ecosystem, t.package, pinning._token(t))
+            try:
+                if key not in cache:
+                    cache[key] = pinning.resolve_version(t, http, gh)
+                pinning.new_token(t, cache[key])  # the result is checked before anything is written
+                pins.append((t, cache[key]))
+            except pinning.PinError as e:
+                skipped.append(pinning.Skipped(t.file, t.server, t.package, str(e)))
+    except RateLimited:
+        jsonout.fail("github_rate_limited", RATE_LIMIT_HINT)
+    except quick.TargetError as e:
+        jsonout.fail(e.code, e.message)
+    except HttpError as e:
+        jsonout.fail("network", "A registry request failed (%s); nothing was changed" % e)
+    patches = []
+    if pins:
+        try:
+            patches = pinning.apply_pins(fdir, pins)
+        except (pinning.PinError, OSError) as e:
+            jsonout.fail("pin_failed", "The manifests were not changed: %s" % e)
+        stamp = _now()
+        meta.tree_hash = quarantine.tree_hash(fdir)
+        meta.patches = list(meta.patches) + [dict(p, at=stamp) for p in patches]
+        quarantine.save_meta(args.qid, meta)
+    report, verdict = _run_scan(args.qid, meta)
+    remaining = [{"rule": f.rule, "file": f.file, "line": f.line, "message": f.message}
+                 for f in report.findings
+                 if f.category == "packages" and f.severity in (Severity.HIGH, Severity.CRITICAL)]
+    unpinnable = [s.as_dict() for s in skipped]
+    listed = {s.file for s in skipped}
+    for r in remaining:  # still high, but not in an MCP/LSP args array: hooks, front matter, other manifests
+        if r["file"] not in listed:
+            listed.add(r["file"])
+            unpinnable.append({"file": r["file"], "server": "", "package": None,
+                               "reason": "not an args array of an MCP or LSP server: shell strings and "
+                                         "other files are never edited"})
+    jsonout.emit({"patches": patches, "unpinnable": unpinnable, "remaining": remaining, "verdict": verdict})
 
 
 def _safe_target(fdir: Path, rel: str) -> Path:
@@ -281,6 +347,9 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("qid")
     show.add_argument("relpath")
     show.set_defaults(func=cmd_show)
+    pin = sub.add_parser("pin", help="fix the versions of unpinned packages in a quarantined plugin")
+    pin.add_argument("qid")
+    pin.set_defaults(func=cmd_pin)
     rais = sub.add_parser("raise", help="raise the risk verdict (never lowers it)")
     rais.add_argument("qid")
     rais.add_argument("--to", required=True, choices=["yellow", "red"])
