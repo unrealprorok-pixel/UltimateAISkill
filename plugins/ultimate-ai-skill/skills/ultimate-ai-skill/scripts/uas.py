@@ -344,19 +344,17 @@ def _refused(e: InstallError):
 
 
 def cmd_install(args) -> None:
-    meta = _load(args.qid)
+    _load(args.qid)  # an invalid or unknown id is an error (exit code 1), not a refusal
     if args.project_dir is not None and args.scope != "project":
         jsonout.fail("usage", "--project-dir goes with --scope project")
-    if meta.kind != "skill":  # ruling R8: plugins come with Task 15
-        jsonout.fail("not_implemented_kind", "Only skills can be installed so far; this is a %s" % meta.kind, 3)
     project = None
     if args.scope == "project":
         project = Path(args.project_dir) if args.project_dir is not None else Path.cwd()
     apps = ["claude", "codex"] if args.target == "both" else [args.target]
     targets = [installer.InstallTarget(app, args.scope, project) for app in apps]
-    try:
-        result = installer.install_skill(args.qid, targets, replace=args.replace,
-                                         override_red=args.override_red, ledger=_ledger())
+    try:  # by the quarantine's kind: a skill, or a plugin (local marketplace, or official natively)
+        result = installer.install(args.qid, targets, replace=args.replace, override_red=args.override_red,
+                                   runner=_runner(), ledger=_ledger())
     except installer.IncompleteUndo as e:  # never "undone" when anything was left behind
         jsonout.fail(e.code, e.message, leftovers=e.leftovers)
     except InstallError as e:
@@ -376,9 +374,11 @@ def cmd_list(args) -> None:
 
 def cmd_uninstall(args) -> None:
     try:
-        result = installer.uninstall_skill(args.name, ledger=_ledger())
+        result = installer.uninstall(args.name, runner=_runner(), ledger=_ledger())
     except installer.IncompleteUndo as e:
         jsonout.fail(e.code, e.message, leftovers=e.leftovers)
+    except installer.PartialUninstall as e:  # removed from the apps, but its copy is still there
+        jsonout.fail(e.code, e.message, **e.extra)
     except InstallError as e:
         _refused(e)
     except OSError as e:
@@ -415,7 +415,7 @@ def build_parser() -> argparse.ArgumentParser:
     rais.add_argument("--to", required=True, choices=["yellow", "red"])
     rais.add_argument("--reason", required=True)
     rais.set_defaults(func=cmd_raise)
-    install = sub.add_parser("install", help="install a scanned skill into Claude Code and/or Codex")
+    install = sub.add_parser("install", help="install a scanned skill or plugin into Claude Code and/or Codex")
     install.add_argument("qid")
     install.add_argument("--target", required=True, choices=["claude", "codex", "both"])
     install.add_argument("--scope", default="user", choices=["user", "project"])
@@ -426,7 +426,7 @@ def build_parser() -> argparse.ArgumentParser:
     install.set_defaults(func=cmd_install)
     lst = sub.add_parser("list", help="what UltimateAISkill installed")
     lst.set_defaults(func=cmd_list)
-    uninstall = sub.add_parser("uninstall", help="remove a skill UltimateAISkill installed")
+    uninstall = sub.add_parser("uninstall", help="remove a skill or plugin UltimateAISkill installed")
     uninstall.add_argument("name")
     uninstall.set_defaults(func=cmd_uninstall)
     return parser

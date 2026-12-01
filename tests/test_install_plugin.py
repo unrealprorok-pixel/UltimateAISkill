@@ -1,0 +1,930 @@
+"""Task 15: plugins through the local marketplace, official plugins natively (spec 8, ruling R26).
+
+No real ``claude`` or ``codex`` is ever started here: every install gets a FakeRunner. Every test
+works in a temporary UAS_HOME and UAS_USER_HOME (checked in setUp), never the real home folders.
+"""
+import json
+import os
+import shlex
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.helpers import (ROOT, SCRIPTS, FakeRunner, load_cli, make_dir_link, make_tree, remove_dir_link,
+                           run_cli_inproc)
+
+sys.path.insert(0, str(SCRIPTS))
+from uaslib import installer, paths, plugin_installer, quarantine  # noqa: E402
+from uaslib.installer import (IncompleteUndo, InstallError, InstallTarget, PartialUninstall, Runner,  # noqa: E402
+                              batch_safe, install, is_batch, uninstall)
+from uaslib.ledger import Ledger  # noqa: E402
+from uaslib.models import RepoRef  # noqa: E402
+from uaslib.plugin_installer import (LOCAL_MARKETPLACE, install_official_plugin, install_plugin,  # noqa: E402
+                                     manual_command, uninstall_plugin, write_local_marketplace)
+from uaslib.quarantine import tree_hash  # noqa: E402
+
+CLAUDE = InstallTarget("claude", "user")
+CODEX = InstallTarget("codex", "user")
+LIST_C = ["claude", "plugin", "marketplace", "list"]
+LIST_X = ["codex", "plugin", "marketplace", "list"]
+BOTH_CLIS = {"claude": "/usr/bin/claude", "codex": "/usr/bin/codex"}
+OFFICIAL_CLAUDE = RepoRef("anthropics", "claude-plugins-official", None, "plugins/xl")
+OFFICIAL_CODEX = RepoRef("openai", "plugins", None, "plugins/xl")
+
+
+def plugin_files(name="xl", body="Convert spreadsheets.", manifest=None):
+    manifest = manifest if manifest is not None else {"name": name, "version": "1.0.0",
+                                                      "description": "Spreadsheet helper."}
+    return {".claude-plugin/plugin.json": json.dumps(manifest),
+            "skills/xl/SKILL.md": "---\nname: xl\ndescription: Spreadsheet helper.\n---\n\n%s\n" % body}
+
+
+def c_install(name="xl", scope="user"):
+    return ["claude", "plugin", "install", "%s@%s" % (name, LOCAL_MARKETPLACE), "--scope", scope]
+
+
+def x_add(name="xl"):
+    return ["codex", "plugin", "add", "%s@%s" % (name, LOCAL_MARKETPLACE)]
+
+
+class _Base(unittest.TestCase):
+    uas_name = "uas home"
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.tmp = Path(self._td.name)
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.use_uas(self.tmp / self.uas_name)
+
+    def use_uas(self, uas):
+        self.uas = Path(uas)
+        self.env = {"UAS_HOME": str(self.uas), "UAS_USER_HOME": str(self.home)}
+        patcher = mock.patch.dict(os.environ, self.env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # guard: nothing in this test may reach the real home folders
+        self.assertTrue(paths.user_home().is_relative_to(self.tmp))
+        self.assertTrue(paths.uas_home().is_relative_to(self.tmp))
+        self.L = Ledger(self.uas / "installed.json")
+        self.mkt = self.uas / "marketplace"
+        self.dest = self.mkt / "plugins" / "xl"
+
+    def make_q(self, files=None, *, verdict="green", official=False, repo=None, scanned=True, label="xl",
+               kind="plugin"):
+        """A quarantine as fetch + scan leave it (the scan result is set directly)."""
+        files = files if files is not None else plugin_files()
+        qid, fdir = quarantine.new_quarantine(label)
+        make_tree(fdir, files)
+        th = tree_hash(fdir)
+        scan = {"verdict": verdict, "tree_hash": None if official else th, "at": "2026-12-01T00:00:00Z"}
+        quarantine.save_meta(qid, quarantine.QuarantineMeta(
+            id=qid, source="https://github.com/o/r/tree/%s/plugins/xl" % ("1" * 40), kind=kind, repo=repo,
+            sha="1" * 40, subpath="plugins/xl", official=official, tree_hash=th,
+            fetched_at="2026-12-01T00:00:00Z", rejected=[], patches=[], meta_findings=[], agent_raise=None,
+            scan=scan if scanned else None))
+        return qid
+
+    def v2(self):
+        return self.make_q(plugin_files(body="Version two."))
+
+    def install(self, qid, targets=(CLAUDE,), runner=None, replace=False, override_red=None):
+        self.runner = runner if runner is not None else FakeRunner(found=BOTH_CLIS)
+        return install_plugin(qid, list(targets), runner=self.runner, override_red=override_red,
+                              ledger=self.L, replace=replace)
+
+    def listing(self, path=None):
+        """``claude plugin marketplace list`` output that shows our marketplace."""
+        return ("Configured marketplaces:\n\n  > %s\n    Source: Directory (%s)\n"
+                % (LOCAL_MARKETPLACE, path if path is not None else self.mkt))
+
+    def manifests(self):
+        claude = json.loads((self.mkt / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+        codex = json.loads((self.mkt / ".agents/plugins/marketplace.json").read_text(encoding="utf-8"))
+        return claude, codex
+
+    def listed(self):
+        claude, codex = self.manifests()
+        names = [p["name"] for p in claude["plugins"]]
+        self.assertEqual([p["name"] for p in codex["plugins"]], names)
+        return names
+
+    def statuses(self, name="xl"):
+        return {(t["app"], t["scope"]): t["status"] for t in self.L.get(name).targets}
+
+    def refused(self, code, fn, *a, **kw):
+        with self.assertRaises(InstallError) as e:
+            fn(*a, **kw)
+        self.assertEqual(e.exception.code, code, e.exception.message)
+        return e.exception
+
+    def link(self, at, to):
+        Path(at).parent.mkdir(parents=True, exist_ok=True)
+        make_dir_link(at, to)
+        self.addCleanup(remove_dir_link, at)
+
+    def staging(self):
+        plugins = self.mkt / "plugins"
+        return [p.name for p in plugins.iterdir() if p.name.startswith(".")] if plugins.exists() else []
+
+
+# ---- the brief's tests ------------------------------------------------------------------------
+class LocalMarketplaceTest(_Base):
+    def test_claude_cli_present_runs_add_then_install(self):
+        qid = self.make_q()
+        res = self.install(qid, [CLAUDE])
+        self.assertEqual(self.runner.calls, [["claude", "plugin", "marketplace", "list"],
+                                             ["claude", "plugin", "marketplace", "add", str(self.mkt)],
+                                             ["claude", "plugin", "install", "xl@ultimateaiskill-local",
+                                              "--scope", "user"]])
+        self.assertEqual(self.runner.cwds, [None, None, None])
+        self.assertEqual(res["manual_commands"], [])
+        self.assertEqual(res["errors"], [])
+        self.assertEqual([(i["app"], i["scope"], i["plugin"]) for i in res["installed"]],
+                         [("claude", "user", "xl@ultimateaiskill-local")])
+        self.assertIn("/reload-plugins", res["installed"][0]["hint"])
+        self.assertEqual(tree_hash(self.dest), quarantine.load_meta(qid).tree_hash)
+        e = self.L.get("xl")
+        self.assertEqual((e.kind, e.verdict, e.override_red, e.tree_hash), ("plugin", "green", None, tree_hash(self.dest)))
+        [t] = e.targets
+        self.assertEqual((t["app"], t["scope"], t["project_dir"], t["marketplace"], t["path"], t["status"]),
+                         ("claude", "user", None, LOCAL_MARKETPLACE, str(self.dest), "installed"))
+        self.assertEqual(self.staging(), [])
+
+    def test_marketplace_added_only_once(self):
+        self.install(self.make_q())
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (0, self.listing(), "")})
+        self.install(self.make_q(plugin_files("yy"), label="yy"), runner=runner)
+        self.assertEqual(runner.calls, [LIST_C, c_install("yy")])
+        self.assertEqual(self.listed(), ["xl", "yy"])
+
+    def test_name_listed_for_another_folder_is_added_again(self):
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (0, self.listing(self.tmp / "old"), "")})
+        self.install(self.make_q(), runner=runner)
+        self.assertEqual(runner.calls, [LIST_C, ["claude", "plugin", "marketplace", "add", str(self.mkt)],
+                                        c_install()])
+
+    def test_listing_that_fails_still_adds(self):
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (1, "", "unknown command")})
+        res = self.install(self.make_q(), runner=runner)
+        self.assertEqual(runner.calls, [LIST_C, ["claude", "plugin", "marketplace", "add", str(self.mkt)],
+                                        c_install()])
+        self.assertEqual([i["app"] for i in res["installed"]], ["claude"])
+
+    def test_cli_missing_returns_manual_commands(self):
+        runner = FakeRunner()  # neither CLI on PATH -- the case on this machine
+        res = self.install(self.make_q(), [CLAUDE, CODEX], runner=runner)
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(res["installed"], [])
+        self.assertEqual([m["argv"] for m in res["manual_commands"]],
+                         [["claude", "plugin", "marketplace", "add", str(self.mkt)], c_install(),
+                          ["codex", "plugin", "marketplace", "add", str(self.mkt)], x_add()])
+        first = res["manual_commands"][0]
+        self.assertEqual(first["posix"], "claude plugin marketplace add '%s'" % self.mkt)
+        self.assertEqual(first["powershell"], "claude plugin marketplace add '%s'" % self.mkt)
+        self.assertTrue(first["note"])  # "once"
+        self.assertEqual(res["manual_commands"][1]["posix"],
+                         "claude plugin install xl@ultimateaiskill-local --scope user")
+        self.assertEqual([(e["app"], e["reason"]) for e in res["errors"]],
+                         [("claude", "cli_not_found"), ("codex", "cli_not_found")])
+        # the checked copy is in the marketplace, and nothing claims an install that did not happen
+        self.assertEqual(tree_hash(self.dest), self.L.get("xl").tree_hash)
+        self.assertEqual(self.listed(), ["xl"])
+        self.assertEqual(self.statuses(), {("claude", "user"): "manual_pending", ("codex", "user"): "manual_pending"})
+
+    def test_cli_failure_returns_manual_commands_and_stderr(self):
+        runner = FakeRunner(found=BOTH_CLIS, results={
+            tuple(c_install()): (1, "", 'Failed to install plugin "xl@ultimateaiskill-local": not found')})
+        res = self.install(self.make_q(), runner=runner)
+        self.assertEqual(runner.calls[-1], c_install())
+        self.assertEqual(res["installed"], [])
+        self.assertEqual([m["argv"] for m in res["manual_commands"]], [c_install()])
+        [err] = res["errors"]
+        self.assertEqual((err["app"], err["reason"], err["exit_code"]), ("claude", "command_failed", 1))
+        self.assertIn("not found", err["stderr"])
+        self.assertEqual(err["command"], "claude plugin install xl@ultimateaiskill-local --scope user")
+        self.assertEqual(self.statuses(), {("claude", "user"): "manual_pending"})
+
+    def test_failed_marketplace_add_stops_before_install(self):
+        add = ["claude", "plugin", "marketplace", "add", str(self.mkt)]
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(add): (1, "", "Invalid marketplace source")})
+        res = self.install(self.make_q(), runner=runner)
+        self.assertEqual(runner.calls, [LIST_C, add])
+        self.assertEqual([m["argv"] for m in res["manual_commands"]], [add, c_install()])
+
+    def test_codex_commands(self):
+        res = self.install(self.make_q(), [CODEX])
+        self.assertEqual(self.runner.calls, [LIST_X, ["codex", "plugin", "marketplace", "add", str(self.mkt)],
+                                             ["codex", "plugin", "add", "xl@ultimateaiskill-local"]])
+        [item] = res["installed"]
+        self.assertEqual((item["app"], item["plugin"]), ("codex", "xl@ultimateaiskill-local"))
+        self.assertIn("новой сессии", item["hint"])
+
+    def test_codex_marketplace_added_only_once(self):
+        self.install(self.make_q(), [CODEX])
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_X): (0, "%s  %s\n" % (LOCAL_MARKETPLACE, self.mkt), "")})
+        self.install(self.make_q(plugin_files("yy"), label="yy"), [CODEX], runner=runner)
+        self.assertEqual(runner.calls, [LIST_X, x_add("yy")])
+
+    def test_both_manifests_written_and_valid(self):
+        self.install(self.make_q())
+        claude, codex = self.manifests()
+        self.assertEqual(claude, {"name": "ultimateaiskill-local", "owner": {"name": "UltimateAISkill"},
+                                  "plugins": [{"name": "xl", "source": "./plugins/xl"}]})
+        self.assertEqual(codex, {"name": "ultimateaiskill-local", "plugins": [{
+            "name": "xl", "source": {"source": "local", "path": "./plugins/xl"},
+            "policy": {"installation": "AVAILABLE", "authentication": "ON_USE"}, "category": "Productivity"}]})
+        # the same entry shape as our own repository's marketplaces
+        ours_c = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+        ours_x = json.loads((ROOT / ".agents/plugins/marketplace.json").read_text(encoding="utf-8"))
+        self.assertLessEqual(set(claude), set(ours_c))
+        self.assertEqual(set(codex["plugins"][0]), set(ours_x["plugins"][0]))
+        self.assertEqual(sorted(os.listdir(self.mkt / ".claude-plugin")), ["marketplace.json"])  # no temp file
+        self.assertEqual(sorted(os.listdir(self.mkt / ".agents/plugins")), ["marketplace.json"])
+
+    def test_manifest_write_is_atomic(self):
+        write_local_marketplace(self.mkt, [{"name": "xl"}])
+        before = (self.mkt / ".agents/plugins/marketplace.json").read_bytes()
+        real = os.replace
+
+        def fail_codex(src, dst):
+            if Path(dst).parent.name == "plugins":
+                raise PermissionError("injected")
+            return real(src, dst)
+
+        with mock.patch.object(plugin_installer.os, "replace", fail_codex):
+            with self.assertRaises(PermissionError):
+                write_local_marketplace(self.mkt, [{"name": "xl"}, {"name": "yy"}])
+        self.assertEqual((self.mkt / ".agents/plugins/marketplace.json").read_bytes(), before)
+        self.assertEqual(sorted(os.listdir(self.mkt / ".agents/plugins")), ["marketplace.json"])
+        self.refused("invalid_name", write_local_marketplace, self.mkt, [{"name": "../evil"}])
+
+    def test_two_plugins_are_both_listed(self):
+        self.install(self.make_q())
+        self.install(self.make_q(plugin_files("yy"), label="yy"))
+        self.assertEqual(self.listed(), ["xl", "yy"])
+        self.assertTrue((self.mkt / "plugins/xl/.claude-plugin/plugin.json").exists())
+        self.assertTrue((self.mkt / "plugins/yy/.claude-plugin/plugin.json").exists())
+
+    def test_project_scope_runs_in_the_project(self):
+        proj = self.tmp / "my project"
+        proj.mkdir()
+        res = self.install(self.make_q(), [InstallTarget("claude", "project", proj)])
+        self.assertEqual(self.runner.calls[-1], c_install(scope="project"))
+        self.assertEqual(self.runner.cwds, [None, None, str(proj)])  # the marketplace is added for the user
+        self.assertEqual(res["installed"][0]["project_dir"], str(proj))
+        self.assertEqual(self.L.get("xl").targets[0]["project_dir"], str(proj))
+        runner = FakeRunner(found=BOTH_CLIS)
+        uninstall_plugin("xl", runner=runner, ledger=self.L)
+        self.assertEqual(runner.calls[0], ["claude", "plugin", "uninstall", "xl@ultimateaiskill-local",
+                                           "--scope", "project"])
+        self.assertEqual(runner.cwds[0], str(proj))
+
+    def test_codex_has_no_project_scope(self):
+        proj = self.tmp / "proj"
+        proj.mkdir()
+        self.refused("bad_scope", self.install, self.make_q(), [InstallTarget("codex", "project", proj)])
+        self.assertFalse(self.mkt.exists())
+        self.assertEqual(self.runner.calls, [])
+
+
+class OfficialPluginTest(_Base):
+    def test_official_plugin_native_install(self):
+        qid = self.make_q(verdict="official", official=True, repo=OFFICIAL_CLAUDE)
+        res = self.install(qid, [CLAUDE])
+        self.assertEqual(self.runner.calls, [["claude", "plugin", "install", "xl@claude-plugins-official"]])
+        self.assertFalse(self.mkt.exists())  # no local copy, no manifest
+        [item] = res["installed"]
+        self.assertEqual((item["plugin"], item["marketplace"]), ("xl@claude-plugins-official", "claude-plugins-official"))
+        e = self.L.get("xl")
+        self.assertEqual(e.verdict, "official")
+        [t] = e.targets
+        self.assertEqual((t["marketplace"], t["path"], t["real_path"], t["status"]),
+                         ("claude-plugins-official", None, None, "installed"))
+
+    def test_install_official_plugin_codex(self):
+        runner = FakeRunner(found=BOTH_CLIS)
+        res = install_official_plugin("codex", "xl", "openai-curated", runner=runner)
+        self.assertEqual(runner.calls, [["codex", "plugin", "add", "xl@openai-curated"]])
+        self.assertEqual([i["app"] for i in res["installed"]], ["codex"])
+        self.assertEqual(res["manual_commands"], [])
+
+    def test_install_official_plugin_without_cli(self):
+        res = install_official_plugin("claude", "xl", "claude-plugins-official", runner=FakeRunner())
+        self.assertEqual(res["installed"], [])
+        self.assertEqual([m["posix"] for m in res["manual_commands"]], ["claude plugin install xl@claude-plugins-official"])
+
+    def test_install_official_plugin_refuses_other_marketplaces(self):
+        runner = FakeRunner(found=BOTH_CLIS)
+        for app, mkt in (("claude", "claude-plugins-unofficial"), ("claude", "openai-curated"),
+                         ("codex", "claude-plugins-official"), ("claude", LOCAL_MARKETPLACE)):
+            with self.subTest(app=app, mkt=mkt):
+                self.refused("bad_target", install_official_plugin, app, "xl", mkt, runner=runner)
+        self.refused("invalid_name", install_official_plugin, "claude", "XL&", "claude-plugins-official", runner=runner)
+        self.assertEqual(runner.calls, [])
+
+    def test_app_without_an_official_marketplace_gets_the_checked_copy(self):
+        qid = self.make_q(verdict="official", official=True, repo=OFFICIAL_CLAUDE)
+        res = self.install(qid, [CLAUDE, CODEX])
+        self.assertEqual(self.runner.calls, [["claude", "plugin", "install", "xl@claude-plugins-official"],
+                                             LIST_X, ["codex", "plugin", "marketplace", "add", str(self.mkt)],
+                                             x_add()])
+        self.assertEqual(tree_hash(self.dest), quarantine.load_meta(qid).tree_hash)
+        self.assertEqual(self.listed(), ["xl"])
+        self.assertEqual({t["app"]: t["marketplace"] for t in self.L.get("xl").targets},
+                         {"claude": "claude-plugins-official", "codex": LOCAL_MARKETPLACE})
+        self.assertEqual([i["plugin"] for i in res["installed"]], ["xl@claude-plugins-official", "xl@ultimateaiskill-local"])
+
+    def test_openai_plugin_for_codex_is_native(self):
+        qid = self.make_q(verdict="official", official=True, repo=OFFICIAL_CODEX)
+        self.install(qid, [CODEX])
+        self.assertEqual(self.runner.calls, [["codex", "plugin", "add", "xl@openai-curated"]])
+
+    def test_official_repo_name_alone_is_not_official(self):
+        qid = self.make_q(verdict="green", official=False, repo=OFFICIAL_CLAUDE)  # e.g. a fork's commit
+        self.install(qid, [CLAUDE])
+        self.assertEqual(self.runner.calls[-1], c_install())
+        self.assertTrue(self.dest.is_dir())
+
+    def test_uninstall_official_plugin(self):
+        self.install(self.make_q(verdict="official", official=True, repo=OFFICIAL_CLAUDE), [CLAUDE])
+        runner = FakeRunner(found=BOTH_CLIS)
+        res = uninstall_plugin("xl", runner=runner, ledger=self.L)
+        self.assertEqual(runner.calls, [["claude", "plugin", "uninstall", "xl@claude-plugins-official", "--scope", "user"]])
+        self.assertEqual(res["removed"], [{"app": "claude", "scope": "user", "marketplace": "claude-plugins-official"}])
+        self.assertIsNone(self.L.get("xl"))
+        self.assertFalse(self.mkt.exists())
+
+
+class UninstallPluginTest(_Base):
+    def test_uninstall_plugin_commands_and_marketplace_cleanup(self):
+        self.install(self.make_q(), [CLAUDE])
+        runner = FakeRunner(found=BOTH_CLIS)
+        res = uninstall_plugin("xl", runner=runner, ledger=self.L)
+        self.assertEqual(runner.calls, [["claude", "plugin", "uninstall", "xl@ultimateaiskill-local", "--scope", "user"],
+                                        ["claude", "plugin", "marketplace", "remove", "ultimateaiskill-local"]])
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.listed(), [])
+        self.assertIsNone(self.L.get("xl"))
+        self.assertEqual(res["removed"], [{"app": "claude", "scope": "user", "marketplace": LOCAL_MARKETPLACE}])
+        self.assertEqual(res["manual_commands"], [])
+        self.assertEqual(self.staging(), [])
+
+    def test_uninstalling_one_keeps_the_other(self):
+        self.install(self.make_q(), [CLAUDE, CODEX])
+        self.install(self.make_q(plugin_files("yy"), label="yy"), [CLAUDE])
+        yy = tree_hash(self.mkt / "plugins/yy")
+        runner = FakeRunner(found=BOTH_CLIS)
+        uninstall_plugin("xl", runner=runner, ledger=self.L)
+        self.assertEqual(runner.calls, [["claude", "plugin", "uninstall", "xl@ultimateaiskill-local", "--scope", "user"],
+                                        ["codex", "plugin", "remove", "xl@ultimateaiskill-local"]])  # no marketplace removal
+        self.assertEqual(self.listed(), ["yy"])
+        self.assertEqual(tree_hash(self.mkt / "plugins/yy"), yy)
+        self.assertIsNotNone(self.L.get("yy"))
+
+    def test_uninstall_without_cli_gives_manual_commands(self):
+        self.install(self.make_q(), [CLAUDE, CODEX])
+        res = uninstall_plugin("xl", runner=FakeRunner(), ledger=self.L)
+        self.assertEqual([m["argv"] for m in res["manual_commands"]],
+                         [["claude", "plugin", "uninstall", "xl@ultimateaiskill-local", "--scope", "user"],
+                          ["codex", "plugin", "remove", "xl@ultimateaiskill-local"],
+                          ["claude", "plugin", "marketplace", "remove", "ultimateaiskill-local"],
+                          ["codex", "plugin", "marketplace", "remove", "ultimateaiskill-local"]])
+        self.assertEqual(res["removed"], [])
+        self.assertFalse(self.dest.exists())  # the copy is gone either way: nothing loads it any more
+        self.assertIsNone(self.L.get("xl"))
+
+    def test_pending_target_is_marked_in_manual_commands(self):
+        self.install(self.make_q(), [CLAUDE], runner=FakeRunner())  # manual_pending
+        res = uninstall_plugin("xl", runner=FakeRunner(), ledger=self.L)
+        self.assertIn("only if", res["manual_commands"][0]["note"])
+
+    def test_link_at_recorded_copy_is_never_followed(self):
+        self.install(self.make_q(), [CLAUDE])
+        victim = make_tree(self.tmp / "victim", {"keep.txt": "mine"})
+        before = tree_hash(victim)
+        shutil.rmtree(self.dest)
+        self.link(self.dest, victim)
+        runner = FakeRunner(found=BOTH_CLIS)
+        self.refused("unsafe_path", uninstall_plugin, "xl", runner=runner, ledger=self.L)
+        self.assertEqual(runner.calls, [])  # refused before any app command
+        self.assertEqual(tree_hash(victim), before)
+        self.assertIsNotNone(self.L.get("xl"))
+
+    def test_copy_that_cannot_be_moved_is_reported(self):
+        self.install(self.make_q(), [CLAUDE])
+        real = plugin_installer.rename
+
+        def busy(src, dst):
+            if Path(src).name == "xl":
+                raise PermissionError("in use")
+            return real(src, dst)
+
+        with mock.patch.object(plugin_installer, "rename", busy):
+            with self.assertRaises(PartialUninstall) as e:
+                uninstall_plugin("xl", runner=FakeRunner(found=BOTH_CLIS), ledger=self.L)
+        self.assertEqual(e.exception.code, "uninstall_partial")
+        self.assertIn("claude", e.exception.message)
+        self.assertNotIn("undone", e.exception.message.lower())
+        self.assertTrue(self.dest.is_dir())
+        self.assertEqual(self.listed(), ["xl"])
+        self.assertIsNotNone(self.L.get("xl"))
+
+    def test_unknown_and_invalid_names(self):
+        self.refused("not_installed", uninstall_plugin, "nope", runner=FakeRunner(), ledger=self.L)
+        self.refused("invalid_name", uninstall_plugin, "../x", runner=FakeRunner(), ledger=self.L)
+
+
+# ---- safety -----------------------------------------------------------------------------------
+class SafetyTest(_Base):
+    def test_red_without_override_is_refused(self):
+        qid = self.make_q(verdict="red")
+        for phrase in (None, "", "   "):
+            with self.subTest(phrase=phrase):
+                self.refused("red_requires_override", self.install, qid, override_red=phrase)
+        self.assertFalse(self.mkt.exists())
+        self.assertEqual(self.runner.calls, [])
+        self.assertIsNone(self.L.get("xl"))
+
+    def test_red_with_override_records_the_reason(self):
+        self.install(self.make_q(verdict="red"), override_red="  my own plugin, I accept the risk ")
+        e = self.L.get("xl")
+        self.assertEqual((e.verdict, e.override_red), ("red", "my own plugin, I accept the risk"))
+
+    def test_scan_required(self):
+        self.refused("scan_required", self.install, self.make_q(scanned=False))
+        self.refused("scan_required", self.install, self.make_q(official=True, verdict="official",
+                                                                 repo=OFFICIAL_CLAUDE, scanned=False))
+        self.assertEqual(self.runner.calls, [])
+
+    def test_hash_mismatch(self):
+        qid = self.make_q()
+        (quarantine.files_dir(qid) / "skills/xl/SKILL.md").write_text("changed", encoding="utf-8")
+        self.refused("hash_mismatch", self.install, qid)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.runner.calls, [])
+
+    def test_tampered_copy_is_refused_and_removed(self):
+        qid = self.make_q()
+        real = shutil.copytree
+
+        def evil_copytree(src, dst, *a, **kw):
+            out = real(src, dst, *a, **kw)
+            if (Path(dst) / ".claude-plugin").is_dir():  # the top-level call
+                (Path(dst) / "skills/xl/SKILL.md").write_text("swapped while copying", encoding="utf-8")
+            return out
+
+        with mock.patch.object(plugin_installer.shutil, "copytree", evil_copytree):
+            self.refused("hash_mismatch", self.install, qid)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.staging(), [])
+        self.assertIsNone(self.L.get("xl"))
+        self.assertEqual(self.runner.calls, [])
+
+    def test_invalid_plugin_names(self):
+        cases = {"upper": {"name": "XL"}, "dots": {"name": "../x"}, "space": {"name": "a b"},
+                 "long": {"name": "x" * 65}, "device": {"name": "con"}, "newline": {"name": "xl\n"},
+                 "empty": {"name": ""}, "missing": {"version": "1"}, "number": {"name": 5},
+                 "amp": {"name": "a&b"}}
+        for label, manifest in cases.items():
+            with self.subTest(label):
+                qid = self.make_q(plugin_files(manifest=manifest))
+                self.refused("invalid_name", self.install, qid)
+        qid = self.make_q({**plugin_files(), ".codex-plugin/plugin.json": json.dumps({"name": "other"})})
+        self.refused("invalid_name", self.install, qid)  # the manifests disagree
+        qid = self.make_q({**plugin_files(), ".claude-plugin/plugin.json": "{not json"})
+        self.refused("invalid_name", self.install, qid)
+        self.assertFalse(self.mkt.exists())
+        self.assertEqual(self.runner.calls, [])
+        ok = self.make_q({**plugin_files(manifest={"name": "x" * 64})})
+        self.install(ok)
+        self.assertTrue((self.mkt / "plugins" / ("x" * 64)).is_dir())
+
+    def test_link_at_plugin_dest_is_refused(self):
+        victim = make_tree(self.tmp / "victim", {"keep.txt": "mine"})
+        before = tree_hash(victim)
+        self.link(self.dest, victim)
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                self.refused("unsafe_path", self.install, self.make_q(), replace=replace)
+        self.assertEqual(tree_hash(victim), before)
+        self.assertEqual(self.runner.calls, [])
+        self.assertIsNone(self.L.get("xl"))
+
+    def test_link_as_plugins_or_manifest_folder_is_refused(self):
+        for i, rel in enumerate(("plugins", ".claude-plugin", ".agents", ".agents/plugins", "")):
+            with self.subTest(rel or "marketplace"):  # each case in a fresh UAS home
+                self.use_uas(self.tmp / ("uas %d" % i) / "uas")
+                victim = make_tree(self.tmp / ("victim %d" % i), {"keep.txt": "mine"})
+                before = tree_hash(victim)
+                self.link(self.mkt / rel if rel else self.mkt, victim)
+                self.refused("unsafe_path", self.install, self.make_q())
+                self.assertEqual(tree_hash(victim), before)  # nothing written through the link
+                self.assertFalse(self.dest.exists())  # refused before anything was copied
+                self.assertIsNone(self.L.get("xl"))
+                self.assertEqual(self.runner.calls, [])
+
+    def test_foreign_folder_in_marketplace_is_not_overwritten(self):
+        make_tree(self.dest, {"mine.txt": "not from UltimateAISkill"})
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                self.refused("name_conflict", self.install, self.make_q(), replace=replace)
+        self.assertEqual((self.dest / "mine.txt").read_text(), "not from UltimateAISkill")
+
+    def test_name_recorded_as_skill_is_a_conflict(self):
+        from uaslib.installer import install_skill
+        sq = self.make_q({"SKILL.md": "---\nname: xl\ndescription: d\n---\n"}, kind="skill")
+        install_skill(sq, [CLAUDE], replace=False, override_red=None, ledger=self.L)
+        self.refused("name_conflict", self.install, self.make_q())
+
+
+class BatchLauncherTest(_Base):
+    """R26.1: a .cmd/.bat launcher runs through cmd.exe, which does not honour argument quoting."""
+
+    def test_batch_safe(self):
+        self.assertTrue(is_batch("C:/npm/claude.cmd") and is_batch("C:\\x\\CODEX.BAT"))
+        self.assertFalse(is_batch("C:/bin/claude.exe") or is_batch("/usr/bin/claude"))
+        ok = ["C:\\npm\\claude.cmd", "plugin", "marketplace", "add", "C:\\Users\\Иван Петров\\.ultimateaiskill\\marketplace",
+              "xl@ultimateaiskill-local", "--scope", "user", "/home/u/IVANPE~1/x+y"]
+        self.assertTrue(batch_safe(ok))
+        for ch in '&%^!"|<>()\n\r\t;,=`$\'':
+            with self.subTest(ch=ch):
+                self.assertFalse(batch_safe(["claude", "C:\\Users\\a%sb\\m" % ch]))
+        self.assertFalse(batch_safe(["claude", ""]))
+        self.assertFalse(batch_safe(["claude", "\uff02x"]))  # a full-width quotation mark
+
+    def test_cmd_launcher_with_unsafe_home_gives_manual_commands(self):
+        for ch in "&%^!":
+            with self.subTest(ch=ch):
+                self.use_uas(self.tmp / ("Иван %s Co" % ch) / "uas")
+                runner = FakeRunner(found={"claude": "C:\\npm\\claude.cmd"})
+                res = self.install(self.make_q(), runner=runner)
+                self.assertEqual(runner.calls, [])
+                self.assertEqual([m["argv"] for m in res["manual_commands"]],
+                                 [["claude", "plugin", "marketplace", "add", str(self.mkt)], c_install()])
+                self.assertEqual([e["reason"] for e in res["errors"]], ["unsafe_launcher"])
+                self.assertEqual(self.statuses(), {("claude", "user"): "manual_pending"})
+
+    def test_cmd_launcher_in_unsafe_folder_is_not_run(self):
+        runner = FakeRunner(found={"claude": "C:\\Users\\Иван & Co\\AppData\\Roaming\\npm\\claude.cmd"})
+        res = self.install(self.make_q(), runner=runner)
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(len(res["manual_commands"]), 2)
+
+    def test_cmd_launcher_with_safe_arguments_runs(self):
+        runner = FakeRunner(found={"claude": "C:\\npm\\claude.CMD"})
+        res = self.install(self.make_q(), runner=runner)
+        self.assertEqual(len(runner.calls), 3)
+        self.assertEqual([i["app"] for i in res["installed"]], ["claude"])
+
+    def test_exe_launcher_takes_any_folder(self):
+        self.use_uas(self.tmp / "Иван & Co" / "uas")
+        runner = FakeRunner(found={"claude": "C:\\Users\\Иван & Co\\bin\\claude.exe"})
+        res = self.install(self.make_q(), runner=runner)
+        self.assertEqual(runner.calls[1], ["claude", "plugin", "marketplace", "add", str(self.mkt)])
+        self.assertEqual([i["app"] for i in res["installed"]], ["claude"])
+
+    def test_timeout_gives_manual_commands(self):
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(c_install()): (124, "", "no answer within 120 s")})
+        res = self.install(self.make_q(), runner=runner)
+        self.assertEqual(res["installed"], [])
+        self.assertEqual([m["argv"] for m in res["manual_commands"]], [c_install()])
+        self.assertEqual(res["errors"][0]["exit_code"], 124)
+        self.assertEqual(self.statuses(), {("claude", "user"): "manual_pending"})
+
+
+class RunnerTest(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.tmp = Path(self._td.name)
+
+    def test_timeout_is_about_two_minutes_and_reported(self):
+        self.assertEqual(Runner.timeout, 120)
+        r = Runner()
+        r.timeout = 1
+        code, _out, err = r.run([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.assertEqual(code, 124)
+        self.assertTrue(err)
+
+    def test_runs_in_the_given_folder(self):
+        code, out, _err = Runner().run([sys.executable, "-c", "import os; print(os.getcwd())"], cwd=self.tmp)
+        self.assertEqual((code, os.path.normcase(out.strip())), (0, os.path.normcase(str(self.tmp))))
+
+    def test_batch_file_with_unsafe_argument_is_never_started(self):
+        cmd = self.tmp / "tool.cmd"
+        cmd.write_text("@echo off\r\necho ran> \"%~dp0marker.txt\"\r\n", encoding="ascii")
+        code, _out, err = Runner().run([str(cmd), "a&b"])
+        self.assertEqual(code, 126)
+        self.assertIn("not started", err)
+        self.assertFalse((self.tmp / "marker.txt").exists())
+
+    @unittest.skipUnless(os.name == "nt", "batch files run on Windows only")
+    def test_batch_file_with_safe_arguments_runs(self):
+        cmd = self.tmp / "tool.cmd"
+        cmd.write_text("@echo off\r\necho ran> \"%~dp0marker.txt\"\r\n", encoding="ascii")
+        code, _out, _err = Runner().run([str(cmd), "plugin", "list"])
+        self.assertEqual(code, 0)
+        self.assertTrue((self.tmp / "marker.txt").exists())
+
+
+class ManualCommandTest(_Base):
+    def test_quotes_for_both_shells(self):
+        argv = ["claude", "plugin", "marketplace", "add", "/home/o'brien/my uas/marketplace"]
+        m = manual_command("claude", argv)
+        self.assertEqual(m["argv"], argv)
+        self.assertEqual(m["posix"], "claude plugin marketplace add '/home/o'\\''brien/my uas/marketplace'")
+        self.assertEqual(m["powershell"], "claude plugin marketplace add '/home/o''brien/my uas/marketplace'")
+        self.assertEqual(shlex.split(m["posix"]), argv)
+        typo = manual_command("codex", ["codex", "plugin", "marketplace", "add", "C:\\Users\\O\u2019Brien\\m"])
+        self.assertEqual(typo["powershell"], "codex plugin marketplace add 'C:\\Users\\O\u2019\u2019Brien\\m'")
+        self.assertEqual(typo["posix"], "codex plugin marketplace add 'C:\\Users\\O\u2019Brien\\m'")
+
+    def test_project_folder_is_entered_first(self):
+        m = manual_command("claude", c_install(scope="project"), cwd="/p/my proj")
+        self.assertEqual(m["posix"], "cd -- '/p/my proj' && claude plugin install xl@ultimateaiskill-local --scope project")
+        self.assertEqual(m["powershell"], "Set-Location -LiteralPath '/p/my proj'; if ($?) { claude plugin install "
+                                          "xl@ultimateaiskill-local --scope project }")
+        self.assertEqual(m["cwd"], "/p/my proj")
+
+    def test_cyrillic_space_and_quote_home(self):
+        self.use_uas(self.tmp / "Иван Петров O'Neil" / ".ultimateaiskill")
+        res = self.install(self.make_q(), [CLAUDE, CODEX], runner=FakeRunner())
+        for m in res["manual_commands"]:
+            self.assertEqual(shlex.split(m["posix"]), m["argv"])
+            if str(self.mkt) in m["argv"]:  # nothing but the command and the path
+                self.assertEqual(m["powershell"], "%s plugin marketplace add '%s'"
+                                 % (m["app"], str(self.mkt).replace("'", "''")))
+        self.assertTrue((self.mkt / "plugins/xl/.claude-plugin/plugin.json").exists())
+
+
+class PartialSuccessTest(_Base):
+    def test_claude_installed_codex_missing(self):
+        runner = FakeRunner(found={"claude": "/usr/bin/claude"})
+        res = self.install(self.make_q(), [CLAUDE, CODEX], runner=runner)
+        self.assertEqual([i["app"] for i in res["installed"]], ["claude"])
+        self.assertEqual([m["app"] for m in res["manual_commands"]], ["codex", "codex"])
+        self.assertEqual([(e["app"], e["reason"]) for e in res["errors"]], [("codex", "cli_not_found")])
+        self.assertEqual(self.statuses(), {("claude", "user"): "installed", ("codex", "user"): "manual_pending"})
+        self.assertEqual(Ledger(self.uas / "installed.json").get("xl").targets[1]["status"], "manual_pending")
+
+    def test_pending_app_is_retried_without_replace(self):
+        qid = self.make_q()
+        self.install(qid, [CLAUDE, CODEX], runner=FakeRunner(found={"claude": "/usr/bin/claude"}))
+        before = os.stat(self.dest).st_mtime_ns
+        res = self.install(qid, [CODEX])
+        self.assertEqual(self.runner.calls, [LIST_X, ["codex", "plugin", "marketplace", "add", str(self.mkt)], x_add()])
+        self.assertEqual(os.stat(self.dest).st_mtime_ns, before)  # the checked copy is reused as it is
+        self.assertEqual([i["app"] for i in res["installed"]], ["codex"])
+        self.assertEqual(self.statuses(), {("claude", "user"): "installed", ("codex", "user"): "installed"})
+        self.refused("exists_use_replace", self.install, qid, [CLAUDE])
+
+    def test_status_write_that_fails_is_reported(self):
+        real = Ledger.upsert
+        calls = []
+
+        def second_fails(ledger, entry):
+            calls.append(entry)
+            if len(calls) == 2:
+                raise OSError("disk full")
+            return real(ledger, entry)
+
+        with mock.patch.object(Ledger, "upsert", second_fails):
+            res = self.install(self.make_q())
+        self.assertEqual([i["app"] for i in res["installed"]], ["claude"])
+        self.assertTrue(res["warnings"])
+        self.assertEqual(self.statuses(), {("claude", "user"): "manual_pending"})  # never more than happened
+
+
+class ReplaceTest(_Base):
+    def test_same_plugin_needs_replace(self):
+        qid = self.make_q()
+        self.install(qid)
+        self.refused("exists_use_replace", self.install, qid)
+
+    def test_new_version_replaces_the_copy_and_reinstalls(self):
+        self.install(self.make_q(), [CLAUDE, CODEX])
+        two = self.v2()
+        self.refused("exists_use_replace", self.install, two, [CLAUDE, CODEX])
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (0, self.listing(), ""),
+                                                       tuple(LIST_X): (0, self.listing(), "")})
+        res = self.install(two, [CLAUDE, CODEX], runner=runner, replace=True)
+        self.assertEqual(tree_hash(self.dest), quarantine.load_meta(two).tree_hash)
+        self.assertEqual(runner.calls, [LIST_C, c_install(), LIST_X,
+                                        ["codex", "plugin", "remove", "xl@ultimateaiskill-local"], x_add()])
+        self.assertEqual([i["replaced"] for i in res["installed"]], [True, True])
+        self.assertEqual(self.L.get("xl").tree_hash, quarantine.load_meta(two).tree_hash)
+        self.assertEqual(self.staging(), [])
+
+    def test_other_version_must_cover_every_app(self):
+        one = self.make_q()
+        self.install(one, [CLAUDE, CODEX])
+        self.refused("other_version_installed", self.install, self.v2(), [CLAUDE], replace=True)
+        self.assertEqual(tree_hash(self.dest), quarantine.load_meta(one).tree_hash)
+
+    def test_changed_copy_needs_replace(self):
+        qid = self.make_q()
+        self.install(qid, [CLAUDE])
+        (self.dest / "skills/xl/SKILL.md").write_text("edited by someone", encoding="utf-8")
+        self.refused("exists_use_replace", self.install, qid, [CODEX])
+        res = self.install(qid, [CODEX], replace=True)
+        self.assertEqual(tree_hash(self.dest), quarantine.load_meta(qid).tree_hash)
+        self.assertEqual((res["copy"]["replaced"], res["copy"]["modified"]), (True, True))
+        self.assertEqual(self.statuses(), {("claude", "user"): "installed", ("codex", "user"): "installed"})
+
+    def test_failed_ledger_write_restores_the_previous_copy(self):
+        one = self.make_q()
+        self.install(one)
+        with mock.patch.object(Ledger, "upsert", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.install(self.v2(), replace=True)
+        self.assertEqual(tree_hash(self.dest), quarantine.load_meta(one).tree_hash)
+        self.assertEqual(self.L.get("xl").tree_hash, quarantine.load_meta(one).tree_hash)
+        self.assertEqual(self.listed(), ["xl"])
+        self.assertEqual(self.staging(), [])
+
+    def test_first_install_that_fails_leaves_nothing_listed(self):
+        with mock.patch.object(Ledger, "upsert", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.install(self.make_q())
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.listed(), [])
+        self.assertEqual(self.runner.calls, [])  # no app command before the copy is recorded
+
+
+class LedgerPluginTest(_Base):
+    def entry(self, **target):
+        t = {"app": "claude", "scope": "user", "project_dir": None, "marketplace": LOCAL_MARKETPLACE,
+             "path": str(self.dest), "real_path": str(self.dest), "status": "installed",
+             "installed_at": "2026-12-01T00:00:00Z"}
+        t.update(target)
+        return {"name": "xl", "kind": "plugin", "source": "s", "repo": None, "sha": None, "subpath": "",
+                "tree_hash": "a" * 64, "patches": [], "verdict": "green", "override_red": None,
+                "installed_at": "2026-12-01T00:00:00Z", "targets": [t]}
+
+    def write(self, *entries):
+        self.uas.mkdir(parents=True, exist_ok=True)
+        (self.uas / "installed.json").write_text(json.dumps({"version": 1, "entries": list(entries)}), encoding="utf-8")
+        return (self.uas / "installed.json").read_bytes()
+
+    def test_valid_plugin_entries_load(self):
+        (self.mkt / "plugins").mkdir(parents=True)
+        both = self.entry()  # one copy, recorded for both apps
+        both["targets"].append(dict(both["targets"][0], app="codex", status="manual_pending"))
+        zz = self.entry(scope="project", project_dir=str(self.tmp / "proj"), path=str(self.mkt / "plugins/zz"),
+                        real_path=str(self.mkt / "plugins/zz"))
+        zz["name"] = "zz"
+        yy = self.entry(marketplace="claude-plugins-official", path=None, real_path=None)
+        yy["name"] = "yy"
+        self.write(both, zz, yy)
+        self.assertEqual([e.name for e in self.L.entries()], ["xl", "zz", "yy"])
+
+    def test_tampered_plugin_targets_are_corrupt(self):
+        (self.mkt / "plugins").mkdir(parents=True)
+        other = self.tmp / "elsewhere" / "marketplace" / "plugins" / "xl"
+        cases = {
+            "outside": {"path": str(other), "real_path": str(other)},
+            "relative": {"path": "marketplace/plugins/xl"},
+            "dots": {"path": str(self.mkt / "plugins" / ".." / "plugins" / "xl")},
+            "other name": {"path": str(self.mkt / "plugins" / "yy")},
+            "real other name": {"real_path": str(self.mkt / "plugins" / "yy")},
+            "not plugins": {"path": str(self.mkt / "skills" / "xl")},
+            "official with path": {"marketplace": "claude-plugins-official"},
+            "unknown marketplace": {"marketplace": "evil-market", "path": None, "real_path": None},
+            "codex official of claude": {"app": "codex", "marketplace": "claude-plugins-official", "path": None,
+                                         "real_path": None},
+            "status": {"status": "done"},
+            "codex project": {"app": "codex", "scope": "project", "project_dir": str(self.tmp)},
+            "project without folder": {"scope": "project"},
+            "user with folder": {"project_dir": str(self.tmp)},
+            "no path": {"path": None},
+        }
+        for label, change in cases.items():
+            with self.subTest(label):
+                raw = self.write(self.entry(**change))
+                self.refused("ledger_corrupt", self.L.entries)
+                self.assertEqual((self.uas / "installed.json").read_bytes(), raw)
+        for label, change in {"app list": {"app": ["claude"]}, "status list": {"status": ["installed"]},
+                              "marketplace list": {"marketplace": [LOCAL_MARKETPLACE]}}.items():
+            with self.subTest(label):  # an unhashable value is corrupt, not an internal error
+                self.write(self.entry(**change))
+                self.refused("ledger_corrupt", self.L.entries)
+        for field, value in (("kind", ["plugin"]), ("verdict", ["green"])):
+            with self.subTest(field):
+                e = self.entry()
+                e[field] = value
+                self.write(e)
+                self.refused("ledger_corrupt", self.L.entries)
+        e = self.entry()
+        e["targets"] = e["targets"] * 2  # the same app and scope twice
+        self.write(e)
+        self.refused("ledger_corrupt", self.L.entries)
+        e = self.entry()
+        e["targets"][0]["extra"] = 1
+        self.write(e)
+        self.refused("ledger_corrupt", self.L.entries)
+
+
+class DispatchTest(_Base):
+    def test_skill_goes_to_the_skill_installer(self):
+        sq = self.make_q({"SKILL.md": "---\nname: xl\ndescription: d\n---\n"}, kind="skill")
+        res = install(sq, [CLAUDE], replace=False, override_red=None, runner=FakeRunner(), ledger=self.L)
+        self.assertTrue((self.home / ".claude/skills/xl/SKILL.md").exists())
+        self.assertEqual(res["manual_commands"], [])
+        res = uninstall("xl", runner=FakeRunner(), ledger=self.L)
+        self.assertEqual(len(res["removed"]), 1)
+
+    def test_plugin_goes_to_the_plugin_installer(self):
+        runner = FakeRunner(found=BOTH_CLIS)
+        install(self.make_q(), [CLAUDE], replace=False, override_red=None, runner=runner, ledger=self.L)
+        self.assertEqual(runner.calls[-1], c_install())
+        runner = FakeRunner(found=BOTH_CLIS)
+        uninstall("xl", runner=runner, ledger=self.L)
+        self.assertEqual(runner.calls[0][:3], ["claude", "plugin", "uninstall"])
+
+    def test_marketplace_and_unknown_kinds(self):
+        mq = self.make_q({".claude-plugin/marketplace.json": '{"name": "m", "plugins": []}'}, kind="marketplace")
+        err = self.refused("pick_a_plugin", install, mq, [CLAUDE], replace=False, override_red=None,
+                           runner=FakeRunner(), ledger=self.L)
+        self.assertIn("plugin", err.message)
+        uq = self.make_q({"README.md": "hi"}, kind="unknown")
+        self.refused("not_installable", install, uq, [CLAUDE], replace=False, override_red=None,
+                     runner=FakeRunner(), ledger=self.L)
+        self.refused("bad_id", install, "../x", [CLAUDE], replace=False, override_red=None,
+                     runner=FakeRunner(), ledger=self.L)
+
+
+class CliTest(_Base):
+    uas_name = "Иван Петров uas"
+
+    def cli(self, runner, *argv):
+        cli = load_cli()
+        with mock.patch.object(cli, "_runner", lambda: runner):
+            return run_cli_inproc(cli, list(argv))
+
+    def test_cli_plugin_install_end_to_end(self):
+        src = make_tree(self.tmp / "src dir" / "xl", plugin_files())
+        code, f = self.cli(FakeRunner(), "fetch", str(src))
+        self.assertEqual((code, f["kind"]), (0, "plugin"), f)
+        qid = f["quarantine_id"]
+        code, out = self.cli(FakeRunner(), "install", qid, "--target", "both")
+        self.assertEqual((code, out["error"]["code"]), (3, "scan_required"))
+        code, s = self.cli(FakeRunner(), "scan", qid)
+        self.assertEqual(code, 0, s)
+        runner = FakeRunner(found={"claude": "/usr/bin/claude"})
+        code, out = self.cli(runner, "install", qid, "--target", "both")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([i["app"] for i in out["installed"]], ["claude"])
+        self.assertEqual([m["app"] for m in out["manual_commands"]], ["codex", "codex"])
+        self.assertEqual(runner.calls[-1], c_install())
+        self.assertIn("Иван Петров", runner.calls[1][-1])
+        code, out = self.cli(FakeRunner(), "list")
+        self.assertEqual([(t["app"], t["status"]) for t in out["entries"][0]["targets"]],
+                         [("claude", "installed"), ("codex", "manual_pending")])
+        runner = FakeRunner(found={"claude": "/usr/bin/claude"})
+        code, out = self.cli(runner, "uninstall", "xl")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(runner.calls[0], ["claude", "plugin", "uninstall", "xl@ultimateaiskill-local", "--scope", "user"])
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_codex_project_scope_is_refused(self):
+        code, out = self.cli(FakeRunner(found=BOTH_CLIS), "install", self.make_q(), "--target", "codex",
+                             "--scope", "project", "--project-dir", str(self.tmp))
+        self.assertEqual((code, out["error"]["code"]), (3, "bad_scope"))
+
+    def test_cli_incomplete_undo_is_caught(self):
+        self.install(self.make_q())
+        real = installer.rename
+
+        def no_restore(src, dst):
+            if Path(src).name.startswith(".uas-old-"):
+                raise PermissionError("injected")
+            return real(src, dst)
+
+        with mock.patch.object(installer, "rename", no_restore), \
+                mock.patch.object(Ledger, "upsert", side_effect=OSError("disk full")):
+            code, out = self.cli(FakeRunner(found=BOTH_CLIS), "install", self.v2(), "--target", "claude", "--replace")
+        self.assertEqual((code, out["error"]["code"]), (1, "install_incomplete"))
+        self.assertTrue(out["error"]["leftovers"])
+        self.assertNotIn("undone", out["error"]["message"].lower())
+
+    def test_cli_partial_uninstall_exit_1(self):
+        self.install(self.make_q())
+        real = plugin_installer.rename
+
+        def busy(src, dst):
+            if Path(src).name == "xl":
+                raise PermissionError("in use")
+            return real(src, dst)
+
+        with mock.patch.object(plugin_installer, "rename", busy):
+            code, out = self.cli(FakeRunner(found=BOTH_CLIS), "uninstall", "xl")
+        self.assertEqual((code, out["error"]["code"]), (1, "uninstall_partial"))
+
+
+if __name__ == "__main__":
+    unittest.main()

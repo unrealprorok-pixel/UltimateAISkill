@@ -651,10 +651,15 @@ class CliTest(_Base):
         code, out = run_cli("install", qid, "--target", "codex", "--project-dir", str(proj), env=self.env)
         self.assertEqual((code, out["error"]["code"]), (1, "usage"))
 
-    def test_cli_not_implemented_kind_for_plugin(self):
-        qid = self.make_q({".claude-plugin/plugin.json": '{"name": "p"}'})
+    def test_cli_marketplace_kind_is_refused(self):
+        # Task 15 installs plugins (tests/test_install_plugin.py, never with a real runner); a whole
+        # marketplace is not installable: a plugin is picked from it first. Nothing is started here.
+        qid = self.make_q({".claude-plugin/marketplace.json": '{"name": "m", "plugins": []}'})
+        meta = quarantine.load_meta(qid)
+        meta.kind = "marketplace"
+        quarantine.save_meta(qid, meta)
         code, out = run_cli("install", qid, "--target", "claude", env=self.env)
-        self.assertEqual((code, out["error"]["code"]), (3, "not_implemented_kind"))
+        self.assertEqual((code, out["error"]["code"]), (3, "pick_a_plugin"))
 
     def test_cli_bad_id_and_unknown_name(self):
         code, out = run_cli("install", "../x", "--target", "claude", env=self.env)

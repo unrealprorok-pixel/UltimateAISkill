@@ -1,4 +1,6 @@
-"""Installing checked skills into Claude Code and Codex (spec 8). Plugins are added in Task 15.
+"""Installing checked skills into Claude Code and Codex (spec 8), and the CLI's ``install`` and
+``uninstall`` dispatchers. Plugins (Task 15) are in plugin_installer.py; they share the swap and
+rollback below and the program runner.
 
 Rules (controller ruling R25):
 - What is installed is exactly what was scanned: the quarantine's tree hash must equal the fetched
@@ -15,6 +17,8 @@ Rules (controller ruling R25):
   every rename stays on one volume) are written; besides them, only the app and skills folders are
   created when missing, and the ledger is updated.
 - Several targets are all-or-nothing: a failure undoes the targets already moved into place.
+- Programs (``claude``, ``codex``) are started only through ``Runner``: never through a shell, and a
+  Windows .cmd/.bat launcher only with arguments cmd.exe cannot misread (ruling R26.1).
 """
 import os
 import shutil
@@ -24,7 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .install_checks import (check_ours, check_parents, checked_quarantine, hash_or_none, named_exactly,
-                             real_dest, skill_name, stored_verdict, unsafe)
+                             quarantine_meta, real_dest, red_override, skill_name, stored_verdict, unsafe)
 from .ledger import APP_DIRS, InstallError, Ledger, LedgerEntry, skills_dir, valid_name  # noqa: F401
 from .models import Verdict
 from .paths import user_home
@@ -50,6 +54,17 @@ class IncompleteUndo(Exception):
         super().__init__(self.message)
 
 
+class PartialUninstall(Exception):
+    """A plugin was removed from its apps, but its copy in the local marketplace could not be: the
+    ledger entry is kept, so uninstall can be run again. ``extra`` goes into the CLI's error."""
+
+    def __init__(self, message: str, **extra):
+        self.code = "uninstall_partial"
+        self.message = message
+        self.extra = extra
+        super().__init__(message)
+
+
 @dataclass
 class InstallTarget:
     app: str  # "claude" | "codex"
@@ -57,21 +72,42 @@ class InstallTarget:
     project_dir: "Path | None" = None
 
 
-class Runner:
-    """Starts programs for Task 15's plugin installs: never through a shell, never waiting for input."""
+# cmd.exe runs a .cmd/.bat launcher (an npm shim, say) and reads its arguments again: & | < > ^ ( )
+# split or redirect the command, % and ! expand variables even inside quotes, and a " ends the
+# quoting Python adds. Such a launcher is started only when every argument, and its own path, holds
+# nothing but letters, digits and these characters (ruling R26.1).
+_BATCH_SAFE_PUNCT = frozenset(" -_.:/\\@+~")
 
-    timeout = 600
+
+def is_batch(exe) -> bool:
+    return str(exe).lower().endswith((".cmd", ".bat"))
+
+
+def batch_safe(argv) -> bool:
+    return all(isinstance(a, str) and a and all(ch.isalnum() or ch in _BATCH_SAFE_PUNCT for ch in a)
+               for a in argv)
+
+
+class Runner:
+    """Starts ``claude`` and ``codex`` for plugin installs: never through a shell, never waiting for
+    input, never longer than ``timeout`` seconds (a timeout is a failure: the caller then gives the
+    user the commands to run)."""
+
+    timeout = 120
 
     def which(self, exe: str) -> "str | None":
-        return shutil.which(exe)
+        return shutil.which(exe)  # on Windows an .exe comes before a .cmd of the same name (PATHEXT)
 
-    def run(self, argv: list) -> tuple:
+    def run(self, argv: list, cwd=None) -> tuple:
         argv = [str(a) for a in argv]
         exe = shutil.which(argv[0]) or argv[0]
+        if is_batch(exe) and not batch_safe([exe] + argv[1:]):
+            return 126, "", ("not started: %s is a batch launcher, and cmd.exe could misread these "
+                             "arguments" % exe)
         try:
             proc = subprocess.run([exe] + argv[1:], capture_output=True, text=True, encoding="utf-8",
                                   errors="replace", stdin=subprocess.DEVNULL, timeout=self.timeout,
-                                  shell=False, check=False)
+                                  shell=False, check=False, cwd=None if cwd is None else str(cwd))
         except FileNotFoundError as e:
             return 127, "", "program not found: %s" % e
         except subprocess.TimeoutExpired:
@@ -119,6 +155,7 @@ class _Step:
     backup: "Path | None" = None
     created: list = field(default_factory=list)
     swapped: bool = False
+    what: str = "skill"  # or "plugin": only names the folder in messages
 
 
 def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", thash: str) -> list:
@@ -203,7 +240,7 @@ def _swap_in(step: _Step) -> None:
     """Old folder -> backup, new copy -> destination; the old folder is put back on failure."""
     real = step.real
     if step.replaced:
-        check_ours(real, real)  # once more, right before the move
+        check_ours(real, real, step.what)  # once more, right before the move
         step.backup = sibling(real, "old")
         rename(real, step.backup)
     elif os.path.lexists(real):  # it appeared after the checks
@@ -258,8 +295,8 @@ def _left_behind(step: _Step, trash) -> list:
         out.append({"path": str(step.real), "note": "holds the new version, which is not recorded "
                     "in the install ledger"})
     if step.backup is not None and os.path.lexists(step.backup):
-        out.append({"path": str(step.backup), "note": "your previous copy of the skill: move it back "
-                    "to %s" % step.real})
+        out.append({"path": str(step.backup), "note": "your previous copy of the %s: move it back "
+                    "to %s" % (step.what, step.real)})
     for new_copy in (step.tmp, trash):
         if new_copy is not None and os.path.lexists(new_copy):
             out.append({"path": str(new_copy), "note": "an unused new copy: it can be deleted"})
@@ -270,12 +307,7 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
                   ledger: Ledger) -> dict:
     meta, fdir, thash = checked_quarantine(qid)
     verdict = stored_verdict(meta)
-    reason = None
-    if verdict == Verdict.RED:
-        reason = override_red.strip() if isinstance(override_red, str) else ""
-        if not reason:
-            raise InstallError("red_requires_override", "The verdict is red: it is installed only if the "
-                               "user explicitly overrides it and gives a reason")
+    reason = red_override(verdict, override_red)
     name = skill_name(fdir)
     old = ledger.get(name)  # reads and checks the whole ledger before anything is written
     steps = _plan(name, targets, replace, old, thash)
@@ -379,3 +411,32 @@ def uninstall_skill(name: str, *, ledger: Ledger) -> dict:
     if leftovers:
         result["leftovers"] = leftovers
     return result
+
+
+# ---- the CLI's dispatchers -----------------------------------------------------------------------
+def install(qid: str, targets: list, *, replace: bool, override_red: "str | None", runner, ledger: Ledger) -> dict:
+    """``install``: a skill is copied into the apps' skills folders; a plugin goes through the local
+    marketplace, or natively from its official marketplace when meta.official says the source is
+    official (plugin_installer decides per app); a marketplace is a list to pick a plugin from."""
+    kind = quarantine_meta(qid).kind
+    if kind == "skill":
+        return install_skill(qid, targets, replace=replace, override_red=override_red, ledger=ledger)
+    if kind == "plugin":
+        from .plugin_installer import install_plugin  # it builds on this module
+        return install_plugin(qid, targets, replace=replace, override_red=override_red, runner=runner,
+                              ledger=ledger)
+    if kind == "marketplace":
+        raise InstallError("pick_a_plugin", "This is a marketplace, a list of plugins, not one plugin: "
+                           "choose a plugin from it, then fetch, scan and install that plugin's folder")
+    raise InstallError("not_installable", "This is neither a skill nor a plugin, so it cannot be installed")
+
+
+def uninstall(name: str, *, runner, ledger: Ledger) -> dict:
+    """``uninstall``: by the kind recorded in the ledger."""
+    if not valid_name(name):
+        raise InstallError("invalid_name", "A name is 1-64 characters: a-z, 0-9 and '-'")
+    entry = ledger.get(name)
+    if entry is not None and entry.kind == "plugin":
+        from .plugin_installer import uninstall_plugin
+        return uninstall_plugin(name, runner=runner, ledger=ledger)
+    return uninstall_skill(name, ledger=ledger)

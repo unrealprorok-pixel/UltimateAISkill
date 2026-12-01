@@ -320,21 +320,24 @@ class FakeRunner:
 
     ``found`` maps a program name to the path ``which`` returns; ``results`` maps an argv tuple to
     the (exit code, stdout, stderr) ``run`` returns -- an argv not listed succeeds with no output.
-    Every ``run`` call is recorded in ``calls`` (as a list), every ``which`` in ``which_calls``."""
+    Every ``run`` call is recorded in ``calls`` (as a list) and its working folder in ``cwds``
+    (None: not given), every ``which`` in ``which_calls``."""
 
     def __init__(self, found=None, results=None):
         self.found = dict(found or {})
         self.results = {tuple(k): v for k, v in (results or {}).items()}
         self.calls = []
+        self.cwds = []
         self.which_calls = []
 
     def which(self, exe):
         self.which_calls.append(exe)
         return self.found.get(exe)
 
-    def run(self, argv):
+    def run(self, argv, cwd=None):
         argv = [str(a) for a in argv]
         self.calls.append(argv)
+        self.cwds.append(None if cwd is None else str(cwd))
         return self.results.get(tuple(argv), (0, "", ""))
 
 

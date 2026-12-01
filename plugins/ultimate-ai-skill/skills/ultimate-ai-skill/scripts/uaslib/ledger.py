@@ -3,8 +3,9 @@
 Only a folder recorded here is ever replaced or removed, so the file is checked every time it is
 read: a file that cannot be read, has the wrong shape, or records a path that is not the skill's
 own folder in the skills folder of its app and scope -- compared with every link resolved, since the
-app and skills folders may be the user's own links (ruling R25a) -- is ``ledger_corrupt``: it is
-reported and never overwritten.  Writes are atomic (a temporary file in the same folder, then ``os.replace``).
+app and skills folders may be the user's own links (ruling R25a) -- or, for a plugin, not its folder
+in the local marketplace (ruling R26.4), is ``ledger_corrupt``: it is reported and never
+overwritten.  Writes are atomic (a temporary file in the same folder, then ``os.replace``).
 """
 import json
 import os
@@ -13,8 +14,9 @@ import secrets
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
+from . import official
 from .models import Verdict
-from .paths import user_home
+from .paths import uas_home, user_home
 from .safefs import is_link, resolved, same_path
 
 VERSION = 1
@@ -27,6 +29,10 @@ _HASH_RE = re.compile(r"[0-9a-f]{64}")
 _RESERVED = {"con", "prn", "aux", "nul"} | {"%s%d" % (p, i) for p in ("com", "lpt") for i in range(1, 10)}
 _TARGET_KEYS = {"app", "scope", "path", "real_path", "installed_at"}
 _VERDICTS = {v.value for v in Verdict}
+# Plugins (Task 15): one checked copy in the local marketplace, used by every app installed from it
+LOCAL_MARKETPLACE = "ultimateaiskill-local"  # its name in both apps; a constant (ruling R26.2)
+PLUGIN_STATUSES = ("installed", "manual_pending")  # manual_pending: the user was given the commands
+_PLUGIN_TARGET_KEYS = {"app", "scope", "project_dir", "marketplace", "path", "real_path", "status", "installed_at"}
 
 
 class InstallError(Exception):
@@ -55,6 +61,21 @@ def skills_dir(app: str, scope: str, project_dir=None) -> Path:
     return Path(os.path.abspath(root)) / APP_DIRS[app] / "skills"
 
 
+def plugins_dir() -> Path:
+    """Where the local marketplace keeps its checked plugin copies: ``<uas_home>/marketplace/plugins``."""
+    return Path(os.path.abspath(uas_home())) / "marketplace" / "plugins"
+
+
+def official_marketplace_of(app: str, name) -> bool:
+    """``name`` is an official marketplace of ``app`` whose home repository is official (spec 6.1)."""
+    try:
+        lst = official.load_official()
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+    return (isinstance(name, str) and official.is_official_marketplace(app, name, lst)
+            and official.official_marketplace_repo(name, lst) is not None)
+
+
 @dataclass
 class LedgerEntry:
     name: str
@@ -68,8 +89,12 @@ class LedgerEntry:
     verdict: str
     override_red: "str | None"
     installed_at: str
-    # {"app", "scope", "path", "real_path", "installed_at"}: ``path`` as written for the app and scope,
-    # ``real_path`` where it led at install time; every copy is the version tree_hash names
+    # skill: {"app", "scope", "path", "real_path", "installed_at"}: ``path`` as written for the app and
+    # scope, ``real_path`` where it led at install time; every copy is the version tree_hash names.
+    # plugin: {"app", "scope", "project_dir", "marketplace", "path", "real_path", "status",
+    # "installed_at"}: the copy in the local marketplace (path and real_path; None for an official
+    # plugin installed from its official marketplace), and whether the app's command ran ("installed")
+    # or the user was given it ("manual_pending")
     targets: list
 
 
@@ -104,11 +129,59 @@ def _check_skill_target(name: str, t) -> "str | None":
     return None
 
 
-# Target checks by entry kind; a kind without one (plugins come in Task 15) is not accepted.
-_TARGET_CHECKS = {"skill": _check_skill_target}
+def _check_plugin_target(name: str, t) -> "str | None":
+    """Why the target ``t`` of plugin ``name`` is not acceptable, or None (ruling R26.4): a copy in the
+    local marketplace must be ``<name>`` directly in the resolved ``<uas_home>/marketplace/plugins``."""
+    if not isinstance(t, dict) or set(t) != _PLUGIN_TARGET_KEYS:
+        return "a target has wrong fields"
+    app, scope, proj, mkt = t["app"], t["scope"], t["project_dir"], t["marketplace"]
+    if (app not in APP_DIRS or scope not in SCOPES or t["status"] not in PLUGIN_STATUSES
+            or not isinstance(t["installed_at"], str)):
+        return "a target has an unknown app, scope or status"
+    if scope == "user" and proj is not None:
+        return "a user install records a project folder"
+    if scope == "project" and (app != "claude" or not isinstance(proj, str) or not Path(proj).is_absolute()
+                               or ".." in Path(proj).parts):
+        return "a project install has no project folder, or is not for claude"
+    path, real = t["path"], t["real_path"]
+    if mkt != LOCAL_MARKETPLACE:
+        if not official_marketplace_of(app, mkt):
+            return "a target names an unknown marketplace"
+        return None if path is None and real is None else "an official install records a path"
+    if not isinstance(path, str) or not isinstance(real, str):
+        return "a target has no path"
+    p, r = Path(path), Path(real)
+    if any(not x.is_absolute() or ".." in x.parts for x in (p, r)):
+        return "a recorded path is not absolute"
+    if (p.name != name or not same_path(r.name, name) or p.parent.name != "plugins"
+            or p.parent.parent.name != "marketplace"):
+        return "a recorded path is not the folder of %s in the local marketplace" % name
+    here, expected = resolved(p.parent), resolved(plugins_dir())
+    if here is None or expected is None or not same_path(here, expected):
+        return "a recorded path leads outside the local marketplace"
+    return None
+
+
+# Target checks by entry kind; a kind without one is not accepted.
+_TARGET_CHECKS = {"skill": _check_skill_target, "plugin": _check_plugin_target}
+
+
+def _target_key(kind: str, t: dict):
+    """What must be unique among an entry's targets: a skill's folder; a plugin's app and scope (its
+    copy in the local marketplace is shared by every app)."""
+    if kind == "plugin":
+        return t["app"], t["scope"], os.path.normcase(t["project_dir"] or "")
+    return os.path.normcase(t["path"])
 
 
 def _parse_entry(d) -> "tuple[LedgerEntry | None, str | None]":
+    try:
+        return _parse(d)
+    except TypeError:  # an unhashable value (a list, say) where a name is expected: corrupt, not internal
+        return None, "an entry has a field of the wrong type"
+
+
+def _parse(d) -> "tuple[LedgerEntry | None, str | None]":
     if not isinstance(d, dict) or set(d) != _ENTRY_KEYS:
         return None, "an entry has missing or unknown fields"
     name, kind = d["name"], d["kind"]
@@ -129,9 +202,9 @@ def _parse_entry(d) -> "tuple[LedgerEntry | None, str | None]":
         why = _TARGET_CHECKS[kind](name, t)
         if why:
             return None, why
-        key = os.path.normcase(t["path"])
+        key = _target_key(kind, t)
         if key in seen:
-            return None, "an entry records the same path twice"
+            return None, "an entry records the same target twice"
         seen.add(key)
     return LedgerEntry(**json.loads(json.dumps(d))), None  # a deep copy
 

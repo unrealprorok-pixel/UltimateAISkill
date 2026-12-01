@@ -3,10 +3,13 @@
 - The quarantine: a stored scan, unchanged files (its tree hash against the fetched hash and the
   scanned one), no link or special file, the verdict with the agent's raise applied, the name.
 - A recorded copy that may be replaced or removed: not a link, spelled exactly as recorded, only
-  plain files inside, directly in its resolved skills folder, still where it was installed.
+  plain files inside, directly in its resolved skills folder (for a plugin: the local marketplace's
+  plugins folder), still where it was installed.
+- A plugin's name, from its manifests (ruling R26.2).
 
 Every refusal is an ``InstallError``; nothing here writes or deletes anything.
 """
+import json
 import os
 from pathlib import Path
 
@@ -47,25 +50,26 @@ def named_exactly(path: Path) -> bool:
         return False
 
 
-def check_ours(dest: Path, real_path=None) -> Path:
+def check_ours(dest: Path, real_path=None, what: str = "skill") -> Path:
     """The resolved folder of a recorded copy that may be replaced or removed: ``dest`` is not a
     link, is spelled on disk exactly as recorded, holds only plain files and folders, sits directly
-    in its resolved skills folder and, when ``real_path`` is given, is still the folder installed
-    there."""
+    in its resolved parent folder and, when ``real_path`` is given, is still the folder installed
+    there. ``what`` ("skill" or "plugin") only names it in the messages."""
     if is_link(dest) or not dest.is_dir():
-        raise unsafe(dest, "the skill folder is a link, a junction or not a folder")
+        raise unsafe(dest, "the %s folder is a link, a junction or not a folder" % what)
     if not named_exactly(dest):
         raise unsafe(dest, "the folder there is spelled in another case, so it is not the one "
                       "UltimateAISkill installed (it only creates lower-case names)")
     real = real_dest(dest)
     if not same_path(resolved(dest), real):
-        raise unsafe(dest, "the skill folder is not inside its skills folder")
+        raise unsafe(dest, "the %s folder is not inside its %s folder"
+                     % (what, "skills" if what == "skill" else "parent"))
     if real_path is not None and not same_path(real, real_path):
         raise unsafe(dest, "it now leads to %s, not to the folder installed at %s: a linked folder "
                       "above it was changed, so this may be another program's or person's folder"
                       % (real, real_path))
     if not plain_tree(real):
-        raise unsafe(dest, "there is a link, junction or special file inside the skill folder")
+        raise unsafe(dest, "there is a link, junction or special file inside the %s folder" % what)
     return real
 
 
@@ -77,19 +81,24 @@ def hash_or_none(root) -> "str | None":
 
 
 # ---- the quarantine ----------------------------------------------------------------------
-def checked_quarantine(qid: str, kind: str = "skill"):
-    """(meta, files folder, tree hash) of a scanned quarantine of ``kind`` whose files are unchanged
-    (R25.1)."""
+def quarantine_meta(qid: str):
+    """The meta of quarantine ``qid`` (``bad_id``, ``not_found``, ``bad_quarantine``)."""
     try:
         quarantine._check_id(qid)
     except ValueError:
         raise InstallError("bad_id", "Invalid quarantine id") from None
     try:
-        meta = quarantine.load_meta(qid)
+        return quarantine.load_meta(qid)
     except FileNotFoundError:
         raise InstallError("not_found", "No such quarantine: %s" % qid) from None
     except (OSError, ValueError, TypeError, KeyError):
         raise InstallError("bad_quarantine", "The quarantine's meta.json cannot be read; fetch again") from None
+
+
+def checked_quarantine(qid: str, kind: str = "skill"):
+    """(meta, files folder, tree hash) of a scanned quarantine of ``kind`` whose files are unchanged
+    (R25.1)."""
+    meta = quarantine_meta(qid)
     if meta.kind != kind:
         raise InstallError("not_a_%s" % kind, "This quarantine holds a %s, not a %s" % (meta.kind, kind))
     if not isinstance(meta.scan, dict) or "verdict" not in meta.scan:
@@ -129,6 +138,17 @@ def stored_verdict(meta) -> Verdict:
     return verdict
 
 
+def red_override(verdict: Verdict, override_red) -> "str | None":
+    """The user's reason for installing despite a red verdict (recorded); None for any other verdict."""
+    if verdict != Verdict.RED:
+        return None
+    reason = override_red.strip() if isinstance(override_red, str) else ""
+    if not reason:
+        raise InstallError("red_requires_override", "The verdict is red: it is installed only if the "
+                           "user explicitly overrides it and gives a reason")
+    return reason
+
+
 def skill_name(fdir: Path) -> str:
     try:
         fields_, _body = frontmatter.parse((fdir / "SKILL.md").read_text(encoding="utf-8"))
@@ -139,3 +159,37 @@ def skill_name(fdir: Path) -> str:
         raise InstallError("invalid_name", "The name in SKILL.md is not a valid skill name "
                            "(1-64 characters: a-z, 0-9 and '-'; not a device name like con or nul)")
     return name
+
+
+# A plugin's manifests, as manifests.detect_kind finds them (a root plugin.json counts only with the
+# agent-plugins schema). Each is small: a larger file is not a manifest.
+_PLUGIN_MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json")
+_MAX_MANIFEST = 1024 * 1024
+
+
+def _manifest(path: Path):
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(_MAX_MANIFEST + 1)
+        return None if len(raw) > _MAX_MANIFEST else json.loads(raw.decode("utf-8-sig"))
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        return None
+
+
+def plugin_name(fdir: Path) -> str:
+    """The plugin's name: every manifest present must give the same valid name (ruling R26.2). It
+    names the plugin's folder in the local marketplace and goes into the app commands, so it is
+    checked strictly, and candidate text is never echoed back."""
+    names = []
+    for rel in _PLUGIN_MANIFESTS:
+        if not (fdir / rel).is_file():
+            continue
+        data = _manifest(fdir / rel)
+        if rel == "plugin.json" and not (isinstance(data, dict) and "agent-plugins" in str(data.get("$schema", ""))):
+            continue
+        names.append(data.get("name") if isinstance(data, dict) else None)
+    if not names or any(n != names[0] for n in names) or not valid_name(names[0]):
+        raise InstallError("invalid_name", "The plugin's name in its plugin.json is missing, differs between "
+                           "its manifests, or is not a valid name (1-64 characters: a-z, 0-9 and '-'; "
+                           "not a device name like con or nul)")
+    return names[0]

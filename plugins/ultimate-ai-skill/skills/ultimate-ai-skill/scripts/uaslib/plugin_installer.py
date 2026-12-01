@@ -1,0 +1,556 @@
+"""Installing checked plugins into Claude Code and Codex (spec 8, ruling R26).
+
+- A plugin goes through the local marketplace ``<uas_home>/marketplace`` ("ultimateaiskill-local"),
+  one for both apps: the checked copy from the quarantine is put in ``plugins/<name>`` with the
+  skills' checks (stored scan, tree hash, copy hash, link-safe swap and rollback, red only with a
+  reason), both manifests list every plugin the ledger records there, and the apps install it from
+  that folder. So exactly the scanned version is installed, never what its author has now.
+- An official plugin (meta.official: name and repository official) is installed natively from the
+  app's official marketplace for its repository, with no copy. An app that has no official
+  marketplace for that repository gets the checked copy, as an official skill does.
+- The app commands run only after the copy, the manifests and the ledger are committed, through the
+  runner (never a shell; ruling R26.1 for .cmd launchers). A command that cannot run -- no CLI, an
+  unsafe launcher, a failure, a timeout -- is given to the user in ``manual_commands``, and the
+  ledger says ``manual_pending`` for that app, never ``installed``.
+"""
+import json
+import os
+import re
+import secrets
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import official
+from .install_checks import (check_ours, checked_quarantine, hash_or_none, named_exactly, plugin_name,
+                             real_dest, red_override, stored_verdict, unsafe)
+from .installer import (IncompleteUndo, InstallError, PartialUninstall, _now, _rollback, _Step, _swap_in,
+                        batch_safe, is_batch)
+from .ledger import (APP_DIRS, LOCAL_MARKETPLACE, Ledger, LedgerEntry, official_marketplace_of, plugins_dir,
+                     valid_name)
+from .models import Verdict
+from .safefs import is_link, plain_tree, remove_tree, rename, resolved, same_path, sibling
+from .verdict import apply_raise
+
+__all__ = ["LOCAL_MARKETPLACE", "install_official_plugin", "install_plugin", "manual_command",
+           "uninstall_plugin", "write_local_marketplace"]
+
+HINTS = {"claude": "выполните `/reload-plugins` или перезапустите Claude Code",
+         "codex": "плагин заработает в новой сессии Codex"}
+CODEX_CATEGORY = "Productivity"  # a category from the Codex docs; one neutral bucket for any plugin
+_CODEX_POLICY = {"installation": "AVAILABLE", "authentication": "ON_USE"}
+_MANIFESTS = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
+_FOLDERS = ("", ".claude-plugin", ".agents", ".agents/plugins", "plugins")  # in this order
+_ADD_NOTE = "only once: skip it if this marketplace is already added"
+_PENDING_NOTE = "only if you ran the install commands for it"
+_STDERR_MAX = 2000
+
+
+# ---- the local marketplace ------------------------------------------------------------------------
+def _folders(root: Path, create: bool) -> None:
+    """The local marketplace's folders are real folders, never links or junctions (R26.3); with
+    ``create``, the missing ones are made."""
+    for rel in _FOLDERS:
+        d = root / rel if rel else root
+        if is_link(d) or (os.path.lexists(d) and not d.is_dir()):
+            raise unsafe(d, "this is a link, a junction or not a folder; the local marketplace is never "
+                            "written through one")
+        if create and not os.path.lexists(d):
+            d.mkdir(parents=True)
+
+
+def _write_json(path: Path, data: dict) -> None:
+    """Atomically: a temporary file next to it, then ``os.replace``; then read back and compared."""
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    tmp = path.with_name(".%s.%s.tmp" % (path.name, secrets.token_hex(4)))
+    try:
+        with open(tmp, "x", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    with open(path, encoding="utf-8") as fh:
+        if json.load(fh) != data:
+            raise OSError("%s does not read back as it was written" % path)
+
+
+def write_local_marketplace(root: Path, plugins: list) -> None:
+    """Write both manifests of the local marketplace at ``root``: ``.claude-plugin/marketplace.json``
+    and ``.agents/plugins/marketplace.json``, listing ``plugins`` ([{"name"}]) as "./plugins/<name>"."""
+    names = sorted({p["name"] for p in plugins})
+    if not all(valid_name(n) for n in names):
+        raise InstallError("invalid_name", "A plugin name for the local marketplace is not valid")
+    root = Path(root)
+    claude = {"name": LOCAL_MARKETPLACE, "owner": {"name": "UltimateAISkill"},
+              "plugins": [{"name": n, "source": "./plugins/%s" % n} for n in names]}
+    codex = {"name": LOCAL_MARKETPLACE,
+             "plugins": [{"name": n, "source": {"source": "local", "path": "./plugins/%s" % n},
+                          "policy": dict(_CODEX_POLICY), "category": CODEX_CATEGORY} for n in names]}
+    _folders(root, create=True)
+    for rel, data in zip(_MANIFESTS, (claude, codex)):
+        _write_json(root / rel, data)
+
+
+def _listed(ledger: Ledger) -> set:
+    """The plugins the local marketplace lists: every ledger entry with a copy there."""
+    return {e.name for e in ledger.entries()
+            if e.kind == "plugin" and any(t["marketplace"] == LOCAL_MARKETPLACE for t in e.targets)}
+
+
+# ---- commands for the apps ------------------------------------------------------------------------
+_PLAIN_ARG = re.compile(r"[A-Za-z0-9._@-]+")
+_PS_QUOTES = "'‘’‚‛"  # PowerShell ends a '...' string at any of these
+
+
+def _posix(arg: str) -> str:
+    return arg if _PLAIN_ARG.fullmatch(arg) else "'%s'" % arg.replace("'", "'\\''")
+
+
+def _ps(arg: str) -> str:
+    return arg if _PLAIN_ARG.fullmatch(arg) else "'%s'" % "".join(c * 2 if c in _PS_QUOTES else c for c in arg)
+
+
+def manual_command(app: str, argv: list, cwd=None, note=None) -> dict:
+    """A command for the user to run: ``posix`` for bash and zsh, ``powershell`` for PowerShell
+    (cmd.exe is not offered: it expands % and ! even in quotes). Every path is single-quoted, which
+    both shells read literally; the only other text is the command itself."""
+    item = {"app": app, "argv": list(argv)}
+    posix = " ".join(_posix(a) for a in argv)
+    ps = " ".join(_ps(a) for a in argv)
+    if cwd is not None:  # a project install runs in the project
+        item["cwd"] = str(cwd)
+        posix = "cd -- %s && %s" % (_posix(str(cwd)), posix)
+        ps = "Set-Location -LiteralPath %s; if ($?) { %s }" % (_ps(str(cwd)), ps)
+    item["posix"], item["powershell"] = posix, ps
+    if note:
+        item["note"] = note
+    return item
+
+
+@dataclass
+class _Route:
+    """One app and scope a plugin is installed for, and the marketplace it comes from."""
+    app: str
+    scope: str
+    project_dir: "str | None"
+    marketplace: str
+
+    @property
+    def key(self):
+        return self.app, self.scope, os.path.normcase(self.project_dir or "")
+
+    @property
+    def local(self) -> bool:
+        return self.marketplace == LOCAL_MARKETPLACE
+
+    def plugin(self, name: str) -> str:
+        return "%s@%s" % (name, self.marketplace)
+
+
+def _key(t: dict):
+    return t["app"], t["scope"], os.path.normcase(t["project_dir"] or "")
+
+
+def _cannot_run(app: str, exe, argvs: list) -> "dict | None":
+    """Why the app's commands are given to the user instead of run, or None."""
+    if not exe:
+        return {"app": app, "reason": "cli_not_found", "message": "%s is not on PATH here" % app}
+    if is_batch(exe) and not all(batch_safe([str(exe)] + list(a[1:])) for a in argvs):
+        return {"app": app, "reason": "unsafe_launcher",
+                "message": "%s is a .cmd/.bat launcher, and cmd.exe could misread a path or name in "
+                           "these commands, so they were not run" % exe}
+    return None
+
+
+def _give(app: str, cmds: list, out: dict, note=None) -> None:
+    for argv, cwd, _route in cmds:
+        add = argv[2:4] == ["marketplace", "add"]
+        out["manual_commands"].append(manual_command(app, argv, cwd, _ADD_NOTE if add else note))
+
+
+def _run(runner, argv, cwd):
+    return runner.run(argv, cwd=cwd) if cwd is not None else runner.run(argv)
+
+
+def _run_cmds(app: str, cmds: list, runner, out: dict, note=None) -> set:
+    """Run ``cmds`` ([(argv, cwd, route or None)]) in order; at the first failure (a timeout is one)
+    the rest are given to the user. Returns the keys of the routes whose last command succeeded."""
+    done = set()
+    for i, (argv, cwd, route) in enumerate(cmds):
+        code, _stdout, stderr = _run(runner, argv, cwd)
+        if code != 0:
+            out["errors"].append({"app": app, "reason": "command_failed", "command": " ".join(_posix(a) for a in argv),
+                                  "exit_code": code, "stderr": (stderr or "")[-_STDERR_MAX:]})
+            _give(app, cmds[i:], out, note)
+            return done
+        if route is not None:
+            done.add(route.key)
+    return done
+
+
+def _shows_ours(text, mroot: Path) -> bool:
+    """``marketplace list`` shows "ultimateaiskill-local" and this marketplace's folder. Anything
+    else -- another folder under that name, output it cannot read -- means ``add`` runs again (a
+    repeat add of the same folder succeeds in Claude Code)."""
+    if not isinstance(text, str) or not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(LOCAL_MARKETPLACE), text):
+        return False
+
+    def norm(s):
+        s = s.replace("\\", "/")
+        return s.casefold() if os.name == "nt" else s
+
+    shown = norm(text)
+    return any(re.search(re.escape(norm(str(p)).rstrip("/")) + r"(?![\w.-])", shown)
+               for p in (mroot, resolved(mroot) or mroot))
+
+
+def _item(r: _Route, name: str, replaced: bool) -> dict:
+    item = {"app": r.app, "scope": r.scope, "marketplace": r.marketplace, "plugin": r.plugin(name),
+            "hint": HINTS[r.app], "replaced": replaced}
+    if r.project_dir is not None:
+        item["project_dir"] = r.project_dir
+    return item
+
+
+def _install_local(app: str, name: str, routes: list, mroot: Path, runner, refresh: set, out: dict) -> set:
+    """Claude: ``marketplace list``, ``add`` unless it shows ours, ``install --scope``. Codex: the same
+    with ``plugin add``; Codex keeps its own copy, so a replaced copy is removed there and added again."""
+    add = [app, "plugin", "marketplace", "add", str(mroot)]
+    cmds = []
+    for r in routes:
+        if app == "claude":  # Claude Code loads a local marketplace's plugin from its folder, in place
+            cmds.append(([app, "plugin", "install", r.plugin(name), "--scope", r.scope], r.project_dir, r))
+        else:
+            if r.key in refresh:
+                cmds.append(([app, "plugin", "remove", r.plugin(name)], None, None))
+            cmds.append(([app, "plugin", "add", r.plugin(name)], None, r))
+    probe = [app, "plugin", "marketplace", "list"]
+    why = _cannot_run(app, runner.which(app), [probe, add] + [c[0] for c in cmds])
+    if why:
+        out["errors"].append(why)
+        _give(app, [(add, None, None)] + cmds, out)
+        return set()
+    code, shown, _err = runner.run(probe)
+    if not (code == 0 and _shows_ours(shown, mroot)):
+        cmds.insert(0, (add, None, None))
+    return _run_cmds(app, cmds, runner, out)
+
+
+def install_official_plugin(app: str, name: str, marketplace: str, *, runner, scope: str = "user",
+                            project_dir=None) -> dict:
+    """Install ``name`` natively from ``marketplace``, an official marketplace of ``app`` (spec 8):
+    ``claude plugin install <name>@<marketplace>`` / ``codex plugin add <name>@<marketplace>``."""
+    if not valid_name(name):
+        raise InstallError("invalid_name", "A plugin name is 1-64 characters: a-z, 0-9 and '-'")
+    if app not in APP_DIRS or scope not in ("user", "project") or not official_marketplace_of(app, marketplace):
+        raise InstallError("bad_target", "%s is not an official plugin marketplace of %s" % (marketplace, app))
+    if scope == "project" and (app == "codex" or project_dir is None):
+        raise InstallError("bad_scope", "A project install is for claude, with its project folder")
+    route = _Route(app, scope, None if scope == "user" else str(project_dir), marketplace)
+    if app == "claude":
+        argv = [app, "plugin", "install", route.plugin(name)] + (["--scope", "project"] if scope == "project" else [])
+    else:
+        argv = [app, "plugin", "add", route.plugin(name)]
+    cmds = [(argv, route.project_dir, route)]
+    out = {"installed": [], "manual_commands": [], "errors": []}
+    why = _cannot_run(app, runner.which(app), [argv])
+    if why:
+        out["errors"].append(why)
+        _give(app, cmds, out)
+    elif _run_cmds(app, cmds, runner, out):
+        out["installed"].append(_item(route, name, False))
+    return out
+
+
+# ---- install --------------------------------------------------------------------------------------
+def _official_marketplace(app: str, meta) -> "str | None":
+    """The official marketplace of ``app`` whose home is the quarantine's repository, if the source is
+    official (meta.official: the name and the repository both official, spec 6.1)."""
+    if not meta.official or meta.repo is None:
+        return None
+    lst = official.load_official()
+    repo = ("%s/%s" % (meta.repo.owner, meta.repo.repo)).lower()
+    return next((m for m in sorted(lst.marketplaces.get(app, ()))
+                 if official.official_marketplace_repo(m, lst) == repo), None)
+
+
+def _routes(meta, targets: list) -> list:
+    if not targets:
+        raise InstallError("bad_target", "No target app given")
+    routes, seen = [], set()
+    for t in targets:
+        if t.app not in APP_DIRS or t.scope not in ("user", "project"):
+            raise InstallError("bad_target", "Unknown app or scope (apps: claude, codex; scopes: user, project)")
+        proj = None
+        if t.scope == "project":
+            if t.app == "codex":
+                raise InstallError("bad_scope", "Codex installs plugins for the user only: install for codex "
+                                   "with scope user")
+            if t.project_dir is None or not Path(t.project_dir).is_dir():
+                raise InstallError("bad_project_dir", "The project folder does not exist: %s" % t.project_dir)
+            proj = os.path.abspath(t.project_dir)
+        r = _Route(t.app, t.scope, proj, _official_marketplace(t.app, meta) or LOCAL_MARKETPLACE)
+        if r.key not in seen:
+            seen.add(r.key)
+            routes.append(r)
+    return routes
+
+
+def _check_recorded(name: str, old, routes: list, thash: str, replace: bool) -> None:
+    """One name, one version (as for skills): the ledger entry describes every app it is installed for."""
+    if old is None:
+        return
+    recorded = {_key(t): t for t in old.targets}
+    for r in routes:
+        rec = recorded.get(r.key)
+        if rec is None:
+            continue
+        if rec["marketplace"] != r.marketplace:
+            raise InstallError("other_version_installed", "%s is installed for %s from %s; uninstall it first"
+                               % (name, r.app, rec["marketplace"]))
+        if rec["status"] == "installed" and not replace:
+            raise InstallError("exists_use_replace", "%s is installed for %s already; to reinstall it, ask "
+                               "again with replace" % (name, r.app))
+    keys = {r.key for r in routes}
+    others = ["%s (%s)" % (t["app"], t["scope"]) for k, t in recorded.items() if k not in keys]
+    if old.tree_hash != thash and others:
+        raise InstallError("other_version_installed", "Another version of %s is installed for: %s. Install "
+                           "this one for all of them at once, with replace, or uninstall the old one first"
+                           % (name, "; ".join(others)))
+
+
+def _plan_copy(name: str, old, thash: str, replace: bool):
+    """(step, its resolved folder): the copy to put in ``plugins/<name>``; step None when the checked
+    copy is there already. Every check is made before anything is written."""
+    dest = plugins_dir() / name
+    _folders(dest.parent.parent, create=False)
+    if is_link(dest):
+        raise unsafe(dest, "a link or junction has the plugin's name")
+    step = _Step(None, dest, what="plugin")
+    if not os.path.lexists(dest):
+        return step, None
+    rec = [t for t in (old.targets if old else []) if t["marketplace"] == LOCAL_MARKETPLACE]
+    if not rec:
+        raise InstallError("name_conflict", "%s already exists and was not installed by UltimateAISkill; "
+                           "it is left as it is" % dest)
+    if not named_exactly(dest):
+        raise InstallError("name_conflict", "%s is spelled in another case on disk, so it was not installed "
+                           "by UltimateAISkill; it is left as it is" % dest)
+    real = check_ours(dest, rec[0]["real_path"], "plugin")
+    intact = hash_or_none(real) == old.tree_hash
+    if old.tree_hash == thash and intact and not replace:
+        return None, real
+    if not replace:
+        raise InstallError("exists_use_replace", "%s holds %s; to put this version there, ask again with "
+                           "replace" % (dest, "another version of the plugin" if old.tree_hash != thash
+                                        else "a copy that was changed after it was installed"))
+    step.real, step.replaced, step.modified = real, True, not intact
+    return step, real
+
+
+def _stage(step: _Step, fdir: Path, thash: str) -> None:
+    """Copy the quarantine next to its place and check the copy is the scanned tree (R26.3)."""
+    _folders(step.dest.parent.parent, create=True)
+    real = real_dest(step.dest)
+    if step.real is not None and not same_path(real, step.real):
+        raise unsafe(step.dest, "the local marketplace's folder changed during the install")
+    step.real = real
+    step.tmp = sibling(real, "new")
+    shutil.copytree(str(fdir), str(step.tmp), symlinks=True)  # a link would be copied, never followed
+    if not plain_tree(step.tmp) or hash_or_none(step.tmp) != thash:
+        raise InstallError("hash_mismatch", "The copy differs from the checked files; nothing was installed")
+
+
+def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None", ledger: Ledger,
+                   replace: bool = False) -> dict:
+    meta, fdir, thash = checked_quarantine(qid, kind="plugin")
+    verdict = stored_verdict(meta)
+    reason = red_override(verdict, override_red)
+    name = plugin_name(fdir)
+    old = ledger.get(name)  # reads and checks the whole ledger before anything is written
+    if old is not None and old.kind != "plugin":
+        raise InstallError("name_conflict", "The name %s is recorded for an installed %s" % (name, old.kind))
+    routes = _routes(meta, targets)
+    _check_recorded(name, old, routes, thash, replace)
+    local = any(r.local for r in routes)
+    step, real = _plan_copy(name, old, thash, replace) if local else (None, None)
+    mroot = plugins_dir().parent
+    keys = {r.key for r in routes}
+    kept = [t for t in (old.targets if old else []) if _key(t) not in keys]  # the same version (checked)
+    recorded_status = {_key(t): t["status"] for t in (old.targets if old else [])}
+    before = _listed(ledger)
+    recorded, recorded_reason = verdict, reason
+    if kept:  # the same files stay installed: the stricter verdict, and its override, still apply
+        try:
+            recorded = apply_raise(verdict, Verdict(old.verdict))
+        except ValueError:
+            pass
+        if recorded == Verdict.RED and recorded_reason is None:
+            recorded_reason = old.override_red
+    now = _now()
+
+    def entry(statuses: dict) -> LedgerEntry:
+        new = [{"app": r.app, "scope": r.scope, "project_dir": r.project_dir, "marketplace": r.marketplace,
+                "path": str(plugins_dir() / name) if r.local else None, "real_path": str(real) if r.local else None,
+                "status": statuses.get(r.key, "manual_pending"), "installed_at": now} for r in routes]
+        return LedgerEntry(name=name, kind="plugin", source=meta.source, repo=meta.repo.full if meta.repo else None,
+                           sha=meta.sha, subpath=meta.subpath, tree_hash=thash, patches=list(meta.patches),
+                           verdict=recorded.value, override_red=recorded_reason, installed_at=now,
+                           targets=kept + new)
+
+    steps = [step] if step is not None else []
+    wrote = False
+    try:
+        for s in steps:
+            _stage(s, fdir, thash)
+        for s in steps:
+            _swap_in(s)
+            real = s.real
+        if local:
+            wrote = True
+            write_local_marketplace(mroot, [{"name": n} for n in before | {name}])
+        ledger.upsert(entry({}))  # nothing has run in the apps yet: every app is manual_pending
+    except BaseException as exc:
+        left = _rollback(steps)
+        if wrote:
+            try:
+                write_local_marketplace(mroot, [{"name": n} for n in before])
+            except (OSError, InstallError):
+                left.append({"path": str(mroot), "note": "its marketplace.json files could not be put back: "
+                             "install or uninstall a plugin again to rewrite them"})
+        if left and isinstance(exc, Exception):
+            raise IncompleteUndo("install", exc, left) from exc
+        raise
+    result = {"name": name, "kind": "plugin", "verdict": verdict.value, "copy": None, "installed": [],
+              "manual_commands": [], "errors": []}
+    if local:
+        result["copy"] = {"path": str(plugins_dir() / name), "real_path": str(real),
+                          "replaced": bool(step and step.replaced), "modified": bool(step and step.modified)}
+    if step is not None and step.backup is not None:
+        try:
+            remove_tree(step.backup)
+        except OSError:
+            result["leftovers"] = [{"path": str(step.backup), "note": "the replaced version: it could not be "
+                                    "deleted, delete it yourself"}]
+    # the apps, now that the checked copy is in place and recorded
+    refresh = {r.key for r in routes if step is not None and recorded_status.get(r.key) == "installed"}
+    statuses = {}
+    for app in APP_DIRS:
+        mine = [r for r in routes if r.app == app]
+        done = set()
+        if any(r.local for r in mine):
+            done |= _install_local(app, name, [r for r in mine if r.local], mroot, runner, refresh, result)
+        for r in (r for r in mine if not r.local):
+            got = install_official_plugin(app, name, r.marketplace, runner=runner, scope=r.scope,
+                                          project_dir=r.project_dir)
+            result["manual_commands"] += got["manual_commands"]
+            result["errors"] += got["errors"]
+            if got["installed"]:
+                done.add(r.key)
+        for r in mine:
+            if r.key in done:
+                statuses[r.key] = "installed"
+                result["installed"].append(_item(r, name, bool(r.local and step and step.replaced)))
+    if statuses:
+        try:
+            ledger.upsert(entry(statuses))
+        except (OSError, InstallError) as e:
+            result["warnings"] = ["The install ledger could not record which apps the commands installed the "
+                                  "plugin for (%s); it says manual_pending for them" % e]
+    return result
+
+
+# ---- uninstall ------------------------------------------------------------------------------------
+def uninstall_plugin(name: str, *, runner, ledger: Ledger) -> dict:
+    """Remove ``name`` from every app it was installed for (``claude plugin uninstall`` / ``codex plugin
+    remove``), then its copy from the local marketplace (link-safe), the manifests' entry and the ledger
+    entry. When the local marketplace is left empty, it is removed from the apps that had it."""
+    if not valid_name(name):
+        raise InstallError("invalid_name", "A plugin name is 1-64 characters: a-z, 0-9 and '-'")
+    entry = ledger.get(name)
+    if entry is None:
+        raise InstallError("not_installed", "%s is not in the install ledger" % name)
+    if entry.kind != "plugin":
+        raise InstallError("not_a_plugin", "%s is installed as a %s" % (name, entry.kind))
+    local = [t for t in entry.targets if t["marketplace"] == LOCAL_MARKETPLACE]
+    mroot = plugins_dir().parent
+    real = None
+    if local:  # every check before any command runs or anything is touched
+        dest = Path(local[0]["path"])
+        # the ledger checked the path (R26.4); this second check does not depend on that code
+        if dest.name != name or dest.parent.name != "plugins" or dest.parent.parent.name != "marketplace":
+            raise unsafe(dest, "the recorded path is not a plugin folder in the local marketplace")
+        _folders(mroot, create=False)
+        if os.path.lexists(dest):
+            real = check_ours(dest, local[0]["real_path"], "plugin")
+    out = {"name": name, "kind": "plugin", "removed": [], "manual_commands": [], "errors": []}
+    failed = set()  # apps whose uninstall of a local-marketplace copy did not run
+    for t in entry.targets:
+        r = _Route(t["app"], t["scope"], t["project_dir"], t["marketplace"])
+        argv = ([r.app, "plugin", "uninstall", r.plugin(name), "--scope", r.scope] if r.app == "claude"
+                else [r.app, "plugin", "remove", r.plugin(name)])
+        cmds = [(argv, r.project_dir, r)]
+        note = None if t["status"] == "installed" else _PENDING_NOTE
+        why = _cannot_run(r.app, runner.which(r.app), [argv])
+        if why:
+            out["errors"].append(why)
+            _give(r.app, cmds, out, note)
+        if not why and _run_cmds(r.app, cmds, runner, out, note):
+            item = {"app": r.app, "scope": r.scope, "marketplace": r.marketplace}
+            if r.project_dir is not None:
+                item["project_dir"] = r.project_dir
+            out["removed"].append(item)
+        elif r.local:
+            failed.add(r.app)
+    before = _listed(ledger)
+    remaining = before - {name}
+    trash, wrote = None, False
+    try:  # the copy is moved out of sight first, so a failure leaves it in place
+        if real is not None:
+            trash = sibling(real, "del")
+            rename(real, trash)
+        if local:
+            wrote = True
+            write_local_marketplace(mroot, [{"name": n} for n in remaining])
+        ledger.remove(name)
+    except BaseException as exc:
+        left = []
+        if trash is not None:
+            try:
+                rename(trash, real)
+            except OSError:
+                left.append({"path": str(trash), "note": "this copy of the plugin was taken out of %s and "
+                             "could not be put back: move it back there" % real})
+        if wrote:
+            try:
+                write_local_marketplace(mroot, [{"name": n} for n in before])
+            except (OSError, InstallError):
+                left.append({"path": str(mroot), "note": "its marketplace.json files could not be put back"})
+        if not isinstance(exc, Exception):
+            raise
+        apps = ", ".join("%s (%s)" % (x["app"], x["scope"]) for x in out["removed"]) or "none"
+        raise PartialUninstall(
+            "%s was removed from these apps: %s. Its copy in the local marketplace, or its ledger entry, "
+            "could not be removed (%s: %s), so the ledger entry is kept: close the app sessions that use "
+            "the plugin and run uninstall again" % (name, apps, type(exc).__name__, exc),
+            removed=out["removed"], manual_commands=out["manual_commands"], leftovers=left) from exc
+    if trash is not None:
+        try:
+            remove_tree(trash)
+        except OSError:
+            out["leftovers"] = [{"path": str(trash), "note": "the removed copy: it could not be deleted, "
+                                 "delete it yourself"}]
+    if local and not remaining:  # the local marketplace is empty now: out of the apps that had it
+        for app in dict.fromkeys(t["app"] for t in local if t["status"] == "installed"):
+            argv = [app, "plugin", "marketplace", "remove", LOCAL_MARKETPLACE]
+            if app in failed or _cannot_run(app, runner.which(app), [argv]):
+                _give(app, [(argv, None, None)], out)  # after the uninstall above has been run by hand
+            else:
+                _run_cmds(app, [(argv, None, None)], runner, out)
+    return out
