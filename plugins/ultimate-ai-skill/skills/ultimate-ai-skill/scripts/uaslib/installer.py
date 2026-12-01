@@ -35,6 +35,20 @@ HINTS = {"claude": "если скилл не появился — `/reload-skill
 SECOND_OPINION = ("skill-scanner", "skillspector")
 
 
+class IncompleteUndo(Exception):
+    """An install or uninstall failed and putting everything back failed too. ``leftovers`` lists
+    every folder left behind ({"path", "note"}), with where the user's own copy now is."""
+
+    def __init__(self, action: str, cause: BaseException, leftovers: list):
+        self.code = "%s_incomplete" % action
+        self.leftovers = leftovers
+        self.message = ("The %s failed (%s: %s) and not everything could be put back. No file of "
+                        "yours was deleted; these folders were left: %s"
+                        % (action, type(cause).__name__, cause,
+                           "; ".join("%s (%s)" % (x["path"], x["note"]) for x in leftovers)))
+        super().__init__(self.message)
+
+
 @dataclass
 class InstallTarget:
     app: str  # "claude" | "codex"
@@ -112,12 +126,26 @@ def _real_dest(dest: Path) -> Path:
         raise _unsafe(dest.parent, "this folder cannot be resolved") from None
 
 
+def _named_exactly(path: Path) -> bool:
+    """Its folder lists an entry spelled exactly like ``path``. On a case-insensitive file system
+    "xl" also finds "XL" -- a folder UltimateAISkill never creates, so never one of ours."""
+    try:
+        with os.scandir(path.parent) as it:
+            return any(e.name == path.name for e in it)
+    except OSError:
+        return False
+
+
 def _check_ours(dest: Path, real_path=None) -> Path:
     """The resolved folder of a recorded copy that may be replaced or removed: ``dest`` is not a
-    link, holds only plain files and folders, sits directly in its resolved skills folder and, when
-    ``real_path`` is given, is still the folder installed there."""
+    link, is spelled on disk exactly as recorded, holds only plain files and folders, sits directly
+    in its resolved skills folder and, when ``real_path`` is given, is still the folder installed
+    there."""
     if is_link(dest) or not dest.is_dir():
         raise _unsafe(dest, "the skill folder is a link, a junction or not a folder")
+    if not _named_exactly(dest):
+        raise _unsafe(dest, "the folder there is spelled in another case, so it is not the one "
+                      "UltimateAISkill installed (it only creates lower-case names)")
     real = _real_dest(dest)
     if not same_path(resolved(dest), real):
         raise _unsafe(dest, "the skill folder is not inside its skills folder")
@@ -222,7 +250,7 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
     if old is not None and old.kind != "skill":
         raise InstallError("name_conflict", "The name %s is recorded for an installed %s" % (name, old.kind))
     recorded = {os.path.normcase(t["path"]): t for t in (old.targets if old else [])}
-    steps, seen = [], set()
+    steps, seen, folders = [], set(), {}
     for t in targets:
         dest = skill_dest(t, name)
         key = os.path.normcase(str(dest))
@@ -233,14 +261,32 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
             raise InstallError("bad_target", "The folder to install into does not exist: %s"
                                % dest.parent.parent.parent)
         _check_parents(dest)
+        where = resolved(dest.parent)
+        if where is None:
+            raise _unsafe(dest.parent, "this folder cannot be resolved")
+        folder = os.path.normcase(str(where / name))
+        if folder in folders:  # e.g. ~/.agents/skills is a link to ~/.claude/skills
+            first = folders[folder]
+            raise InstallError("shared_folder", "%s and %s are one folder here (%s): %s and %s share "
+                               "their skills. Install for one of them only; the other sees it too"
+                               % (first.dest, dest, where / name, first.target.app, t.app))
         step = _Step(t, dest)
+        folders[folder] = step
         if is_link(dest):
             raise _unsafe(dest, "a link or junction has the skill's name")
         if os.path.lexists(dest):
             rec = recorded.get(key)
             if rec is None:
+                via = next((r for r in recorded.values() if same_path(r["real_path"], where / name)), None)
+                if via is not None:
+                    raise InstallError("shared_folder", "%s is the same folder as %s, installed for %s: "
+                                       "both apps already see this skill. To reinstall it, install "
+                                       "for %s with replace" % (dest, via["path"], via["app"], via["app"]))
                 raise InstallError("name_conflict", "%s already exists and was not installed by "
                                    "UltimateAISkill; it is left as it is" % dest)
+            if not _named_exactly(dest):
+                raise InstallError("name_conflict", "%s is spelled in another case on disk, so it was "
+                                   "not installed by UltimateAISkill; it is left as it is" % dest)
             if not replace:
                 raise InstallError("exists_use_replace", "%s was installed earlier; to reinstall it, "
                                    "ask again with replace" % dest)
@@ -288,29 +334,58 @@ def _swap_in(step: _Step) -> None:
         rename(step.tmp, real)
     except BaseException:
         if step.backup is not None:
-            rename(step.backup, real)
-            step.backup = None
+            try:
+                rename(step.backup, real)
+                step.backup = None
+            except OSError:
+                pass  # _rollback tries once more, and reports the backup if it is still there
         raise
     step.tmp, step.swapped = None, True
 
 
-def _rollback(steps: list) -> None:
-    """Best effort: put every target back as it was before this install."""
+def _rollback(steps: list) -> list:
+    """Put every target back as it was before this install, as far as possible. Returns what is
+    left behind ({"path", "note"}): nothing of the user's is ever left in a hidden folder silently."""
+    left = []
     for step in reversed(steps):
+        trash = None
         try:
             if step.swapped:
                 trash = sibling(step.real, "undo")
                 rename(step.real, trash)
-                if step.backup is not None:
-                    rename(step.backup, step.real)
-                    step.backup = None
-                remove_tree(trash)
-            if step.tmp is not None and os.path.lexists(step.tmp):
-                remove_tree(step.tmp)
-            for d in reversed(step.created):
-                os.rmdir(d)  # only if still empty
+                step.swapped = False
+            if step.backup is not None and not os.path.lexists(step.real):
+                rename(step.backup, step.real)  # also a restore that failed in _swap_in
+                step.backup = None
         except OSError:
-            continue
+            pass
+        for new_copy in (trash, step.tmp):  # copies this install made
+            if new_copy is not None and os.path.lexists(new_copy):
+                try:
+                    remove_tree(new_copy)
+                except OSError:
+                    pass
+        for d in reversed(step.created):
+            try:
+                os.rmdir(d)  # only if still empty
+            except OSError:
+                break
+        left += _left_behind(step, trash)
+    return left
+
+
+def _left_behind(step: _Step, trash) -> list:
+    out = []
+    if step.swapped:
+        out.append({"path": str(step.real), "note": "holds the new version, which is not recorded "
+                    "in the install ledger"})
+    if step.backup is not None and os.path.lexists(step.backup):
+        out.append({"path": str(step.backup), "note": "your previous copy of the skill: move it back "
+                    "to %s" % step.real})
+    for new_copy in (step.tmp, trash):
+        if new_copy is not None and os.path.lexists(new_copy):
+            out.append({"path": str(new_copy), "note": "an unused new copy: it can be deleted"})
+    return out
 
 
 def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str | None",
@@ -350,8 +425,10 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
             verdict=recorded.value, override_red=recorded_reason, installed_at=now,
             targets=kept + [{"app": s.target.app, "scope": s.target.scope, "path": str(s.dest),
                              "real_path": str(s.real), "installed_at": now} for s in steps]))
-    except BaseException:
-        _rollback(steps)
+    except BaseException as exc:
+        left = _rollback(steps)
+        if left and isinstance(exc, Exception):
+            raise IncompleteUndo("install", exc, left) from exc
         raise
     leftovers = []
     for step in steps:
@@ -359,7 +436,8 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
             try:
                 remove_tree(step.backup)
             except OSError:
-                leftovers.append(str(step.backup))
+                leftovers.append({"path": str(step.backup), "note": "the replaced version: it could "
+                                  "not be deleted, delete it yourself"})
     result = {"name": name, "verdict": verdict.value, "manual_commands": [],
               "installed": [{"app": s.target.app, "scope": s.target.scope, "path": str(s.dest),
                              "real_path": str(s.real), "hint": HINTS[s.target.app],
@@ -400,19 +478,24 @@ def uninstall_skill(name: str, *, ledger: Ledger) -> dict:
             rename(real, trash)
             moved.append((t, real, trash, modified))
         ledger.remove(name)
-    except BaseException:
+    except BaseException as exc:
+        left = []
         for _t, real, trash, _m in reversed(moved):
             try:
                 rename(trash, real)
             except OSError:
-                pass
+                left.append({"path": str(trash), "note": "this copy of the skill was taken out of %s "
+                             "and could not be put back: move it back there" % real})
+        if left and isinstance(exc, Exception):
+            raise IncompleteUndo("uninstall", exc, left) from exc
         raise
     removed, leftovers = [], []
     for t, _real, trash, modified in moved:
         try:
             remove_tree(trash)
         except OSError:
-            leftovers.append(str(trash))
+            leftovers.append({"path": str(trash), "note": "the removed copy: it could not be deleted, "
+                              "delete it yourself"})
         removed.append({"app": t["app"], "scope": t["scope"], "path": t["path"], "modified": modified})
     result = {"name": name, "removed": removed, "skipped": skipped, "manual_commands": []}
     if leftovers:

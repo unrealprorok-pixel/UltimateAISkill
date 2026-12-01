@@ -217,9 +217,6 @@ class LedgerCorruptTest(_Base):
         self.assertEqual(json.loads(real.read_text(encoding="utf-8")), {"version": 1, "entries": []})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class LedgerLinkedFoldersTest(_Base):
     """R25a: the app and skills folders may be the user's own links; paths are checked resolved."""
@@ -256,3 +253,30 @@ class LedgerLinkedFoldersTest(_Base):
         t = {"app": "claude", "scope": "user", "path": str(elsewhere / ".claude" / "skills" / "xl"),
              "real_path": str(victim / "skills" / "xl"), "installed_at": "2026-12-01T00:00:00Z"}
         self.assert_corrupt({"version": 1, "entries": [self.raw_entry(targets=[t])]})
+
+
+class LedgerLoadEdgeTest(_Base):
+    """Fix round 1, M2: odd files are ledger_corrupt (never an internal error) and stay unchanged."""
+
+    def test_deeply_nested_json(self):
+        self.assert_corrupt('{"version": 1, "entries": ' + "[" * 200000 + "]" * 200000 + "}")
+
+    def test_version_must_be_the_integer_one(self):
+        for text in ('{"version": true, "entries": []}', '{"version": 1.0, "entries": []}',
+                     '{"version": "1", "entries": []}', '{"version": NaN, "entries": []}'):
+            with self.subTest(text=text):
+                self.assert_corrupt(text)
+
+    def test_oversized_file(self):
+        good = json.dumps({"version": 1, "entries": [self.raw_entry()]})
+        with mock.patch.object(ledger_mod, "_MAX_BYTES", len(good) - 1):
+            self.assert_corrupt(good)
+        with mock.patch.object(ledger_mod, "_MAX_BYTES", len(good)):
+            self.assertEqual([e.name for e in Ledger(self.path).entries()], ["xl"])
+
+    def test_cap_is_ten_megabytes(self):
+        self.assertEqual(ledger_mod._MAX_BYTES, 10 * 1024 * 1024)
+
+
+if __name__ == "__main__":
+    unittest.main()

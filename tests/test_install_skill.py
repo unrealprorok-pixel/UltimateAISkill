@@ -67,6 +67,11 @@ class _Base(unittest.TestCase):
         self.assertEqual(e.exception.code, code, e.exception.message)
         return e.exception
 
+    def link(self, at, to):
+        Path(at).parent.mkdir(parents=True, exist_ok=True)
+        make_dir_link(at, to)
+        self.addCleanup(remove_dir_link, at)
+
     def leftovers(self, skills):
         """Staging folders our code may have left in a skills folder."""
         return [p.name for p in Path(skills).iterdir() if p.name.startswith(".")] if Path(skills).exists() else []
@@ -391,11 +396,6 @@ class LinkSafetyTest(_Base):
         v = make_tree(self.tmp / "victim", {"keep.txt": "precious", "sub/also.txt": "precious too"})
         return v, tree_hash(v)
 
-    def link(self, at, to):
-        Path(at).parent.mkdir(parents=True, exist_ok=True)
-        make_dir_link(at, to)
-        self.addCleanup(remove_dir_link, at)
-
     def test_link_at_dest_is_refused(self):
         v, before = self.victim()
         self.link(self.home / ".claude/skills/xl", v)
@@ -707,6 +707,173 @@ class DetectAppsTest(_Base):
         self.assertEqual(out["second_opinion"], {"skill-scanner": None, "skillspector": "/opt/skillspector"})
         self.assertEqual(runner.calls, [])  # doctor only looks programs up, it runs nothing
         self.assertIn("skill-scanner", runner.which_calls)
+
+
+class IncompleteUndoTest(_Base):
+    """Fix round 1, M1: when putting things back fails too, every folder left is reported, with
+    where the user's original is, and nothing claims the change was undone."""
+
+    def fail_renames(self, pred):
+        real = installer.rename
+
+        def rename(src, dst):
+            if pred(Path(src), Path(dst)):
+                raise PermissionError("injected: %s -> %s" % (Path(src).name, Path(dst).name))
+            return real(src, dst)
+
+        return mock.patch.object(installer, "rename", rename)
+
+    def incomplete(self, code, fn, *a, **kw):
+        with self.assertRaises(installer.IncompleteUndo) as e:
+            fn(*a, **kw)
+        err = e.exception
+        self.assertEqual(err.code, code)
+        self.assertNotIn("undone", err.message.lower())
+        for item in err.leftovers:
+            self.assertIn(item["path"], err.message)
+            self.assertTrue(item["note"])
+        return err
+
+    def v2(self):
+        return self.make_q({"SKILL.md": skill_md(body="Version two.")})
+
+    def test_new_copy_and_restore_both_fail(self):  # review probe P5b 5e
+        self.install(self.make_q(), [CLAUDE])
+        dest = self.home / ".claude/skills/xl"
+        original = tree_hash(dest)
+        pred = lambda s, d: d.name == "xl" and s.name.startswith((".uas-new-", ".uas-old-"))
+        with self.fail_renames(pred):
+            err = self.incomplete("install_incomplete", self.install, self.v2(), [CLAUDE], replace=True)
+        self.assertFalse(dest.exists())
+        [kept] = [Path(x["path"]) for x in err.leftovers if Path(x["path"]).name.startswith(".uas-old-")]
+        self.assertEqual(tree_hash(kept), original)  # the user's original, reported with its path
+        note = [x["note"] for x in err.leftovers if Path(x["path"]) == kept][0]
+        self.assertIn(str(dest.resolve()), note)
+        self.assertEqual(self.L.get("xl").tree_hash, original)
+
+    def test_restore_that_fails_once_is_retried(self):
+        self.install(self.make_q(), [CLAUDE])
+        dest = self.home / ".claude/skills/xl"
+        original = tree_hash(dest)
+        tries = []
+
+        def pred(s, d):
+            if d.name == "xl" and s.name.startswith(".uas-new-"):
+                return True
+            if d.name == "xl" and s.name.startswith(".uas-old-"):
+                tries.append(s)
+                return len(tries) == 1  # only the first attempt to put the original back fails
+            return False
+
+        with self.fail_renames(pred):
+            with self.assertRaises(PermissionError):
+                self.install(self.v2(), [CLAUDE], replace=True)
+        self.assertEqual(len(tries), 2)
+        self.assertEqual(tree_hash(dest), original)
+        self.assertEqual(self.leftovers(self.home / ".claude/skills"), [])
+
+    def test_ledger_and_undo_fail(self):  # review probe P5 5h
+        self.install(self.make_q(), [CLAUDE, CODEX])
+        original = tree_hash(self.home / ".claude/skills/xl")
+        pred = lambda s, d: d.name.startswith(".uas-undo-") and ".claude" in str(s)
+        with mock.patch.object(self.L, "upsert", side_effect=OSError("disk full")), self.fail_renames(pred):
+            err = self.incomplete("install_incomplete", self.install, self.v2(), [CLAUDE, CODEX], replace=True)
+        left = {Path(x["path"]).resolve(): x["note"] for x in err.leftovers}
+        claude = (self.home / ".claude/skills/xl").resolve()
+        self.assertIn(claude, left)  # holds the new version, which the ledger does not record
+        self.assertIn("not recorded", left[claude])
+        [old] = [q for q in left if q.name.startswith(".uas-old-")]
+        self.assertEqual(tree_hash(old), original)
+        self.assertEqual(tree_hash(self.home / ".agents/skills/xl"), original)  # codex was put back
+        self.assertEqual(self.L.get("xl").tree_hash, original)
+
+    def test_uninstall_whose_undo_fails(self):
+        self.install(self.make_q(), [CLAUDE, CODEX])
+        original = tree_hash(self.home / ".claude/skills/xl")
+        pred = lambda s, d: ((d.name.startswith(".uas-del-") and ".agents" in str(d))
+                             or (s.name.startswith(".uas-del-") and d.name == "xl"))
+        with self.fail_renames(pred):
+            err = self.incomplete("uninstall_incomplete", uninstall_skill, "xl", ledger=self.L)
+        [item] = err.leftovers
+        self.assertTrue(Path(item["path"]).name.startswith(".uas-del-"))
+        self.assertEqual(tree_hash(Path(item["path"])), original)
+        self.assertIn(str((self.home / ".claude/skills/xl").resolve()), item["note"])
+        self.assertTrue((self.home / ".agents/skills/xl/SKILL.md").exists())
+        self.assertIsNotNone(self.L.get("xl"))
+
+    def test_copy_that_cannot_be_deleted_after_success_is_reported(self):  # review probe P5b 5f
+        self.install(self.make_q(), [CLAUDE])
+        with mock.patch.object(installer, "remove_tree", side_effect=PermissionError("locked")):
+            res = self.install(self.v2(), [CLAUDE], replace=True)
+            [item] = res["leftovers"]
+            self.assertTrue(Path(item["path"]).name.startswith(".uas-old-") and Path(item["path"]).is_dir())
+            self.assertIn("delete it yourself", item["note"])
+            res = uninstall_skill("xl", ledger=self.L)
+        self.assertEqual([Path(x["path"]).name[:9] for x in res["leftovers"]], [".uas-del-"])
+        self.assertIsNone(self.L.get("xl"))
+
+    def test_cli_reports_leftovers_and_never_says_undone(self):
+        self.install(self.make_q(), [CLAUDE])
+        two = self.v2()
+        cli = load_cli()
+        pred = lambda s, d: d.name == "xl" and s.name.startswith((".uas-new-", ".uas-old-"))
+        with self.fail_renames(pred):
+            code, out = run_cli_inproc(cli, ["install", two, "--target", "claude", "--replace"])
+        self.assertEqual((code, out["error"]["code"]), (1, "install_incomplete"))
+        self.assertNotIn("undone", out["error"]["message"].lower())
+        self.assertTrue(any(Path(x["path"]).name.startswith(".uas-old-") for x in out["error"]["leftovers"]))
+
+    def test_cli_says_undone_only_when_everything_was_put_back(self):
+        self.install(self.make_q(), [CLAUDE])
+        cli = load_cli()
+        pred = lambda s, d: d.name == "xl" and s.name.startswith(".uas-new-")
+        with self.fail_renames(pred):
+            code, out = run_cli_inproc(cli, ["install", self.v2(), "--target", "claude", "--replace"])
+        self.assertEqual((code, out["error"]["code"]), (1, "install_failed"))
+        self.assertIn("undone", out["error"]["message"])
+        self.assertNotIn("leftovers", out["error"])
+        self.assertTrue((self.home / ".claude/skills/xl/notes/usage.md").exists())  # v1 is back
+
+
+class CaseOnDiskTest(_Base):
+    """Fix round 1, M4: we only ever create lower-case folders, so XL in place of our xl is not ours."""
+
+    def test_foreign_folder_in_other_case_after_ours_was_deleted(self):  # review probe P4 4e
+        self.install(self.make_q(), [CLAUDE])
+        skills = self.home / ".claude/skills"
+        shutil.rmtree(skills / "xl")
+        make_tree(skills / "XL", {"SKILL.md": "foreign XL"})
+        if (skills / "xl").exists():  # a case-insensitive file system: the recorded path finds XL
+            self.refused("unsafe_path", uninstall_skill, "xl", ledger=self.L)
+            self.refused("name_conflict", self.install, self.make_q(), [CLAUDE], replace=True)
+            self.assertIsNotNone(self.L.get("xl"))
+        else:  # case-sensitive: ours is simply gone, XL is another folder
+            uninstall_skill("xl", ledger=self.L)
+        self.assertEqual((skills / "XL" / "SKILL.md").read_text(), "foreign XL")
+        self.assertEqual([q.name for q in skills.iterdir()], ["XL"])
+
+
+class SharedFolderTest(_Base):
+    """Fix round 1, M5: when both apps read one skills folder, both targets would be one folder."""
+
+    def test_both_apps_sharing_one_skills_folder(self):  # review probe P4 4f
+        claude_skills = self.home / ".claude" / "skills"
+        claude_skills.mkdir(parents=True)
+        self.link(self.home / ".agents" / "skills", claude_skills)
+        err = self.refused("shared_folder", self.install, self.make_q(), [CLAUDE, CODEX])
+        self.assertNotIn("appeared", err.message)
+        self.assertEqual(list(claude_skills.iterdir()), [])
+        self.assertIsNone(self.L.get("xl"))
+        self.install(self.make_q(), [CLAUDE])
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                err = self.refused("shared_folder", self.install, self.make_q(), [CODEX], replace=replace)
+                self.assertIn("claude", err.message)
+        self.install(self.make_q(), [CLAUDE], replace=True)
+        self.assertEqual([t["app"] for t in self.L.get("xl").targets], ["claude"])
+        uninstall_skill("xl", ledger=self.L)
+        self.assertEqual(list(claude_skills.iterdir()), [])
+        self.assertTrue(os.path.lexists(self.home / ".agents" / "skills"))
 
 
 class RunnerTest(unittest.TestCase):

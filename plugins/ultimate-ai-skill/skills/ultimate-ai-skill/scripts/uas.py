@@ -357,6 +357,8 @@ def cmd_install(args) -> None:
     try:
         result = installer.install_skill(args.qid, targets, replace=args.replace,
                                          override_red=args.override_red, ledger=_ledger())
+    except installer.IncompleteUndo as e:  # never "undone" when anything was left behind
+        jsonout.fail(e.code, e.message, leftovers=e.leftovers)
     except InstallError as e:
         _refused(e)
     except OSError as e:
@@ -375,6 +377,8 @@ def cmd_list(args) -> None:
 def cmd_uninstall(args) -> None:
     try:
         result = installer.uninstall_skill(args.name, ledger=_ledger())
+    except installer.IncompleteUndo as e:
+        jsonout.fail(e.code, e.message, leftovers=e.leftovers)
     except InstallError as e:
         _refused(e)
     except OSError as e:

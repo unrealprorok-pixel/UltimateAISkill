@@ -19,6 +19,9 @@ def emit(payload: dict) -> None:
     _write(out)
 
 
-def fail(code: str, message: str, exit_code: int = 1) -> NoReturn:
-    _write({"ok": False, "error": {"code": code, "message": message}})
+def fail(code: str, message: str, exit_code: int = 1, **extra) -> NoReturn:
+    """Print the error (``extra`` fields go next to code and message) and exit with ``exit_code``."""
+    error = {"code": code, "message": message}
+    error.update(extra)
+    _write({"ok": False, "error": error})
     raise SystemExit(exit_code)

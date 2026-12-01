@@ -18,6 +18,7 @@ from .paths import user_home
 from .safefs import is_link, resolved, same_path
 
 VERSION = 1
+_MAX_BYTES = 10 * 1024 * 1024  # a ledger of real installs is a few kilobytes
 APP_DIRS = {"claude": ".claude", "codex": ".agents"}  # <root>/<dir>/skills/<name> (spec 8.1, 8.2)
 SCOPES = ("user", "project")
 _NAME_RE = re.compile(r"[a-z0-9-]{1,64}")  # fullmatch: a trailing newline does not slip through
@@ -147,16 +148,20 @@ class Ledger:
     def _load(self) -> list:
         self._refuse_link()
         try:
-            raw = self.path.read_bytes()
+            with open(self.path, "rb") as fh:
+                raw = fh.read(_MAX_BYTES + 1)
         except FileNotFoundError:
             return []
         except OSError as e:
             raise _corrupt(self.path, "it cannot be read: %s" % type(e).__name__) from None
+        if len(raw) > _MAX_BYTES:
+            raise _corrupt(self.path, "it is larger than %d MB" % (_MAX_BYTES // (1024 * 1024)))
         try:
             data = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):  # RecursionError: absurdly deep nesting
             raise _corrupt(self.path, "it is not valid JSON in UTF-8") from None
-        if (not isinstance(data, dict) or set(data) != {"version", "entries"} or data["version"] != VERSION
+        if (not isinstance(data, dict) or set(data) != {"version", "entries"}
+                or type(data["version"]) is not int or data["version"] != VERSION  # not true, not 1.0
                 or not isinstance(data["entries"], list)):
             raise _corrupt(self.path, "unexpected structure or version")
         out, names = [], set()
