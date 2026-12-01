@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import urllib.parse
 
 from ..http import HttpError, RateLimited
 from ..models import Candidate
 from . import RATE_LIMIT_HINT, merge
-from .registry import clean_text, count_or_none, register, sanitize_candidate, valid_repo
+from .registry import clean_text, count_or_none, register, sanitize_candidate, valid_repo, valid_subpath
 
 SKILLS_SH_API = "https://skills.sh/api/search"
 GITHUB_TOPICS = (("claude-skills", "skill"), ("agent-skills", "skill"), ("claude-code-plugin", "plugin"))
@@ -174,8 +175,19 @@ def _items(data, depth: int = 0):
     return None
 
 
+_PLAIN_REF = re.compile(r"(?:main|master|HEAD|trunk|develop|dev|[0-9a-f]{7,40}|v?\d[\w.]*)\Z", re.ASCII)
+
+
 def _github_ref(value) -> tuple[str, str] | None:
-    """``(owner/repo, subpath)`` from ``owner/repo``, a github.com address or an object holding one."""
+    """``(owner/repo, subpath)`` from ``owner/repo``, a github.com address or an object holding one.
+
+    A subpath comes only from ``https://github.com/o/r/tree/<ref>/<folder>`` and only when ``<ref>`` is
+    one segment of an unambiguous kind (main, master, HEAD, trunk, develop, dev, a commit hash or a
+    version tag): GitHub's address does not say where a branch name ends, so ``tree/feature/x/skills``
+    could mean branch ``feature`` or ``feature/x``, and such an address is rejected (None) rather than
+    guessed. A ``blob`` address points at one file, not at a folder, so it is rejected as well. Other
+    repository pages (issues, releases, ...) and a ``tree`` address without a folder mean the whole
+    repository. The subpath must pass ``valid_subpath``; otherwise the result is None."""
     if isinstance(value, dict):
         value = value.get("repo") or value.get("full_name") or value.get("url")
     if not isinstance(value, str):
@@ -195,8 +207,14 @@ def _github_ref(value) -> tuple[str, str] | None:
     repo = segments[0] + "/" + (segments[1][:-4] if segments[1].endswith(".git") else segments[1])
     if not valid_repo(repo):
         return None
-    sub = "/".join(segments[4:]) if len(segments) > 4 and segments[2] == "tree" else ""
-    return repo, sub
+    if len(segments) > 2 and segments[2] == "blob":
+        return None
+    if len(segments) > 4 and segments[2] == "tree":
+        if not _PLAIN_REF.match(segments[3]):
+            return None
+        sub = "/".join(segments[4:])
+        return (repo, sub) if valid_subpath(sub) else None
+    return repo, ""
 
 
 def _kind(value, default):
@@ -365,6 +383,8 @@ def parse_claudeskills_info(data, kind: str, limit: int, source_id: str = "claud
         located = _github_ref(source.get("url"))
         if located and located[0] == repo:
             sub = located[1]
+        elif source.get("url") and located is None:
+            continue  # an address that names a place we cannot read exactly: no guess at the folder
         name = _str(item.get("name"))
         page = ""
         if name:
@@ -392,12 +412,15 @@ class Aitmpl:
     def __init__(self, spec, http, gh):
         self.spec, self.http = spec, http
         self.warnings: list[dict] = []
+        self._data = None  # the parsed catalog, kept for the life of this instance (a failure is not kept)
 
     def search(self, query: str, limit: int) -> list[Candidate]:
         self.warnings = []
         if not _query_text(query):
             return []
-        data = _answer(self.http.get_text(AITMPL_API, max_bytes=AITMPL_MAX_BYTES), AITMPL_API)
+        if self._data is None:
+            self._data = _answer(self.http.get_text(AITMPL_API, max_bytes=AITMPL_MAX_BYTES), AITMPL_API)
+        data = self._data
         return parse_aitmpl(data, query, limit, self.id, self.hosts)
 
 

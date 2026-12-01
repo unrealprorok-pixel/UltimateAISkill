@@ -14,7 +14,7 @@ from uaslib.http import HttpError, RateLimited  # noqa: E402
 from uaslib.models import Candidate  # noqa: E402
 from uaslib.search import per_source, run_search  # noqa: E402
 from uaslib.search.providers_main import (  # noqa: E402
-    AITMPL_API, GITHUB_TOPICS, Aitmpl, ClaudeSkillsInfo, GitHubSearch, Skillselion, SkillsSh, claudeskills_url,
+    AITMPL_API, GITHUB_TOPICS, _github_ref, Aitmpl, ClaudeSkillsInfo, GitHubSearch, Skillselion, SkillsSh, claudeskills_url,
     parse_aitmpl, parse_claudeskills_info, parse_skills_sh, parse_skillselion, skills_sh_url, skillselion_url,
 )
 from uaslib.search.registry import SourceSpec, build_providers, load_sources  # noqa: E402
@@ -532,9 +532,9 @@ class AitmplTest(unittest.TestCase):
 
     def test_a_huge_catalog_is_capped_and_fast(self):
         item = ('{"id":"s/%d","type":"skills","name":"excel-%d","category":"c","path":"c/%d",'
-                '"description":"excel helper","downloads":%d,"urls":{"source":"https://github.com/d/c/tree/m/s/%d"}}')
+                '"description":"excel helper","downloads":%d,"urls":{"source":"https://github.com/d/c/tree/main/s/%d"}}')
         last = ('{"id":"s/last","type":"skills","name":"zzlast","category":"c","path":"c/last",'
-                '"description":"excel","downloads":1,"urls":{"source":"https://github.com/d/c/tree/m/s/last"}}')
+                '"description":"excel","downloads":1,"urls":{"source":"https://github.com/d/c/tree/main/s/last"}}')
         text = '{"components":[' + ",".join(item % (i, i, i, i % 7, i) for i in range(100_000)) + "," + last + "]}"
         self.assertLess(len(text), 20_000_000)
         p = aitmpl({AITMPL_API: text})
@@ -551,11 +551,59 @@ class AitmplTest(unittest.TestCase):
         with self.assertRaises(HttpError):
             p.search("excel", 10)
 
-    def test_the_catalog_is_asked_through_http_whose_cache_lasts_a_day(self):
+    def test_the_parsed_catalog_is_kept_per_provider_instance(self):
         p = self.provider()
         p.search("excel", 10)
         p.search("nimply", 10)
-        self.assertEqual(p.http.requests, [AITMPL_API, AITMPL_API])  # Http's own 1-day cache answers the second
+        self.assertEqual(p.http.requests, [AITMPL_API])  # fetched and parsed once; Http's cache covers other runs
+        self.assertEqual(self.provider().http.requests, [])  # a new instance starts empty
+
+    def test_a_failed_catalog_fetch_is_not_cached(self):
+        p = aitmpl({AITMPL_API: HttpError("HTTP 500", 500, AITMPL_API)})
+        for _ in range(2):
+            with self.assertRaises(HttpError):
+                p.search("excel", 10)
+        self.assertEqual(p.http.requests, [AITMPL_API, AITMPL_API])
+        p.http.routes[AITMPL_API] = sample("aitmpl_excel.json")
+        self.assertGreaterEqual(len(p.search("excel", 10)), 1)
+
+
+class GithubRefTest(unittest.TestCase):
+    """Task 17 carry-over: a subpath comes only from a tree address whose ref is unambiguous."""
+
+    def test_plain_forms(self):
+        self.assertEqual(_github_ref("a/b"), ("a/b", ""))
+        self.assertEqual(_github_ref("https://github.com/a/b"), ("a/b", ""))
+        self.assertEqual(_github_ref("https://github.com/a/b.git"), ("a/b", ""))
+        self.assertEqual(_github_ref("https://github.com/a/b/issues"), ("a/b", ""))
+        self.assertEqual(_github_ref({"repo": "a/b"}), ("a/b", ""))
+
+    def test_tree_with_a_plain_ref_gives_the_subpath(self):
+        base = "https://github.com/a/b/tree/%s/skills/x"
+        for ref in ("main", "master", "HEAD", "develop", "v1.2.3", "1" * 40, "abcdef1"):
+            self.assertEqual(_github_ref(base % ref), ("a/b", "skills/x"), ref)
+        self.assertEqual(_github_ref("https://github.com/a/b/tree/main"), ("a/b", ""))
+        self.assertEqual(_github_ref("https://github.com/a/b/tree/main/"), ("a/b", ""))
+
+    def test_blob_links_are_rejected(self):
+        for url in ("https://github.com/a/b/blob/main/skills/x/SKILL.md", "https://github.com/a/b/blob/main/README.md",
+                    "https://github.com/a/b/blob/main"):
+            self.assertIsNone(_github_ref(url), url)
+
+    def test_a_branch_with_a_slash_never_gives_a_wrong_subpath(self):
+        # tree/feature/x/skills/y: the branch could be "feature" or "feature/x"; ambiguous, so rejected
+        for url in ("https://github.com/a/b/tree/feature/x/skills/y", "https://github.com/a/b/tree/release/1.0/skills/y",
+                    "https://github.com/a/b/tree/some-branch/skills/y"):
+            self.assertIsNone(_github_ref(url), url)
+
+    def test_hostile_subpaths_are_rejected(self):
+        for url in ("https://github.com/a/b/tree/main/../x", "https://github.com/a/b/tree/main/%2e%2e/x",
+                    "https://github.com/a/b/tree/main/a%5Cb", "https://github.com/a/b/tree/main/a//b/./c"):
+            got = _github_ref(url)
+            self.assertTrue(got is None or got[1] in ("a/b/c", ""), (url, got))
+        self.assertIsNone(_github_ref("https://github.com/a/b/tree/main/../x"))
+        self.assertIsNone(_github_ref("http://github.com/a/b"))
+        self.assertIsNone(_github_ref("https://evil.example/a/b"))
 
 
 class AggregatorShapeTest(unittest.TestCase):
