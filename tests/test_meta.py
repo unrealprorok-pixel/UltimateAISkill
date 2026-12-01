@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tests.helpers import (
-    BENIGN_SKILL, GH_API, GH_RAW, GH_SHA, SCRIPTS, FakeHttp, github_routes, load_cli, make_tree,
-    run_cli_inproc,
+    BENIGN_SKILL, GH_API, GH_RAW, GH_SHA, SCRIPTS, FakeHttp, best_time, check_fast, github_routes, load_cli,
+    make_tree, run_cli_inproc,
 )
 
 sys.path.insert(0, str(SCRIPTS))
@@ -534,6 +534,70 @@ class MetaFetchChecksTest(_Base):
         self.assertEqual(res["mark"], "red")
         api = [u for u in self.http.requests if u.startswith(GH_API)]
         self.assertEqual(len(api), 4, api)  # repository, owner, commit, tree
+
+
+def many_files_routes(owner, repo, manifest_path, manifest, files):
+    """Routes for a repository whose tree lists ``files`` (all served over raw) and one manifest."""
+    routes = github_routes(owner, repo, {manifest_path: "{}"})
+    doc = (manifest if isinstance(manifest, str) else json.dumps(manifest)).encode("utf-8")
+    routes[GH_RAW + "/%s/%s/%s/%s" % (owner, repo, GH_SHA, manifest_path)] = doc
+    tree = routes[GH_API + "/repos/%s/%s/git/trees/%s?recursive=1" % (owner, repo, GH_SHA)]["tree"]
+    for e in tree:
+        if e["path"] == manifest_path:
+            e["size"] = len(doc)
+    for p in files:
+        tree.append({"path": p, "type": "blob", "mode": "100644", "size": 4})
+        routes[GH_RAW + "/%s/%s/%s/%s" % (owner, repo, GH_SHA, p)] = b"Hi.\n"
+    return routes
+
+
+class MetaReferenceBoundsTest(_Base):
+    """Review fix round 3 (F2): a hostile manifest cannot stall the quick check."""
+
+    ROOT_MD = ["f%05d.md" % k for k in range(4999)]  # with the manifest: 5000 files, the fetch limit
+
+    def run_plugin(self, commands):
+        routes = many_files_routes("acme", "p", ".claude-plugin/plugin.json", pj(commands=commands), self.ROOT_MD)
+        return lambda: self.check("github.com/acme/p", routes)
+
+    def test_repeated_plugin_root_references_are_fast(self):
+        baseline = best_time(self.run_plugin("./"), runs=2)
+        check_fast(self, self.run_plugin(["./"] * 300), baseline, "300 x ./ over 5000 files")
+        res = self.run_plugin(["./"] * 300)()
+        self.assertEqual(res["mark"], "yellow")
+        self.assertFalse(res["inventory"]["components_read"])
+        raw = [u for u in self.http.requests if u.startswith(GH_RAW)]
+        self.assertLessEqual(len(raw), 1 + 15)
+
+    def test_marketplace_with_many_entries_is_fast(self):
+        files = ["c%03d/x%d.md" % (k % 300, k) for k in range(3000)]
+
+        def run(refs):
+            plugins = [{"name": "p%d" % i, "source": "./", "commands": ["./c%03d" % j for j in range(refs)]}
+                       for i in range(200)]
+            routes = many_files_routes("acme", "m", ".claude-plugin/marketplace.json",
+                                       {"name": "m", "owner": {"name": "o"}, "plugins": plugins}, files)
+            return lambda: self.check("github.com/acme/m", routes)
+        baseline = best_time(run(1), runs=2)
+        check_fast(self, run(300), baseline, "200 entries x 300 references")
+
+    def test_too_many_distinct_references_fail_closed(self):
+        from uaslib.meta import MAX_REFERENCES
+        plugins = [{"name": "p%d" % i, "source": "./plugins/p%d" % i,
+                    "commands": ["./c%d" % j for j in range(100)]} for i in range(MAX_REFERENCES // 100 + 1)]
+        routes = many_files_routes("acme", "m", ".claude-plugin/marketplace.json",
+                                   {"name": "m", "owner": {"name": "o"}, "plugins": plugins}, ["README.md"])
+        res = self.check("github.com/acme/m", routes)
+        self.assertEqual(res["mark"], "red")
+        hit = [f for f in res["findings"] if f.rule == "UAS-META-002"]
+        self.assertTrue(hit and "references" in hit[0].evidence, res["findings"])
+
+    def test_path_hidden_after_many_strings_fails_closed(self):
+        from uaslib.meta import MAX_REFERENCES
+        manifest = pj(mcpServers=["junk%d" % i for i in range(MAX_REFERENCES + 5)] + ["./servers.json"])
+        files = {".claude-plugin/plugin.json": manifest, "servers.json": json.dumps(UNPINNED)}
+        res = self.check("github.com/acme/p", github_routes("acme", "p", files))
+        self.assertEqual(res["mark"], "red")
 
 
 class SkillSubpathTest(_Base):

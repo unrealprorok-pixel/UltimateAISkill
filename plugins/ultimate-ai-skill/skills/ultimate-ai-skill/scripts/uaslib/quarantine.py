@@ -4,6 +4,7 @@ Nothing here executes or imports candidate code. Archives are never extracted
 with ``tarfile.extract``/``extractall``; every entry is checked first and
 files are written explicitly with exclusive creation.
 """
+import functools
 import gzip
 import hashlib
 import io
@@ -31,9 +32,18 @@ _RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
 _RESERVED |= {"COM%s" % c for c in "123456789\u00b9\u00b2\u00b3"}
 _RESERVED |= {"LPT%s" % c for c in "123456789\u00b9\u00b2\u00b3"}
 _BAD_CHARS = set('<>:"|?*')
+_BAD_CHAR_RE = re.compile(r'[<>:"|?*\x00-\x1f]')  # the characters above and the C0 controls
+_C1_RE = re.compile(r"[\x7f-\x9f]")  # DEL and the C1 controls
 _ID_RE = re.compile(r"[a-z0-9-]+")  # used with fullmatch: no trailing newline slips through
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _REPARSE_POINT = 0x400
+_WINDOWS = os.name == "nt"
+# Without long-path support Windows refuses a folder path over 247 characters (MAX_PATH 260 minus a
+# short 8.3 name and the NUL); a file is inside a folder, so 247 bounds every path written.
+_WIN_MAX_PATH = 247
+_MAX_NAME = 255  # one name: 255 bytes on ext4 and APFS, 255 UTF-16 units on NTFS (never more than the bytes)
+_MAX_REPO_PATH = 1000  # the raw client's limit on a repository path (github._path)
+_QID_MAX = 49  # the longest quarantine id: a 40-character label, "-" and 8 hex digits
 
 
 @dataclass
@@ -51,8 +61,9 @@ def _segments(name: str) -> list:
     return [s for s in name.replace("\\", "/").split("/") if s not in ("", ".")]
 
 
+@functools.lru_cache(maxsize=8192)  # folder names repeat across a listing of up to 100k paths
 def _bad_windows_segment(seg: str) -> bool:
-    if any(c in _BAD_CHARS or ord(c) < 32 for c in seg):
+    if _BAD_CHAR_RE.search(seg):
         return True
     if seg.endswith((".", " ")):
         return True
@@ -67,15 +78,43 @@ def _within(base: Path, target: Path) -> bool:
     return target.resolve().is_relative_to(base)
 
 
-def path_problem(rel: str):
-    """The reject reason for an untrusted "/"-separated relative path, or None when it may be written."""
+def _units(text: str) -> int:
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def path_budget(dest=None):
+    """UTF-16 units a relative path may take under ``dest`` on Windows, or None elsewhere.
+
+    ``dest`` None: a quarantine folder with the longest possible id, which is what the quick check
+    predicts -- never more lenient than the fetch, whose real id is no longer.  The budget is not
+    raised on systems with long paths enabled: a shorter limit only makes the check stricter."""
+    if not _WINDOWS:
+        return None
+    base = Path(dest) if dest is not None else _qroot() / ("x" * _QID_MAX) / "files"
+    return _WIN_MAX_PATH - _units(str(base.resolve())) - 1
+
+
+def path_problem(rel: str, full: str = None, budget: int = None):
+    """The reject reason for an untrusted "/"-separated relative path, or None when it may be written.
+
+    One function for both download paths and the quick check, so all three reject the same names
+    before anything is written: "traversal" (``..``, a leading slash), "windows_name" (reserved
+    names, ``:``, wildcards, C0 controls, a trailing dot or space), "bad_path" (a backslash, an empty
+    or ``.`` segment, DEL or a C1 control, a name over 255 bytes, a repository path ``full`` over 1000
+    characters, or more than ``budget`` UTF-16 units -- see path_budget)."""
     segs = rel.split("/")
-    if _is_absolute(rel) or ".." in segs:
+    if ".." in segs or rel.startswith(("/", "\\")):
         return "traversal"
-    if "\\" in rel or any(s in ("", ".") for s in segs):
-        return "bad_path"
     if _bad_windows_name(segs):
         return "windows_name"
+    if _is_absolute(rel):
+        return "traversal"
+    if ("\\" in rel or any(s in ("", ".") for s in segs)
+            or _C1_RE.search(rel)
+            or any(len(s) > _MAX_NAME // 4 and len(s.encode("utf-8", "surrogatepass")) > _MAX_NAME for s in segs)
+            or len(full if full is not None else rel) > _MAX_REPO_PATH
+            or (budget is not None and 2 * len(rel) > budget and _units(rel) > budget)):
+        return "bad_path"
     return None
 
 
@@ -140,6 +179,7 @@ def safe_extract_tar(data: bytes, dest: Path, *, subpath: str = "",
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     base = dest.resolve()
+    budget = path_budget(dest)
     sub = _segments(subpath)
     rejected = []
     files = 0
@@ -160,6 +200,7 @@ def safe_extract_tar(data: bytes, dest: Path, *, subpath: str = "",
                 reject(name, "traversal")
                 continue
             segs = segs[strip_components:]
+            full = "/".join(segs)  # the path in the repository
             if sub:
                 if segs[:len(sub)] != sub:
                     continue
@@ -174,8 +215,9 @@ def safe_extract_tar(data: bytes, dest: Path, *, subpath: str = "",
             if not info.isreg():
                 reject(name, "special")
                 continue
-            if _bad_windows_name(segs):
-                reject(name, "windows_name")
+            why = path_problem("/".join(segs), full=full, budget=budget)
+            if why:  # before anything is written
+                reject(name, why)
                 continue
             if info.size > limits.max_file_bytes:
                 reject(name, "oversize")
@@ -363,6 +405,7 @@ def _fetch_files(gh, owner: str, repo: str, sha: str, sub: str, entries, dest: P
     (mode 120000) is rejected, not fetched; a submodule is not part of the repository's files (the
     commit archive leaves it out too)."""
     base = Path(dest).resolve()
+    budget = path_budget(dest)
     prefix = sub + "/"
     rejected = []
     files = total = 0
@@ -381,7 +424,7 @@ def _fetch_files(gh, owner: str, repo: str, sha: str, sub: str, entries, dest: P
         if e.mode == LINK_MODE:
             reject(rel, "link")
             continue
-        why = path_problem(rel)
+        why = path_problem(rel, full=e.path, budget=budget)
         if why:
             reject(rel, why)
             continue

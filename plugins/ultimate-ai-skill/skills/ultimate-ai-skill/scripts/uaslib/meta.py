@@ -32,7 +32,7 @@ from .github import LINK_MODE, RAW, TreeTruncated
 from .http import HttpError, RateLimited
 from .models import Finding, Severity
 from .official import is_official_repo, load_official, official_marketplace_repo
-from .quarantine import Limits, NameSet, path_problem, write_new
+from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
 from .scanner import manifests, name_findings, rejected_finding, typosquat
 from .scanner.evasion import reveal
 from .scanner.files import INERT_MEDIA_EXT, kind_by_name
@@ -46,6 +46,8 @@ MAX_NAME_READS = 30  # SKILL.md files read to find a skill by the name in its fr
 MAX_SKILL_MD = 256_000  # bytes of a SKILL.md read for its name
 MAX_MANIFESTS = 30  # manifests and the configurations they name, read by one quick check; more is high
 MAX_COMPONENT_MD = 15  # SKILL.md / command / agent Markdown read; more means "not every component read"
+MAX_REFERENCES = 5000  # distinct (plugin root, named path) pairs, or strings in one field, per manifest; more is high
+MAX_REFERENCE_CHECKS = 200_000  # (plugin root, named path) pairs looked at per manifest, repeats included
 MAX_INDEX = 5_000_000
 MAX_REJECT_FINDINGS = 20  # one finding per file that fetch will reject, then one for the rest
 EXEC_MODE = "100755"
@@ -377,7 +379,8 @@ def _is_component_md(low: str) -> bool:
 
 
 def _strings(value, out: list, depth: int = 0) -> None:
-    if len(out) >= 300 or depth > 12:
+    """The strings in ``value``; collecting stops past MAX_REFERENCES (the caller then fails closed)."""
+    if len(out) > MAX_REFERENCES or depth > 12:
         return
     if isinstance(value, str):
         out.append(value)
@@ -397,40 +400,85 @@ def _resolve(base: str, value: str):
     return None if path == ".." or path.startswith("../") else "" if path == "." else path
 
 
-def _named_files(rel: str, data: bytes, lower: dict, folders: set) -> tuple:
-    """(configurations, Markdown files) that a plugin or marketplace manifest names and the tree holds;
-    a marketplace's local plugin sources count as plugin roots for the names inside them."""
+class _Listing:
+    """The file list of one quick check, indexed once: lower-case path -> path, and the Markdown files
+    at the root and under each folder (each list stops at MAX_COMPONENT_MD + 1: no more are read)."""
+
+    def __init__(self, blobs):
+        self.lower = {}
+        for rel in sorted(blobs):
+            self.lower.setdefault(rel.lower(), rel)
+        self._md = self._root = None
+
+    def markdown_under(self, folder: str):
+        """Markdown files under ``folder`` (lower case) at any depth; "" means the root's own files."""
+        if self._md is None:
+            cap, self._md, self._root = MAX_COMPONENT_MD + 1, {}, []
+            for low, rel in self.lower.items():
+                if not low.endswith((".md", ".mdx")):
+                    continue
+                parts = low.split("/")
+                if len(parts) == 1 and len(self._root) < cap:
+                    self._root.append(rel)
+                prefix = ""
+                for part in parts[:-1]:
+                    prefix = prefix + "/" + part if prefix else part
+                    found = self._md.setdefault(prefix, [])
+                    if len(found) < cap:
+                        found.append(rel)
+        return self._root if folder == "" else self._md.get(folder, ())
+
+
+def _named_files(rel: str, data: bytes, listing) -> tuple:
+    """(configurations, Markdown files, too many references) that a plugin or marketplace manifest
+    names and the listing holds; a marketplace's local plugin sources count as plugin roots for the
+    names inside them.  Repeated names cost nothing; more than MAX_REFERENCES distinct names (or
+    MAX_REFERENCE_CHECKS looked at) stops the reading, and the caller fails closed."""
     try:
         doc = json.loads(data.decode("utf-8", errors="replace"))
     except (ValueError, RecursionError):
-        return [], []  # inspect reports the manifest itself
+        return {}, {}, False  # inspect reports the manifest itself
     if not isinstance(doc, dict):
-        return [], []
+        return {}, {}, False
     low = rel.lower()
     base = next((rel[:-len(m)].rstrip("/") for m in _MANIFEST_SUFFIXES if low == m or low.endswith("/" + m)), "")
-    entries = [doc] + [e for e in doc.get("plugins") or () if isinstance(e, dict)] \
-        if isinstance(doc.get("plugins", []), list) else [doc]
-    configs, mds = [], []
-    for entry in entries[:200]:
+    plugins = doc.get("plugins")
+    entries = [doc] + ([e for e in plugins if isinstance(e, dict)] if isinstance(plugins, list) else [])
+    configs, mds, seen, checks, cap = {}, {}, set(), 0, MAX_COMPONENT_MD + 1
+    for entry in entries:
         sources = []
         _strings(entry.get("source"), sources)
-        bases = {base} | {b for b in (_resolve(base, v) for v in sources) if b is not None}
-        for fields, out in ((_CONFIG_FIELDS, configs), (_MD_FIELDS, mds)):
+        bases = dict.fromkeys([base] + [b for b in map(lambda v: _resolve(base, v), dict.fromkeys(sources))
+                                        if b is not None])
+        for group, (fields, out) in enumerate(((_CONFIG_FIELDS, configs), (_MD_FIELDS, mds))):
             values = []
             for key in fields:
                 _strings(entry.get(key), values)
+            values = dict.fromkeys(values)
+            checks += len(bases) * len(values)
+            if len(sources) > MAX_REFERENCES or len(values) > MAX_REFERENCES or checks > MAX_REFERENCE_CHECKS:
+                return configs, mds, True
             for b in bases:
                 for v in values:
+                    if (group, b, v) in seen:
+                        continue
+                    seen.add((group, b, v))
+                    if len(seen) > MAX_REFERENCES:
+                        return configs, mds, True
                     target = _resolve(b, v)
-                    hit = lower.get(target.lower()) if target else None
-                    if hit:
-                        out.append(hit)
-                    elif out is mds and target is not None and (target == "" or target.lower() in folders):
-                        # a folder of commands or agents; the plugin root ("./") means its own .md files only,
-                        # as manifests.inspect reads it
-                        out.extend(lower[k] for k in sorted(lower) if k.endswith((".md", ".mdx")) and (
-                            k.startswith(target.lower() + "/") if target else "/" not in k))
-    return configs, mds
+                    if target is None:
+                        continue
+                    hit = listing.lower.get(target.lower())
+                    if hit and (out is configs or len(mds) < cap):
+                        out[hit] = None
+                    elif not hit and out is mds:
+                        # a folder of commands or agents; the plugin root ("./") means its own .md files
+                        # only, as manifests.inspect reads it
+                        for m in listing.markdown_under(target.lower()):
+                            if len(mds) >= cap:
+                                break
+                            mds.setdefault(m)
+    return configs, mds, False
 
 
 def _components(gh, owner: str, repo: str, sha: str, files, root: Path) -> tuple:
@@ -438,14 +486,10 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path) -> tuple
     there: (findings, kind as scan() detects it, automatic entries, every component read).
 
     A manifest or named configuration that cannot be read (error, too large, unsafe path, more than
-    MAX_MANIFESTS) is a high finding; a Markdown component left unread only stops the mark from being
-    green."""
+    MAX_MANIFESTS, too many references) is a high finding; a Markdown component left unread only stops
+    the mark from being green."""
     blobs = {rel: e for rel, e in files if e.mode != LINK_MODE}
-    lower = {}
-    for rel in sorted(blobs):
-        lower.setdefault(rel.lower(), rel)
-    folders = {posixpath.dirname(k) for k in lower}
-    folders |= {d.rsplit("/", i)[0] for d in list(folders) for i in range(1, d.count("/") + 1)}
+    listing = _Listing(blobs)
     order = (lambda r: (r.count("/"), r))
     base, names, findings, complete = root.resolve(), NameSet(), [], True
 
@@ -463,7 +507,7 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path) -> tuple
 
     copied = {}
     queue = sorted((r for r in blobs if _is_manifest(r.lower())), key=order)
-    mds = sorted((r for r in blobs if _is_component_md(r.lower())), key=order)
+    mds = dict.fromkeys(sorted((r for r in blobs if _is_component_md(r.lower())), key=order)[:MAX_COMPONENT_MD + 1])
     done = set()
     for rel in queue:  # grows while manifests name more files
         if rel in done:
@@ -476,10 +520,15 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path) -> tuple
         if why:
             findings.append(_unread(rel, why))
         elif rel.lower().endswith(("plugin.json", "marketplace.json")):
-            configs, more = _named_files(rel, copied[rel], lower, folders)
+            configs, more, overflow = _named_files(rel, copied[rel], listing)
+            if overflow:
+                findings.append(_unread(rel, "more than %d component references" % MAX_REFERENCES))
             queue.extend(c for c in configs if c not in done)
-            mds.extend(m for m in more if m not in mds)
-    for k, rel in enumerate(dict.fromkeys(mds)):
+            for m in more:
+                if len(mds) > MAX_COMPONENT_MD:
+                    break
+                mds.setdefault(m)
+    for k, rel in enumerate(mds):
         if k >= MAX_COMPONENT_MD or copy(rel):
             complete = False
             if k >= MAX_COMPONENT_MD:
@@ -498,14 +547,15 @@ def fetch_rejections(entries, sub: str = "", limits: Limits | None = None) -> li
     """The entries under ``sub`` that quarantine.fetch_github will reject, with the same reasons and in
     the same order (links, unsafe or reserved names, size and count limits, name collisions);
     folders and submodules are skipped as the fetch skips them."""
-    limits = limits or Limits()
+    limits, budget = limits or Limits(), path_budget()
     prefix = sub + "/" if sub else ""
     names, out, files, total = NameSet(), [], 0, 0
     for e in entries:
         if not e.path.startswith(prefix) or len(e.path) == len(prefix) or e.type in ("tree", "commit"):
             continue
         rel = e.path[len(prefix):]
-        why = "special" if e.type != "blob" else "link" if e.mode == LINK_MODE else path_problem(rel)
+        why = ("special" if e.type != "blob" else "link" if e.mode == LINK_MODE
+               else path_problem(rel, full=e.path, budget=budget))
         if why is None:
             size, segs = e.size or 0, rel.split("/")
             if e.size is not None and e.size > limits.max_file_bytes:

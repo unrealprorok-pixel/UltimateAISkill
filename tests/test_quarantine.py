@@ -132,6 +132,49 @@ class CollisionTests(QuarantineBase):
         self.assertEqual(got, {("r/" + "n" * 300 + ".md", "bad_path")})
 
 
+class PathProblemTests(QuarantineBase):
+    """Review fix round 3 (F1): what the file system or the raw client refuses is known before writing."""
+
+    def test_controls_lengths_and_budget(self):
+        from uaslib import quarantine as q
+        cases = {"a/x\x7f.md": "bad_path", "a/x\x85.md": "bad_path", "a/x\x9f": "bad_path",
+                 "a/" + "n" * 256: "bad_path", "a/" + "\u00e9" * 128: "bad_path",
+                 "a/" + "n" * 255: None, "a/" + "\u00e9" * 127: None, "a/tab\there.md": "windows_name",
+                 "/".join(["e" * 100] * 10) + "/f.md": "bad_path", "a/../b": "traversal", "a\\b": "bad_path",
+                 "a//b": "bad_path", "a/CON": "windows_name", "a/b.md": None}
+        for rel, want in cases.items():
+            self.assertEqual(q.path_problem(rel), want, repr(rel[:40]))
+        self.assertEqual(q.path_problem("x.md", full="r/" * 500 + "x.md"), "bad_path")
+        self.assertEqual(q.path_problem("d" * 50 + "/f.md", budget=40), "bad_path")
+        self.assertIsNone(q.path_problem("d/f.md", budget=40))
+
+    def test_windows_budget(self):
+        from unittest import mock
+        from uaslib import quarantine as q
+        with mock.patch.object(q, "_WINDOWS", False):
+            self.assertIsNone(q.path_budget(self.dest))
+            self.assertIsNone(q.path_budget())
+        with mock.patch.object(q, "_WINDOWS", True):
+            here = q.path_budget(self.dest)
+            self.assertEqual(here, 247 - len(str(self.dest.resolve())) - 1)
+            # the quick check predicts the longest quarantine folder, so it is never more lenient
+            predicted = q.path_budget()
+            self.assertEqual(predicted, 247 - len(str((q._qroot() / ("x" * 49) / "files").resolve())) - 1)
+
+    def test_tar_rejects_before_writing(self):
+        from unittest import mock
+        from uaslib import quarantine as q
+        rej = safe_extract_tar(make_tar({"r/x\x7f.md": b"x", "r/" + "n" * 300 + ".md": b"x", "r/ok.md": b"y"}),
+                               self.dest)
+        self.assertEqual(sorted(r["reason"] for r in rej), ["bad_path", "bad_path"])
+        d2 = self.tmp / "d2"
+        with mock.patch.object(q, "_WINDOWS", True):
+            long_rel = "/".join(["d" * 50] * 4) + "/" + "f" * 30 + ".md"
+            rej = safe_extract_tar(make_tar({"r/" + long_rel: b"x", "r/ok.md": b"y"}), d2)
+        self.assertEqual(rej, [{"name": "r/" + long_rel, "reason": "bad_path"}])
+        self.assertEqual(sorted(p.name for p in d2.rglob("*") if p.is_file()), ["ok.md"])
+
+
 class HashTests(QuarantineBase):
     def test_tree_hash_stable_and_content_sensitive(self):
         a = make_tree(self.tmp / "a", {"x.md": "1", "d/y.md": "2"})

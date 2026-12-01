@@ -425,6 +425,67 @@ class CommitLinkTest(_Base):
         self.assertEqual(self.quarantines(), [])
 
 
+class DriftTest(_Base):
+    """Review fix round 3 (F1): the quick check predicts every rejection of both download paths."""
+
+    def entries_and_files(self):
+        from uaslib.github import TreeEntry
+        files = {"s/SKILL.md": b"skill", "s/ok.md": b"ok", "s/CON.md": b"x", "s/x\x7f.md": b"x",
+                 "s/" + "n" * 300 + ".md": b"x", "s/" + "/".join(["e" * 100] * 10) + "/f.md": b"x",
+                 "s/" + "/".join(["d" * 50] * 4) + "/" + "f" * 30 + ".md": b"x",
+                 "s/A.md": b"1", "s/a.md": b"2", "s/big.md": b"z" * 500, "s/tab\tname.md": b"x",
+                 "s/m1.md": b"1", "s/m2.md": b"2", "s/m3.md": b"3"}
+        entries = [TreeEntry(p, "blob", len(d), "100644") for p, d in files.items()]
+        entries += [TreeEntry("s/a\\b.md", "blob", 1, "100644"), TreeEntry("s/../up.md", "blob", 1, "100644"),
+                    TreeEntry("s/ln.md", "blob", 4, "120000"), TreeEntry("s/tagged", "tag", None),
+                    TreeEntry("s/mod", "commit", None, "160000"), TreeEntry("s", "tree", None, "040000")]
+        entries.sort(key=lambda e: e.path)
+        return entries, files
+
+    def dest(self):
+        # a folder shaped like a quarantine with the longest id: the same Windows path budget as meta's
+        self._n = getattr(self, "_n", 0) + 1
+        return quarantine._qroot() / ("%02d" % self._n + "x" * 47) / "files"
+
+    def raw_rejections(self, entries, files, limits):
+        routes = {GH_RAW + "/acme/xl/" + GH_SHA + "/" + "/".join(
+            __import__("urllib.parse").parse.quote(s, safe="") for s in p.split("/")): d for p, d in files.items()}
+        gh = GitHub(FakeHttp(routes))
+        dest = self.dest()
+        return quarantine._fetch_files(gh, "acme", "xl", GH_SHA, "s",
+                                       [e for e in entries if e.path.startswith("s/")], dest, limits)
+
+    def tar_rejections(self, entries, files, limits):
+        from tests.helpers import make_tar
+        top = "acme-xl-1111111/"
+        blobs = {top + e.path: files[e.path] for e in entries if e.path in files}
+        links = {top + e.path: "SKILL.md" for e in entries if e.mode == "120000"}
+        dest = self.dest()
+        rej = quarantine.safe_extract_tar(make_tar(blobs, symlinks=links), dest, subpath="s", limits=limits)
+        return [{"name": r["name"][len(top) + 2:], "reason": r["reason"]} for r in rej]
+
+    def test_meta_predicts_every_rejection_of_both_paths(self):
+        from uaslib.meta import fetch_rejections
+        entries, files = self.entries_and_files()
+        for limits in (Limits(max_file_bytes=100, max_files=4), Limits(max_total_bytes=30)):
+            with self.subTest(limits=limits):
+                meta = {r["name"]: r["reason"] for r in fetch_rejections(entries, "s", limits)}
+                raw = {r["name"]: r["reason"] for r in self.raw_rejections(entries, files, limits)}
+                tar = {r["name"]: r["reason"] for r in self.tar_rejections(entries, files, limits)}
+                self.assertEqual(meta, raw)  # the raw path is the one meta mirrors exactly
+                self.assertLessEqual(set(tar), set(meta), (tar, meta))  # the archive path is never stricter
+        codes = {r["reason"] for lim in (Limits(max_file_bytes=100, max_files=4), Limits(max_total_bytes=30))
+                 for r in fetch_rejections(entries, "s", lim)}
+        self.assertLessEqual({"special", "link", "traversal", "bad_path", "windows_name", "oversize",
+                              "too_many_files", "total_size", "collision"}, codes)
+
+    def test_del_character_is_rejected_on_both_paths(self):
+        files = {"s/SKILL.md": SKILL, "s/x\x7f.md": "x"}
+        for ref in (RepoRef("acme", "xl", None, "s"), RepoRef("acme", "xl")):
+            _, meta = fetch_github(self.gh(github_routes("acme", "xl", files)), ref, official=False)
+            self.assertEqual([r["reason"] for r in meta.rejected], ["bad_path"], ref)
+
+
 class QuarantineIdTest(_Base):
     def test_id_with_trailing_newline_rejected(self):
         for bad in ("abc\n", "abc\r\n", "\nabc"):
