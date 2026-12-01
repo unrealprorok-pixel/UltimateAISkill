@@ -180,6 +180,15 @@ class LocalMarketplaceTest(_Base):
         self.assertIn("uninstalls", err["option"]["note"])
         self.assertEqual(self.statuses(), {("claude", "user"): "manual_pending"})
 
+    def test_name_keyed_json_for_another_folder_installs_nothing(self):
+        # fix round 3, NB1: the review probe ran add + install here
+        listing = json.dumps({LOCAL_MARKETPLACE: {"source": {"path": str(self.tmp / "old")}}})
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (0, listing, "")})
+        res = self.install(self.make_q(), runner=runner)
+        self.assertEqual(runner.calls, [LIST_C])
+        self.assertEqual([e["reason"] for e in res["errors"]], ["marketplace_conflict"])
+        self.assertEqual(res["manual_commands"], [])
+
     def test_unrecognised_listing_never_offers_a_removal(self):
         # fix round 2, N2: probe_list2's layouts that are not read -- maybe our own marketplace
         m = str(self.mkt)
@@ -945,6 +954,66 @@ class ListingTest(_Base):
         self.assertEqual(plugin_installer._read_listing(json.dumps(elsewhere), self.mkt),
                          ("other", os.path.join(os.path.dirname(m), "old")))
         self.assertEqual(self.state(json.dumps([{"name": "x", "path": m}])), "absent")
+
+    # ---- fix round 3 ----
+    def old(self):
+        return os.path.join(os.path.dirname(str(self.mkt)), "old")
+
+    def read(self, data):
+        return plugin_installer._read_listing(data if isinstance(data, str) else json.dumps(data), self.mkt)
+
+    def test_json_name_as_a_key_is_an_entry(self):  # NB1
+        n, old = LOCAL_MARKETPLACE, self.old()
+        self.assertEqual(self.read({n: {"source": {"path": old}}}), ("other", old))  # the review probe
+        self.assertEqual(self.read({"marketplaces": {n: {"path": old}}}), ("other", old))
+        self.assertEqual(self.read({n: {"source": {"source": "directory", "path": str(self.mkt)}}}), ("ours", None))
+        self.assertEqual(self.read({n: {"source": "directory"}}), ("unrecognised", None))  # no folder to read
+
+    def test_json_name_anywhere_else_is_unrecognised(self):  # NB1: never "absent" when the name is there
+        n, old = LOCAL_MARKETPLACE, self.old()
+        deep = {"name": n, "path": old}
+        for _ in range(30):
+            deep = [deep]
+        for label, data in (("under id", [{"id": n, "path": old}]), ("under marketplace", [{"marketplace": n}]),
+                            ("deeper than the walk", deep), ("a plain string", [n])):
+            with self.subTest(label):
+                self.assertEqual(self.read(data), ("unrecognised", None))
+        self.assertEqual(self.read([{"name": "xl@" + n}]), ("absent", None))  # not the name itself
+
+    def test_json_entry_folder_is_read_from_its_own_fields_only(self):  # NB3
+        n, m, old = LOCAL_MARKETPLACE, str(self.mkt), self.old()
+        self.assertEqual(self.read([{"name": n, "path": old, "history": [{"path": m}]}]), ("other", old))
+        self.assertEqual(self.read({"name": n, "path": old, "marketplaces": [{"name": "evil", "path": m}]}),
+                         ("other", old))  # a root named ours wrapping another marketplace that shows our folder
+        self.assertEqual(self.read([{"name": n, "notes": [m]}]), ("unrecognised", None))
+        for fields in ({"path": m}, {"directory": m}, {"installLocation": m}, {"root": m},
+                       {"source": {"path": m}}, {"source": {"directory": m}}):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.read([dict(fields, name=n)]), ("ours", None))
+
+    def test_our_folder_written_another_way_is_ours(self):  # NB2
+        self.mkt.mkdir(parents=True)
+        alias = self.tmp / "alias"
+        self.link(alias, self.mkt)  # the same folder under another path (a junction or symlink)
+        forms = [str(alias)]
+        if os.name == "nt":
+            forms.append("\\\\?\\" + str(self.mkt))
+            import ctypes
+            buf = ctypes.create_unicode_buffer(1024)
+            if ctypes.WinDLL("kernel32").GetShortPathNameW(str(self.mkt), buf, 1024) and buf.value != str(self.mkt):
+                forms.append(buf.value)  # the 8.3 form, where the volume makes short names
+        for form in forms:
+            with self.subTest(form=form):
+                self.assertEqual(self.read("> %s\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, form)), ("ours", None))
+                self.assertEqual(self.read([{"name": LOCAL_MARKETPLACE, "path": form}]), ("ours", None))
+        other = self.tmp / "other"
+        other.mkdir()
+        self.assertEqual(self.read("> %s\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, other)), ("other", str(other)))
+        if os.name == "nt":  # a share is never touched to compare it (no network access, no credentials sent)
+            share = "\\\\uas-test-no-such-host\\share\\marketplace"
+            with mock.patch.object(plugin_installer.os.path, "samefile", side_effect=AssertionError("touched")):
+                self.assertEqual(self.read("> %s\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, share)),
+                                 ("other", share))
 
 
 class ManualCommandTest(_Base):

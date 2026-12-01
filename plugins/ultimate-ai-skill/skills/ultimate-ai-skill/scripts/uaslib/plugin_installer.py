@@ -258,12 +258,16 @@ def _entry_folders(entry: list) -> list:
 
 
 def _json_entries(data, depth=0):
-    """The objects named "ultimateaiskill-local" anywhere in a JSON listing."""
+    """The entries of "ultimateaiskill-local" in a JSON listing: an object with that ``name``, or the
+    object under a key of that name (``{"ultimateaiskill-local": {...}}``). Not deeper than 20 levels:
+    the caller treats our name anywhere else as unreadable, never as absent."""
     if depth > 20:
         return
     if isinstance(data, dict):
         if data.get("name") == LOCAL_MARKETPLACE:
             yield data
+        if isinstance(data.get(LOCAL_MARKETPLACE), dict):
+            yield data[LOCAL_MARKETPLACE]
         values = data.values()
     elif isinstance(data, list):
         values = data
@@ -273,17 +277,45 @@ def _json_entries(data, depth=0):
         yield from _json_entries(v, depth + 1)
 
 
-def _json_strings(data, depth=0):
-    if depth > 20:
-        return
-    if isinstance(data, str):
-        yield data
-    elif isinstance(data, dict):
-        for v in data.values():
-            yield from _json_strings(v, depth + 1)
-    elif isinstance(data, list):
-        for v in data:
-            yield from _json_strings(v, depth + 1)
+# An entry's own folder fields (fix round 3, NB3), and nothing nested deeper: a "history" list or a
+# wrapped marketplace showing our folder says nothing about where this entry is added from. Claude's
+# `marketplace list --json` gives "path" and "installLocation"; Codex says it prints each marketplace's
+# "root" path; "directory" and "source": {"path" | "directory"} are the marketplace source objects.
+_JSON_FOLDER_FIELDS = ("path", "directory", "root", "installLocation")
+
+
+def _json_folders(entry: dict) -> list:
+    source = entry.get("source")
+    values = [entry.get(k) for k in _JSON_FOLDER_FIELDS]
+    if isinstance(source, dict):
+        values += [source.get("path"), source.get("directory")]
+    return [v for v in values if isinstance(v, str) and _ABSOLUTE.match(v)]
+
+
+_LOCAL_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|/(?![/\\]))")  # a drive or "/": never a network share
+
+
+def _strip_verbatim(folder: str) -> str:
+    """``\\\\?\\C:\\x`` -> ``C:\\x`` and ``\\\\?\\UNC\\host\\share`` -> ``\\\\host\\share``."""
+    if folder[:8].upper() in ("\\\\?\\UNC\\", "//?/UNC/"):
+        return "\\\\" + folder[8:]
+    return folder[4:] if folder[:4] in ("\\\\?\\", "//?/") else folder
+
+
+def _is_ours(folder: str, mroot, paths: set) -> bool:
+    """``folder`` is this marketplace's folder: the same spelling (``\\\\?\\`` prefix dropped), or --
+    fix round 3, NB2 -- another spelling of the same folder on this computer (an 8.3 short name, a
+    link to it), checked with ``os.path.samefile``. A network share is never touched to compare it:
+    no connection, no credentials sent to whoever the listing names."""
+    plain = _strip_verbatim(folder.strip())
+    if _norm(plain).rstrip("/\\") in paths:
+        return True
+    if not _LOCAL_PATH.match(plain):
+        return False
+    try:
+        return os.path.isdir(plain) and os.path.samefile(plain, str(mroot))
+    except (OSError, ValueError):
+        return False
 
 
 def _read_listing(text, mroot) -> tuple:
@@ -305,10 +337,10 @@ def _read_listing(text, mroot) -> tuple:
         data = None
     if isinstance(data, (list, dict)):
         entries = list(_json_entries(data))
-        if not entries:
-            return "absent", None
-        folders = [s for e in entries for s in _json_strings(e) if _ABSOLUTE.match(s)]
-        if any(_norm(f).rstrip("/") in paths for f in folders):
+        if not entries:  # our name as an "id", a value, deeper than the walk: not read, never "absent"
+            return ("unrecognised", None) if _NAME_TOKEN.search(text) else ("absent", None)
+        folders = [f for e in entries for f in _json_folders(e)]
+        if any(_is_ours(f, mroot, paths) for f in folders):
             return "ours", None
         return ("other", folders[0]) if folders else ("unrecognised", None)
     lines = text.replace("\r\n", "\n").split("\n")
@@ -325,7 +357,10 @@ def _read_listing(text, mroot) -> tuple:
             entry.append(below)
         if any(_shows_path(_norm(e), p) for e in entry for p in paths if p):
             return "ours", None
-        others += [f for f in _entry_folders(entry) if _norm(f).rstrip("/") not in paths]
+        folders = _entry_folders(entry)
+        if any(_is_ours(f, mroot, paths) for f in folders):  # our folder spelled another way
+            return "ours", None
+        others += folders
     if others:
         return "other", others[0]
     return ("unrecognised", None) if named else ("absent", None)
