@@ -17,6 +17,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 from uaslib import installer, jsonout, official, paths, pinning, quarantine, scanner  # noqa: E402
 from uaslib import search as finder  # noqa: E402
+from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib.http import HttpError, RateLimited  # noqa: E402
 from uaslib.ledger import InstallError, Ledger  # noqa: E402
@@ -193,9 +194,20 @@ def cmd_search(args) -> None:
         return quick.quick_check(target, gh, official_list=lst, popular=popular,
                                  official_marketplace_index=state.get("index", {}))
 
+    # Main sources and the eight community marketplaces are asked together (one answer, ranked together).
+    # The six curated READMEs only add a flag. Marketplace files and READMEs come from the raw host through
+    # Http, which keeps them for a day: a first search of the day reads about 14 files, the next ones none.
+    curated_warnings: list = []
+    try:
+        curated = curated_repos(http, specs, curated_warnings)
+    except Exception as e:  # the lists are a bonus: they never end a search
+        curated = {}
+        curated_warnings.append({"code": "source_failed", "source": "curated",
+                                 "message": "The curated lists were not read: %s" % type(e).__name__})
     result = finder.run_search(queries, main, limit=args.limit, quick_check=count,
                                quick_check_fn=check if count else None, extra_providers=extra,
-                               hide_red=args.hide_red, official_list=lst)
+                               hide_red=args.hide_red, official_list=lst, curated=curated)
+    result.warnings.extend(curated_warnings)
     if count < min(args.quick_check, args.limit):  # only the budget cap is worth a warning
         result.warnings.append({"code": "quick_check_capped", "message": (
             "The quick check was limited to %d candidates to stay within GitHub's request limit; sign in "

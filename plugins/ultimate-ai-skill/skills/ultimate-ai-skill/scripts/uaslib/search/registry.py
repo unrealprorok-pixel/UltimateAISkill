@@ -101,7 +101,7 @@ def load_sources(path: Path | None = None) -> list[SourceSpec]:
 # ---- provider registration ------------------------------------------------------------------------
 PROVIDER_CLASSES: dict[str, type] = {}
 # Modules that register providers on import; later tasks add theirs here.
-_PROVIDER_MODULES = ("providers_main",)
+_PROVIDER_MODULES = ("providers_main", "providers_mkt")
 
 
 def register(source_id: str):

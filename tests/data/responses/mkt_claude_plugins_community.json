@@ -1,0 +1,73 @@
+{
+ "name": "claude-community",
+ "renames": {},
+ "plugins": [
+  {
+   "name": "0x",
+   "description": "Guide developers through swapping ERC-20 tokens using the 0x API. Covers standard swaps via AllowanceHolder and Permit2 as well as gasless swaps across 20+ EVM chains — walking through price quotes, approvals, EIP-712 signing, and transaction submission. Also helps integrate 0x swaps directly into y",
+   "source": {
+    "source": "url",
+    "url": "https://github.com/0xProject/0x-ai.git",
+    "sha": "0167bbb411cc972b966127d23c23de801061fa99"
+   },
+   "homepage": "https://github.com/0xProject/0x-ai"
+  },
+  {
+   "name": "10x-shopping",
+   "description": "An AI-powered shopping assistant that connects Claude to Shopify's global product catalog. Browse products, manage carts, and complete purchases through natural conversation",
+   "source": {
+    "source": "url",
+    "url": "https://github.com/qressy/10x-claude-plugin.git",
+    "sha": "5cd3d90ec0cfa99773dd2c075e492bd280b3826a"
+   },
+   "homepage": "https://www.10xgeo.com/"
+  },
+  {
+   "name": "10x-team",
+   "description": "10x-Team gives you an entire engineering team as Claude Code skills. 12 specialized roles — CTO, Product Manager, Principal Architect,\nStaff Engineer, Engineering Manager, Senior Engineer, SDE, DBA, Security Engineer, QA Engineer, DevOps Engineer, and SRE — each with\nstructured decision processes an",
+   "source": {
+    "source": "url",
+    "url": "https://github.com/Jaan-Mustafa/10x-Team.git",
+    "sha": "ea01f8262495e99a66ca292739b0517314e6914e"
+   },
+   "homepage": "https://github.com/Jaan-Mustafa/10x-Team/blob/main/README.md"
+  },
+  {
+   "name": "42crunch-api-security-testing",
+   "description": "Automate API security directly in Claude Code with 42Crunch. This plugin enables developers to audit OpenAPI specifications, detect OWASP API vulnerabilities including BOLA and BFLA, run live conformance and authorization tests, and apply AI-assisted fixes, all through natural language.\nDesigned for",
+   "source": {
+    "source": "git-subdir",
+    "url": "42Crunch-AI/claude-plugins",
+    "path": "plugins/api-security-testing",
+    "ref": "v1.0.1",
+    "sha": "30287f5e3f122a646d1ac5ca3ab96e130c52a3ad"
+   },
+   "homepage": "https://docs.42crunch.com"
+  },
+  {
+   "name": "a11y-fixer",
+   "description": "Scan HTML/JSX for accessibility issues",
+   "source": {
+    "source": "git-subdir",
+    "url": "barnburner121/claude-plugin-marketplace",
+    "path": "generated-plugins/a11y-fixer",
+    "ref": "main",
+    "sha": "5f6b5d32d9f457dc9c2c7c0fb1d67dffc9140f33"
+   },
+   "homepage": "https://github.com/barnburner121/claude-plugin-marketplace"
+  },
+  {
+   "name": "cowork-plugin-management",
+   "source": "./cowork-plugin-management",
+   "description": "Create, customize, and manage plugins tailored to your organization's tools and workflows. Configure MCP servers, adjust plugin behavior, and adapt templates to match how your team works."
+  },
+  {
+   "name": "quickdesign",
+   "source": "./quickdesign",
+   "strict": false,
+   "description": "AI media generation skill for the QuickDesign CLI. Seedance 2.0 R2V (universal default for UGC / talking-avatar / promo), Sora 2, Kling, Nano Banana 2 (multi-ref image edit), video upscale. Multi-segment voice continuity, multi-product reference composition, anatomy self-check, model-agnostic concep",
+   "category": "development",
+   "homepage": "https://github.com/quickdesignio/quickdesign-cli.git"
+  }
+ ]
+}

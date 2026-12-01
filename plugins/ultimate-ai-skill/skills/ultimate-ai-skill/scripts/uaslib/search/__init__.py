@@ -224,6 +224,18 @@ def _mark_official(cands: list[Candidate], official_list) -> None:
             c.official = False
 
 
+def _apply_curated(cands: list[Candidate], curated) -> None:
+    """``flags["curated"]`` from our own map only. Whatever a provider put under that key is dropped; a
+    malformed map or entry (not a dict of lists of strings) counts as no lists."""
+    table = curated if isinstance(curated, dict) else {}
+    for c in cands:
+        c.flags.pop("curated", None)
+        ids = table.get(c.repo.lower())
+        ids = [i for i in ids if isinstance(i, str) and i] if isinstance(ids, (list, tuple)) else []
+        if ids:
+            c.flags["curated"] = list(dict.fromkeys(ids))
+
+
 def _check_result(result) -> dict | None:
     if not isinstance(result, dict) or result.get("mark") not in MARKS or not isinstance(result.get("reason"), str):
         return None
@@ -248,11 +260,15 @@ def _quick_checks(ranked, count, fn, warnings) -> None:
 
 def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_check: int = 0,
                quick_check_fn=None, extra_providers=(), hide_red: bool = False,
-               now: datetime | None = None, official_list=None) -> SearchResult:
+               now: datetime | None = None, official_list=None,
+               curated: dict[str, list[str]] | None = None) -> SearchResult:
     """Ask the providers in order, merge, rank, run the quick check on the top ``quick_check``.
 
     ``extra_providers`` are asked only when the main ones found fewer than 5 distinct candidates.
-    ``hide_red`` drops candidates whose quick check is red and counts them in ``hidden_red``."""
+    ``hide_red`` drops candidates whose quick check is red and counts them in ``hidden_red``.
+    ``curated`` maps a lowercase ``owner/repo`` to the ids of the curated lists that name it (from
+    ``curated_repos``): it alone sets ``flags["curated"]`` (a list of ids), so a provider's own
+    ``curated`` flag never counts."""
     now = now or datetime.now(timezone.utc)
     limit = limit if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else 10
     qs = _queries(queries)
@@ -268,6 +284,7 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
         except Exception:  # without the list nothing is official: the safe side
             official_list = None
     _mark_official(merged, official_list)
+    _apply_curated(merged, curated)
     ranked = rank(merged, now)
     if quick_check_fn is not None and quick_check > 0:
         _quick_checks(ranked, quick_check, quick_check_fn, warnings)

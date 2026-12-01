@@ -1,0 +1,155 @@
+[
+ {
+  "id": "aws-cost-operations",
+  "path": "skills/aws-cost-operations",
+  "category": "cloud",
+  "name": "aws-cost-operations",
+  "description": "AWS cost optimization, monitoring, and operational excellence expert. Use when analyzing AWS bills, estimating costs, setting up CloudWatch alarms, querying logs, auditing CloudTrail activity, or assessing security posture.",
+  "risk": "critical",
+  "source": "https://github.com/zxkane/aws-skills/tree/main/plugins/aws-cost-ops/skills/aws-cost-operations",
+  "date_added": "2026-07-01",
+  "plugin": {
+   "targets": {
+    "codex": "supported",
+    "claude": "supported"
+   },
+   "setup": {
+    "type": "none",
+    "summary": "",
+    "docs": null
+   },
+   "reasons": []
+  },
+  "source_type": "community",
+  "source_repo": "zxkane/aws-skills",
+  "license": "MIT",
+  "license_source": "https://github.com/zxkane/aws-skills/blob/main/LICENSE"
+ },
+ {
+  "id": "azure-ai-translation-document-py",
+  "path": "skills/azure-ai-translation-document-py",
+  "category": "cloud",
+  "name": "azure-ai-translation-document-py",
+  "description": "Azure AI Document Translation SDK for batch translation of documents with format preservation. Use for translating Word, PDF, Excel, PowerPoint, and other document formats at scale.",
+  "risk": "critical",
+  "source": "community",
+  "date_added": "2026-02-27",
+  "plugin": {
+   "targets": {
+    "codex": "supported",
+    "claude": "supported"
+   },
+   "setup": {
+    "type": "none",
+    "summary": "",
+    "docs": null
+   },
+   "reasons": []
+  }
+ },
+ {
+  "id": "bilig-workpaper",
+  "path": "skills/bilig-workpaper",
+  "category": "web-development",
+  "name": "bilig-workpaper",
+  "description": "Use formula-backed WorkPaper JSON and MCP tools for agent spreadsheet tasks without driving Excel or a browser UI.",
+  "risk": "critical",
+  "source": "community",
+  "date_added": "2026-05-21",
+  "plugin": {
+   "targets": {
+    "codex": "blocked",
+    "claude": "blocked"
+   },
+   "setup": {
+    "type": "none",
+    "summary": "",
+    "docs": null
+   },
+   "reasons": [
+    "explicit_target_restriction"
+   ]
+  },
+  "tags": [
+   "spreadsheets",
+   "formulas",
+   "mcp",
+   "xlsx",
+   "typescript"
+  ]
+ },
+ {
+  "id": "code-review-excellence",
+  "path": "skills/code-review-excellence",
+  "category": "development",
+  "name": "code-review-excellence",
+  "description": "Review a defined code diff for correctness, security, performance and maintainability; report evidence-backed findings with severity and actionable feedback.",
+  "risk": "safe",
+  "source": "community",
+  "date_added": "2026-02-27",
+  "plugin": {
+   "targets": {
+    "codex": "supported",
+    "claude": "supported"
+   },
+   "setup": {
+    "type": "none",
+    "summary": "",
+    "docs": null
+   },
+   "reasons": []
+  }
+ },
+ {
+  "id": "00-andruia-consultant",
+  "path": "skills/00-andruia-consultant",
+  "category": "andruia",
+  "name": "00-andruia-consultant",
+  "description": "Usar al iniciar o mejorar un proyecto de IA: diagnostica código y restricciones, propone skills existentes y redacta tareas y un plan de implementación en español.",
+  "risk": "safe",
+  "source": "personal",
+  "date_added": "2026-02-27",
+  "plugin": {
+   "targets": {
+    "codex": "supported",
+    "claude": "supported"
+   },
+   "setup": {
+    "type": "none",
+    "summary": "",
+    "docs": null
+   },
+   "reasons": []
+  }
+ },
+ {
+  "id": "007",
+  "path": "skills/007",
+  "category": "security",
+  "name": "007",
+  "description": "Security audit, hardening, threat modeling (STRIDE/PASTA), Red/Blue Team, OWASP checks, code review, incident response, and infrastructure security for any project.",
+  "risk": "critical",
+  "source": "community",
+  "date_added": "2026-03-06",
+  "plugin": {
+   "targets": {
+    "codex": "supported",
+    "claude": "supported"
+   },
+   "setup": {
+    "type": "none",
+    "summary": "",
+    "docs": null
+   },
+   "reasons": []
+  },
+  "tags": [
+   "security",
+   "audit",
+   "owasp",
+   "threat-modeling",
+   "hardening",
+   "pentest"
+  ]
+ }
+]

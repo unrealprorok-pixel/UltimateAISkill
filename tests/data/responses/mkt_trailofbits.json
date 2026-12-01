@@ -1,0 +1,35 @@
+{
+ "name": "trailofbits",
+ "plugins": [
+  {
+   "name": "audit-context-building",
+   "description": "Understand a codebase before looking for bugs in it. Reads it function by function, records what each one assumes and depends on, and saves the write-ups to files instead of filling up the conversation.",
+   "version": "2.0.2",
+   "source": "./plugins/audit-context-building"
+  },
+  {
+   "name": "entry-point-analyzer",
+   "version": "2.0.0",
+   "description": "Analyzes smart contract codebases to identify state-changing entry points for security auditing. Detects externally callable functions that modify state, categorizes them by access level, and generates structured audit reports.",
+   "source": "./plugins/entry-point-analyzer"
+  },
+  {
+   "name": "semgrep-rule-creator",
+   "version": "1.2.6",
+   "description": "Create custom Semgrep rules for detecting bug patterns and security vulnerabilities",
+   "source": "./plugins/semgrep-rule-creator"
+  },
+  {
+   "name": "semgrep-rule-variant-creator",
+   "version": "1.1.4",
+   "description": "Creates language variants of existing Semgrep rules with proper applicability analysis and test-driven validation",
+   "source": "./plugins/semgrep-rule-variant-creator"
+  },
+  {
+   "name": "static-analysis",
+   "version": "1.5.1",
+   "description": "Static analysis toolkit with CodeQL, Semgrep, and SARIF parsing for security vulnerability detection",
+   "source": "./plugins/static-analysis"
+  }
+ ]
+}

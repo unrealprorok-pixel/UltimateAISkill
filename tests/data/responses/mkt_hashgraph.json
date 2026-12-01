@@ -1,0 +1,123 @@
+{
+ "schema_version": "1.0",
+ "source": "awesome-ai-plugins",
+ "plugins": [
+  {
+   "name": "Registry Broker",
+   "displayName": "Registry Broker",
+   "description": "Delegate tasks to specialist AI agents via the HOL Registry, plan, find, summon, and recover sessions.",
+   "category": "Development & Workflow",
+   "source": "awesome-ai-plugins",
+   "platform": "codex",
+   "ecosystems": [
+    "codex"
+   ],
+   "owner": "hashgraph-online",
+   "repo": "registry-broker-codex-plugin",
+   "url": "https://github.com/hashgraph-online/registry-broker-codex-plugin",
+   "install_url": "https://raw.githubusercontent.com/hashgraph-online/registry-broker-codex-plugin/HEAD/.codex-plugin/plugin.json",
+   "featured": true
+  },
+  {
+   "name": "A Team",
+   "displayName": "A Team",
+   "description": "A complete engineering team in one folder with 26 specialist agents, 20 workflow skills, an orchestrator, and quality gates; integration and hook support vary by coding platform.",
+   "category": "Development & Workflow",
+   "source": "awesome-ai-plugins",
+   "platform": "codex",
+   "ecosystems": [
+    "codex"
+   ],
+   "owner": "RBraga01",
+   "repo": "a-team",
+   "url": "https://github.com/RBraga01/a-team",
+   "install_url": "https://raw.githubusercontent.com/RBraga01/a-team/HEAD/plugin.json"
+  },
+  {
+   "name": "abliterate",
+   "displayName": "abliterate",
+   "description": "Security review of source changes before a push or pull request, with attack-surface, sink and dependency-reachability evidence and SARIF output.",
+   "category": "Development & Workflow",
+   "source": "awesome-ai-plugins",
+   "platform": "codex",
+   "ecosystems": [
+    "codex"
+   ],
+   "owner": "andreaborio",
+   "repo": "abliterate",
+   "url": "https://github.com/andreaborio/abliterate",
+   "install_url": "https://raw.githubusercontent.com/andreaborio/abliterate/HEAD/plugin.json"
+  },
+  {
+   "name": "Actera",
+   "displayName": "Actera",
+   "description": "Checks each Codex tool call against Actera workspace policies before it runs, holds calls that need a reviewer's approval, and records every decision and outcome.",
+   "category": "Development & Workflow",
+   "source": "awesome-ai-plugins",
+   "platform": "codex",
+   "ecosystems": [
+    "codex"
+   ],
+   "owner": "Actera-AI",
+   "repo": "actera-codex",
+   "url": "https://github.com/Actera-AI/actera-codex",
+   "install_url": "https://raw.githubusercontent.com/Actera-AI/actera-codex/HEAD/plugins/actera/.codex-plugin/plugin.json"
+  },
+  {
+   "name": "Aegis",
+   "displayName": "Aegis",
+   "description": "An agentic skills framework & software development methodology that works: planning, TDD, debugging, and collaboration workflows.",
+   "category": "Development & Workflow",
+   "source": "awesome-ai-plugins",
+   "platform": "codex",
+   "ecosystems": [
+    "codex"
+   ],
+   "owner": "GanyuanRan",
+   "repo": "Aegis",
+   "url": "https://github.com/GanyuanRan/Aegis",
+   "install_url": "https://raw.githubusercontent.com/GanyuanRan/Aegis/HEAD/.codex-plugin/plugin.json"
+  },
+  {
+   "name": "geml",
+   "displayName": "geml",
+   "description": "An agent-native markup language featuring deterministic block-level editing and built-in validation to ensure documents never drift or break during AI operations",
+   "category": "Development & Workflow",
+   "source": "awesome-ai-plugins",
+   "platform": "claude-code",
+   "ecosystems": [
+    "claude-code"
+   ],
+   "owner": "geml-spec",
+   "repo": "geml",
+   "url": "https://github.com/geml-spec/geml",
+   "install_url": "https://raw.githubusercontent.com/geml-spec/geml/HEAD/integrations/claude-plugin/.claude-plugin/plugin.json"
+  },
+  {
+   "name": "A Team",
+   "displayName": "A Team",
+   "description": "Universal multi-agent infrastructure with 25 specialist agents, 16 enforced workflow skills, and a lead orchestrator for Claude Code, Codex CLI, Cursor, and OpenCode",
+   "category": "Development & Workflow",
+   "source": "awesome-ai-plugins",
+   "platform": "claude-code",
+   "ecosystems": [
+    "claude-code"
+   ],
+   "owner": "RBraga01",
+   "repo": "a-team",
+   "url": "https://github.com/RBraga01/a-team",
+   "install_url": "https://raw.githubusercontent.com/RBraga01/a-team/HEAD/.claude-plugin/plugin.json"
+  },
+  {
+   "name": "agent-guard",
+   "displayName": "agent-guard",
+   "description": "Behavior-guardrail hooks for Claude Code: stops agents from editing tests to fake green builds and blocks risky outbound actions (optional Nemotron semantic reviewer)",
+   "category": "Development & Workflow",
+   "source": "awesome-ai-plugins",
+   "owner": "hahahahahahahahah6",
+   "repo": "agent-guard",
+   "url": "https://github.com/hahahahahahahahah6/agent-guard",
+   "installation_url": "https://github.com/hahahahahahahahah6/agent-guard#readme"
+  }
+ ]
+}

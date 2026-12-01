@@ -437,12 +437,29 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(build_providers(specs, FakeHttp({}), None, tiers={"extra"}), [])
 
 
+def marketplace_routes(readmes=None, empty_index=True):
+    """FakeHttp routes for the eight community marketplaces (no plugins) and the six curated READMEs."""
+    from uaslib.search.providers_mkt import (curated_readme_url, marketplace_url, sickn33_index_url)
+    routes = {}
+    for spec in load_sources():
+        repo = spec.url.split("github.com/")[1] if "github.com/" in spec.url else ""
+        if spec.tier == "marketplace":
+            codex = repo.lower() == "hashgraph-online/awesome-ai-plugins"
+            routes[marketplace_url(repo, codex)] = {"name": "m", "plugins": []}
+            if repo.lower() == "sickn33/agentic-awesome-skills":
+                routes[sickn33_index_url(repo)] = []
+        elif spec.tier == "curated":
+            routes[curated_readme_url(repo)] = (readmes or {}).get(spec.id, "")
+    return routes
+
+
 class CliSearchTest(unittest.TestCase):
     def setUp(self):
         self.cli = load_cli()
         sample = (RESPONSES / "skills_sh_excel.json").read_text(encoding="utf-8")
         self.routes = {skills_sh_url("excel"): sample,
                        AITMPL_API: (RESPONSES / "aitmpl_excel.json").read_text(encoding="utf-8")}
+        self.routes.update(marketplace_routes())
         for topic in ("claude-skills", "agent-skills", "claude-code-plugin"):
             body = (RESPONSES / ("github_excel_%s.json" % topic)).read_text(encoding="utf-8")
             self.routes[GitHub.search_repos_url('"excel" topic:' + topic, per_source(10), sort="stars")] = body
@@ -478,6 +495,7 @@ class CliSearchTest(unittest.TestCase):
         needle = "needle9"
         routes = {skills_sh_url(needle): (RESPONSES / "skills_sh_excel.json").read_text(encoding="utf-8"),
                   AITMPL_API: (RESPONSES / "aitmpl_excel.json").read_text(encoding="utf-8")}
+        routes.update(marketplace_routes())
         for topic in ("claude-skills", "agent-skills", "claude-code-plugin"):
             body = (RESPONSES / ("github_excel_%s.json" % topic)).read_text(encoding="utf-8")
             routes[GitHub.search_repos_url('"%s" topic:%s' % (needle, topic), per_source(10), sort="stars")] = body
@@ -494,7 +512,41 @@ class CliSearchTest(unittest.TestCase):
         self.assertEqual(len(seen), 2)
         self.assertFalse([s for s in seen if needle in s])
         self.assertNotIn(needle, json.dumps(out["candidates"]))
-        self.assertEqual({u.split("/")[2] for u in http.requests}, {"skills.sh", "api.github.com", "www.aitmpl.com"})
+        self.assertEqual({u.split("/")[2] for u in http.requests}, {"skills.sh", "api.github.com", "www.aitmpl.com", "raw.githubusercontent.com"})
+
+    def test_curated_lists_and_marketplaces_in_the_cli(self):
+        from uaslib.search.providers_mkt import curated_readme_url, marketplace_url
+        routes = dict(self.routes)
+        routes.update(marketplace_routes({"curated_composio": "https://github.com/Claude-Office-Skills/skills",
+                                          "curated_voltagent": "[x](https://github.com/claude-office-skills/skills.git)"}))
+        routes[marketplace_url("trailofbits/skills")] = {"plugins": [
+            {"name": "excel-audit", "description": "excel", "source": "./plugins/excel-audit"}]}
+        routes[curated_readme_url("travisvn/awesome-claude-skills")] = HttpError("HTTP 500", 500, "u")
+        for topic in ("claude-skills", "agent-skills", "claude-code-plugin"):
+            routes[GitHub.search_repos_url('"excel" topic:' + topic, per_source(50), sort="stars")] = (
+                RESPONSES / ("github_excel_%s.json" % topic)).read_text(encoding="utf-8")
+        http = FakeHttp(routes)
+        code, out = run_cli_inproc(self.cli, ["search", "excel", "--limit", "50"], gh=GitHub(http))
+        self.assertEqual(code, 0, out)
+        by = {(c["repo"], c["subpath"]): c for c in out["candidates"]}
+        flagged = by[("claude-office-skills/skills", "excel-automation")]
+        self.assertEqual(flagged["flags"]["curated"], ["curated_composio", "curated_voltagent"])
+        mine = by[("trailofbits/skills", "plugins/excel-audit")]
+        self.assertEqual(mine["flags"]["community_marketplace"], "trailofbits/skills")
+        self.assertEqual(mine["sources"], ["mkt_trailofbits_skills"])
+        self.assertFalse(mine["official"])
+        self.assertEqual(out["missing_sources"], [])
+        self.assertEqual([w["source"] for w in out["warnings"] if w["code"] == "source_failed"], ["curated_travisvn"])
+        raw = [u for u in http.requests if u.startswith("https://raw.githubusercontent.com/")]
+        self.assertEqual(len(raw), 8 + 6)  # 8 marketplace files (sickn33: its index), 6 READMEs: one request each
+
+    def test_a_curated_failure_never_ends_the_search(self):
+        routes = dict(self.routes)
+        with mock.patch.object(self.cli, "curated_repos", side_effect=RuntimeError("boom")):
+            code, out = run_cli_inproc(self.cli, ["search", "excel"], gh=GitHub(FakeHttp(routes)))
+        self.assertEqual(code, 0, out)
+        self.assertGreaterEqual(len(out["candidates"]), 1)
+        self.assertEqual([w["source"] for w in out["warnings"] if w["code"] == "source_failed"], ["curated"])
 
     def test_quick_check_is_wired_to_meta_through_a_target(self):
         seen = []
