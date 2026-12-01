@@ -44,16 +44,16 @@ class RateLimited(HttpError):
 def _retry_after_seconds(value, now: float) -> float:
     """Seconds to wait from a Retry-After header (a number or an HTTP date), clamped to 1..3600;
     absent or unparseable gives ``BACKOFF_SECONDS``."""
-    if not isinstance(value, str) or not value.strip():
-        return BACKOFF_SECONDS
-    text = value.strip()
-    if text.isascii() and text.isdigit():
-        return min(max(int(text), 1), 3600)
-    try:
+    try:  # a hostile header never raises: whatever fails gives the default
+        if not isinstance(value, str) or not value.strip() or len(value) > 200:
+            return BACKOFF_SECONDS
+        text = value.strip()
+        if text.isascii() and text.isdigit():
+            return 3600 if len(text) > 10 else min(max(int(text), 1), 3600)
         when = email.utils.parsedate_to_datetime(text).timestamp()
-    except (TypeError, ValueError, IndexError, OverflowError, OSError):
+        return min(max(when - now, 1), 3600)
+    except (TypeError, ValueError, IndexError, OverflowError, OSError, AttributeError):
         return BACKOFF_SECONDS
-    return min(max(when - now, 1), 3600)
 
 
 def _host(url: str) -> str:

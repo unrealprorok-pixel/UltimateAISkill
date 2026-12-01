@@ -38,6 +38,8 @@ class _Handler(BaseHTTPRequestHandler):
             status, headers = 429, {"Retry-After": "30"}
         elif self.path == "/stop403":
             status = 403
+        elif self.path == "/stophuge":
+            status, headers = 429, {"Retry-After": "9" * 5000}
         elif self.path == "/stop403ra":
             status, headers = 403, {"Retry-After": "30"}
         elif self.path == "/big":
@@ -183,6 +185,26 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(secs("0", 0), 1)
         for bad in ("soon", "", "-5", "12.5", "Mon, 99 Foo 2026", None, "٣"):
             self.assertEqual(secs(bad, 0), uhttp.BACKOFF_SECONDS, bad)
+
+    def test_hostile_retry_after_values_never_raise(self):
+        secs = uhttp._retry_after_seconds
+        self.assertEqual(secs("9" * 5000, 0), uhttp.BACKOFF_SECONDS)  # longer than the header cap
+        self.assertEqual(secs("9" * 150, 0), 3600)
+        self.assertEqual(secs("9999999999", 0), 3600)  # 10 digits
+        self.assertEqual(secs("1" * 11, 0), 3600)
+        for bad in (b"30", bytearray(b"30"), "١٢", "30é", "ÿ" * 50, "Mon, 01 Jan 99999 00:00:00 GMT",
+                    "Mon, 01 Jan 0000 00:00:00 GMT", 30, ["30"]):
+            self.assertIsInstance(secs(bad, 0), (int, float), repr(bad))
+        self.assertEqual(secs(b"30", 0), uhttp.BACKOFF_SECONDS)
+
+    def test_get_bytes_raises_http_error_for_a_huge_retry_after(self):
+        h = self.make()
+        with self.assertRaises(HttpError) as cm:
+            h.get_text(self.url("/stophuge"), use_cache=False)
+        self.assertEqual(cm.exception.status, 429)
+        with self.assertRaises(HttpError) as cm:
+            h.get_text(self.url("/remaining"), use_cache=False)
+        self.assertIn("backing off", str(cm.exception))
 
     def test_github_remaining_tracked(self):
         h = self.make(github_host="127.0.0.1")
