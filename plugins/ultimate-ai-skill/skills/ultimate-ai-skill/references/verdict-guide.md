@@ -1,0 +1,339 @@
+# Verdict guide: answers, lists and codes
+
+How to show results to the user, in Russian and English, and how to react to every code the
+script returns. Answer in the user's language; for a language other than these two, translate the
+English template. Retell the scanner's English `message` texts in that language; keep file names,
+commands and versions as they are.
+
+## Marks
+
+| Value in JSON | Mark | Russian | English |
+|---|---|---|---|
+| `official` | ✔ | Официальный источник | Official source |
+| `green` | 🟢 | Можно ставить | OK to install |
+| `yellow` | 🟡 | Осторожно | Caution |
+| `red` | 🔴 | Не устанавливать | Do not install |
+| (no Python, or the check could not run) | ⚪ | Не могу проверить | Cannot check |
+| `quick_check: null` in a list | (no mark) | ещё не проверен | not checked yet |
+
+In a list the mark comes from the quick check and is preliminary; in a verdict it comes from `scan`
+(with any `raise` applied). Never show 🟢 for something only quick-checked without saying it is
+preliminary, and never show 🟢 when Python is missing.
+
+## Disclaimer
+
+Add it to every verdict, once.
+
+- RU: «Это оценка риска, а не гарантия: ни один сканер не находит всё.»
+- EN: "This is a risk assessment, not a guarantee: no scanner catches everything."
+
+## Lists (search and categories)
+
+Official ones first, then by reputation. One line with name, author or reputation and the mark
+with its reason (retold, shortened); one line with what it does; one optional line of reviews.
+
+RU:
+
+```
+Нашёл 3 скилла для работы с Excel:
+1. xlsx — Anthropic                                  ✔ официальный источник
+   Чтение и создание таблиц, формулы, графики.
+2. excel-pro — 1.2k★ GitHub, 8 тыс. установок        🟡 есть скрипты, проверю перед установкой
+   Сводные таблицы, импорт из 1С.
+   Отзывы: статья на Хабре (хвалят импорт из 1С), в issues 2 жалобы на баги.
+3. sheets-magic — создан 3 дня назад, отзывов нет    🔴 MCP-сервер без фиксированной версии
+Какой проверить и установить?
+```
+
+EN:
+
+```
+Found 3 skills for working with Excel:
+1. xlsx — Anthropic                                  ✔ official source
+   Reads and creates spreadsheets, formulas, charts.
+2. excel-pro — 1.2k★ GitHub, 8k installs             🟡 has scripts, I will check them before installing
+   Pivot tables, import from 1C.
+   Reviews: a Habr article (praises the 1C import), 2 bug complaints in issues.
+3. sheets-magic — created 3 days ago, no reviews     🔴 MCP server without a fixed version
+Which one should I check and install?
+```
+
+Lines to add under a list when they apply (each at most once):
+
+- Marks are preliminary. RU: «Отметки — быстрая оценка по списку файлов, не вердикт; выбранный
+  проверю полностью.» EN: "The marks are a quick look at the file list, not a verdict; I will check
+  the one you choose in full."
+- Some have no mark (`quick_check: null`). RU: «Без отметки — ещё не проверены (лимит запросов
+  GitHub).» EN: "Those without a mark are not checked yet (GitHub request limit)."
+- `hidden_red` above 0 (category lists). RU: «Скрыто N с признаками риска — показать?» EN: "N hidden
+  with risk signs — show them?" On yes, run the same category search with `--show-red`.
+- `missing_sources` not empty. RU: «Не ответили: aitmpl, github — список может быть неполным.»
+  EN: "No answer from: aitmpl, github — the list may be incomplete."
+- Groups (`categories`): `number`, `name` and `hint` (RU) or `name_en` and `hint_en` (EN), then
+  RU «Выберите номер или напишите, что ищете.», EN "Pick a number or say what you are looking for."
+
+Reputation words: stars as `1.2k★ GitHub`, installs as «8 тыс. установок» / "8k installs", age
+as «создан 3 дня назад» / "created 3 days ago", curated lists as «в подборке awesome-claude-skills»
+/ "listed in awesome-claude-skills", `flags.archived` as «архивирован» / "archived",
+`flags.third_party_risk` as «чужой аудит: <source> <level>» / "another audit: <source> <level>".
+
+## Verdicts
+
+Header: name, where it comes from (`github.com/<owner>/<repo>` or the folder), version (the first 7
+characters of `sha`; a local folder has none), mark and word. Then the findings, one line each:
+what, where (`file:line`), why it matters. Then, for 🟡, what it can do. Then the disclaimer and
+the question.
+
+### ✔ Official
+
+- RU: «xlsx (github.com/anthropics/skills, версия 1a2b3c4) — ✔ официальный источник. Официальные
+  источники не проверяются: так решил автор проекта. Установить в: Claude Code / Codex / оба?»
+- EN: "xlsx (github.com/anthropics/skills, version 1a2b3c4) — ✔ official source. Official sources are
+  not checked, by the project author's decision. Install into: Claude Code / Codex / both?"
+
+### 🟢 OK to install
+
+- RU:
+  ```
+  notes-helper (github.com/someone/notes-helper, версия 9f8e7d6) — 🟢 Можно ставить
+    • только текстовые инструкции: скриптов, хуков и MCP-серверов нет
+    • находок выше низкого уровня нет
+    Это оценка риска, а не гарантия: ни один сканер не находит всё.
+  Установить в: Claude Code / Codex / оба?
+  ```
+- EN:
+  ```
+  notes-helper (github.com/someone/notes-helper, version 9f8e7d6) — 🟢 OK to install
+    • text instructions only: no scripts, hooks or MCP servers
+    • no findings above low
+    This is a risk assessment, not a guarantee: no scanner catches everything.
+  Install into: Claude Code / Codex / both?
+  ```
+
+### 🟡 Caution
+
+- RU:
+  ```
+  excel-pro (github.com/someone/excel-pro, версия a1b2c3d) — 🟡 Осторожно
+    • scripts/convert.py запускает внешнюю программу libreoffice — ожидаемо для конвертации
+    • сетевых запросов, доступа к паролям и ключам нет
+    Что может делать: запускает libreoffice; в сеть не ходит; файлы вне проекта не читает;
+    автоматически ничего не запускается.
+    Это оценка риска, а не гарантия: ни один сканер не находит всё.
+  Установить в: Claude Code / Codex / оба?
+  ```
+- EN:
+  ```
+  excel-pro (github.com/someone/excel-pro, version a1b2c3d) — 🟡 Caution
+    • scripts/convert.py runs an external program, libreoffice — expected for conversion
+    • no network requests, no access to passwords or keys
+    What it can do: runs libreoffice; no network; reads nothing outside the project;
+    nothing starts automatically.
+    This is a risk assessment, not a guarantee: no scanner catches everything.
+  Install into: Claude Code / Codex / both?
+  ```
+
+"What it can do" comes from `capabilities`, one clause each: `network` (the host names),
+`runs_programs`, `reads_outside_project`, `autorun` (each item: `type`, `name`, `command`, shown as
+«при запуске сам запускает: <type> <name>: <command>» / "starts by itself: <type> <name>:
+<command>"). An empty list is said as "no" / «нет».
+
+### 🔴 Do not install
+
+- RU:
+  ```
+  sheets-magic (github.com/someone/sheets-magic, версия 0c0ffee) — 🔴 Не устанавливать
+    • .mcp.json:7 — MCP-сервер скачивает пакет без фиксированной версии: автор может подменить код в любой момент
+    • SKILL.md:12 — инструкции просят агента установить ещё один плагин
+    Это оценка риска, а не гарантия: ни один сканер не находит всё.
+  Не советую ставить. Могу поискать безопасную альтернативу для той же задачи.
+  ```
+- EN:
+  ```
+  sheets-magic (github.com/someone/sheets-magic, version 0c0ffee) — 🔴 Do not install
+    • .mcp.json:7 — the MCP server downloads a package without a fixed version: its author can swap the code at any time
+    • SKILL.md:12 — the instructions ask the agent to install another plugin
+    This is a risk assessment, not a guarantee: no scanner catches everything.
+  I advise against installing it. I can look for a safer alternative for the same task.
+  ```
+
+When 🔴 comes only from unpinned packages, offer pinning instead of the alternative (SKILL.md,
+"Pinning package versions"): RU «Могу зафиксировать текущую версию пакета в проверенной копии:
+код пакета мы не проверяли, но сам он больше не изменится. Вердикт станет 🟡.» EN "I can fix the
+package's current version in the checked copy: we did not check the package's code, but it will
+no longer change by itself. The verdict becomes 🟡."
+
+### ⚪ Cannot check
+
+- RU: «Не могу проверить: для проверки нужен Python 3.10 или новее. <как поставить>. Пока он не
+  установлен, я не даю оценок безопасности и ставлю только официальное.»
+- EN: "I cannot check this: the check needs Python 3.10 or newer. <how to install it>. Until then I
+  give no safety ratings and install only official sources."
+
+The same wording, with the reason, when `fetch` or `scan` failed (`network`, `bad_archive`,
+`github_rate_limited` and the like): a failed check is never a pass.
+
+### Overriding 🔴
+
+Only after the user, having heard the reasons, still explicitly asks to install. Show the reasons
+again, then confirm:
+
+- RU: «Ещё раз: <причины>. Если всё равно ставить — подтвердите это прямо, своими словами.»
+- EN: "Once more: <reasons>. If you still want it installed, confirm that plainly, in your own words."
+
+Pass their phrase with `--override-red`, in single quotes, with any single quote inside it
+removed; it is recorded as the reason. Never offer a ready phrase to copy.
+
+## Retelling findings
+
+One line per finding: what, where, why. Retell `message` by `category`:
+
+| `category` | RU | EN |
+|---|---|---|
+| `remote_exec` | запускает код, скачанный из интернета | runs code downloaded from the internet |
+| `obfuscation` | прячет код: он собирается или расшифровывается при запуске | hides code that is decoded or assembled at run time |
+| `evasion`, `hidden_text` | скрытые символы или текст, рассчитанные обойти проверку | hidden characters or text meant to slip past checks |
+| `secrets` | обращается к ключам, паролям или токенам | goes after keys, passwords or tokens |
+| `exfiltration` | отправляет данные на вебхуки, сайты-вставки, туннели или голые IP | sends data to webhooks, paste sites, tunnels or bare IPs |
+| `network` | ходит в сеть на эти адреса | talks to these hosts |
+| `persistence` | закрепляется в системе или ослабляет разрешения агента | makes itself start automatically or weakens the agent's permissions |
+| `agent_instructions` | инструкции пытаются управлять агентом в обход пользователя | instructions try to steer the agent behind the user's back |
+| `remote_instructions` | при каждом запуске подгружает инструкции или код из интернета — заранее не проверить | loads instructions or code from the internet on every run, so they cannot be checked ahead |
+| `agent_settings` | приносит свои настройки агента | ships its own agent settings |
+| `autorun` | что-то запускается само: хуки, MCP, LSP, мониторы, `bin/`, apps | something starts by itself: hooks, MCP, LSP, monitors, `bin/`, apps |
+| `remote_mcp` | подключается к чужому MCP-серверу: данные уходят туда | connects to someone else's MCP server: data goes there |
+| `packages` | скачивает пакет при запуске (без фиксированной версии — автор может подменить код) | downloads a package at start (without a fixed version its author can swap the code) |
+| `binary`, `archives` | скомпилированные файлы или архивы, которые нельзя прочитать как текст | compiled files or archives that cannot be read as text |
+| `typosquat` | имя похоже на популярное с опечаткой — возможная подделка | the name imitates a popular one with a typo: a possible fake |
+| `repojacking` | репозиторий переименован или сменил владельца | the repository was renamed or changed owners |
+| `third_party` | чужой аудит безопасности отметил риск | another service's security audit flagged it |
+| `unscannable` | что-то не удалось проверить (отброшенный, слишком большой файл и т. п.) | something could not be checked (a rejected or oversized file and so on) |
+
+## After installing
+
+- RU: «Готово: excel-pro установлен в Claude Code (для пользователя). Если скилл не появился —
+  `/reload-skills`. Пользоваться: просто попросите «сделай сводную таблицу» или вызовите
+  `/excel-pro`.»
+- EN: "Done: excel-pro is installed in Claude Code (for your user). If it does not show up, run
+  `/reload-skills`. To use it, just ask for the task, or call `/excel-pro`."
+
+Retell each `installed[].hint` (it is in Russian). `replaced: true`: the earlier copy was replaced;
+`modified: true`: that earlier copy had been changed after its install.
+
+## Commands for the user (`manual_commands`)
+
+Each item has `app`, `argv`, `posix`, `powershell`, and may have `cwd` and `note`. Show them in
+order, each in its own code block, in the user's shell: `powershell` on Windows PowerShell,
+`posix` for bash or zsh. Copy them exactly; add the `note` in words. Say why, from `errors[]`:
+
+| `errors[].reason` | RU | EN |
+|---|---|---|
+| `cli_not_found` | программа claude/codex не найдена здесь | the claude or codex program is not on PATH here |
+| `unsafe_launcher` | запуск через .cmd/.bat мог бы исказить путь, поэтому команды не запускались | its .cmd/.bat launcher could misread a path, so they were not run |
+| `command_failed` | команда завершилась с ошибкой (покажите суть `stderr`) | the command failed (give the gist of `stderr`) |
+| `listing_unrecognised` | не удалось понять, из какой папки добавлен локальный маркетплейс | it could not be read which folder the local marketplace was added from |
+| `marketplace_conflict` | маркетплейс с таким именем уже добавлен из другой папки | a marketplace of that name is already added from another folder |
+
+RU: «Плагин скопирован и проверен, но подключить его в Claude Code отсюда не получилось: <причина>.
+Выполните в PowerShell по очереди:» EN: "The plugin is copied and checked, but it could not be
+added to Claude Code from here: <reason>. Run these in PowerShell, in order:"
+
+Until they are run, `list` shows that app's `status` as `manual_pending`; after a failed removal it
+is `removal_pending`. For `marketplace_conflict`, show the `option` command only with its warning
+(removing that marketplace also uninstalls every plugin from it), and only if the user says the
+other folder is no longer used.
+
+## GitHub limit message
+
+Once per session, on the first `github_rate_limited` or `quick_check_capped`:
+
+- RU: «Без токена GitHub даёт 60 запросов в час, поэтому результаты могут быть неполными. Чтобы
+  снять ограничение, войдите через `gh auth login` (сработает сразу) или задайте переменную
+  окружения `GITHUB_TOKEN` (или `GH_TOKEN`) и перезапустите приложение из терминала, где она задана.
+  Токен уходит только на api.github.com. Присылать его в чат не нужно.»
+- EN: "Without a token GitHub allows 60 requests an hour, so the results may be incomplete. To lift
+  the limit, sign in with `gh auth login` (works at once), or set the `GITHUB_TOKEN` (or `GH_TOKEN`)
+  environment variable and restart the app from a terminal that has it. The token goes only to
+  api.github.com. Do not send it in the chat."
+
+## Error codes
+
+`"ok": false` with `error.code`. Exit code 1: an error; 3: a refusal. Retell `error.message` in the
+user's language. Never retry a command in a loop, never work around a refusal by other means.
+
+**Input and target**
+
+| Code | What to do |
+|---|---|
+| `usage` | Your command was malformed. Check `--help` of that command and fix it; do not guess repeatedly. |
+| `bad_target` | Not something that can be checked (not a link to files, an invalid name), or for `install` an unknown app or a missing app folder. Ask for a GitHub repository or folder link, `owner/repo`, or install only into apps `doctor` found. |
+| `not_found` | No such repository, commit, folder, quarantine, file or category. Check the spelling, offer a search; for a quarantine, fetch again; for a category, run `categories`. |
+| `bad_path` | `show` got a path outside the quarantine or not a file, or `fetch` got a file instead of a folder. Use a relative path from the scan, or ask for the folder. |
+| `bad_id` | Not a quarantine id. Use `quarantine_id` from `fetch` exactly. |
+| `marketplace_unknown` | `name@marketplace` with a marketplace that is not official. Ask for the GitHub link of that marketplace, then check the plugin's folder. |
+| `official_plugin` | An official plugin: it is not fetched or checked. Offer the app's own install command (SKILL.md, "Installing"). |
+| `empty` | The repository has no files. Nothing to install. |
+| `bad_archive` | The download could not be read. Try once more later; if it repeats, the check failed (⚪), nothing is installed. |
+| `data_error` | A data file of UltimateAISkill is damaged. Tell the user to update or reinstall UltimateAISkill. |
+
+**Network and limits**
+
+| Code | What to do |
+|---|---|
+| `network` | A request failed. Try once more later; otherwise say the check could not be done (⚪). Never treat it as passed. In a sandbox without network, ask the user to allow network access. |
+| `github_rate_limited` | GitHub's limit is used up. Give the GitHub limit message (once), then wait or go on with what you have. |
+
+**Quarantine, scan and pinning**
+
+| Code | What to do |
+|---|---|
+| `cannot_lower` | You asked `raise` for less than the current verdict. Not allowed: keep the verdict. |
+| `bad_quarantine` | The quarantine record is unreadable. Fetch and scan again. |
+| `scan_required` | Not scanned, or changed since the scan. Run `scan` and show the new verdict before installing. |
+| `hash_mismatch` | The quarantined files changed after the fetch or scan, so they are not the checked copy. Fetch and scan again; never install them. |
+| `not_pinnable` | Other serious findings exist: pinning cannot help. Show them; 🔴 stands. |
+| `not_needed` | An official source: nothing to pin. |
+| `pin_failed` | The manifests were not changed. The verdict stays as it was. |
+
+**Install and uninstall refusals (exit code 3)**
+
+| Code | What to do |
+|---|---|
+| `red_requires_override` | The verdict is 🔴. Refuse; only on the user's own explicit request follow "Overriding 🔴". |
+| `name_conflict` | A folder with this name exists and was not installed by UltimateAISkill (or the name is recorded for another kind). Nothing was overwritten. Tell the user; they may rename or remove their folder themselves. Never delete it yourself. |
+| `exists_use_replace` | Installed before. Check for local changes (SKILL.md, "List and uninstall"), ask, then add `--replace`. |
+| `other_version_installed` | Another version is installed elsewhere. Offer to install this one to all those places at once with `--replace`, or to uninstall the old one first. |
+| `shared_folder` | Two apps share one skills folder here. Install for one of them; the other sees it too. |
+| `invalid_name` | The skill's or plugin's name is not a valid name (a-z, 0-9 and '-', up to 64). It cannot be installed as it is; say so. |
+| `bad_scope` | Codex plugins install for the user only; a project install is for Claude Code. Change the scope. |
+| `bad_project_dir` | The project folder does not exist. Ask for the right folder. |
+| `pick_a_plugin` | This is a marketplace. Let the user choose a plugin, then fetch, scan and install that plugin's folder. |
+| `not_installable` | Neither a skill nor a plugin (often a collection). Let the user pick a skill folder and fetch it. |
+| `not_a_skill`, `not_a_plugin` | The quarantine or the recorded entry is of another kind. Fetch again, or check the name with `list`. |
+| `not_installed` | Nothing by that name in the install ledger. Run `list`. |
+| `not_implemented_kind` | Removing this kind is not supported yet. Say so. |
+| `unsafe_path` | A link, junction or unexpected folder sits where something would be written or deleted. Nothing was changed. Ask the user to look at that folder themselves; do not work around it. |
+| `ledger_corrupt` | The install ledger (`installed.json` in `uas_home`) is damaged. Nothing is installed or removed until the user fixes or moves it; do not edit or delete it yourself. |
+
+**Failures while installing or uninstalling**
+
+| Code | What to do |
+|---|---|
+| `install_failed`, `uninstall_failed` | It failed and was undone: nothing changed. Show the message. |
+| `install_incomplete`, `uninstall_incomplete` | It failed and could not be fully undone. Show every `leftovers` path with its note, exactly; no file of the user's was deleted. |
+| `uninstall_partial` | The plugin was removed from the apps but its copy or ledger entry remains. Show `manual_commands` and `leftovers`; ask the user to close sessions that use it and run `uninstall` again. |
+| `internal` | A bug in UltimateAISkill. Show the message, do not retry in a loop, install nothing, and suggest reporting it in the project's issues. |
+
+## Warnings
+
+`warnings[]` items have `code`, `message` and sometimes `source` or `repo`. They never stop a result.
+
+| Code | Meaning and what to say |
+|---|---|
+| `github_rate_limited` | GitHub's limit ran out during the search or reviews: results may be partial. GitHub limit message, once. |
+| `quick_check_capped` | Only the first N candidates got a quick check; the rest have no mark. Say "not checked yet"; GitHub limit message, once. |
+| `quick_check_failed` | That candidate has no mark. Run `meta` on it if the user is interested. |
+| `source_partial` | A source answered only in part. Mention it with the missing sources line. |
+| `source_failed` | A source (or a curated list) did not answer. Mention it with the missing sources line. |
+| `third_party_lookup_failed` | Other services' security ratings could not be read. Our own check is unaffected; mention it briefly with the verdict. |
+| `source_budget_exhausted` | A source's daily request budget is used up; results come without it today. |

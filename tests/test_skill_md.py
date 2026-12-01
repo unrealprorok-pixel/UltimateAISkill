@@ -1,0 +1,191 @@
+"""SKILL.md and its references: the instructions that drive the agent (Task 22).
+
+They are the product's main interface, so the tests hold them to the code: every command and flag
+they name exists, every error and warning code the code emits is explained, the frontmatter keeps
+the mutating commands out of ``allowed-tools``, and our own scanner finds nothing serious in them.
+"""
+import argparse
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.helpers import ALLOWED_HOSTS, SCRIPTS, SKILL_DIR, SKILL_MD, load_cli
+
+sys.path.insert(0, str(SCRIPTS))
+from uaslib.frontmatter import parse  # noqa: E402
+from uaslib.scanner import scan  # noqa: E402
+
+REFERENCES = ("search-guide.md", "verdict-guide.md", "official-sources.md")
+REF_DIR = SKILL_DIR / "references"
+SAFE_COMMANDS = ("doctor", "categories", "search", "meta", "reviews", "fetch", "scan", "show", "raise", "list")
+MUTATING = ("install", "uninstall", "pin")
+LAUNCHERS = ("python", "python3", "py -3")
+# flags of other programs that the docs may name (the second-opinion scanners)
+OTHER_FLAGS = {"--format", "--no-llm", "--help"}
+
+
+def _meta():
+    meta, _body = parse(SKILL_MD.read_text("utf-8"))
+    return meta
+
+
+def _tools(meta) -> str:
+    return " ".join(meta["allowed-tools"]) if isinstance(meta["allowed-tools"], list) else meta["allowed-tools"]
+
+
+def _docs() -> dict:
+    """{name: text} of SKILL.md and every reference."""
+    out = {"SKILL.md": SKILL_MD.read_text("utf-8")}
+    for name in REFERENCES:
+        path = REF_DIR / name
+        out["references/" + name] = path.read_text("utf-8") if path.is_file() else ""
+    return out
+
+
+def _parser_options() -> dict:
+    """{subcommand: set of its option strings}, from uas.py's own parser."""
+    parser = load_cli().build_parser()
+    subs = {}
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for name, sub in action.choices.items():
+                subs[name] = {o for a in sub._actions for o in a.option_strings}
+    return subs
+
+
+# ---- the codes the code emits ---------------------------------------------------------------------
+_CODE_PATTERNS = (
+    re.compile(r"\b(?:fail|InstallError|TargetError|_warning)\(\s*\"([a-z][a-z0-9_]+)\""),
+    re.compile(r"\"code\":\s*\"([a-z][a-z0-9_]+)\""),
+    re.compile(r"self\.code\s*=\s*\"([a-z][a-z0-9_]+)\""),
+    re.compile(r"^LOOKUP_WARNING\s*=\s*\"([a-z][a-z0-9_]+)\"", re.M),
+)
+_UNDO = re.compile(r"IncompleteUndo\(\s*\"([a-z]+)\"")
+_KIND_CODE = re.compile(r"InstallError\(\s*\"not_a_%s\"")
+_PLUGIN_REASON = re.compile(r"\"reason\":\s*\"([a-z][a-z0-9_]+)\"")
+
+
+def emitted_codes() -> set:
+    """Every error and warning code that uas.py and uaslib can put in their JSON output, found in
+    the source (not from memory): codes given to fail(), InstallError, TargetError, the search
+    warnings, ``"code": "..."`` literals, IncompleteUndo's ``<action>_incomplete`` and the
+    ``not_a_<kind>`` refusal; plus the reasons a plugin install gives in ``errors[]``."""
+    codes = set()
+    for path in sorted(SCRIPTS.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        text = path.read_text("utf-8")
+        for pattern in _CODE_PATTERNS:
+            codes.update(pattern.findall(text))
+        codes.update("%s_incomplete" % a for a in _UNDO.findall(text))
+        if _KIND_CODE.search(text):
+            codes.update(("not_a_skill", "not_a_plugin"))
+        if path.name == "plugin_installer.py":
+            codes.update(_PLUGIN_REASON.findall(text))
+    return codes
+
+
+class SkillMdTest(unittest.TestCase):
+    # ---- the brief's four tests ---------------------------------------------------------------
+    def test_frontmatter_rules(self):
+        meta = _meta()
+        self.assertEqual(meta["name"], "ultimate-ai-skill")
+        self.assertEqual(meta["name"], SKILL_MD.parent.name)
+        self.assertRegex(meta["name"], r"^[a-z0-9-]{1,64}$")
+        self.assertIsInstance(meta["description"], str)
+        self.assertGreater(len(meta["description"]), 200)
+        self.assertLessEqual(len(meta["description"]), 1024)
+        for trigger in ("find", "install", "check", "skill", "plugin", "найди скилл", "проверь скилл",
+                        "категории скиллов", "что установить"):
+            self.assertIn(trigger, meta["description"])
+
+    def test_allowed_tools_exclude_mutating_commands(self):
+        tools = _tools(_meta())
+        for cmd in MUTATING:
+            self.assertNotRegex(tools, rf"uas\.py\"? {cmd}\b")
+        for launcher in ("python ", "python3 ", "py -3 "):
+            self.assertIn(launcher, tools)
+
+    def test_body_contains_required_rules(self):
+        body = SKILL_MD.read_text("utf-8")
+        for marker in ("doctor", "--override-red", "only raise", "never run", "show", "manual_commands",
+                       "official_alternative", "not a guarantee", "python3", "py -3", "skill-scanner", "files_dir"):
+            self.assertIn(marker, body)
+
+    def test_references_exist_and_linked(self):
+        body = SKILL_MD.read_text("utf-8")
+        for name in REFERENCES:
+            self.assertTrue((REF_DIR / name).is_file(), name)
+            self.assertGreater(len((REF_DIR / name).read_text("utf-8").strip()), 500, name)
+            self.assertIn("references/" + name, body)
+
+    # ---- the frontmatter is exactly the safe set ----------------------------------------------
+    def test_allowed_tools_are_exactly_the_safe_commands(self):
+        tools = _meta()["allowed-tools"]
+        self.assertIsInstance(tools, list)
+        want = {"Bash(%s ${CLAUDE_SKILL_DIR}/scripts/uas.py %s*)" % (launcher, cmd)
+                for launcher in LAUNCHERS for cmd in SAFE_COMMANDS}
+        self.assertEqual(set(tools), want)
+        self.assertEqual(len(tools), len(want))  # no duplicates
+        subs = _parser_options()
+        for cmd in SAFE_COMMANDS:
+            self.assertIn(cmd, subs)
+
+    # ---- the docs match the code --------------------------------------------------------------
+    def test_every_command_and_flag_in_the_docs_exists(self):
+        subs = _parser_options()
+        every_flag = set().union(*subs.values())
+        for name, text in _docs().items():
+            for m in re.finditer(r"uas\.py\"?\s+([a-z][a-z-]*)([^`\n]*)", text):
+                cmd, rest = m.group(1), m.group(2)
+                self.assertIn(cmd, subs, "%s names a command uas.py does not have: %s" % (name, m.group(0)))
+                for flag in re.findall(r"(?<![\w-])--[a-z][a-z-]*", rest):
+                    self.assertIn(flag, subs[cmd], "%s: %s has no %s" % (name, cmd, flag))
+            for flag in set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", text)):
+                self.assertIn(flag, every_flag | OTHER_FLAGS, "%s names an unknown flag %s" % (name, flag))
+
+    def test_every_command_is_documented(self):
+        body = SKILL_MD.read_text("utf-8")
+        for cmd in _parser_options():
+            self.assertRegex(body, r"uas\.py\"?\s+%s\b|`%s\b" % (cmd, cmd), cmd)
+
+    def test_codes_are_found_in_the_code(self):
+        codes = emitted_codes()
+        # a sample the extraction must find (it is read from the source, not from this list)
+        for code in ("bad_target", "official_plugin", "empty", "bad_archive", "network", "github_rate_limited",
+                     "cannot_lower", "not_pinnable", "red_requires_override", "name_conflict",
+                     "install_incomplete", "uninstall_incomplete", "uninstall_partial", "not_a_skill",
+                     "unsafe_launcher", "listing_unrecognised", "marketplace_conflict", "quick_check_capped",
+                     "source_partial", "third_party_lookup_failed", "source_budget_exhausted", "internal"):
+            self.assertIn(code, codes)
+
+    def test_every_error_and_warning_code_is_documented(self):
+        docs = "\n".join(_docs().values())
+        missing = sorted(c for c in emitted_codes() if "`%s`" % c not in docs)
+        self.assertEqual(missing, [], "codes the agent is never told how to handle")
+
+    def test_skill_md_is_concise(self):
+        self.assertLessEqual(len(SKILL_MD.read_text("utf-8").splitlines()), 500)
+
+    # ---- our own scanner finds nothing serious in them (R13) ------------------------------------
+    def test_docs_pass_our_own_scanner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ultimate-ai-skill"
+            (root / "references").mkdir(parents=True)
+            shutil.copyfile(SKILL_MD, root / "SKILL.md")
+            for name in REFERENCES:
+                if (REF_DIR / name).is_file():
+                    shutil.copyfile(REF_DIR / name, root / "references" / name)
+            report = scan(root, kind="skill")
+        serious = [f for f in report.findings if f.severity.value in ("medium", "high", "critical")]
+        self.assertEqual(serious, [])
+        self.assertTrue(set(report.capabilities.network) <= ALLOWED_HOSTS, report.capabilities.network)
+        self.assertEqual(report.capabilities.autorun, [])
+        self.assertTrue(report.text_only)
+
+
+if __name__ == "__main__":
+    unittest.main()
