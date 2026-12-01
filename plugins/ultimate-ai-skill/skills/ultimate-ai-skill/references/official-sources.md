@@ -58,5 +58,6 @@ the user meant, or the user's link points to a fork), stop and tell the user bef
   in Codex `codex plugin add <name>@openai-curated`. `fetch` of `<name>@<marketplace>` answers
   `official_plugin` for this reason. A plugin folder fetched from an official repository is
   installed by `install` with the same native command for the app whose official marketplace it
-  is; the other app gets the checked copy through the local marketplace.
+  is; the other app gets the quarantined copy (official, so not scanned) through the local
+  marketplace.
 - Ask for the user's confirmation before any of these, as for everything else.

@@ -23,8 +23,10 @@ REF_DIR = SKILL_DIR / "references"
 SAFE_COMMANDS = ("doctor", "categories", "search", "meta", "reviews", "fetch", "scan", "show", "raise", "list")
 MUTATING = ("install", "uninstall", "pin")
 LAUNCHERS = ("python", "python3", "py -3")
-# flags of other programs that the docs may name (the second-opinion scanners)
-OTHER_FLAGS = {"--format", "--no-llm", "--help"}
+# flags of other programs that the docs may name: the second-opinion scanners, and the flags of a
+# copied install command that the tool reads inside its single target argument (targets.py)
+OTHER_FLAGS = {"--format", "--no-llm", "--help", "--skill"}
+TYPOGRAPHIC_SINGLE_QUOTES = ("‘", "’", "‚", "‛")  # PowerShell ends '...' at any of them
 
 
 def _meta():
@@ -43,6 +45,13 @@ def _docs() -> dict:
         path = REF_DIR / name
         out["references/" + name] = path.read_text("utf-8") if path.is_file() else ""
     return out
+
+
+def _between(text: str, start: str, end: str) -> str:
+    """The text from ``start`` up to the next ``end`` (or the end of the text)."""
+    i = text.index(start)
+    j = text.find(end, i + len(start))
+    return text[i:] if j == -1 else text[i:j]
 
 
 def _parser_options() -> dict:
@@ -140,7 +149,8 @@ class SkillMdTest(unittest.TestCase):
         every_flag = set().union(*subs.values())
         for name, text in _docs().items():
             for m in re.finditer(r"uas\.py\"?\s+([a-z][a-z-]*)([^`\n]*)", text):
-                cmd, rest = m.group(1), m.group(2)
+                # a single-quoted argument is one value for the command, not flags of it
+                cmd, rest = m.group(1), re.sub(r"'[^']*'", "''", m.group(2))
                 self.assertIn(cmd, subs, "%s names a command uas.py does not have: %s" % (name, m.group(0)))
                 for flag in re.findall(r"(?<![\w-])--[a-z][a-z-]*", rest):
                     self.assertIn(flag, subs[cmd], "%s: %s has no %s" % (name, cmd, flag))
@@ -166,6 +176,35 @@ class SkillMdTest(unittest.TestCase):
         docs = "\n".join(_docs().values())
         missing = sorted(c for c in emitted_codes() if "`%s`" % c not in docs)
         self.assertEqual(missing, [], "codes the agent is never told how to handle")
+
+    # ---- safety text that must not drift (fix round 1) ------------------------------------------
+    def test_rule_8_strips_every_quote_mark_and_wants_own_words_for_reason(self):
+        rule = _between(SKILL_MD.read_text("utf-8"), "8. **Build commands safely.**", "\n9. **")
+        for ch, point in zip(TYPOGRAPHIC_SINGLE_QUOTES, ("U+2018", "U+2019", "U+201A", "U+201B")):
+            self.assertIn(ch, rule)
+            self.assertIn(point, rule)
+        flat = " ".join(rule.split()).lower()  # the rule is wrapped over several lines
+        for words in ("PowerShell", "double quote", "line break", "pasted command line", "--reason",
+                      "own words", "never paste candidate text"):
+            self.assertIn(words.lower(), flat, words)
+
+    def test_red_override_flow_is_the_same_everywhere(self):
+        body = SKILL_MD.read_text("utf-8")
+        guide = (REF_DIR / "verdict-guide.md").read_text("utf-8")
+        places = {
+            "rule 6": _between(body, "6. **🔴 is a refusal.**", "\n7. **"),
+            "Installing step 3": _between(_between(body, "## Installing", "\n## "), "\n3. ", "\n4. "),
+            "verdict-guide": _between(guide, "### Overriding 🔴", "\n## "),
+        }
+        for name, text in places.items():
+            with self.subTest(place=name):
+                low = " ".join(text.split()).lower()
+                order = [low.find(s) for s in ("anyway", "run nothing in that turn", "show the reasons again",
+                                               "plain confirmation in their own words",
+                                               "only their reply to that question counts", "--override-red")]
+                self.assertNotIn(-1, order, (name, order))
+                self.assertEqual(order, sorted(order), "%s: the steps are out of order" % name)
+                self.assertIn("never propose", low)
 
     def test_skill_md_is_concise(self):
         self.assertLessEqual(len(SKILL_MD.read_text("utf-8").splitlines()), 500)
