@@ -1,0 +1,2810 @@
+{
+ "_comment": "Category catalog (spec 6.4). Data only: nothing here is run. match: the values the sources use for a subcategory. marketplace_category and sickn33 are matched against candidate categories (case-insensitive); aitmpl and skills_sh_topic are kept for sources that are searched by words or switched off.",
+ "groups": [
+  {
+   "id": "lang",
+   "name_ru": "Языки программирования",
+   "name_en": "Programming languages",
+   "hint_ru": "Python, JS/TS, Go, Rust, Java, C#, PHP, 1С",
+   "hint_en": "Python, JS/TS, Go, Rust, Java, C#, PHP, 1C",
+   "subcategories": [
+    {
+     "id": "lang.python",
+     "name_ru": "Python",
+     "name_en": "Python",
+     "queries_en": [
+      "python",
+      "python development",
+      "pytest django fastapi"
+     ],
+     "queries_ru": [
+      "python разработка"
+     ],
+     "match": {
+      "marketplace_category": [
+       "python"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "python"
+      ]
+     }
+    },
+    {
+     "id": "lang.js-ts",
+     "name_ru": "JavaScript/TypeScript",
+     "name_en": "JavaScript/TypeScript",
+     "queries_en": [
+      "typescript",
+      "javascript",
+      "node.js react"
+     ],
+     "queries_ru": [
+      "typescript разработка"
+     ],
+     "match": {
+      "marketplace_category": [
+       "typescript",
+       "javascript"
+      ],
+      "aitmpl": [
+       "web-development"
+      ],
+      "sickn33": [
+       "web-development"
+      ],
+      "skills_sh_topic": [
+       "typescript",
+       "javascript"
+      ]
+     }
+    },
+    {
+     "id": "lang.go",
+     "name_ru": "Go",
+     "name_en": "Go",
+     "queries_en": [
+      "golang",
+      "go language",
+      "go microservices"
+     ],
+     "queries_ru": [
+      "golang разработка"
+     ],
+     "match": {
+      "marketplace_category": [
+       "go",
+       "golang"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "golang"
+      ]
+     }
+    },
+    {
+     "id": "lang.rust",
+     "name_ru": "Rust",
+     "name_en": "Rust",
+     "queries_en": [
+      "rust",
+      "rust language",
+      "cargo crates"
+     ],
+     "queries_ru": [
+      "rust разработка"
+     ],
+     "match": {
+      "marketplace_category": [
+       "rust"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "rust"
+      ]
+     }
+    },
+    {
+     "id": "lang.java-kotlin",
+     "name_ru": "Java/Kotlin",
+     "name_en": "Java/Kotlin",
+     "queries_en": [
+      "java",
+      "kotlin",
+      "spring boot"
+     ],
+     "queries_ru": [
+      "java разработка",
+      "kotlin"
+     ],
+     "match": {
+      "marketplace_category": [
+       "java",
+       "kotlin"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "java",
+       "kotlin"
+      ]
+     }
+    },
+    {
+     "id": "lang.csharp-dotnet",
+     "name_ru": "C#/.NET",
+     "name_en": "C#/.NET",
+     "queries_en": [
+      "csharp",
+      "dotnet",
+      ".net core"
+     ],
+     "queries_ru": [
+      "c# разработка",
+      ".net"
+     ],
+     "match": {
+      "marketplace_category": [
+       "dotnet",
+       "csharp"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "dotnet",
+       "csharp"
+      ]
+     }
+    },
+    {
+     "id": "lang.php",
+     "name_ru": "PHP",
+     "name_en": "PHP",
+     "queries_en": [
+      "php",
+      "laravel",
+      "symfony"
+     ],
+     "queries_ru": [
+      "php разработка"
+     ],
+     "match": {
+      "marketplace_category": [
+       "php"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "php"
+      ]
+     }
+    },
+    {
+     "id": "lang.swift",
+     "name_ru": "Swift",
+     "name_en": "Swift",
+     "queries_en": [
+      "swift",
+      "swiftui",
+      "ios swift"
+     ],
+     "queries_ru": [
+      "swift разработка"
+     ],
+     "match": {
+      "marketplace_category": [
+       "swift"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "swift"
+      ]
+     }
+    },
+    {
+     "id": "lang.1c-bsl",
+     "name_ru": "1С (BSL)",
+     "name_en": "1C (BSL)",
+     "queries_en": [
+      "1c",
+      "bsl",
+      "1c enterprise"
+     ],
+     "queries_ru": [
+      "1С",
+      "BSL",
+      "1С предприятие"
+     ],
+     "match": {
+      "marketplace_category": [
+       "1c",
+       "bsl"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "1c",
+       "bsl"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "apps",
+   "name_ru": "Разработка приложений",
+   "name_en": "App development",
+   "hint_ru": "фронтенд, бэкенд, мобильные, игры, боты",
+   "hint_en": "frontend, backend, mobile, games, bots",
+   "subcategories": [
+    {
+     "id": "apps.frontend-web",
+     "name_ru": "Фронтенд и веб",
+     "name_en": "Frontend and web",
+     "queries_en": [
+      "frontend",
+      "react components",
+      "web development"
+     ],
+     "queries_ru": [
+      "фронтенд",
+      "веб разработка"
+     ],
+     "match": {
+      "marketplace_category": [
+       "frontend",
+       "web-development"
+      ],
+      "aitmpl": [
+       "web-development"
+      ],
+      "sickn33": [
+       "web-development"
+      ],
+      "skills_sh_topic": [
+       "frontend",
+       "react"
+      ]
+     }
+    },
+    {
+     "id": "apps.backend-api",
+     "name_ru": "Бэкенд и API",
+     "name_en": "Backend and API",
+     "queries_en": [
+      "backend",
+      "rest api",
+      "api development"
+     ],
+     "queries_ru": [
+      "бэкенд",
+      "разработка api"
+     ],
+     "match": {
+      "marketplace_category": [
+       "backend",
+       "api"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "backend",
+       "api"
+      ]
+     }
+    },
+    {
+     "id": "apps.mobile",
+     "name_ru": "Мобильные приложения",
+     "name_en": "Mobile apps",
+     "queries_en": [
+      "mobile app",
+      "react native",
+      "android ios"
+     ],
+     "queries_ru": [
+      "мобильные приложения"
+     ],
+     "match": {
+      "marketplace_category": [
+       "mobile"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "mobile",
+       "react-native"
+      ]
+     }
+    },
+    {
+     "id": "apps.games",
+     "name_ru": "Игры",
+     "name_en": "Games",
+     "queries_en": [
+      "game development",
+      "unity",
+      "godot"
+     ],
+     "queries_ru": [
+      "разработка игр"
+     ],
+     "match": {
+      "marketplace_category": [
+       "games",
+       "game-development"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "gamedev",
+       "unity"
+      ]
+     }
+    },
+    {
+     "id": "apps.bots",
+     "name_ru": "Боты для мессенджеров",
+     "name_en": "Messenger bots",
+     "queries_en": [
+      "telegram bot",
+      "discord bot",
+      "chatbot"
+     ],
+     "queries_ru": [
+      "телеграм бот",
+      "чат-бот"
+     ],
+     "match": {
+      "marketplace_category": [
+       "bots",
+       "chatbot"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "telegram-bot",
+       "discord-bot"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "quality",
+   "name_ru": "Качество кода",
+   "name_en": "Code quality",
+   "hint_ru": "ревью, тесты, отладка, рефакторинг, документация",
+   "hint_en": "review, tests, debugging, refactoring, docs",
+   "subcategories": [
+    {
+     "id": "quality.code-review",
+     "name_ru": "Код-ревью",
+     "name_en": "Code review",
+     "queries_en": [
+      "code review",
+      "pull request review",
+      "review agent"
+     ],
+     "queries_ru": [
+      "код ревью",
+      "проверка кода"
+     ],
+     "match": {
+      "marketplace_category": [
+       "code-review",
+       "review"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "code-review"
+      ]
+     }
+    },
+    {
+     "id": "quality.testing",
+     "name_ru": "Тестирование",
+     "name_en": "Testing",
+     "queries_en": [
+      "testing",
+      "unit tests",
+      "test automation"
+     ],
+     "queries_ru": [
+      "тестирование",
+      "автотесты"
+     ],
+     "match": {
+      "marketplace_category": [
+       "testing",
+       "qa"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "testing"
+      ],
+      "skills_sh_topic": [
+       "testing"
+      ]
+     }
+    },
+    {
+     "id": "quality.debugging",
+     "name_ru": "Отладка",
+     "name_en": "Debugging",
+     "queries_en": [
+      "debugging",
+      "bug fixing",
+      "root cause analysis"
+     ],
+     "queries_ru": [
+      "отладка",
+      "поиск багов"
+     ],
+     "match": {
+      "marketplace_category": [
+       "debugging"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "debugging"
+      ]
+     }
+    },
+    {
+     "id": "quality.refactoring",
+     "name_ru": "Рефакторинг",
+     "name_en": "Refactoring",
+     "queries_en": [
+      "refactoring",
+      "clean code",
+      "code cleanup"
+     ],
+     "queries_ru": [
+      "рефакторинг"
+     ],
+     "match": {
+      "marketplace_category": [
+       "refactoring"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "refactoring"
+      ]
+     }
+    },
+    {
+     "id": "quality.code-docs",
+     "name_ru": "Документация к коду",
+     "name_en": "Code documentation",
+     "queries_en": [
+      "code documentation",
+      "docstrings readme",
+      "api docs"
+     ],
+     "queries_ru": [
+      "документация к коду"
+     ],
+     "match": {
+      "marketplace_category": [
+       "documentation",
+       "docs"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "documentation"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "devops",
+   "name_ru": "DevOps и облака",
+   "name_en": "DevOps and cloud",
+   "hint_ru": "git, CI/CD, Docker, облака, мониторинг, серверы",
+   "hint_en": "git, CI/CD, Docker, cloud, monitoring, servers",
+   "subcategories": [
+    {
+     "id": "devops.git-releases",
+     "name_ru": "Git и релизы",
+     "name_en": "Git and releases",
+     "queries_en": [
+      "git workflow",
+      "commit messages",
+      "release notes"
+     ],
+     "queries_ru": [
+      "git релизы",
+      "коммиты"
+     ],
+     "match": {
+      "marketplace_category": [
+       "git",
+       "release"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "workflow"
+      ],
+      "skills_sh_topic": [
+       "git",
+       "github"
+      ]
+     }
+    },
+    {
+     "id": "devops.ci-cd",
+     "name_ru": "CI/CD",
+     "name_en": "CI/CD",
+     "queries_en": [
+      "ci cd",
+      "github actions",
+      "pipeline"
+     ],
+     "queries_ru": [
+      "ci/cd",
+      "пайплайны сборки"
+     ],
+     "match": {
+      "marketplace_category": [
+       "ci-cd",
+       "devops"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "infrastructure"
+      ],
+      "skills_sh_topic": [
+       "ci-cd",
+       "github-actions"
+      ]
+     }
+    },
+    {
+     "id": "devops.containers",
+     "name_ru": "Docker и Kubernetes",
+     "name_en": "Docker and Kubernetes",
+     "queries_en": [
+      "docker",
+      "kubernetes",
+      "containers"
+     ],
+     "queries_ru": [
+      "докер",
+      "кубернетес"
+     ],
+     "match": {
+      "marketplace_category": [
+       "docker",
+       "kubernetes"
+      ],
+      "aitmpl": [
+       "cloud"
+      ],
+      "sickn33": [
+       "infrastructure"
+      ],
+      "skills_sh_topic": [
+       "docker",
+       "kubernetes"
+      ]
+     }
+    },
+    {
+     "id": "devops.cloud",
+     "name_ru": "Облака (AWS, GCP, Azure, Yandex Cloud)",
+     "name_en": "Cloud (AWS, GCP, Azure, Yandex Cloud)",
+     "queries_en": [
+      "aws",
+      "azure",
+      "gcp cloud"
+     ],
+     "queries_ru": [
+      "облако",
+      "яндекс облако"
+     ],
+     "match": {
+      "marketplace_category": [
+       "cloud",
+       "aws",
+       "azure"
+      ],
+      "aitmpl": [
+       "cloud"
+      ],
+      "sickn33": [
+       "cloud"
+      ],
+      "skills_sh_topic": [
+       "aws",
+       "azure",
+       "gcp"
+      ]
+     }
+    },
+    {
+     "id": "devops.monitoring",
+     "name_ru": "Мониторинг и логи",
+     "name_en": "Monitoring and logs",
+     "queries_en": [
+      "monitoring",
+      "observability",
+      "log analysis"
+     ],
+     "queries_ru": [
+      "мониторинг",
+      "логи"
+     ],
+     "match": {
+      "marketplace_category": [
+       "monitoring",
+       "observability"
+      ],
+      "aitmpl": [
+       "cloud"
+      ],
+      "sickn33": [
+       "infrastructure"
+      ],
+      "skills_sh_topic": [
+       "monitoring",
+       "observability"
+      ]
+     }
+    },
+    {
+     "id": "devops.servers",
+     "name_ru": "Администрирование серверов",
+     "name_en": "Server administration",
+     "queries_en": [
+      "linux server",
+      "sysadmin",
+      "server administration"
+     ],
+     "queries_ru": [
+      "администрирование серверов",
+      "linux"
+     ],
+     "match": {
+      "marketplace_category": [
+       "sysadmin",
+       "linux"
+      ],
+      "aitmpl": [
+       "cloud"
+      ],
+      "sickn33": [
+       "infrastructure"
+      ],
+      "skills_sh_topic": [
+       "linux",
+       "sysadmin"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "data",
+   "name_ru": "Данные",
+   "name_en": "Data",
+   "hint_ru": "SQL, анализ и графики, машинное обучение, data engineering",
+   "hint_en": "SQL, analysis and charts, machine learning, data engineering",
+   "subcategories": [
+    {
+     "id": "data.databases-sql",
+     "name_ru": "Базы данных и SQL",
+     "name_en": "Databases and SQL",
+     "queries_en": [
+      "sql",
+      "postgresql",
+      "database"
+     ],
+     "queries_ru": [
+      "базы данных",
+      "sql запросы"
+     ],
+     "match": {
+      "marketplace_category": [
+       "database",
+       "sql"
+      ],
+      "aitmpl": [
+       "data"
+      ],
+      "sickn33": [
+       "data-ai"
+      ],
+      "skills_sh_topic": [
+       "sql",
+       "postgresql"
+      ]
+     }
+    },
+    {
+     "id": "data.analysis-charts",
+     "name_ru": "Анализ данных и графики",
+     "name_en": "Data analysis and charts",
+     "queries_en": [
+      "data analysis",
+      "data visualization",
+      "pandas"
+     ],
+     "queries_ru": [
+      "анализ данных",
+      "графики"
+     ],
+     "match": {
+      "marketplace_category": [
+       "data-analysis",
+       "analysis"
+      ],
+      "aitmpl": [
+       "analysis"
+      ],
+      "sickn33": [
+       "data-ai"
+      ],
+      "skills_sh_topic": [
+       "data-analysis",
+       "visualization"
+      ]
+     }
+    },
+    {
+     "id": "data.ml",
+     "name_ru": "Машинное обучение",
+     "name_en": "Machine learning",
+     "queries_en": [
+      "machine learning",
+      "deep learning",
+      "pytorch"
+     ],
+     "queries_ru": [
+      "машинное обучение",
+      "нейросети"
+     ],
+     "match": {
+      "marketplace_category": [
+       "machine-learning",
+       "ml"
+      ],
+      "aitmpl": [
+       "data"
+      ],
+      "sickn33": [
+       "data-ai"
+      ],
+      "skills_sh_topic": [
+       "machine-learning",
+       "pytorch"
+      ]
+     }
+    },
+    {
+     "id": "data.engineering",
+     "name_ru": "Data engineering",
+     "name_en": "Data engineering",
+     "queries_en": [
+      "data engineering",
+      "etl pipeline",
+      "data warehouse"
+     ],
+     "queries_ru": [
+      "инженерия данных",
+      "etl"
+     ],
+     "match": {
+      "marketplace_category": [
+       "data-engineering",
+       "etl"
+      ],
+      "aitmpl": [
+       "data"
+      ],
+      "sickn33": [
+       "data-ai"
+      ],
+      "skills_sh_topic": [
+       "data-engineering",
+       "etl"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "agent",
+   "name_ru": "Прокачка ИИ-агента",
+   "name_en": "Level up your AI agent",
+   "hint_ru": "планирование, память, создание скиллов, мультиагенты, LLM-приложения",
+   "hint_en": "planning, memory, skill building, multi-agent, LLM apps",
+   "subcategories": [
+    {
+     "id": "agent.planning-workflow",
+     "name_ru": "Планирование и workflow",
+     "name_en": "Planning and workflow",
+     "queries_en": [
+      "agent planning",
+      "workflow",
+      "spec driven development"
+     ],
+     "queries_ru": [
+      "планирование агента",
+      "воркфлоу"
+     ],
+     "match": {
+      "marketplace_category": [
+       "workflow",
+       "planning"
+      ],
+      "aitmpl": [
+       "workflow-automation"
+      ],
+      "sickn33": [
+       "workflow"
+      ],
+      "skills_sh_topic": [
+       "workflow",
+       "planning"
+      ]
+     }
+    },
+    {
+     "id": "agent.memory-context",
+     "name_ru": "Память и контекст",
+     "name_en": "Memory and context",
+     "queries_en": [
+      "agent memory",
+      "context engineering",
+      "context window"
+     ],
+     "queries_ru": [
+      "память агента",
+      "контекст"
+     ],
+     "match": {
+      "marketplace_category": [
+       "memory",
+       "context"
+      ],
+      "aitmpl": [
+       "productivity"
+      ],
+      "sickn33": [
+       "data-ai"
+      ],
+      "skills_sh_topic": [
+       "memory",
+       "context-engineering"
+      ]
+     }
+    },
+    {
+     "id": "agent.skill-building",
+     "name_ru": "Создание скиллов и плагинов",
+     "name_en": "Building skills and plugins",
+     "queries_en": [
+      "skill creator",
+      "create skills",
+      "plugin development"
+     ],
+     "queries_ru": [
+      "создание скиллов",
+      "создание плагинов"
+     ],
+     "match": {
+      "marketplace_category": [
+       "skill-creation",
+       "plugin-development"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "workflow"
+      ],
+      "skills_sh_topic": [
+       "skill-creator",
+       "claude-skills"
+      ]
+     }
+    },
+    {
+     "id": "agent.multi-agent",
+     "name_ru": "Несколько агентов",
+     "name_en": "Multi-agent",
+     "queries_en": [
+      "multi agent",
+      "subagents",
+      "agent orchestration"
+     ],
+     "queries_ru": [
+      "мультиагентные системы",
+      "субагенты"
+     ],
+     "match": {
+      "marketplace_category": [
+       "multi-agent",
+       "agents"
+      ],
+      "aitmpl": [
+       "workflow-automation"
+      ],
+      "sickn33": [
+       "workflow"
+      ],
+      "skills_sh_topic": [
+       "multi-agent",
+       "subagents"
+      ]
+     }
+    },
+    {
+     "id": "agent.llm-apps",
+     "name_ru": "Разработка LLM-приложений",
+     "name_en": "LLM app development",
+     "queries_en": [
+      "llm application",
+      "rag",
+      "prompt engineering"
+     ],
+     "queries_ru": [
+      "llm приложения",
+      "промпт инжиниринг"
+     ],
+     "match": {
+      "marketplace_category": [
+       "llm",
+       "ai"
+      ],
+      "aitmpl": [
+       "data"
+      ],
+      "sickn33": [
+       "data-ai"
+      ],
+      "skills_sh_topic": [
+       "llm",
+       "rag"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "security",
+   "name_ru": "Безопасность",
+   "name_en": "Security",
+   "hint_ru": "аудит кода, пентест, секреты и зависимости",
+   "hint_en": "code audit, pentest, secrets and dependencies",
+   "subcategories": [
+    {
+     "id": "security.code-audit",
+     "name_ru": "Аудит кода и уязвимостей",
+     "name_en": "Code and vulnerability audit",
+     "queries_en": [
+      "security audit",
+      "vulnerability scanning",
+      "secure code review"
+     ],
+     "queries_ru": [
+      "аудит безопасности",
+      "уязвимости"
+     ],
+     "match": {
+      "marketplace_category": [
+       "security",
+       "audit"
+      ],
+      "aitmpl": [
+       "security"
+      ],
+      "sickn33": [
+       "security"
+      ],
+      "skills_sh_topic": [
+       "security",
+       "vulnerability"
+      ]
+     }
+    },
+    {
+     "id": "security.pentest-ctf",
+     "name_ru": "Пентест и CTF",
+     "name_en": "Pentest and CTF",
+     "queries_en": [
+      "penetration testing",
+      "ctf",
+      "red team"
+     ],
+     "queries_ru": [
+      "пентест",
+      "ctf"
+     ],
+     "match": {
+      "marketplace_category": [
+       "pentest",
+       "ctf"
+      ],
+      "aitmpl": [
+       "security"
+      ],
+      "sickn33": [
+       "security"
+      ],
+      "skills_sh_topic": [
+       "pentest",
+       "ctf"
+      ]
+     }
+    },
+    {
+     "id": "security.secrets-deps",
+     "name_ru": "Секреты и зависимости",
+     "name_en": "Secrets and dependencies",
+     "queries_en": [
+      "secret scanning",
+      "dependency audit",
+      "supply chain security"
+     ],
+     "queries_ru": [
+      "секреты в коде",
+      "безопасность зависимостей"
+     ],
+     "match": {
+      "marketplace_category": [
+       "secrets",
+       "dependencies"
+      ],
+      "aitmpl": [
+       "security"
+      ],
+      "sickn33": [
+       "security"
+      ],
+      "skills_sh_topic": [
+       "secrets",
+       "supply-chain"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "office",
+   "name_ru": "Документы и офис",
+   "name_en": "Documents and office",
+   "hint_ru": "Excel, Word, презентации, PDF, заметки",
+   "hint_en": "Excel, Word, slides, PDF, notes",
+   "subcategories": [
+    {
+     "id": "office.excel",
+     "name_ru": "Excel и таблицы",
+     "name_en": "Excel and spreadsheets",
+     "queries_en": [
+      "excel",
+      "spreadsheet",
+      "xlsx"
+     ],
+     "queries_ru": [
+      "эксель",
+      "таблицы"
+     ],
+     "match": {
+      "marketplace_category": [
+       "excel",
+       "spreadsheet"
+      ],
+      "aitmpl": [
+       "productivity"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "excel",
+       "xlsx"
+      ]
+     }
+    },
+    {
+     "id": "office.word",
+     "name_ru": "Word",
+     "name_en": "Word",
+     "queries_en": [
+      "word document",
+      "docx",
+      "word processing"
+     ],
+     "queries_ru": [
+      "ворд",
+      "документы docx"
+     ],
+     "match": {
+      "marketplace_category": [
+       "word",
+       "docx"
+      ],
+      "aitmpl": [
+       "productivity"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "docx",
+       "word"
+      ]
+     }
+    },
+    {
+     "id": "office.slides",
+     "name_ru": "Презентации",
+     "name_en": "Presentations",
+     "queries_en": [
+      "presentation",
+      "powerpoint",
+      "slides deck"
+     ],
+     "queries_ru": [
+      "презентации",
+      "слайды"
+     ],
+     "match": {
+      "marketplace_category": [
+       "presentation",
+       "pptx"
+      ],
+      "aitmpl": [
+       "productivity"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "pptx",
+       "presentation"
+      ]
+     }
+    },
+    {
+     "id": "office.pdf",
+     "name_ru": "PDF",
+     "name_en": "PDF",
+     "queries_en": [
+      "pdf",
+      "pdf extraction",
+      "pdf forms"
+     ],
+     "queries_ru": [
+      "пдф",
+      "работа с pdf"
+     ],
+     "match": {
+      "marketplace_category": [
+       "pdf"
+      ],
+      "aitmpl": [
+       "productivity"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "pdf"
+      ]
+     }
+    },
+    {
+     "id": "office.notes-kb",
+     "name_ru": "Заметки и базы знаний (Obsidian, Notion)",
+     "name_en": "Notes and knowledge bases (Obsidian, Notion)",
+     "queries_en": [
+      "obsidian",
+      "notion",
+      "knowledge base"
+     ],
+     "queries_ru": [
+      "заметки",
+      "база знаний"
+     ],
+     "match": {
+      "marketplace_category": [
+       "notes",
+       "obsidian",
+       "notion"
+      ],
+      "aitmpl": [
+       "productivity-organization"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "obsidian",
+       "notion"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "video",
+   "name_ru": "Видео",
+   "name_en": "Video",
+   "hint_ru": "TikTok/Reels/Shorts, монтаж, генерация, анимация",
+   "hint_en": "TikTok/Reels/Shorts, editing, generation, animation",
+   "subcategories": [
+    {
+     "id": "video.shorts",
+     "name_ru": "Короткие видео (TikTok, Reels, Shorts)",
+     "name_en": "Short videos (TikTok, Reels, Shorts)",
+     "queries_en": [
+      "tiktok",
+      "reels",
+      "youtube shorts",
+      "short form video"
+     ],
+     "queries_ru": [
+      "короткие видео",
+      "тикток",
+      "рилс"
+     ],
+     "match": {
+      "marketplace_category": [
+       "video",
+       "shorts"
+      ],
+      "aitmpl": [
+       "media"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "tiktok",
+       "shorts",
+       "reels"
+      ]
+     }
+    },
+    {
+     "id": "video.editing",
+     "name_ru": "Монтаж",
+     "name_en": "Video editing",
+     "queries_en": [
+      "video editing",
+      "ffmpeg",
+      "video cutting"
+     ],
+     "queries_ru": [
+      "монтаж видео"
+     ],
+     "match": {
+      "marketplace_category": [
+       "video",
+       "video-editing"
+      ],
+      "aitmpl": [
+       "media"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "video-editing",
+       "ffmpeg"
+      ]
+     }
+    },
+    {
+     "id": "video.generation-avatars",
+     "name_ru": "Генерация видео и аватары",
+     "name_en": "Video generation and avatars",
+     "queries_en": [
+      "video generation",
+      "ai avatar",
+      "text to video"
+     ],
+     "queries_ru": [
+      "генерация видео",
+      "аватары"
+     ],
+     "match": {
+      "marketplace_category": [
+       "video-generation",
+       "avatar"
+      ],
+      "aitmpl": [
+       "media"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "video-generation",
+       "avatar"
+      ]
+     }
+    },
+    {
+     "id": "video.animation-motion",
+     "name_ru": "Анимация и моушн",
+     "name_en": "Animation and motion",
+     "queries_en": [
+      "motion graphics",
+      "animation",
+      "remotion"
+     ],
+     "queries_ru": [
+      "анимация",
+      "моушн дизайн"
+     ],
+     "match": {
+      "marketplace_category": [
+       "animation",
+       "motion"
+      ],
+      "aitmpl": [
+       "media"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "animation",
+       "remotion"
+      ]
+     }
+    },
+    {
+     "id": "video.subtitles-transcription",
+     "name_ru": "Субтитры и транскрибация",
+     "name_en": "Subtitles and transcription",
+     "queries_en": [
+      "subtitles",
+      "transcription",
+      "whisper speech to text"
+     ],
+     "queries_ru": [
+      "субтитры",
+      "транскрибация"
+     ],
+     "match": {
+      "marketplace_category": [
+       "subtitles",
+       "transcription"
+      ],
+      "aitmpl": [
+       "audio"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "subtitles",
+       "whisper"
+      ]
+     }
+    },
+    {
+     "id": "video.promo-demo",
+     "name_ru": "Промо и демо продукта",
+     "name_en": "Product promo and demo",
+     "queries_en": [
+      "product demo video",
+      "promo video",
+      "screen recording"
+     ],
+     "queries_ru": [
+      "демо продукта",
+      "промо ролик"
+     ],
+     "match": {
+      "marketplace_category": [
+       "promo",
+       "demo"
+      ],
+      "aitmpl": [
+       "media"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "demo",
+       "promo-video"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "design",
+   "name_ru": "Изображения и дизайн",
+   "name_en": "Images and design",
+   "hint_ru": "генерация изображений, UI/UX, графика, 3D",
+   "hint_en": "image generation, UI/UX, graphics, 3D",
+   "subcategories": [
+    {
+     "id": "design.image-generation",
+     "name_ru": "Генерация изображений",
+     "name_en": "Image generation",
+     "queries_en": [
+      "image generation",
+      "stable diffusion",
+      "text to image"
+     ],
+     "queries_ru": [
+      "генерация изображений",
+      "нейро картинки"
+     ],
+     "match": {
+      "marketplace_category": [
+       "image-generation",
+       "images"
+      ],
+      "aitmpl": [
+       "media"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "image-generation",
+       "diffusion"
+      ]
+     }
+    },
+    {
+     "id": "design.ui-ux",
+     "name_ru": "UI/UX и веб-дизайн",
+     "name_en": "UI/UX and web design",
+     "queries_en": [
+      "ui design",
+      "ux design",
+      "web design"
+     ],
+     "queries_ru": [
+      "ui ux дизайн",
+      "веб дизайн"
+     ],
+     "match": {
+      "marketplace_category": [
+       "ui-ux",
+       "design"
+      ],
+      "aitmpl": [
+       "creative-design"
+      ],
+      "sickn33": [
+       "web-development"
+      ],
+      "skills_sh_topic": [
+       "ui",
+       "ux",
+       "design"
+      ]
+     }
+    },
+    {
+     "id": "design.graphic",
+     "name_ru": "Графический дизайн (Figma, Canva)",
+     "name_en": "Graphic design (Figma, Canva)",
+     "queries_en": [
+      "figma",
+      "canva",
+      "graphic design"
+     ],
+     "queries_ru": [
+      "графический дизайн",
+      "фигма"
+     ],
+     "match": {
+      "marketplace_category": [
+       "figma",
+       "graphic-design"
+      ],
+      "aitmpl": [
+       "creative-design"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "figma",
+       "canva"
+      ]
+     }
+    },
+    {
+     "id": "design.3d-cad",
+     "name_ru": "3D и CAD",
+     "name_en": "3D and CAD",
+     "queries_en": [
+      "3d modeling",
+      "cad",
+      "blender"
+     ],
+     "queries_ru": [
+      "3d моделирование",
+      "cad"
+     ],
+     "match": {
+      "marketplace_category": [
+       "3d",
+       "cad"
+      ],
+      "aitmpl": [
+       "creative-design"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "3d",
+       "blender",
+       "cad"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "audio",
+   "name_ru": "Аудио и музыка",
+   "name_en": "Audio and music",
+   "hint_ru": "озвучка, музыка, подкасты",
+   "hint_en": "voice-over, music, podcasts",
+   "subcategories": [
+    {
+     "id": "audio.voice-tts",
+     "name_ru": "Озвучка и синтез речи",
+     "name_en": "Voice and text-to-speech",
+     "queries_en": [
+      "text to speech",
+      "voice over",
+      "tts"
+     ],
+     "queries_ru": [
+      "озвучка",
+      "синтез речи"
+     ],
+     "match": {
+      "marketplace_category": [
+       "tts",
+       "voice"
+      ],
+      "aitmpl": [
+       "audio"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "tts",
+       "voice"
+      ]
+     }
+    },
+    {
+     "id": "audio.music",
+     "name_ru": "Музыка",
+     "name_en": "Music",
+     "queries_en": [
+      "music generation",
+      "music composition",
+      "audio production"
+     ],
+     "queries_ru": [
+      "музыка",
+      "создание музыки"
+     ],
+     "match": {
+      "marketplace_category": [
+       "music"
+      ],
+      "aitmpl": [
+       "audio"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "music"
+      ]
+     }
+    },
+    {
+     "id": "audio.podcasts",
+     "name_ru": "Подкасты",
+     "name_en": "Podcasts",
+     "queries_en": [
+      "podcast",
+      "podcast production",
+      "audio editing"
+     ],
+     "queries_ru": [
+      "подкасты"
+     ],
+     "match": {
+      "marketplace_category": [
+       "podcast"
+      ],
+      "aitmpl": [
+       "audio"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "podcast"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "writing",
+   "name_ru": "Тексты",
+   "name_en": "Writing",
+   "hint_ru": "копирайтинг, статьи, сценарии, перевод, очеловечивание",
+   "hint_en": "copywriting, articles, scripts, translation, humanizing",
+   "subcategories": [
+    {
+     "id": "writing.copy-editing",
+     "name_ru": "Копирайтинг и редактура",
+     "name_en": "Copywriting and editing",
+     "queries_en": [
+      "copywriting",
+      "copy editing",
+      "proofreading"
+     ],
+     "queries_ru": [
+      "копирайтинг",
+      "редактура"
+     ],
+     "match": {
+      "marketplace_category": [
+       "copywriting",
+       "editing"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "copywriting",
+       "editing"
+      ]
+     }
+    },
+    {
+     "id": "writing.articles-blogs",
+     "name_ru": "Статьи и блоги",
+     "name_en": "Articles and blogs",
+     "queries_en": [
+      "blog writing",
+      "article writing",
+      "content writing"
+     ],
+     "queries_ru": [
+      "статьи",
+      "блог"
+     ],
+     "match": {
+      "marketplace_category": [
+       "blog",
+       "content"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "blog",
+       "content-writing"
+      ]
+     }
+    },
+    {
+     "id": "writing.scripts",
+     "name_ru": "Сценарии",
+     "name_en": "Scripts and screenwriting",
+     "queries_en": [
+      "screenwriting",
+      "script writing",
+      "video script"
+     ],
+     "queries_ru": [
+      "сценарий",
+      "сценарии роликов"
+     ],
+     "match": {
+      "marketplace_category": [
+       "screenwriting",
+       "scripts"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "screenwriting",
+       "script"
+      ]
+     }
+    },
+    {
+     "id": "writing.translation",
+     "name_ru": "Перевод",
+     "name_en": "Translation",
+     "queries_en": [
+      "translation",
+      "localization",
+      "i18n"
+     ],
+     "queries_ru": [
+      "перевод",
+      "локализация"
+     ],
+     "match": {
+      "marketplace_category": [
+       "translation",
+       "localization"
+      ],
+      "aitmpl": [
+       "enterprise-communication"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "translation",
+       "i18n"
+      ]
+     }
+    },
+    {
+     "id": "writing.humanize",
+     "name_ru": "«Очеловечивание» ИИ-текста",
+     "name_en": "Humanizing AI text",
+     "queries_en": [
+      "humanize ai text",
+      "ai writing style",
+      "remove ai patterns"
+     ],
+     "queries_ru": [
+      "очеловечивание текста",
+      "убрать признаки ИИ"
+     ],
+     "match": {
+      "marketplace_category": [
+       "humanize",
+       "writing"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "humanizer",
+       "writing-style"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "marketing",
+   "name_ru": "Маркетинг и продажи",
+   "name_en": "Marketing and sales",
+   "hint_ru": "SEO, реклама, соцсети, email, CRM, интернет-магазины",
+   "hint_en": "SEO, ads, social media, email, CRM, e-commerce",
+   "subcategories": [
+    {
+     "id": "marketing.seo",
+     "name_ru": "SEO",
+     "name_en": "SEO",
+     "queries_en": [
+      "seo",
+      "seo audit",
+      "keyword research"
+     ],
+     "queries_ru": [
+      "сео",
+      "продвижение сайта"
+     ],
+     "match": {
+      "marketplace_category": [
+       "seo"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "seo"
+      ]
+     }
+    },
+    {
+     "id": "marketing.ads",
+     "name_ru": "Реклама",
+     "name_en": "Advertising",
+     "queries_en": [
+      "advertising",
+      "google ads",
+      "ad copy"
+     ],
+     "queries_ru": [
+      "реклама",
+      "контекстная реклама"
+     ],
+     "match": {
+      "marketplace_category": [
+       "ads",
+       "advertising"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "ads",
+       "google-ads"
+      ]
+     }
+    },
+    {
+     "id": "marketing.social-smm",
+     "name_ru": "Соцсети и SMM",
+     "name_en": "Social media and SMM",
+     "queries_en": [
+      "social media",
+      "instagram linkedin",
+      "content calendar"
+     ],
+     "queries_ru": [
+      "соцсети",
+      "смм"
+     ],
+     "match": {
+      "marketplace_category": [
+       "social-media",
+       "smm"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "social-media",
+       "smm"
+      ]
+     }
+    },
+    {
+     "id": "marketing.email",
+     "name_ru": "Email-рассылки",
+     "name_en": "Email campaigns",
+     "queries_en": [
+      "email marketing",
+      "newsletter",
+      "email sequence"
+     ],
+     "queries_ru": [
+      "email рассылки",
+      "рассылка"
+     ],
+     "match": {
+      "marketplace_category": [
+       "email",
+       "email-marketing"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "email-marketing",
+       "newsletter"
+      ]
+     }
+    },
+    {
+     "id": "marketing.sales-crm",
+     "name_ru": "Продажи и CRM",
+     "name_en": "Sales and CRM",
+     "queries_en": [
+      "sales",
+      "crm",
+      "lead generation"
+     ],
+     "queries_ru": [
+      "продажи",
+      "црм"
+     ],
+     "match": {
+      "marketplace_category": [
+       "sales",
+       "crm"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "sales",
+       "crm"
+      ]
+     }
+    },
+    {
+     "id": "marketing.ecommerce",
+     "name_ru": "Интернет-магазины",
+     "name_en": "E-commerce",
+     "queries_en": [
+      "ecommerce",
+      "online store",
+      "shopify"
+     ],
+     "queries_ru": [
+      "интернет магазин"
+     ],
+     "match": {
+      "marketplace_category": [
+       "ecommerce",
+       "shopify"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "ecommerce",
+       "shopify"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "business",
+   "name_ru": "Бизнес и финансы",
+   "name_en": "Business and finance",
+   "hint_ru": "финансы, трейдинг, бухгалтерия, юристы, HR, проекты, поддержка",
+   "hint_en": "finance, trading, accounting, legal, HR, projects, support",
+   "subcategories": [
+    {
+     "id": "business.finance-investing",
+     "name_ru": "Финансы и инвестиции",
+     "name_en": "Finance and investing",
+     "queries_en": [
+      "finance",
+      "investing",
+      "financial analysis"
+     ],
+     "queries_ru": [
+      "финансы",
+      "инвестиции"
+     ],
+     "match": {
+      "marketplace_category": [
+       "finance",
+       "investing"
+      ],
+      "aitmpl": [
+       "business-tools"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "finance",
+       "investing"
+      ]
+     }
+    },
+    {
+     "id": "business.trading",
+     "name_ru": "Трейдинг",
+     "name_en": "Trading",
+     "queries_en": [
+      "trading",
+      "crypto trading",
+      "backtesting"
+     ],
+     "queries_ru": [
+      "трейдинг",
+      "биржа"
+     ],
+     "match": {
+      "marketplace_category": [
+       "trading"
+      ],
+      "aitmpl": [
+       "business-tools"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "trading",
+       "backtesting"
+      ]
+     }
+    },
+    {
+     "id": "business.accounting",
+     "name_ru": "Бухгалтерия",
+     "name_en": "Accounting",
+     "queries_en": [
+      "accounting",
+      "bookkeeping",
+      "invoices"
+     ],
+     "queries_ru": [
+      "бухгалтерия",
+      "налоги"
+     ],
+     "match": {
+      "marketplace_category": [
+       "accounting",
+       "bookkeeping"
+      ],
+      "aitmpl": [
+       "business-tools"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "accounting"
+      ]
+     }
+    },
+    {
+     "id": "business.legal",
+     "name_ru": "Юристы",
+     "name_en": "Legal",
+     "queries_en": [
+      "legal",
+      "contract review",
+      "compliance"
+     ],
+     "queries_ru": [
+      "юрист",
+      "договоры"
+     ],
+     "match": {
+      "marketplace_category": [
+       "legal",
+       "compliance"
+      ],
+      "aitmpl": [
+       "business-tools"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "legal",
+       "contracts"
+      ]
+     }
+    },
+    {
+     "id": "business.hr",
+     "name_ru": "HR и найм",
+     "name_en": "HR and hiring",
+     "queries_en": [
+      "hr",
+      "recruiting",
+      "resume review"
+     ],
+     "queries_ru": [
+      "подбор персонала",
+      "резюме"
+     ],
+     "match": {
+      "marketplace_category": [
+       "hr",
+       "recruiting"
+      ],
+      "aitmpl": [
+       "career"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "hr",
+       "recruiting"
+      ]
+     }
+    },
+    {
+     "id": "business.project-management",
+     "name_ru": "Управление проектами",
+     "name_en": "Project management",
+     "queries_en": [
+      "project management",
+      "jira",
+      "agile scrum"
+     ],
+     "queries_ru": [
+      "управление проектами",
+      "спринты"
+     ],
+     "match": {
+      "marketplace_category": [
+       "project-management",
+       "agile"
+      ],
+      "aitmpl": [
+       "business-tools"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "project-management",
+       "jira"
+      ]
+     }
+    },
+    {
+     "id": "business.customer-support",
+     "name_ru": "Поддержка клиентов",
+     "name_en": "Customer support",
+     "queries_en": [
+      "customer support",
+      "helpdesk",
+      "support tickets"
+     ],
+     "queries_ru": [
+      "поддержка клиентов",
+      "техподдержка"
+     ],
+     "match": {
+      "marketplace_category": [
+       "customer-support",
+       "support"
+      ],
+      "aitmpl": [
+       "enterprise-communication"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "customer-support",
+       "helpdesk"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "science",
+   "name_ru": "Наука и обучение",
+   "name_en": "Science and learning",
+   "hint_ru": "статьи, естественные науки, математика, репетитор",
+   "hint_en": "papers, natural sciences, math, tutoring",
+   "subcategories": [
+    {
+     "id": "science.papers-research",
+     "name_ru": "Научные статьи и исследования",
+     "name_en": "Papers and research",
+     "queries_en": [
+      "research papers",
+      "literature review",
+      "arxiv"
+     ],
+     "queries_ru": [
+      "научные статьи",
+      "исследования"
+     ],
+     "match": {
+      "marketplace_category": [
+       "research",
+       "papers"
+      ],
+      "aitmpl": [
+       "scientific"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "research",
+       "arxiv"
+      ]
+     }
+    },
+    {
+     "id": "science.natural-sciences",
+     "name_ru": "Естественные науки",
+     "name_en": "Natural sciences",
+     "queries_en": [
+      "bioinformatics",
+      "chemistry",
+      "physics"
+     ],
+     "queries_ru": [
+      "биология",
+      "химия",
+      "физика"
+     ],
+     "match": {
+      "marketplace_category": [
+       "science",
+       "bioinformatics"
+      ],
+      "aitmpl": [
+       "scientific"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "bioinformatics",
+       "chemistry"
+      ]
+     }
+    },
+    {
+     "id": "science.math",
+     "name_ru": "Математика",
+     "name_en": "Mathematics",
+     "queries_en": [
+      "mathematics",
+      "math solver",
+      "statistics"
+     ],
+     "queries_ru": [
+      "математика",
+      "статистика"
+     ],
+     "match": {
+      "marketplace_category": [
+       "math",
+       "statistics"
+      ],
+      "aitmpl": [
+       "scientific"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "math",
+       "statistics"
+      ]
+     }
+    },
+    {
+     "id": "science.tutoring",
+     "name_ru": "Обучение и репетиторство",
+     "name_en": "Learning and tutoring",
+     "queries_en": [
+      "tutor",
+      "learning",
+      "study plan"
+     ],
+     "queries_ru": [
+      "репетитор",
+      "обучение"
+     ],
+     "match": {
+      "marketplace_category": [
+       "education",
+       "tutoring"
+      ],
+      "aitmpl": [
+       "career"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "education",
+       "tutor"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "automation",
+   "name_ru": "Автоматизация",
+   "name_en": "Automation",
+   "hint_ru": "процессы, браузер и парсинг, почта и календарь",
+   "hint_en": "workflows, browser and scraping, mail and calendar",
+   "subcategories": [
+    {
+     "id": "automation.workflows",
+     "name_ru": "Процессы (n8n, Zapier, Composio)",
+     "name_en": "Workflows (n8n, Zapier, Composio)",
+     "queries_en": [
+      "n8n",
+      "zapier",
+      "composio"
+     ],
+     "queries_ru": [
+      "автоматизация процессов",
+      "n8n"
+     ],
+     "match": {
+      "marketplace_category": [
+       "automation",
+       "workflow-automation"
+      ],
+      "aitmpl": [
+       "workflow-automation"
+      ],
+      "sickn33": [
+       "workflow"
+      ],
+      "skills_sh_topic": [
+       "n8n",
+       "zapier",
+       "automation"
+      ]
+     }
+    },
+    {
+     "id": "automation.browser-scraping",
+     "name_ru": "Браузер и парсинг сайтов",
+     "name_en": "Browser and web scraping",
+     "queries_en": [
+      "web scraping",
+      "browser automation",
+      "playwright"
+     ],
+     "queries_ru": [
+      "парсинг сайтов",
+      "автоматизация браузера"
+     ],
+     "match": {
+      "marketplace_category": [
+       "scraping",
+       "browser"
+      ],
+      "aitmpl": [
+       "workflow-automation"
+      ],
+      "sickn33": [
+       "workflow"
+      ],
+      "skills_sh_topic": [
+       "scraping",
+       "playwright"
+      ]
+     }
+    },
+    {
+     "id": "automation.mail-calendar-messengers",
+     "name_ru": "Почта, календарь, мессенджеры",
+     "name_en": "Mail, calendar, messengers",
+     "queries_en": [
+      "gmail",
+      "google calendar",
+      "slack integration"
+     ],
+     "queries_ru": [
+      "почта",
+      "календарь",
+      "мессенджеры"
+     ],
+     "match": {
+      "marketplace_category": [
+       "email",
+       "calendar",
+       "slack"
+      ],
+      "aitmpl": [
+       "enterprise-communication"
+      ],
+      "sickn33": [
+       "workflow"
+      ],
+      "skills_sh_topic": [
+       "gmail",
+       "calendar",
+       "slack"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "ru",
+   "name_ru": "Для России и СНГ",
+   "name_en": "For Russia and CIS",
+   "hint_ru": "1С, Битрикс, Яндекс, Wildberries/Ozon, VK",
+   "hint_en": "1C, Bitrix, Yandex, Wildberries/Ozon, VK",
+   "subcategories": [
+    {
+     "id": "ru.1c",
+     "name_ru": "1С:Предприятие",
+     "name_en": "1C:Enterprise",
+     "queries_en": [
+      "1c",
+      "bsl",
+      "1c enterprise development"
+     ],
+     "queries_ru": [
+      "1С",
+      "BSL",
+      "1С предприятие"
+     ],
+     "match": {
+      "marketplace_category": [
+       "1c",
+       "bsl"
+      ],
+      "aitmpl": [
+       "development"
+      ],
+      "sickn33": [
+       "development"
+      ],
+      "skills_sh_topic": [
+       "1c",
+       "bsl"
+      ]
+     }
+    },
+    {
+     "id": "ru.bitrix",
+     "name_ru": "Битрикс",
+     "name_en": "Bitrix",
+     "queries_en": [
+      "bitrix",
+      "bitrix24",
+      "1c-bitrix"
+     ],
+     "queries_ru": [
+      "Битрикс",
+      "Битрикс24"
+     ],
+     "match": {
+      "marketplace_category": [
+       "bitrix"
+      ],
+      "aitmpl": [
+       "business-tools"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "bitrix",
+       "bitrix24"
+      ]
+     }
+    },
+    {
+     "id": "ru.yandex",
+     "name_ru": "Сервисы Яндекса (Директ, Метрика, Вордстат, Вебмастер)",
+     "name_en": "Yandex services (Direct, Metrica, Wordstat, Webmaster)",
+     "queries_en": [
+      "yandex direct",
+      "yandex metrica",
+      "wordstat"
+     ],
+     "queries_ru": [
+      "Яндекс Директ",
+      "Яндекс Метрика",
+      "Вордстат"
+     ],
+     "match": {
+      "marketplace_category": [
+       "yandex"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "yandex",
+       "yandex-direct"
+      ]
+     }
+    },
+    {
+     "id": "ru.marketplaces",
+     "name_ru": "Маркетплейсы (Wildberries, Ozon, Avito)",
+     "name_en": "Marketplaces (Wildberries, Ozon, Avito)",
+     "queries_en": [
+      "wildberries",
+      "ozon",
+      "avito"
+     ],
+     "queries_ru": [
+      "Wildberries",
+      "Ozon",
+      "маркетплейсы"
+     ],
+     "match": {
+      "marketplace_category": [
+       "wildberries",
+       "ozon"
+      ],
+      "aitmpl": [
+       "business-marketing"
+      ],
+      "sickn33": [
+       "business"
+      ],
+      "skills_sh_topic": [
+       "wildberries",
+       "ozon"
+      ]
+     }
+    },
+    {
+     "id": "ru.vk",
+     "name_ru": "VK",
+     "name_en": "VK",
+     "queries_en": [
+      "vk",
+      "vkontakte",
+      "vk api"
+     ],
+     "queries_ru": [
+      "ВКонтакте",
+      "VK"
+     ],
+     "match": {
+      "marketplace_category": [
+       "vk"
+      ],
+      "aitmpl": [
+       "enterprise-communication"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "vk",
+       "vkontakte"
+      ]
+     }
+    },
+    {
+     "id": "ru.russian-language",
+     "name_ru": "Русский язык",
+     "name_en": "Russian language",
+     "queries_en": [
+      "russian language",
+      "russian text",
+      "cyrillic"
+     ],
+     "queries_ru": [
+      "русский язык",
+      "русские тексты"
+     ],
+     "match": {
+      "marketplace_category": [
+       "russian"
+      ],
+      "aitmpl": [
+       "enterprise-communication"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "russian",
+       "cyrillic"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "personal",
+   "name_ru": "Личное",
+   "name_en": "Personal",
+   "hint_ru": "продуктивность, здоровье, хобби",
+   "hint_en": "productivity, health, hobbies",
+   "subcategories": [
+    {
+     "id": "personal.productivity",
+     "name_ru": "Продуктивность и планирование",
+     "name_en": "Productivity and planning",
+     "queries_en": [
+      "productivity",
+      "task planning",
+      "personal assistant"
+     ],
+     "queries_ru": [
+      "продуктивность",
+      "планирование задач"
+     ],
+     "match": {
+      "marketplace_category": [
+       "productivity",
+       "planning"
+      ],
+      "aitmpl": [
+       "productivity"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "productivity",
+       "gtd"
+      ]
+     }
+    },
+    {
+     "id": "personal.health-sport",
+     "name_ru": "Здоровье и спорт",
+     "name_en": "Health and sport",
+     "queries_en": [
+      "health",
+      "fitness",
+      "nutrition"
+     ],
+     "queries_ru": [
+      "здоровье",
+      "спорт"
+     ],
+     "match": {
+      "marketplace_category": [
+       "health",
+       "fitness"
+      ],
+      "aitmpl": [
+       "scientific"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "health",
+       "fitness"
+      ]
+     }
+    },
+    {
+     "id": "personal.hobbies",
+     "name_ru": "Хобби и творчество",
+     "name_en": "Hobbies and creativity",
+     "queries_en": [
+      "hobby",
+      "creative writing",
+      "cooking recipes"
+     ],
+     "queries_ru": [
+      "хобби",
+      "творчество"
+     ],
+     "match": {
+      "marketplace_category": [
+       "hobby",
+       "creative"
+      ],
+      "aitmpl": [
+       "productivity"
+      ],
+      "sickn33": [
+       "general"
+      ],
+      "skills_sh_topic": [
+       "hobby",
+       "creative"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -15,7 +15,7 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-from uaslib import installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
+from uaslib import categories, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
 from uaslib import search as finder  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
@@ -189,13 +189,52 @@ MAX_SEARCH_LIMIT = 50
 MAX_SEARCH_RATINGS = 10
 
 
+def _load_categories():
+    try:
+        return categories.load_categories()
+    except categories.CategoryDataError as e:
+        jsonout.fail("data_error", str(e))
+
+
+def cmd_categories(args) -> None:
+    """The 18 groups, or the subcategories of one group (spec 3.3)."""
+    groups = _load_categories()
+    if args.group is None:
+        jsonout.emit({"groups": [
+            {"number": n, "id": g.id, "name": g.name_ru, "name_en": g.name_en, "hint": g.hint_ru,
+             "hint_en": g.hint_en, "subcategories": len(g.subcategories)} for n, g in enumerate(groups, 1)]})
+        return
+    group = categories.find_group(groups, args.group)
+    if group is None:
+        jsonout.fail("not_found", "No such category group: %s (a number 1-%d, an id or a name)" % (
+            args.group[:60], len(groups)))
+    jsonout.emit({"group": {
+        "number": groups.index(group) + 1, "id": group.id, "name": group.name_ru, "name_en": group.name_en,
+        "hint": group.hint_ru, "hint_en": group.hint_en,
+        "subcategories": [{"number": n, "id": s.id, "name": s.name_ru, "name_en": s.name_en}
+                          for n, s in enumerate(group.subcategories, 1)]}})
+
+
+CATEGORY_QUICK_CHECK = 10  # a category list is shown after the quick check, red ones hidden
+
+
 def cmd_search(args) -> None:
     queries = [q for q in args.query if q.strip()]
-    if not queries:
-        jsonout.fail("usage", "search needs a query")
+    sub = None
+    if args.category is not None:
+        if queries:
+            jsonout.fail("usage", "search takes either a query or --category, not both")
+        sub = categories.find_subcategory(_load_categories(), args.category)
+        if sub is None:
+            jsonout.fail("not_found", "No such subcategory: %s (an id like video.shorts, or a name; "
+                         "see the categories command)" % args.category[:60])
+    elif not queries:
+        jsonout.fail("usage", "search needs a query or --category")
+    quick_requested = args.quick_check if args.quick_check is not None else (CATEGORY_QUICK_CHECK if sub else 0)
+    hide_red = (not args.show_red) if sub else args.hide_red
     if not 1 <= args.limit <= MAX_SEARCH_LIMIT:
         jsonout.fail("usage", "--limit is from 1 to %d" % MAX_SEARCH_LIMIT)
-    if args.quick_check < 0:
+    if quick_requested < 0:
         jsonout.fail("usage", "--quick-check is 0 or more")
     gh = _github()
     http = gh.http
@@ -204,7 +243,7 @@ def cmd_search(args) -> None:
     extra = finder.build_providers(specs, http, gh, tiers={"extra"})
     lst = official.load_official()
     cap = QUICK_CHECK_CAP_TOKEN if getattr(http, "github_token", None) else QUICK_CHECK_CAP_ANONYMOUS
-    count = min(args.quick_check, cap, args.limit)  # never more than the list can show
+    count = min(quick_requested, cap, args.limit)  # never more than the list can show
     popular, state = typosquat.load_popular(), {}
 
     def check(c):  # the candidate's own repository and subpath only: the query never gets here
@@ -228,11 +267,18 @@ def cmd_search(args) -> None:
         curated = {}
         curated_warnings.append({"code": "source_failed", "source": "curated",
                                  "message": "The curated lists were not read: %s" % type(e).__name__})
-    result = finder.run_search(queries, main, limit=args.limit, quick_check=count,
-                               quick_check_fn=check if count else None, extra_providers=extra,
-                               hide_red=args.hide_red, official_list=lst, curated=curated)
+    if sub is not None:  # the category search: the subcategory's own queries, GitHub in Russian too (R11)
+        result = categories.category_search(
+            sub, main, github_providers=[p for p in main if p.id == "github"],
+            marketplace_providers=finder.build_providers(specs, http, gh, tiers={"marketplace"}),
+            extra_providers=extra, limit=args.limit, quick_check=count, quick_check_fn=check if count else None,
+            hide_red=hide_red, official_list=lst, curated=curated)
+    else:
+        result = finder.run_search(queries, main, limit=args.limit, quick_check=count,
+                                   quick_check_fn=check if count else None, extra_providers=extra,
+                                   hide_red=hide_red, official_list=lst, curated=curated)
     result.warnings.extend(curated_warnings)
-    if count < min(args.quick_check, args.limit):  # only the budget cap is worth a warning
+    if count < min(quick_requested, args.limit):  # only the budget cap is worth a warning
         result.warnings.append({"code": "quick_check_capped", "message": (
             "The quick check was limited to %d candidates to stay within GitHub's request limit; sign in "
             "with gh auth login or set GITHUB_TOKEN (or GH_TOKEN) to check more" % count)})
@@ -479,11 +525,17 @@ def build_parser() -> argparse.ArgumentParser:
     rev.add_argument("target")
     rev.set_defaults(func=cmd_reviews)
     search = sub.add_parser("search", help="look for skills and plugins in the catalogs and on GitHub")
-    search.add_argument("query", nargs="+", help="what to look for (several phrases: synonyms)")
-    search.add_argument("--quick-check", type=int, default=0, metavar="N", help="quick check of the top N")
+    search.add_argument("query", nargs="*", help="what to look for (several phrases: synonyms)")
+    search.add_argument("--category", default=None, metavar="ID", help="search a subcategory (id or name, e.g. video.shorts)")
+    search.add_argument("--show-red", action="store_true", help="with --category: keep candidates whose quick check is red")
+    search.add_argument("--quick-check", type=int, default=None, metavar="N",
+                        help="quick check of the top N (default 0; 10 with --category)")
     search.add_argument("--limit", type=int, default=10)
     search.add_argument("--hide-red", action="store_true", help="drop candidates whose quick check is red")
     search.set_defaults(func=cmd_search)
+    cats = sub.add_parser("categories", help="the category groups, or the subcategories of one group")
+    cats.add_argument("group", nargs="?", default=None, help="group number, id or name")
+    cats.set_defaults(func=cmd_categories)
     fetch = sub.add_parser("fetch", help="fetch a GitHub link or copy a local folder into quarantine")
     fetch.add_argument("target")
     fetch.add_argument("--ref", default=None, help="branch, tag or commit sha of a GitHub link")

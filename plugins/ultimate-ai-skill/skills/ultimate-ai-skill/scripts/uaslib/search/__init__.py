@@ -286,6 +286,16 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
             official_list = None
     _mark_official(merged, official_list)
     _apply_curated(merged, curated)
+    return finish(merged, now=now, limit=limit, quick_check=quick_check, quick_check_fn=quick_check_fn,
+                  hide_red=hide_red, missing=missing, warnings=warnings)
+
+
+def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: int = 0, quick_check_fn=None,
+           hide_red: bool = False, missing=None, warnings=None) -> SearchResult:
+    """Rank merged candidates, run the quick check on the top ``quick_check``, hide the red ones (when
+    asked) and cut to ``limit``. The tail of ``run_search``; the category search calls it on the
+    merge of several runs."""
+    warnings = warnings if warnings is not None else []
     ranked = rank(merged, now)
     if quick_check_fn is not None and quick_check > 0:
         _quick_checks(ranked, quick_check, quick_check_fn, warnings)
@@ -294,4 +304,4 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
         shown = [c for c in ranked if not (c.quick_check and c.quick_check["mark"] == "red")]
         hidden = len(ranked) - len(shown)
         ranked = shown
-    return SearchResult(ranked[:limit], missing, warnings, hidden)
+    return SearchResult(ranked[:limit], list(missing or []), warnings, hidden)
