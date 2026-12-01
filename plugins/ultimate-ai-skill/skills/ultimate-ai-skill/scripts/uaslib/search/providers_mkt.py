@@ -18,7 +18,7 @@ import urllib.parse
 from ..http import HttpError
 from ..models import Candidate
 from .providers_main import _github_ref, _json_or_none, _query_text, _risk, _str
-from .registry import register, sanitize_candidate, valid_repo, valid_subpath
+from .registry import normalize_repo, register, sanitize_candidate, valid_repo, valid_subpath
 
 RAW_HOST = "https://raw.githubusercontent.com"
 MARKETPLACE_MAX_BYTES = 10_000_000  # the largest real file is 2.5 MB (sickn33's index)
@@ -109,8 +109,8 @@ def _source_location(entry: dict, repo: str, codex: bool) -> tuple[str, str] | N
       ``source`` of such a file is a label, not a path, and is not read."""
     source = entry.get("source")
     if codex and isinstance(entry.get("owner"), str) and isinstance(entry.get("repo"), str):
-        full = "%s/%s" % (entry["owner"], entry["repo"])
-        if valid_repo(full):
+        full = normalize_repo("%s/%s" % (entry["owner"], entry["repo"]))
+        if full is not None:
             return full, ""
     if isinstance(source, str):
         sub = _folder(source, need_dot_slash=True)
@@ -122,8 +122,8 @@ def _source_location(entry: dict, repo: str, codex: bool) -> tuple[str, str] | N
         sub = _folder(source.get("path"), need_dot_slash=False)
         return None if not isinstance(source.get("path"), str) or sub is None else (repo, sub)
     if kind == "github":
-        target = source.get("repo")
-        if not valid_repo(target):
+        target = normalize_repo(source.get("repo"))
+        if target is None:
             return None
         sub = _folder(source["path"], need_dot_slash=False) if "path" in source else ""
         return None if sub is None else (target, sub)
@@ -342,8 +342,8 @@ NON_LISTING = frozenset({
     "workflows", "runs", "suites", "branches", "tags", "settings", "contributors", "activity",
 })
 _LINK = re.compile(
-    r"https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]{1,39})/([A-Za-z0-9_.-]{1,100})([^\s)\]>\"'<]*)",
-    re.IGNORECASE | re.ASCII)
+    r"(?:^|(?<=[\s(<\[\"'])|(?<=\]:))https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]{1,39})/([A-Za-z0-9_.-]{1,100})([^\s)\]>\"'<]*)",
+    re.IGNORECASE | re.ASCII | re.MULTILINE)
 
 
 def readme_repos(text: str, own: str = "") -> list[str]:

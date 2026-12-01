@@ -151,11 +151,26 @@ def clean_text(value, limit: int) -> str:
 
 
 def valid_repo(value) -> bool:
+    """A canonical ``owner/repo``: no trailing ``.`` and no ``.git`` suffix (see ``normalize_repo``), so one
+    repository has exactly one spelling and the merge can deduplicate it."""
     if not isinstance(value, str) or value.count("/") != 1:
         return False
     owner, repo = value.split("/")
     return (0 < len(owner) <= 39 and 0 < len(repo) <= 100 and repo not in (".", "..")
+            and not repo.endswith(".") and not repo.lower().endswith(".git")
             and _OWNER_RE.fullmatch(owner) is not None and _REPO_RE.fullmatch(repo) is not None)
+
+
+def normalize_repo(value) -> str | None:
+    """``owner/repo`` as read from a source: one trailing ``.git`` is removed, then ``valid_repo`` decides.
+    ``a/b.git`` gives ``a/b``; ``a/b.`` and ``a/b.git.git`` give None. Every place that accepts a repository
+    from a catalog goes through this, so ``a/b.git`` and ``a/b`` are the same candidate."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.lower().endswith(".git"):
+        text = text[:-4]
+    return text if valid_repo(text) else None
 
 
 def valid_subpath(value) -> bool:

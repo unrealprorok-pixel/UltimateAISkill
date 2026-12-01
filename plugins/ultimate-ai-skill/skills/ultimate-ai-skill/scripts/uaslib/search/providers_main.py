@@ -16,7 +16,9 @@ import urllib.parse
 from ..http import HttpError, RateLimited
 from ..models import Candidate
 from . import RATE_LIMIT_HINT, merge
-from .registry import clean_text, count_or_none, register, sanitize_candidate, valid_repo, valid_subpath
+from .registry import (
+    clean_text, count_or_none, normalize_repo, register, sanitize_candidate, valid_repo, valid_subpath,
+)
 
 SKILLS_SH_API = "https://skills.sh/api/search"
 GITHUB_TOPICS = (("claude-skills", "skill"), ("agent-skills", "skill"), ("claude-code-plugin", "plugin"))
@@ -62,10 +64,10 @@ def parse_skills_sh(data, limit: int, source_id: str = "skills_sh", hosts=("skil
     for item in skills:
         if len(out) >= limit:
             break
-        if (not isinstance(item, dict) or not valid_repo(item.get("source"))
-                or not isinstance(item.get("skillId"), str)):
+        repo = normalize_repo(item.get("source")) if isinstance(item, dict) else None
+        if repo is None or not isinstance(item.get("skillId"), str):
             continue
-        repo, skill = item["source"], item["skillId"]
+        skill = item["skillId"]
         c = sanitize_candidate(Candidate(
             name=item.get("name") if isinstance(item.get("name"), str) else skill, kind="skill", repo=repo,
             subpath=skill, url="https://skills.sh/%s/%s" % (repo, urllib.parse.quote(skill, safe="")),
@@ -193,8 +195,8 @@ def _github_ref(value) -> tuple[str, str] | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if valid_repo(text):
-        return text, ""
+    if normalize_repo(text):
+        return normalize_repo(text), ""
     try:
         parts = urllib.parse.urlsplit(text)
     except ValueError:
@@ -204,8 +206,8 @@ def _github_ref(value) -> tuple[str, str] | None:
     segments = [x for x in parts.path.split("/") if x]
     if len(segments) < 2:
         return None
-    repo = segments[0] + "/" + (segments[1][:-4] if segments[1].endswith(".git") else segments[1])
-    if not valid_repo(repo):
+    repo = normalize_repo(segments[0] + "/" + segments[1])
+    if repo is None:
         return None
     if len(segments) > 2 and segments[2] == "blob":
         return None
@@ -428,8 +430,9 @@ def _aitmpl_location(item: dict) -> tuple[str, str] | None:
     """Where the component lives: its own upstream repository (``source``), else the catalog's copy of it
     (``urls.source``). A bare ``repo`` link has no folder, so it does not locate anything."""
     source = item.get("source")
-    if isinstance(source, dict) and valid_repo(source.get("repo")) and isinstance(source.get("path"), str):
-        return source["repo"], source["path"].strip("/")
+    repo = normalize_repo(source.get("repo")) if isinstance(source, dict) else None
+    if repo is not None and isinstance(source.get("path"), str):
+        return repo, source["path"].strip("/")
     urls = item.get("urls")
     return _github_ref(urls.get("source")) if isinstance(urls, dict) else None
 
