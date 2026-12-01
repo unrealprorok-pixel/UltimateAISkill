@@ -1,0 +1,42 @@
+{
+ "hits": [
+  {
+   "_tags": [
+    "story",
+    "story_41173335"
+   ],
+   "created_at": "2024-08-06T17:52:51Z",
+   "num_comments": 210,
+   "objectID": "41173335",
+   "points": 467,
+   "title": "Tracking supermarket prices with Playwright",
+   "url": "https://www.sakisv.net/2024/08/tracking-supermarket-prices-playwright/"
+  },
+  {
+   "_tags": [
+    "story",
+    "story_33537772"
+   ],
+   "created_at": "2022-11-09T21:01:43Z",
+   "num_comments": 171,
+   "objectID": "33537772",
+   "points": 408,
+   "title": "Web automation: Don't use Selenium, use Playwright",
+   "url": "https://new.pythonforengineers.com/blog/web-automation-dont-use-selenium-use-playwright/"
+  },
+  {
+   "_tags": [
+    "story",
+    "story_30083042"
+   ],
+   "created_at": "2022-01-26T08:12:35Z",
+   "num_comments": 140,
+   "objectID": "30083042",
+   "points": 383,
+   "title": "Playwright: Automate Chromium, WebKit and Firefox",
+   "url": "https://github.com/microsoft/playwright"
+  }
+ ],
+ "nbHits": 802,
+ "hitsPerPage": 5
+}

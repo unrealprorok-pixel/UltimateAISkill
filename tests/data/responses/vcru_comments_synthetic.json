@@ -1,0 +1,9 @@
+{
+ "_synthetic": true,
+ "_note": "See vcru_search_synthetic.json: not fetched, robots.txt disallows api.vc.ru.",
+ "result": [
+  {"id": 1, "text": "Works fine for us, no surprises.", "likes": {"summ": 7}},
+  {"id": 2, "text": "Stopped using it after it asked for a token it did not need.", "likes": {"summ": 15}},
+  {"id": 3, "text": "Meh.", "likes": {"summ": 1}}
+ ]
+}

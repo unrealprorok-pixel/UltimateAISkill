@@ -159,7 +159,7 @@ class RankTest(unittest.TestCase):
 
 class RunSearchTest(unittest.TestCase):
     def test_provider_failure_reported_in_missing_sources(self):
-        skills_sh = SkillsSh(SourceSpec("skills_sh", "main", "https://skills.sh/api/search", True, True),
+        skills_sh = SkillsSh(SourceSpec("skills_sh", "main", "https://www.skills.sh/api/search", True, True),
                              FakeHttp({skills_sh_url("excel"): HttpError("boom", 500)}), None)
         ok = Fake("other", [cand("a/b", installs=5)])
         res = run(["excel"], [skills_sh, ok])
@@ -428,7 +428,7 @@ class RegistryTest(unittest.TestCase):
             self.assertEqual([s.id for s in load_sources(p)], ["ok"])
 
     def test_build_providers_filters_tiers_enabled_and_skips_unregistered(self):
-        specs = [SourceSpec("skills_sh", "main", "https://skills.sh/api/search", True, True),
+        specs = [SourceSpec("skills_sh", "main", "https://www.skills.sh/api/search", True, True),
                  SourceSpec("github", "main", "https://api.github.com/search/repositories", True, False),
                  SourceSpec("no_such_provider", "main", "https://x.example/api", True, True),  # no class
                  SourceSpec("mkt_x", "marketplace", "https://github.com/x/y", True, True)]
@@ -471,6 +471,18 @@ class CliSearchTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def skills_sh_on(self):
+        """sources.json ships skills_sh switched off (robots.txt); these tests need it as a source."""
+        real = self.cli.finder.load_sources
+        return mock.patch.object(self.cli.finder, "load_sources", lambda: [
+            replace(s, enabled=True) if s.id == "skills_sh" else s for s in real()])
+
+    def test_skills_sh_search_is_off_by_default(self):
+        code, out = self.search("excel")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("skills_sh", {s for c in out["candidates"] for s in c["sources"]})
+        self.assertEqual([u for u in self.http.requests if "skills.sh" in u], [])
+
     def search(self, *argv):
         return run_cli_inproc(self.cli, ["search", *argv], gh=self.gh)
 
@@ -512,7 +524,7 @@ class CliSearchTest(unittest.TestCase):
         self.assertEqual(len(seen), 2)
         self.assertFalse([s for s in seen if needle in s])
         self.assertNotIn(needle, json.dumps(out["candidates"]))
-        self.assertEqual({u.split("/")[2] for u in http.requests}, {"skills.sh", "api.github.com", "www.aitmpl.com", "raw.githubusercontent.com"})
+        self.assertEqual({u.split("/")[2] for u in http.requests}, {"api.github.com", "www.aitmpl.com", "raw.githubusercontent.com"})  # skills.sh search is off
 
     def test_curated_lists_and_marketplaces_in_the_cli(self):
         from uaslib.search.providers_mkt import curated_readme_url, marketplace_url
@@ -526,7 +538,8 @@ class CliSearchTest(unittest.TestCase):
             routes[GitHub.search_repos_url('"excel" topic:' + topic, per_source(50), sort="stars")] = (
                 RESPONSES / ("github_excel_%s.json" % topic)).read_text(encoding="utf-8")
         http = FakeHttp(routes)
-        code, out = run_cli_inproc(self.cli, ["search", "excel", "--limit", "50"], gh=GitHub(http))
+        with self.skills_sh_on():
+            code, out = run_cli_inproc(self.cli, ["search", "excel", "--limit", "50"], gh=GitHub(http))
         self.assertEqual(code, 0, out)
         by = {(c["repo"], c["subpath"]): c for c in out["candidates"]}
         flagged = by[("claude-office-skills/skills", "excel-automation")]
@@ -604,7 +617,8 @@ class CliSearchTest(unittest.TestCase):
 
     def test_a_failing_source_is_listed_not_fatal(self):
         self.http.routes[skills_sh_url("excel")] = HttpError("down", 503)
-        code, out = self.search("excel")
+        with self.skills_sh_on():
+            code, out = self.search("excel")
         self.assertEqual(code, 0, out)
         self.assertEqual(out["missing_sources"], ["skills_sh"])
         self.assertTrue(out["candidates"])

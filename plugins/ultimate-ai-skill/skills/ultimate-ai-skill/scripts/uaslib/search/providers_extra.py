@@ -38,7 +38,7 @@ CLAUDE_PLUGINS_DEV_SKILLS = "https://api.claude-plugins.dev/api/skills/search"
 CLAUDEPLUGINHUB_API = "https://claudepluginhub.com/api/plugins"
 SKILLSLLM_API = "https://skillsllm.com/api/skills"
 HOL_API = "https://hol.org/registry/api/v1/search"
-SKILLS_SH_AUDIT = "https://skills.sh/tele/audit"
+SKILLS_SH_AUDIT = "https://www.skills.sh/tele/audit"
 
 AUDIT_MAX_BYTES = 200_000
 AUDIT_MAX_DEPTH = 8  # nesting looked at in an audit answer

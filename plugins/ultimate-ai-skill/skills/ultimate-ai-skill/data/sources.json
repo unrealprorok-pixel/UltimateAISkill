@@ -4,10 +4,10 @@
     {
       "id": "skills_sh",
       "tier": "main",
-      "url": "https://skills.sh/api/search",
+      "url": "https://www.skills.sh/api/search",
       "documented": true,
-      "enabled": true,
-      "note": "installs; search by q"
+      "enabled": false,
+      "note": "installs; search by q. OFF: robots.txt disallows /api/; awaiting permission from skills.sh maintainers (vercel-labs/skills#1801). The apex skills.sh redirects (308) to www.skills.sh"
     },
     {
       "id": "skillselion",
@@ -45,7 +45,7 @@
     {
       "id": "skills_sh_audit",
       "tier": "extra",
-      "url": "https://skills.sh/tele/audit",
+      "url": "https://www.skills.sh/tele/audit",
       "documented": false,
       "enabled": true,
       "note": "audits Gen, Socket, Snyk; undocumented, GET only. robots.txt of skills.sh disallows /api/, /search and /internal/, not /tele/ (checked 2026-12-01)"
@@ -128,8 +128,8 @@
       "tier": "extra",
       "url": "https://api.claude-plugins.dev/api/skills",
       "documented": false,
-      "enabled": true,
-      "note": "the site is suspended, the API still works; two requests per search (/api/search, /api/skills/search). robots.txt of the API host: 404, no rules (checked 2026-12-01)"
+      "enabled": false,
+      "note": "site down since 2026-12-01 (HTTP 402 DEPLOYMENT_DISABLED); re-check before re-enabling. Two requests per search (/api/search, /api/skills/search). robots.txt of the API host: 404, no rules (checked 2026-12-01)"
     },
     {
       "id": "claudepluginhub",
@@ -210,39 +210,41 @@
       "documented": true,
       "enabled": true,
       "min_interval": 10,
-      "note": "RSS search; HTML search is disallowed by robots.txt; at most once in 10 seconds"
+      "note": "RSS search; HTML search is disallowed by robots.txt; at most once in 10 seconds. robots.txt allows /ru/rss/search/ for every agent, crawl-delay 10 (checked 2026-12-01)"
     },
     {
       "id": "habr_comments",
       "tier": "reviews",
       "url": "https://habr.com/kek/v2/articles/",
       "documented": false,
-      "enabled": true,
+      "enabled": false,
       "min_interval": 10,
-      "note": "internal API, may disappear"
+      "note": "internal API, may disappear. robots.txt does not disallow /kek/ (checked 2026-12-01; crawl-delay 10), but Habr's API page (habr.com/ru/docs/help/api/) says the API is used exclusively for internal needs. OFF pending a user decision; the provider is implemented and tested with a fake HTTP"
     },
     {
       "id": "vcru",
       "tier": "reviews",
       "url": "https://api.vc.ru/v2.31/search",
       "documented": false,
-      "enabled": true,
+      "enabled": false,
       "min_interval": 1.0,
-      "note": "not documented"
+      "note": "not documented. OFF: robots.txt disallows /v2.31/search and /v2.31/comments (api.vc.ru: User-agent * Disallow: /, checked 2026-12-01); vc.ru terms 5.3.8 forbid automated scripts without the administration's permission and 5.3.11 forbids use other than through the official interface; the provider is tested on a synthetic sample only"
     },
     {
       "id": "hn",
       "tier": "reviews",
       "url": "https://hn.algolia.com/api/v1/search",
       "documented": true,
-      "enabled": true
+      "enabled": true,
+      "note": "robots.txt of hn.algolia.com: 404, no rules (checked 2026-12-01)"
     },
     {
       "id": "devto",
       "tier": "reviews",
-      "url": "https://dev.to/api/articles",
+      "url": "https://dev.to/api/articles/search",
       "documented": true,
-      "enabled": true
+      "enabled": true,
+      "note": "robots.txt disallows /search and /listings queries, not /api/ (checked 2026-12-01)"
     },
     {
       "id": "github_issues",

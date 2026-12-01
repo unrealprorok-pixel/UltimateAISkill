@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" >
+
+  <channel>
+    <title><![CDATA[Результаты поиска по запросу «playwright»]]></title>
+    <link>https://habr.com/ru/</link>
+    <description><![CDATA[Результаты поиска по запросу «playwright»]]></description>
+    <language>ru</language>
+    <managingEditor>editor@habr.com</managingEditor>
+    <generator>habr.com</generator>
+    <pubDate>Tue, 01 Dec 2026 13:51:35 GMT</pubDate>
+    
+    
+      <image>
+        <link>https://habr.com/ru/</link>
+        <url>https://habrastorage.org/webt/ym/el/wk/ymelwk3zy1gawz4nkejl_-ammtc.png</url>
+        <title>Хабр</title>
+      </image>
+    
+
+    
+      
+        
+    
+    <item>
+      <title><![CDATA[ChatGPT — лучший помощник программиста. Примеры реальных задач. Плагины и инструменты]]></title>
+      <guid isPermaLink="true">https://habr.com/ru/companies/ruvds/articles/728512/</guid>
+      <link>https://habr.com/ru/companies/ruvds/articles/728512/?utm_source=habrahabr&amp;utm_medium=rss&amp;utm_campaign=728512</link>
+      <description><![CDATA[(trimmed)]]></description>
+      
+      <pubDate>Mon, 17 Apr 2023 09:00:03 GMT</pubDate>
+      
+      <category><![CDATA[Блог компании RUVDS.com]]></category><category><![CDATA[Будущее здесь]]></category><category><![CDATA[Искусственный интеллект]]></category><category><![CDATA[Машинное обучение]]></category><category><![CDATA[Программирование]]></category>
+      <category><![CDATA[ruvds_статьи]]></category><category><![CDATA[GPT-4]]></category><category><![CDATA[ChatGPT]]></category><category><![CDATA[ИИ]]></category><category><![CDATA[новые профессии]]></category><category><![CDATA[промт-инженеры]]></category><category><![CDATA[будущее программирования]]></category><category><![CDATA[e2b]]></category><category><![CDATA[Playwright]]></category><category><![CDATA[Wolfram Alpha]]></category><category><![CDATA[Wolfram Language]]></category><category><![CDATA[RLHF]]></category><category><![CDATA[обучение с подкреплением]]></category><category><![CDATA[LLaMA]]></category><category><![CDATA[LLM]]></category><category><![CDATA[OpenAI]]></category>
+    </item>
+<item>
+      <title><![CDATA[Playwright: Лучшая альтернатива Selenium. Первое знакомство]]></title>
+      <guid isPermaLink="true">https://habr.com/ru/companies/amvera/articles/834846/</guid>
+      <link>https://habr.com/ru/companies/amvera/articles/834846/?utm_source=habrahabr&amp;utm_medium=rss&amp;utm_campaign=834846</link>
+      <description><![CDATA[(trimmed)]]></description>
+      
+      <pubDate>Fri, 09 Aug 2024 05:00:36 GMT</pubDate>
+      
+      <category><![CDATA[Блог компании Amvera]]></category><category><![CDATA[Python]]></category>
+      <category><![CDATA[playwright]]></category><category><![CDATA[python]]></category><category><![CDATA[python3]]></category><category><![CDATA[автоматизация браузера]]></category>
+    </item>
+<item>
+      <title><![CDATA[[Перевод] Playwright и Puppeteer в 2023 году: что выбрать]]></title>
+      <guid isPermaLink="true">https://habr.com/ru/companies/otus/articles/721740/</guid>
+      <link>https://habr.com/ru/companies/otus/articles/721740/?utm_source=habrahabr&amp;utm_medium=rss&amp;utm_campaign=721740</link>
+      <description><![CDATA[(trimmed)]]></description>
+      
+      <pubDate>Mon, 13 Mar 2023 12:23:15 GMT</pubDate>
+      
+      <category><![CDATA[Блог компании OTUS]]></category><category><![CDATA[JavaScript]]></category><category><![CDATA[Node.JS]]></category><category><![CDATA[Тестирование веб-сервисов]]></category>
+      <category>puppeteer</category><category>Playwright</category><category>node.js</category><category>тестирование</category>
+    </item>
+<item>
+      <title><![CDATA[«Если сайты будут работать лучше — это будет идеально»: интервью с разработчиком Playwright Андреем Лушниковым]]></title>
+      <guid isPermaLink="true">https://habr.com/ru/companies/jugru/articles/488984/</guid>
+      <link>https://habr.com/ru/companies/jugru/articles/488984/?utm_source=habrahabr&amp;utm_medium=rss&amp;utm_campaign=488984</link>
+      <description><![CDATA[(trimmed)]]></description>
+      
+      <pubDate>Tue, 25 Feb 2020 12:36:05 GMT</pubDate>
+      
+      <category><![CDATA[Блог компании JUG Ru Group]]></category><category><![CDATA[JavaScript]]></category><category><![CDATA[Веб-разработка]]></category><category><![CDATA[Тестирование IT-систем]]></category><category><![CDATA[Тестирование веб-сервисов]]></category>
+      <category><![CDATA[heisenbug]]></category><category><![CDATA[heisenbug2020piter]]></category><category><![CDATA[heisenbug2020]]></category><category><![CDATA[playwright]]></category><category><![CDATA[heisenbug playwright]]></category><category><![CDATA[heisenbug testing]]></category>
+    </item>
+<item>
+      <title><![CDATA[Playwright для компонентных CAT-тестов в проекте на angular]]></title>
+      <guid isPermaLink="true">https://habr.com/ru/articles/1072918/</guid>
+      <link>https://habr.com/ru/articles/1072918/?utm_source=habrahabr&amp;utm_medium=rss&amp;utm_campaign=1072918</link>
+      <description><![CDATA[(trimmed)]]></description>
+      
+      <pubDate>Fri, 21 Aug 2026 09:58:54 GMT</pubDate>
+      
+      <category><![CDATA[Angular]]></category><category><![CDATA[Тестирование IT-систем]]></category><category><![CDATA[TypeScript]]></category><category><![CDATA[JavaScript]]></category>
+      <category><![CDATA[playwright]]></category><category><![CDATA[storybook]]></category><category><![CDATA[angular]]></category><category><![CDATA[typescript]]></category><category><![CDATA[javascript]]></category>
+    </item>
+  </channel>
+</rss>

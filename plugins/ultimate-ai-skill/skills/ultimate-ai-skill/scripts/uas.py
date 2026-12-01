@@ -15,7 +15,7 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-from uaslib import installer, jsonout, official, paths, pinning, quarantine, scanner  # noqa: E402
+from uaslib import installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
 from uaslib import search as finder  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
@@ -165,6 +165,21 @@ def cmd_meta(args) -> None:
                                                official_marketplace_index=index,
                                                third_party_http=getattr(gh, "http", None)), what)
     jsonout.emit(result)
+
+
+def cmd_reviews(args) -> None:
+    """Reviews and complaints about a GitHub repository (data for the agent; never a verdict)."""
+    target = parse_target(args.target)
+    if target.kind != "repo" or target.repo is None:
+        jsonout.fail("bad_target", "reviews needs a GitHub link or owner/repo")
+    repo = target.repo
+    name = repo.subpath.rsplit("/", 1)[-1] if repo.subpath else repo.repo
+    gh = _github()
+    try:
+        result = reviews.collect_reviews(repo.full, name, gh.http, gh)
+    except ValueError as e:
+        jsonout.fail("bad_target", "Invalid repository or name: %s" % e)
+    jsonout.emit({"repo": repo.full, "name": name, **result})
 
 
 # GitHub allows 60 requests an hour without a token and a quick check costs about 4 of them.
@@ -460,6 +475,9 @@ def build_parser() -> argparse.ArgumentParser:
     meta = sub.add_parser("meta", help="quick check of a GitHub link or plugin name, without downloading it")
     meta.add_argument("target")
     meta.set_defaults(func=cmd_meta)
+    rev = sub.add_parser("reviews", help="reviews and complaints about a GitHub repository (Habr, HN, dev.to, issues)")
+    rev.add_argument("target")
+    rev.set_defaults(func=cmd_reviews)
     search = sub.add_parser("search", help="look for skills and plugins in the catalogs and on GitHub")
     search.add_argument("query", nargs="+", help="what to look for (several phrases: synonyms)")
     search.add_argument("--quick-check", type=int, default=0, metavar="N", help="quick check of the top N")

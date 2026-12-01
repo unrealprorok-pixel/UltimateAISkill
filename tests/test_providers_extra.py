@@ -124,15 +124,16 @@ class ParserTest(unittest.TestCase):
 class ProviderTest(unittest.TestCase):
     def test_providers_are_registered_and_off_ones_are_not_built(self):
         built = {p.id for p in build_providers(load_sources(), FakeHttp({}), None, tiers={"extra"})}
-        self.assertEqual(built, {"claude_plugins_dev", "claudepluginhub"})
-        every = {p.id for p in build_providers(enabled("skillsmp", "skillsllm", "hol"), FakeHttp({}), None,
+        self.assertEqual(built, {"claudepluginhub"})  # claude_plugins_dev: site down, off
+        every = {p.id for p in build_providers(enabled("skillsmp", "skillsllm", "hol", "claude_plugins_dev"), FakeHttp({}), None,
                                                tiers={"extra"})}
         self.assertEqual(every, {"skillsmp", "claude_plugins_dev", "claudepluginhub", "skillsllm", "hol"})
 
     def test_robots_checked_sources_are_off(self):
         for sid in ("skillsmp", "skillsllm", "hol"):
             self.assertFalse(SPECS[sid].enabled, sid)
-        for sid in ("claude_plugins_dev", "claudepluginhub", "skills_sh_audit"):
+        self.assertFalse(SPECS["claude_plugins_dev"].enabled)  # site down since 2026-12-01
+        for sid in ("claudepluginhub", "skills_sh_audit"):
             self.assertTrue(SPECS[sid].enabled, sid)
 
     def test_a_disabled_source_makes_no_request(self):
@@ -377,7 +378,7 @@ class AuditTest(unittest.TestCase):
     def test_the_request_is_one_get_with_repository_and_names_only(self):
         found, http = self.find(audit_body("safe"))
         self.assertEqual(http.requests[0], self.URL)
-        self.assertEqual(self.URL, "https://skills.sh/tele/audit?source=anthropics%2Fskills&skills=xlsx")
+        self.assertEqual(self.URL, "https://www.skills.sh/tele/audit?source=anthropics%2Fskills&skills=xlsx")
         for url in http.requests:
             self.assertNotIn("install", url)
 

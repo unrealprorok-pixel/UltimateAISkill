@@ -21,7 +21,7 @@ UAS = SCRIPTS / "uas.py"
 ALLOWED_HOSTS = frozenset({
     "github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com",
     "registry.npmjs.org", "pypi.org",
-    "skills.sh", "skillselion.com", "claudeskills.info", "www.aitmpl.com", "skillsmp.com",
+    "skills.sh", "www.skills.sh", "skillselion.com", "claudeskills.info", "www.aitmpl.com", "skillsmp.com",
     "api.claude-plugins.dev", "claudepluginhub.com", "skillsllm.com", "hol.org",
     "habr.com", "api.vc.ru", "hn.algolia.com", "dev.to"})
 

@@ -19,6 +19,7 @@ from .paths import data_dir, uas_home
 
 GITHUB_API_HOST = "api.github.com"
 BUILTIN_MIN_INTERVAL = {"habr.com": 10.0}
+BACKOFF_SECONDS = 60  # after HTTP 403 or 429 without a Retry-After
 
 
 class HttpError(Exception):
@@ -103,6 +104,7 @@ class Http:
         self._sleep = sleep
         self._now = now
         self._last: dict[str, float] = {}
+        self._blocked: dict[str, tuple[float, int]] = {}  # host -> (until, status): back off after 403/429
         self._opener = urllib.request.build_opener(_SafeRedirect(github_host))
 
     def _headers_for(self, url: str) -> dict[str, str]:
@@ -168,6 +170,11 @@ class Http:
             if cached is not None:
                 return cached
         host = _host(url)
+        blocked = self._blocked.get(host)
+        if blocked is not None:
+            if self._monotonic() < blocked[0]:
+                raise HttpError("backing off after HTTP %d" % blocked[1], blocked[1], url)
+            del self._blocked[host]
         self._throttle(host)
         request = urllib.request.Request(url, headers=self._headers_for(url))
         try:
@@ -184,6 +191,10 @@ class Http:
             if host == self.github_host and e.code in (403, 429) and remaining == 0:
                 raise RateLimited("rate limit exceeded", e.code, url,
                                   _int_or_none(e.headers.get("X-RateLimit-Reset"))) from None
+            if e.code in (403, 429):  # the host said stop: no more requests to it for a while
+                wait = _int_or_none(e.headers.get("Retry-After"))
+                wait = min(max(wait, 1), 3600) if wait is not None else BACKOFF_SECONDS
+                self._blocked[host] = (self._monotonic() + wait, e.code)
             raise HttpError("HTTP %d" % e.code, e.code, url) from None
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
             raise HttpError("request failed: %s" % e, None, url) from None

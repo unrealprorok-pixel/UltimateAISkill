@@ -1,0 +1,32 @@
+[
+ {
+  "id": 5159327,
+  "title": "Playwright flaky tests in CI: stop \"passed on retry\" going green (fails only in CI, part 3)",
+  "description": "Parts 1 and 2 were about why a test passes on your machine and fails in CI. Twelve causes so far,...",
+  "url": "https://dev.to/2unde/playwright-flaky-tests-in-ci-stop-passed-on-retry-going-green-fails-only-in-ci-part-3-3o4a",
+  "comments_count": 2,
+  "public_reactions_count": 5,
+  "positive_reactions_count": 5,
+  "published_timestamp": "2026-12-01T12:14:27Z"
+ },
+ {
+  "id": 5159466,
+  "title": "Who Validates the AI Validator?",
+  "description": "Following the previous post this are my thoughts about the tests written by AI.  We’ve all seen how...",
+  "url": "https://dev.to/roman_s_2bc6e7/who-validates-the-ai-validator-1k42",
+  "comments_count": 0,
+  "public_reactions_count": 0,
+  "positive_reactions_count": 0,
+  "published_timestamp": "2026-12-01T13:21:53Z"
+ },
+ {
+  "id": 5159547,
+  "title": "Why Your Browser Automation Clicks Delete After a Redesign",
+  "description": "An index selector does not break when a page changes. It keeps working, and presses a different...",
+  "url": "https://dev.to/aiget/why-your-browser-automation-clicks-delete-after-a-redesign-4ppl",
+  "comments_count": 0,
+  "public_reactions_count": 0,
+  "positive_reactions_count": 0,
+  "published_timestamp": "2026-12-01T12:54:47Z"
+ }
+]

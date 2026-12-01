@@ -36,7 +36,7 @@ def gh_routes(query="excel", per_page=10):
     return {gh_url(query, t, per_page): sample("github_excel_%s.json" % t) for t, _k in TOPICS}
 
 
-SKILLS_SH_SPEC = SourceSpec("skills_sh", "main", "https://skills.sh/api/search", True, True)
+SKILLS_SH_SPEC = SourceSpec("skills_sh", "main", "https://www.skills.sh/api/search", True, True)
 GITHUB_SPEC = SourceSpec("github", "main", "https://api.github.com/search/repositories", True, True)
 
 
@@ -71,7 +71,7 @@ class SkillsShTest(unittest.TestCase):
         self.assertEqual(len(got), 3)
 
     def test_query_is_url_encoded(self):
-        self.assertEqual(skills_sh_url("a b&c=d#x"), "https://skills.sh/api/search?q=a+b%26c%3Dd%23x")
+        self.assertEqual(skills_sh_url("a b&c=d#x"), "https://www.skills.sh/api/search?q=a+b%26c%3Dd%23x")
 
     def test_wrong_shape_is_a_failed_source_but_an_empty_list_is_not(self):
         for body in ("", "not json", "{not json", "[]", "[1]", "null", "5", '"x"', '{"skills": 5}',

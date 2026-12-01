@@ -34,6 +34,10 @@ class _Handler(BaseHTTPRequestHandler):
             headers = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1700000000"}
         elif self.path == "/missing":
             status = 404
+        elif self.path == "/stop429":
+            status, headers = 429, {"Retry-After": "30"}
+        elif self.path == "/stop403":
+            status = 403
         elif self.path == "/big":
             body = b"x" * 1000
         elif self.path == "/remaining":
@@ -118,6 +122,21 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(cm.exception.reset_at, 1700000000)
         self.assertEqual(h.github_remaining, 0)
 
+    def test_backs_off_after_429_and_403_without_asking_again(self):
+        clock = {"t": 100.0}
+        for path, status in (("/stop429", 429), ("/stop403", 403)):
+            h = self.make(monotonic=lambda: clock["t"], sleep=lambda s: None)
+            for _ in range(3):
+                with self.assertRaises(HttpError) as cm:
+                    h.get_text(self.url(path), use_cache=False)
+                self.assertEqual(cm.exception.status, status)
+            self.assertEqual(self.server.hits[path], 1)  # the other two never left
+            clock["t"] += 3601  # after the pause the host is asked again
+            with self.assertRaises(HttpError):
+                h.get_text(self.url(path), use_cache=False)
+            self.assertEqual(self.server.hits[path], 2)
+            self.server.hits[path] = 0
+
     def test_github_remaining_tracked(self):
         h = self.make(github_host="127.0.0.1")
         h.get_text(self.url("/remaining"))
@@ -128,6 +147,7 @@ class HttpTest(unittest.TestCase):
             self.http.get_json(self.url("/ratelimited"))
         self.assertNotIsInstance(cm.exception, RateLimited)
         self.assertIsNone(self.http.github_remaining)
+        self.http._blocked.clear()  # the 403 above made this host back off; not what is tested here
         self.http.get_text(self.url("/remaining"))
         self.assertIsNone(self.http.github_remaining)
 

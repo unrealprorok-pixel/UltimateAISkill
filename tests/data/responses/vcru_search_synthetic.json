@@ -1,0 +1,9 @@
+{
+ "_synthetic": true,
+ "_note": "api.vc.ru robots.txt: User-agent * Disallow: / (checked 2026-12-01), so nothing was fetched. Field names follow the osnova API v2.31 as remembered; not verified against a real answer.",
+ "result": {"items": [
+  {"type": "entry", "data": {"id": 100001, "title": "Playwright instead of Selenium: a team's notes", "url": "https://vc.ru/dev/100001-playwright-notes", "commentsCount": 12, "likes": {"summ": 30}}},
+  {"type": "entry", "data": {"id": 100002, "title": "Browser automation for sales reports", "url": "https://vc.ru/tech/100002-browser-automation", "commentsCount": 3, "likes": {"summ": 4}}},
+  {"type": "entry", "data": {"id": 100003, "title": "Off-site link", "url": "https://evil.example/x", "commentsCount": 0, "likes": {"summ": 0}}}
+ ]}
+}

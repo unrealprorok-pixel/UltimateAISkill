@@ -20,7 +20,7 @@ from .registry import (
     clean_text, count_or_none, normalize_repo, register, sanitize_candidate, valid_repo, valid_subpath,
 )
 
-SKILLS_SH_API = "https://skills.sh/api/search"
+SKILLS_SH_API = "https://www.skills.sh/api/search"
 GITHUB_TOPICS = (("claude-skills", "skill"), ("agent-skills", "skill"), ("claude-code-plugin", "plugin"))
 MAX_QUERY = 100
 
@@ -38,7 +38,7 @@ def _json_or_none(text: str):
 
 @register("skills_sh")
 class SkillsSh:
-    """``GET https://skills.sh/api/search?q=...`` -> ``skills[]{source, skillId, name, installs}``."""
+    """``GET https://www.skills.sh/api/search?q=...`` -> ``skills[]{source, skillId, name, installs}``."""
 
     id = "skills_sh"
     hosts = ("skills.sh",)
