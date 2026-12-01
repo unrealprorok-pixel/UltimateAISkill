@@ -13,23 +13,27 @@ from datetime import datetime, timedelta, timezone
 from ..http import RateLimited
 from ..models import Candidate, RepoRef
 from ..official import is_official_repo, load_official
+from . import matching
 from .registry import (  # noqa: F401  (re-exported: the framework's public names)
-    Provider, SourceSpec, build_providers, clean_text, count_or_none, load_sources, parse_time, register,
-    sanitize_candidate, valid_repo,
+    MAX_MATCHED, NAME_LIMIT, Provider, SourceSpec, build_providers, clean_text, count_or_none, load_sources,
+    parse_time, register, sanitize_candidate, valid_repo,
 )
 
 RATE_LIMIT_HINT = ("GitHub API rate limit reached. Sign in with gh auth login or set GITHUB_TOKEN "
                    "(or GH_TOKEN), then try again")
 MIN_MAIN = 5  # fewer merged candidates than this from the main sources: the extra sources are asked
-MAX_QUERIES = 3  # GitHub search allows 10 requests a minute without a token, 3 per query
+MAX_QUERIES = 6  # R32: phrases by meaning; the GitHub provider itself keeps to its search limit
 MAX_QUERY_LEN = 200
 MAX_PER_PROVIDER = 200
 RECENT_DAYS, STALE_DAYS = 180, 365
-PARTIAL_CODES = ("github_rate_limited", "source_partial", "source_budget_exhausted")
+PARTIAL_CODES = ("github_rate_limited", "source_partial", "source_budget_exhausted", "github_queries_capped")
 MARKS = ("official", "green", "yellow", "red")
 # Whose description wins when sources disagree: skill-level catalogs before repository-level text.
 DESCRIPTION_ORDER = ("aitmpl", "skillselion", "claudeskills_info", "skillsmp", "claude_plugins_dev",
-                     "claudepluginhub", "skillsllm", "hol", "skills_sh", "github")
+                     "claudepluginhub", "skillsllm", "hol", "skills_sh", "skills_sh_sitemap", "github")
+# R32: how much one phrase's best matched field adds to the score (at most RELEVANCE_CAP for all phrases)
+RELEVANCE = {"name": 1.0, "keywords": 0.6, "repo": 0.5, "description": 0.4, "readme": 0.2, "source": 0.2}
+RELEVANCE_CAP = 2.0
 
 
 def per_source(limit: int) -> int:
@@ -94,9 +98,10 @@ def merge(cands: list[Candidate]) -> list[Candidate]:
     for members in groups.values():
         first = members[0]
         merged = replace(first, sources=list(first.sources), categories=list(first.categories),
-                         flags=_merge_flags({}, first.flags))
+                         flags=_merge_flags({}, first.flags), matched=list(first.matched or [])[:MAX_MATCHED])
         for m in members[1:]:
             merged.sources = _union(merged.sources, m.sources)
+            merged.matched = _union(merged.matched, list(m.matched or []))[:MAX_MATCHED]
             merged.categories = _union(merged.categories, m.categories)
             merged.flags = _merge_flags(merged.flags, m.flags)
             merged.official = merged.official or m.official
@@ -113,11 +118,22 @@ def merge(cands: list[Candidate]) -> list[Candidate]:
 
 
 # ---- score and rank -------------------------------------------------------------------------------
+def relevance(c: Candidate) -> float:
+    """R32: for each phrase, the weight of its best matched field (name 1.0, keywords 0.6, repository 0.5,
+    description 0.4, found by the source elsewhere 0.2), summed and capped at ``RELEVANCE_CAP``."""
+    best: dict[str, float] = {}
+    for m in c.matched if isinstance(c.matched, list) else []:
+        if isinstance(m, dict) and isinstance(m.get("query"), str) and m.get("field") in RELEVANCE:
+            best[m["query"]] = max(best.get(m["query"], 0.0), RELEVANCE[m["field"]])
+    return min(RELEVANCE_CAP, sum(best.values()))
+
+
 def score(c: Candidate, now: datetime) -> float:
     """Starting weights (spec 6.3 leaves them to the implementation): 1.0*log10(1+installs) +
     0.8*log10(1+stars) + 0.5 for a commit in the last 180 days + 0.5 per curated list (at most 2) +
     0.5 for a community marketplace - 1.0 for no commit in over 365 days - 2.0 for an archived
-    repository. A missing field counts as 0; a missing or future date gives neither bonus nor penalty."""
+    repository, plus ``relevance`` (R32: how well the phrases matched). A missing field counts as 0; a
+    missing or future date gives neither bonus nor penalty."""
     total = math.log10(1 + (count_or_none(c.installs) or 0)) + 0.8 * math.log10(1 + (count_or_none(c.stars) or 0))
     flags = c.flags if isinstance(c.flags, dict) else {}
     when = parse_time(c.updated_at)
@@ -135,7 +151,7 @@ def score(c: Candidate, now: datetime) -> float:
         total += 0.5
     if flags.get("archived"):
         total -= 2.0
-    return total
+    return total + relevance(c)
 
 
 def rank(cands: list[Candidate], now: datetime) -> list[Candidate]:
@@ -191,9 +207,23 @@ def _partial(provider, pid, warnings) -> None:
             continue
 
 
+def _matched(q: str, prepared, c: Candidate) -> list[dict]:
+    """``matched`` for a candidate found by phrase ``q``: the fields its provider named (the phrase is
+    always ours, never the provider's text), else the fields where the phrase matches here, else
+    ``source`` (the source's own search found it in text we do not see)."""
+    fields = [m["field"] for m in c.matched]
+    if not fields:
+        name = [c.name, c.subpath.rsplit("/", 1)[-1]] if c.subpath else [c.name]
+        _points, fields = matching.match(prepared, {"name": name, "keywords": c.categories,
+                                                    "description": c.description})
+    query = clean_text(q, NAME_LIMIT)
+    return [{"query": query, "field": f} for f in dict.fromkeys(fields or ["source"])][:MAX_MATCHED]
+
+
 def _collect(queries, providers, limit, missing, warnings) -> list[Candidate]:
     """Every provider answers every query; a failure ends that provider and lists it as missing."""
     found: list[Candidate] = []
+    prepared = {q: matching.prepare(q) for q in queries}
     for provider in providers:
         pid = clean_text(getattr(provider, "id", ""), 40) or "unknown"
         hosts = tuple(h for h in (getattr(provider, "hosts", ()) or ()) if isinstance(h, str))
@@ -204,7 +234,7 @@ def _collect(queries, providers, limit, missing, warnings) -> list[Candidate]:
                 for c in (got if isinstance(got, list) else [])[:MAX_PER_PROVIDER]:
                     clean = sanitize_candidate(c, hosts)
                     if clean is not None:
-                        found.append(replace(clean, sources=[pid]))
+                        found.append(replace(clean, sources=[pid], matched=_matched(q, prepared[q], clean)))
         except RateLimited:
             missing.append(pid)
             if not any(w["code"] == "github_rate_limited" for w in warnings):

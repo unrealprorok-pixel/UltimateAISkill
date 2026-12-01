@@ -252,6 +252,37 @@ class FakeHttp:
         return json.loads(self.get_text(url, **kw))
 
 
+# ---- skills.sh sitemap fixtures (Task 21b) ------------------------------------------------------
+SKILLS_SH = "https://www.skills.sh"
+RESPONSES = ROOT / "tests" / "data" / "responses"
+SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
+
+
+def sitemap_xml(locs, root="urlset"):
+    """A sitemap (``urlset``) or a sitemap index (``sitemapindex``) listing ``locs``."""
+    item = "url" if root == "urlset" else "sitemap"
+    body = "".join("  <%s><loc>%s</loc></%s>\n" % (item, loc, item) for loc in locs)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n<%s xmlns="%s">\n%s</%s>\n' % (root, SITEMAP_NS, body, root)
+
+
+def skills_sh_site_routes(paths=None, *, robots=None):
+    """FakeHttp routes for skills.sh: robots.txt, the sitemap index and its skills sitemaps.
+
+    Without ``paths`` the recorded real samples are served: the real index (it lists misc, owners and two
+    skills sitemaps), the real head of the first skills sitemap, and an empty second one. With ``paths``
+    (``owner/repo/skill`` strings) the index lists one skills sitemap holding exactly those."""
+    robots_text = robots if robots is not None else (RESPONSES / "skills_sh_robots.txt").read_text(encoding="utf-8")
+    routes = {SKILLS_SH + "/robots.txt": robots_text}
+    if paths is None:
+        routes[SKILLS_SH + "/sitemap.xml"] = (RESPONSES / "skills_sh_sitemap_index.xml").read_bytes()
+        routes[SKILLS_SH + "/sitemap-skills-1.xml"] = (RESPONSES / "skills_sh_sitemap_skills_head.xml").read_bytes()
+        routes[SKILLS_SH + "/sitemap-skills-2.xml"] = sitemap_xml([])
+    else:
+        routes[SKILLS_SH + "/sitemap.xml"] = sitemap_xml([SKILLS_SH + "/sitemap-skills-1.xml"], "sitemapindex")
+        routes[SKILLS_SH + "/sitemap-skills-1.xml"] = sitemap_xml(["%s/%s" % (SKILLS_SH, p) for p in paths])
+    return routes
+
+
 # ---- GitHub fixtures (Task 12): FakeHttp routes for one repository at one commit ----------------
 GH_API = "https://api.github.com"
 GH_RAW = "https://raw.githubusercontent.com"

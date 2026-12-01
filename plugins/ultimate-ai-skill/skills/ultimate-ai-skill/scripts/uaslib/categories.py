@@ -19,6 +19,9 @@ from .search import SearchResult, finish, merge, run_search
 MATCH_KEYS = ("marketplace_category", "aitmpl", "sickn33", "skills_sh_topic")
 MAX_EN_QUERIES = 3  # asked of every catalog
 MAX_RU_QUERIES = 2  # asked of GitHub only: the catalogs are English
+# GitHub's share of the phrases (each phrase costs 3 searches): without a token 2 English + 1 Russian = 9
+# searches (GitHub allows 10 a minute), with a token 3 + 2 = 15 (30 a minute).
+GITHUB_PHRASES = {False: (2, 1), True: (3, 2)}
 RUN_LIMIT = 50  # each run keeps its best 50; the final list is cut to the user's limit after the merge
 _GROUP_ID = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
 _SUB_ID = re.compile(r"[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*\Z")
@@ -180,6 +183,27 @@ class _CategoryOnly:
                 if any(isinstance(x, str) and x.casefold() in self._wanted for x in (c.categories or []))]
 
 
+class _FirstPhrases:
+    """A provider that answers only the first ``n`` different phrases (later ones get no answer): GitHub's
+    share of the English pass, so that a Russian phrase still fits in its search limit."""
+
+    def __init__(self, provider, n: int):
+        self._provider, self._n, self._asked = provider, n, []
+        self.id = getattr(provider, "id", "")
+        self.hosts = getattr(provider, "hosts", ())
+
+    @property
+    def warnings(self):
+        return getattr(self._provider, "warnings", None)
+
+    def search(self, query: str, limit: int):
+        if query not in self._asked:
+            if len(self._asked) >= self._n:
+                return []
+            self._asked.append(query)
+        return self._provider.search(query, limit)
+
+
 def category_search(sub: Subcategory, providers: list, *, github_providers=(), marketplace_providers=(),
                     extra_providers=(), limit: int = 10, quick_check: int = 10, quick_check_fn=None,
                     hide_red: bool = True, official_list=None, curated=None,
@@ -187,9 +211,10 @@ def category_search(sub: Subcategory, providers: list, *, github_providers=(), m
     """The candidates of one subcategory (R11).
 
     1. ``queries_en`` (up to 3) over ``providers`` (every catalog and marketplace; ``extra_providers``
-       when they found little);
-    2. ``queries_ru`` (up to 2) over ``github_providers`` only, skipped once GitHub said it has no more
-       requests (the limit is shared, asking again only wastes them);
+       when they found little); a provider that is also in ``github_providers`` gets only the first 2
+       of them without a token (3 with one: ``has_token``);
+    2. ``queries_ru`` (1 without a token, 2 with one) over ``github_providers`` only, skipped once GitHub
+       said it has no more requests (the limit is shared, asking again only wastes them);
     3. ``match["marketplace_category"]`` as queries over ``marketplace_providers``, keeping only
        candidates whose own category equals one of the values (case-insensitive; filtered before the cut).
 
@@ -217,12 +242,16 @@ def category_search(sub: Subcategory, providers: list, *, github_providers=(), m
         _add_warnings(warnings, res.warnings)
         return res
 
-    main = run(sub.queries_en[:MAX_EN_QUERIES], providers, extra_providers=extra_providers)
+    github = list(github_providers)
+    token = any(getattr(p, "has_token", False) is True for p in github)
+    n_en, n_ru = GITHUB_PHRASES[token]
+    ids = {id(p) for p in github}
+    english = [_FirstPhrases(p, n_en) if id(p) in ids else p for p in providers]
+    main = run(sub.queries_en[:MAX_EN_QUERIES], english, extra_providers=extra_providers)
     found += main.candidates if main else []
     limited = any(w.get("code") == "github_rate_limited" for w in warnings)
-    github = list(github_providers)
     if github and sub.queries_ru and not limited:
-        ru = run(sub.queries_ru[:MAX_RU_QUERIES], github)
+        ru = run(sub.queries_ru[:min(n_ru, MAX_RU_QUERIES)], github)
         found += ru.candidates if ru else []
     values = [v for v in sub.match.get("marketplace_category", []) if isinstance(v, str)]
     wanted = {v.casefold() for v in values}

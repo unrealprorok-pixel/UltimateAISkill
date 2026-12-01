@@ -158,7 +158,11 @@ class MarketplaceMappingTest(unittest.TestCase):
         ]
         got = {c.name for c in inline(plugins).search("spreadsheet", 10)}
         self.assertEqual(got, {"beta", "gamma", "delta"})
-        self.assertEqual({c.name for c in inline(plugins).search("EXCEL", 10)}, {"delta"})
+        # R32: excel and spreadsheet are synonyms; the entry that names the word itself ranks first
+        excel = inline(plugins).search("EXCEL", 10)
+        self.assertEqual({c.name for c in excel}, {"beta", "gamma", "delta"})
+        self.assertEqual(excel[0].name, "delta")
+        self.assertEqual(excel[0].matched, [{"query": "EXCEL", "field": "keywords"}])
         self.assertEqual({c.name for c in inline(plugins).search("alpha", 10)}, {"alpha"})
         self.assertEqual(inline(plugins).search("   ", 10), [])
         self.assertEqual(inline(plugins).search("spreadsheet excel", 10)[0].name, "delta")  # all words must occur

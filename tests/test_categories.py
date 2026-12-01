@@ -247,10 +247,18 @@ class CategorySearchTest(unittest.TestCase):
             return {"mark": "red" if c.repo == "b/two" else "green", "reason": "r"}
         res = self.run_cat([catalog, gh], [gh], [], quick_check=10, quick_check_fn=check)
         self.assertEqual(catalog.calls, ["tiktok", "reels", "youtube shorts"])  # up to 3 English phrases
-        self.assertEqual(gh.calls, ["tiktok", "reels", "youtube shorts", "короткие видео", "тикток"])  # + 2 Russian
+        # without a token GitHub gets 2 English phrases and 1 Russian one: 9 searches of its 10 a minute
+        self.assertEqual(gh.calls, ["tiktok", "reels", "короткие видео"])
         self.assertEqual(sorted(c.repo for c in res.candidates), ["a/one", "c/three"])
         self.assertEqual(res.hidden_red, 1)
         self.assertEqual(sorted(checked), ["a/one", "b/two", "c/three"])
+
+    def test_with_a_token_github_gets_three_english_and_two_russian_phrases(self):
+        catalog = Fake("aitmpl", [cand("a/one")])
+        gh = Fake("github", [cand("c/three")])
+        gh.has_token = True
+        self.run_cat([catalog, gh], [gh], [])
+        self.assertEqual(gh.calls, ["tiktok", "reels", "youtube shorts", "короткие видео", "тикток"])
 
     def test_show_red_when_hide_red_is_off(self):
         catalog = Fake("aitmpl", [cand("a/one"), cand("b/two")])
@@ -430,8 +438,27 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(out["candidates"], [])
         searches = [u for u in http.requests if u.startswith("https://api.github.com/search/")]
-        self.assertEqual(len(searches), 15)  # (3 English + 2 Russian queries) x 3 topics
-        self.assertEqual(len(set(searches)), 15)
+        self.assertEqual(len(searches), 9)  # no token: (2 English + 1 Russian queries) x 3 topics
+        self.assertEqual(len(set(searches)), 9)
+        for u in searches:
+            self.assertIn("in%3Aname%2Cdescription%2Ctopics%2Creadme", u)
+
+    def test_search_category_with_a_token_asks_github_fifteen_times(self):
+        from tests.test_search import marketplace_routes
+        from uaslib.search.providers_main import AITMPL_API
+
+        class TokenGithub(AnyGithub):
+            github_token = "t"
+        cli = load_cli()
+        routes = {AITMPL_API: {"components": {"skills": []}}}
+        routes.update(marketplace_routes())
+        http = TokenGithub(routes)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"UAS_HOME": tmp}):
+            code, out = run_cli_inproc(cli, ["search", "--category", "video.shorts", "--quick-check", "0"],
+                                       gh=GitHub(http))
+        self.assertEqual(code, 0, out)
+        searches = [u for u in http.requests if u.startswith("https://api.github.com/search/")]
+        self.assertEqual(len(set(searches)), 15)  # (3 English + 2 Russian queries) x 3 topics
 
 
 if __name__ == "__main__":

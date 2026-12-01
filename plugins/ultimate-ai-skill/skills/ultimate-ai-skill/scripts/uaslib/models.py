@@ -86,6 +86,8 @@ class Candidate:
     # "curated": [...], "community_marketplace": "...", "third_party_risk": [...], "archived": bool
     flags: dict = field(default_factory=dict)
     quick_check: dict | None = None  # result of meta: {"mark","reason"}
+    # which search phrase matched which field: [{"query", "field"}] (search.matching.FIELDS), capped
+    matched: list = field(default_factory=list)
 
 
 def to_jsonable(obj: Any) -> Any:

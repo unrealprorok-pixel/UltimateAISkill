@@ -29,7 +29,10 @@ def sample(name):
 
 
 def gh_url(query, topic, per_page=10):
-    return GitHub.search_repos_url('"%s" topic:%s' % (query, topic), per_page, sort="stars")
+    # GitHub repository search: the quoted phrase in the name, description, topics or README of
+    # repositories with the topic (docs.github.com, "Searching for repositories", checked 2026-12-01)
+    return GitHub.search_repos_url('"%s" in:name,description,topics,readme topic:%s' % (query, topic), per_page,
+                                   sort="stars")
 
 
 def gh_routes(query="excel", per_page=10):
@@ -252,6 +255,60 @@ class GitHubProviderTest(unittest.TestCase):
         for c in res.candidates:
             self.assertRegex(c.repo, REPO_RE)
             self.assertTrue(c.url.startswith("https://"))
+
+
+class GitHubBudgetAndMeaningTest(unittest.TestCase):
+    """R32: more phrases per search, within GitHub's search limit (10 a minute without a token, 30 with)."""
+
+    class TokenHttp(FakeHttp):
+        github_token = "t"
+
+    def routes(self, queries):
+        return {gh_url(q, t, n): {"items": []} for q in queries for t, _k in TOPICS for n in (10, per_source(5),
+                                                                                            per_source(10))}
+
+    def test_without_a_token_only_the_first_three_phrases_reach_github(self):
+        qs = ["q1", "q2", "q3", "q4", "q5", "q6"]
+        p = github(self.routes(qs))
+        for q in qs[:3]:
+            p.search(q, 10)
+            self.assertEqual(p.warnings, [])
+        self.assertEqual(p.search("q4", 10), [])
+        self.assertEqual([w["code"] for w in p.warnings], ["github_queries_capped"])
+        p.search("q1", 10)  # a phrase already asked is not a new one
+        self.assertEqual(len(p.http.requests), 9 + 3)
+        res = run_search(qs, [github(self.routes(qs))], limit=10)
+        self.assertEqual([w["code"] for w in res.warnings], ["github_queries_capped"])
+        self.assertEqual(res.warnings[0]["source"], "github")
+
+    def test_with_a_token_six_phrases(self):
+        qs = ["q1", "q2", "q3", "q4", "q5", "q6"]
+        http = self.TokenHttp(self.routes(qs))
+        p = GitHubSearch(GITHUB_SPEC, http, GitHub(http))
+        res = run_search(qs + ["q7"], [p], limit=5)
+        self.assertEqual(len(http.requests), 18)
+        self.assertEqual(res.warnings, [])
+
+    def test_matched_fields_of_github_candidates(self):
+        item = {"full_name": "a/excel-kit", "name": "excel-kit", "html_url": "https://github.com/a/excel-kit",
+                "description": "Spreadsheet helper", "topics": ["claude-skills", "xlsx"], "stargazers_count": 1}
+        other = dict(item, full_name="b/other", name="other", description="Nothing", topics=["claude-skills"])
+        routes = {gh_url("excel", "claude-skills", 10): {"items": [item, other]},
+                  gh_url("excel", "agent-skills", 10): {"items": []},
+                  gh_url("excel", "claude-code-plugin", 10): {"items": []}}
+        got = {c.repo: c.matched for c in github(routes).search("excel", 10)}
+        self.assertEqual(got["a/excel-kit"], [{"query": "excel", "field": f} for f in ("name", "keywords", "description")])
+        self.assertEqual(got["b/other"], [{"query": "excel", "field": "readme"}])  # GitHub found it elsewhere
+
+
+class LocalMatchingTest(unittest.TestCase):
+    def test_aitmpl_uses_synonyms_and_reports_matched(self):
+        p = aitmpl({AITMPL_API: sample("aitmpl_excel.json")})
+        got = p.search("spreadsheet", 10)
+        self.assertIn("excel-analysis", [c.name for c in got])
+        first = p.search("excel", 10)[0]
+        self.assertEqual(first.name, "excel-analysis")
+        self.assertEqual(first.matched[0], {"query": "excel", "field": "name"})
 
 
 class WarningsCarryOverTest(unittest.TestCase):
@@ -614,7 +671,8 @@ class AggregatorShapeTest(unittest.TestCase):
         cases = (
             (lambda b: parse_skillselion(b, 20), sk, 3),
             (lambda b: parse_claudeskills_info(b, "skill", 20), cs, 2),
-            (lambda b: parse_aitmpl(b, "excel", 20), at, 5),
+            # R32: words, not substrings: "excellence" and "excellent" no longer match "excel" ("excels" does)
+            (lambda b: parse_aitmpl(b, "excel", 20), at, 2),
         )
         for parse, items, expected in cases:
             want = parse(items)
@@ -625,7 +683,7 @@ class AggregatorShapeTest(unittest.TestCase):
         for envelope in (lambda i: i, lambda i: {"data": i}, lambda i: {"items": i}, lambda i: {"listings": i}):
             text = json.dumps(envelope(sk))
             self.assertEqual(len(skillselion({skillselion_url("excel", 10): text}).search("excel", 10)), 3)
-            self.assertEqual(len(aitmpl({AITMPL_API: json.dumps(envelope(at))}).search("excel", 10)), 5)
+            self.assertEqual(len(aitmpl({AITMPL_API: json.dumps(envelope(at))}).search("excel", 10)), 2)
             routes = {claudeskills_url("excel", k, 50): json.dumps(envelope(cs)) for k in ("skill", "plugin")}
             self.assertEqual(len(claudeskills(routes).search("excel", 50)), 2)  # one per repository: merged
 

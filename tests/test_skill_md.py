@@ -207,7 +207,46 @@ class SkillMdTest(unittest.TestCase):
                 self.assertIn("never propose", low)
 
     def test_skill_md_is_concise(self):
-        self.assertLessEqual(len(SKILL_MD.read_text("utf-8").splitlines()), 500)
+        self.assertLessEqual(len(SKILL_MD.read_text("utf-8").splitlines()), 450)
+
+    # ---- Task 21b: carried text fixes (Task 22 re-review N1, N2, trailing backslash) -------------
+    def test_a_request_made_before_the_red_verdict_does_not_count(self):
+        rule = " ".join(_between(SKILL_MD.read_text("utf-8"), "6. **🔴 is a refusal.**", "\n7. **").split()).lower()
+        for words in ("before the verdict", "does not count", "show the verdict first", "asks again after"):
+            self.assertIn(words, rule)
+        guide = " ".join(_between((REF_DIR / "verdict-guide.md").read_text("utf-8"), "### Overriding 🔴",
+                                  "\n## ").split()).lower()
+        self.assertIn("before the verdict", guide)
+
+    def test_rule_8_shape_names_the_rebuilt_form_and_the_trailing_backslash(self):
+        rule = " ".join(_between(SKILL_MD.read_text("utf-8"), "8. **Build commands safely.**", "\n9. **").split())
+        self.assertIn("owner/repo --skill <name> [--ref <branch>]", rule)
+        self.assertIn("trailing backslash", rule.lower())
+
+    # ---- Task 21b: search by meaning, skills.sh catalog ------------------------------------------
+    def test_search_expansion_and_reranking_rules(self):
+        body = " ".join(SKILL_MD.read_text("utf-8").split()).lower()
+        for words in ("3 to 6 english", "russian", "re-rank", "matched", "never invent", "drop"):
+            self.assertIn(words, body, words)
+        guide = " ".join((REF_DIR / "search-guide.md").read_text("utf-8").split()).lower()
+        for words in ("synonyms", "file formats", "first three", "re-rank", "matched", "never invent"):
+            self.assertIn(words, guide, words)
+
+    def test_skills_sh_catalog_and_its_own_installer(self):
+        body = " ".join(SKILL_MD.read_text("utf-8").split())
+        self.assertIn("skills_sh_listed", body)
+        self.assertIn("DISABLE_TELEMETRY=1", body)
+        low = body.lower()
+        for words in ("only if the user asks", "latest version", "not the one we scanned", "telemetry"):
+            self.assertIn(words, low, words)
+        guide = " ".join((REF_DIR / "search-guide.md").read_text("utf-8").split()).lower()
+        self.assertIn("sitemap", guide)
+        self.assertIn("skills.sh search (permission requested)", guide)
+
+    def test_search_takes_up_to_six_phrases(self):
+        body = " ".join(SKILL_MD.read_text("utf-8").split())
+        self.assertIn("up to 6 phrases", body)
+        self.assertNotIn("up to 3 phrases", body)
 
     # ---- our own scanner finds nothing serious in them (R13) ------------------------------------
     def test_docs_pass_our_own_scanner(self):

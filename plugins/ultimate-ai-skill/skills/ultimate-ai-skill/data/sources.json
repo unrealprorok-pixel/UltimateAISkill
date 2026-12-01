@@ -10,6 +10,23 @@
       "note": "installs; search by q. OFF: robots.txt disallows /api/; awaiting permission from skills.sh maintainers (vercel-labs/skills#1801). The apex skills.sh redirects (308) to www.skills.sh"
     },
     {
+      "id": "skills_sh_sitemap",
+      "tier": "main",
+      "url": "https://www.skills.sh/sitemap.xml",
+      "documented": true,
+      "enabled": true,
+      "min_interval": 0.5,
+      "note": "the skills.sh catalog through its public sitemap (sitemap-skills-N.xml), searched locally: the query is never sent. robots.txt (checked 2026-12-01) advertises this sitemap and allows everything except /internal/, /debug-security/, /search, /api/; it is read first and obeyed. Turn off here if skills.sh objects (user decision R31, 2026-12-01)"
+    },
+    {
+      "id": "skills_sh_pages",
+      "tier": "extra",
+      "url": "https://www.skills.sh/",
+      "documented": false,
+      "enabled": true,
+      "note": "public skill pages /<owner>/<repo>/<skill> of the best few sitemap matches: install count and description from the page's own JSON-LD (server-rendered, checked 2026-12-01). At most 5 per phrase and 10 per search, a day of cache, stop for a day at the first 403/429. Turn off here to stop page reads (descriptions then come from SKILL.md on GitHub)"
+    },
+    {
       "id": "skillselion",
       "tier": "main",
       "url": "https://skillselion.com/api/v1/listings",

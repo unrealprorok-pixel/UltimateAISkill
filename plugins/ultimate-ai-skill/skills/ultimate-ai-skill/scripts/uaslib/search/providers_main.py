@@ -15,13 +15,21 @@ import urllib.parse
 
 from ..http import HttpError, RateLimited
 from ..models import Candidate
-from . import RATE_LIMIT_HINT, merge
+from . import RATE_LIMIT_HINT, matching, merge
 from .registry import (
     clean_text, count_or_none, normalize_repo, register, sanitize_candidate, valid_repo, valid_subpath,
 )
 
 SKILLS_SH_API = "https://www.skills.sh/api/search"
 GITHUB_TOPICS = (("claude-skills", "skill"), ("agent-skills", "skill"), ("claude-code-plugin", "plugin"))
+# GitHub repository search looks at name, description and topics by default; README text only when asked
+# (docs.github.com "Searching for repositories", the in: qualifier, checked 2026-12-01).
+GITHUB_IN = "in:name,description,topics,readme"
+# Phrases one search run sends to GitHub: each costs len(GITHUB_TOPICS) = 3 searches, and GitHub allows 10
+# searches a minute without a token (3 phrases = 9) and 30 with one (6 phrases = 18).
+GITHUB_PHRASES_ANONYMOUS, GITHUB_PHRASES_TOKEN = 3, 6
+GITHUB_CAPPED_HINT = ("GitHub was searched for the first %d phrases only, to stay within its search limit "
+                      "without a token; sign in with gh auth login or set GITHUB_TOKEN (or GH_TOKEN) to search more")
 MAX_QUERY = 100
 
 
@@ -84,8 +92,11 @@ def _github_query(query: str) -> str:
 
 @register("github")
 class GitHubSearch:
-    """Three topic searches (`"<q>" topic:...`) through ``GitHub.search_repos``, most starred first.
-    Archived repositories stay in the list with ``flags["archived"]`` (the score takes 2 points off)."""
+    """Three topic searches (`"<q>" in:name,description,topics,readme topic:...`) through
+    ``GitHub.search_repos``, most starred first. Archived repositories stay in the list with
+    ``flags["archived"]`` (the score takes 2 points off). One instance (one search run) sends at most
+    ``max_phrases`` different phrases: 3 without a token, 6 with one; later ones get no answer and a
+    ``github_queries_capped`` warning."""
 
     id = "github"
     hosts = ()  # github.com is known to everyone
@@ -95,18 +106,29 @@ class GitHubSearch:
         # The Provider protocol returns only a list, so a partial failure is reported through this
         # attribute: ``run_search`` reads it right after each ``search`` call (warning dicts).
         self.warnings: list[dict] = []
+        self.has_token = bool(getattr(http, "github_token", None))
+        self.max_phrases = GITHUB_PHRASES_TOKEN if self.has_token else GITHUB_PHRASES_ANONYMOUS
+        self._asked: list[str] = []
 
     def search(self, query: str, limit: int) -> list[Candidate]:
         self.warnings = []
         phrase = _github_query(query)
         if not phrase:
             return []
+        if phrase.lower() not in self._asked:
+            if len(self._asked) >= self.max_phrases:
+                self.warnings.append({"code": "github_queries_capped", "source": self.id,
+                                      "message": GITHUB_CAPPED_HINT % self.max_phrases})
+                return []
+            self._asked.append(phrase.lower())
+        prepared = matching.prepare(phrase)
         found: list[Candidate] = []
         failure: HttpError | None = None
         succeeded = 0
         for topic, kind in GITHUB_TOPICS:
             try:
-                items = self.gh.search_repos('"%s" topic:%s' % (phrase, topic), per_page=limit, sort="stars")
+                items = self.gh.search_repos('"%s" %s topic:%s' % (phrase, GITHUB_IN, topic), per_page=limit,
+                                             sort="stars")
             except (ValueError, RecursionError):  # an unreadable body: nothing from this topic
                 continue
             except HttpError as e:  # one topic failing keeps what the others found
@@ -116,7 +138,7 @@ class GitHubSearch:
                 continue
             succeeded += 1
             for item in items:
-                c = self._candidate(item, kind)
+                c = self._candidate(item, kind, query, prepared)
                 if c is not None:
                     found.append(c)
         if failure is not None:
@@ -131,15 +153,20 @@ class GitHubSearch:
         merged.sort(key=lambda c: -(c.stars or 0))  # stable: ties keep the order found
         return merged[:limit]
 
-    def _candidate(self, item, kind: str) -> Candidate | None:
+    def _candidate(self, item, kind: str, query: str = "", prepared=None) -> Candidate | None:
         repo = item.get("full_name")
         if not valid_repo(repo):
             return None
         flags = {"archived": item["archived"]} if isinstance(item.get("archived"), bool) else {}
+        name = item.get("name") if isinstance(item.get("name"), str) else repo.split("/")[1]
+        topics = item.get("topics") if isinstance(item.get("topics"), list) else []
+        description = item.get("description") if isinstance(item.get("description"), str) else ""
+        # where the phrase is: name, topics, description; else GitHub found it in the README
+        _p, fields = matching.match(prepared, {"name": name, "keywords": topics, "description": description})
         return sanitize_candidate(Candidate(
-            name=item.get("name") if isinstance(item.get("name"), str) else repo.split("/")[1], kind=kind,
-            repo=repo, url=item.get("html_url"), description=item.get("description"), sources=[self.id],
-            stars=item.get("stargazers_count"), updated_at=item.get("pushed_at"), flags=flags), self.hosts)
+            name=name, kind=kind, repo=repo, url=item.get("html_url"), description=description,
+            sources=[self.id], stars=item.get("stargazers_count"), updated_at=item.get("pushed_at"), flags=flags,
+            matched=[{"query": query, "field": f} for f in fields or ["readme"]]), self.hosts)
 
 
 # ---- aggregators ----------------------------------------------------------------------------------
@@ -439,26 +466,27 @@ def _aitmpl_location(item: dict) -> tuple[str, str] | None:
 
 
 def parse_aitmpl(data, query: str, limit: int, source_id: str = "aitmpl", hosts=("www.aitmpl.com",)) -> list[Candidate]:
-    """The pure parser and the local search. Ranking: 5 for the whole phrase in the name, then per word 3
-    for the name, 2 for the category, 1 for the description; ties by downloads, then id: the same order
-    on every run. At most ``MAX_CATALOG_ITEMS`` entries are looked at."""
-    words = _query_text(query).lower().split()[:8]
-    if not words:
+    """The pure parser and the local search by meaning (``matching``: every word of the phrase, or one of
+    its synonyms, in the name, the category or the description; name 3, category 2, description 1).
+    Ties by downloads, then id: the same order on every run. At most ``MAX_CATALOG_ITEMS`` entries are
+    looked at."""
+    prepared = matching.prepare(_query_text(query))
+    if prepared is None:
         return []
-    phrase = " ".join(words)
     scored = []
     for item in (_items(data) or [])[:MAX_CATALOG_ITEMS]:
         if not isinstance(item, dict) or _kind(item.get("type"), None) is None:
             continue
-        name, category = _str(item.get("name")).lower(), _str(item.get("category")).lower()
-        desc = _str(item.get("description"))[:2000].lower()
-        if not all(w in name or w in category or w in desc for w in words):
+        name, category = _str(item.get("name")), _str(item.get("category"))
+        points, fields = matching.match(prepared, {"name": name, "keywords": category,
+                                                   "description": _str(item.get("description"))[:2000]})
+        if not points:
             continue
-        points = (5 if phrase in name else 0) + sum(3 if w in name else 2 if w in category else 1 for w in words)
-        scored.append((-points, -(count_or_none(item.get("downloads")) or 0), _str(item.get("id")), name, item))
+        scored.append((-points, -(count_or_none(item.get("downloads")) or 0), _str(item.get("id")), name.lower(),
+                       item, fields))
     scored.sort(key=lambda t: t[:4])
     out: list[Candidate] = []
-    for _p, _d, _i, _n, item in scored:
+    for _p, _d, _i, _n, item, fields in scored:
         if len(out) >= limit:
             break
         where = _aitmpl_location(item)
@@ -472,7 +500,8 @@ def parse_aitmpl(data, query: str, limit: int, source_id: str = "aitmpl", hosts=
             name=_str(item.get("name")), kind=_kind(item.get("type"), "skill"), repo=where[0], subpath=where[1],
             url=_str(urls.get("page")), description=_str(item.get("description")), sources=[source_id],
             installs=item.get("downloads"), categories=[category] if category else [],
-            flags={"third_party_risk": risk} if risk else {}), hosts)
+            flags={"third_party_risk": risk} if risk else {},
+            matched=[{"query": query, "field": f} for f in fields]), hosts)
         if c is not None:
             out.append(c)
     return out

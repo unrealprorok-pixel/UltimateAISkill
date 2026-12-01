@@ -30,6 +30,8 @@ REASON_LIMIT = 300
 MAX_CATEGORIES = 10
 MAX_FLAG_ITEMS = 20
 MAX_FLAGS = 20
+MAX_MATCHED = 8  # (query, field) pairs kept per candidate
+MATCH_FIELDS = ("name", "keywords", "repo", "description", "readme", "source")  # search.matching.FIELDS
 
 _ID_RE = re.compile(r"[a-z0-9_]{1,40}\Z", re.ASCII)
 _OWNER_RE = re.compile(_OWNER, re.ASCII)
@@ -101,7 +103,7 @@ def load_sources(path: Path | None = None) -> list[SourceSpec]:
 # ---- provider registration ------------------------------------------------------------------------
 PROVIDER_CLASSES: dict[str, type] = {}
 # Modules that register providers on import; later tasks add theirs here.
-_PROVIDER_MODULES = ("providers_main", "providers_mkt", "providers_extra")
+_PROVIDER_MODULES = ("providers_main", "providers_mkt", "providers_extra", "providers_skills_sh")
 
 
 def register(source_id: str):
@@ -251,6 +253,21 @@ def _flags(flags) -> dict:
     return out
 
 
+def clean_matched(items) -> list[dict]:
+    """``[{"query", "field"}]`` with a known field and a short one-line query; duplicates and anything
+    else dropped, at most ``MAX_MATCHED``."""
+    out: list[dict] = []
+    for m in (items if isinstance(items, (list, tuple)) else [])[:MAX_MATCHED * 4]:
+        if not isinstance(m, dict) or m.get("field") not in MATCH_FIELDS:
+            continue
+        entry = {"query": clean_text(m.get("query"), NAME_LIMIT), "field": m["field"]}
+        if entry not in out:
+            out.append(entry)
+        if len(out) >= MAX_MATCHED:
+            break
+    return out
+
+
 def sanitize_candidate(c, extra_hosts=()) -> Candidate | None:
     """A cleaned copy of ``c``, or None when it cannot be trusted as an installable repository.
 
@@ -277,4 +294,4 @@ def sanitize_candidate(c, extra_hosts=()) -> Candidate | None:
         url=safe_url(c.url, hosts) or "https://github.com/" + c.repo,
         description=clean_text(c.description, DESCRIPTION_LIMIT), sources=sources,
         installs=count_or_none(c.installs), stars=count_or_none(c.stars), updated_at=stamp, official=False,
-        categories=categories, flags=_flags(c.flags), quick_check=None)
+        categories=categories, flags=_flags(c.flags), quick_check=None, matched=clean_matched(c.matched))

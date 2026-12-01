@@ -17,6 +17,7 @@ import urllib.parse
 
 from ..http import HttpError
 from ..models import Candidate
+from . import matching
 from .providers_main import _github_ref, _json_or_none, _query_text, _risk, _str
 from .registry import normalize_repo, register, sanitize_candidate, valid_repo, valid_subpath
 
@@ -148,17 +149,13 @@ def _keywords(entry: dict) -> str:
         value = entry.get(key)
         if isinstance(value, list):
             out += [v for v in value[:30] if isinstance(v, str)]
-    return " ".join(out).lower()[:500]
+    return " ".join(out)[:500]
 
 
-def _points(words: list[str], name: str, category: str, desc: str, keys: str) -> int:
-    """0 when some word occurs nowhere. Else 5 for the whole phrase in the name, per word 3 for the name,
-    2 for the category or keywords, 1 for the description (the order of the aitmpl search)."""
-    if not all(w in name or w in category or w in keys or w in desc for w in words):
-        return 0
-    phrase = " ".join(words)
-    return (5 if phrase in name else 0) + sum(
-        3 if w in name else 2 if (w in category or w in keys) else 1 for w in words)
+def _points(prepared, name: str, category: str, desc: str, keys: str) -> tuple[float, list[str]]:
+    """``(points, matched fields)`` by meaning (``matching``): every word of the phrase, or a synonym, in
+    the name (3), the category or keywords (2) or the description (1); ``(0.0, [])`` otherwise."""
+    return matching.match(prepared, {"name": name, "keywords": [category, keys], "description": desc})
 
 
 def _finish(scored: list, limit: int) -> list[Candidate]:
@@ -173,14 +170,15 @@ def _finish(scored: list, limit: int) -> list[Candidate]:
     return out
 
 
-def _candidate(entry: dict, repo: str, sub: str, kind: str, source_id: str, market: str, flags=None) -> Candidate | None:
+def _candidate(entry: dict, repo: str, sub: str, kind: str, source_id: str, market: str, flags=None,
+               matched=()) -> Candidate | None:
     category = _str(entry.get("category"))
     where = "https://github.com/%s%s" % (repo, "/tree/HEAD/" + sub if sub else "")
     return sanitize_candidate(Candidate(
         name=_str(entry.get("name")) or _str(entry.get("displayName")), kind=kind, repo=repo, subpath=sub, url=where,
         description=_str(entry.get("description"))[:2000], sources=[source_id],
         categories=[category] if category else [],
-        flags=dict(flags or {}, community_marketplace=market)), HOSTS)
+        flags=dict(flags or {}, community_marketplace=market), matched=list(matched)), HOSTS)
 
 
 # ---- marketplace.json -----------------------------------------------------------------------------
@@ -192,16 +190,16 @@ def _plugins(data):
 
 def parse_marketplace(data, query: str, limit: int, source_id: str, market: str, codex: bool = False) -> list[Candidate]:
     """The pure parser and the local search over one marketplace file; anything odd gives ``[]``."""
-    words = _words(query)
+    prepared = matching.prepare(_query_text(query))
     plugins = _plugins(data)
-    if not words or plugins is None or not valid_repo(market):
+    if prepared is None or plugins is None or not valid_repo(market):
         return []
     scored = []
     for entry in plugins[:MAX_ENTRIES]:
         if not isinstance(entry, dict):
             continue
-        name, category = _str(entry.get("name")).lower(), _str(entry.get("category")).lower()
-        pts = _points(words, name, category, _str(entry.get("description"))[:2000].lower(), _keywords(entry))
+        name, category = _str(entry.get("name")), _str(entry.get("category"))
+        pts, fields = _points(prepared, name, category, _str(entry.get("description"))[:2000], _keywords(entry))
         if not pts:
             continue
         policy = entry.get("policy")
@@ -210,7 +208,8 @@ def parse_marketplace(data, query: str, limit: int, source_id: str, market: str,
         where = _source_location(entry, market, codex)
         if where is None:
             continue
-        c = _candidate(entry, where[0], where[1], "plugin", source_id, market)
+        c = _candidate(entry, where[0], where[1], "plugin", source_id, market,
+                       matched=[{"query": query, "field": f} for f in fields])
         if c is not None:
             scored.append((pts, c))
     return _finish(scored, limit)
@@ -260,22 +259,23 @@ def parse_sickn33_index(data, query: str, limit: int, source_id: str, market: st
     """``skills_index.json``: a list of ``{id, path, category, name, description, risk, tags}`` whose
     ``path`` is a folder of the repository itself. ``category`` becomes ``categories``; the index's own
     ``risk`` word is kept as ``third_party_risk`` information (it can only raise caution)."""
-    words = _words(query)
+    prepared = matching.prepare(_query_text(query))
     entries = _index_entries(data)
-    if not words or entries is None or not valid_repo(market):
+    if prepared is None or entries is None or not valid_repo(market):
         return []
     scored = []
     for entry in entries[:MAX_ENTRIES]:
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             continue
-        name, category = (_str(entry.get("name")) or _str(entry.get("id"))).lower(), _str(entry.get("category")).lower()
-        pts = _points(words, name, category, _str(entry.get("description"))[:2000].lower(), _keywords(entry))
+        name, category = (_str(entry.get("name")) or _str(entry.get("id"))), _str(entry.get("category"))
+        pts, fields = _points(prepared, name, category, _str(entry.get("description"))[:2000], _keywords(entry))
         sub = _folder(entry["path"], need_dot_slash=False)
         if not pts or not sub:  # an empty path would be the whole repository, not one skill
             continue
         risk = _risk(source_id, entry.get("risk"))
         c = _candidate(dict(entry, name=_str(entry.get("name")) or _str(entry.get("id"))), market, sub, "skill",
-                       source_id, market, {"third_party_risk": risk} if risk else None)
+                       source_id, market, {"third_party_risk": risk} if risk else None,
+                       matched=[{"query": query, "field": f} for f in fields])
         if c is not None:
             scored.append((pts, c))
     return _finish(scored, limit)

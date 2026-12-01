@@ -531,7 +531,7 @@ def build_parser() -> argparse.ArgumentParser:
     rev.add_argument("target")
     rev.set_defaults(func=cmd_reviews)
     search = sub.add_parser("search", help="look for skills and plugins in the catalogs and on GitHub")
-    search.add_argument("query", nargs="*", help="what to look for (several phrases: synonyms)")
+    search.add_argument("query", nargs="*", help="what to look for: up to 6 phrases (synonyms, tools, file formats)")
     search.add_argument("--category", default=None, metavar="ID", help="search a subcategory (id or name, e.g. video.shorts)")
     search.add_argument("--show-red", action="store_true", help="with --category: keep candidates whose quick check is red")
     search.add_argument("--quick-check", type=int, default=None, metavar="N",

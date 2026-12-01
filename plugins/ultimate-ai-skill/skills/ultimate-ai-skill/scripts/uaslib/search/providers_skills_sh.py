@@ -1,0 +1,596 @@
+"""The skills.sh catalog through its public sitemap (R31), with descriptions and install counts.
+
+What is requested, and why it is allowed. robots.txt of www.skills.sh (checked 2026-12-01) says, for every
+agent: ``Allow: /``; ``Disallow: /internal/``, ``/debug-security/``, ``/search``, ``/api/``; and it
+advertises ``Sitemap: https://www.skills.sh/sitemap.xml``. So, in this order:
+
+- ``/robots.txt``, and afterwards nothing it disallows for our User-Agent (``robots.robots_allows``);
+- ``/sitemap.xml`` and the ``/sitemap-skills-<n>.xml`` files it lists (``Http`` keeps them a day; size and
+  entry caps; a DTD or an entity is refused);
+- for the best few matches of a search only, the public skill page ``/<owner>/<repo>/<skill>``: its own
+  HTML carries a schema.org JSON-LD block with the install count and the description (server-rendered;
+  checked with one real page on 2026-12-01). The first refusal (403 or 429) stops page reads for a day.
+  The switch ``skills_sh_pages`` in sources.json turns page reads off;
+- when a page gives no description, the skill's ``SKILL.md`` from raw.githubusercontent.com (no GitHub API
+  budget), at a few likely places.
+
+Never ``/api/`` or ``/search``. The user's phrase never leaves this machine: it is matched here against the
+slugs and the descriptions read before (``DescriptionCache``, so coverage grows over time). Everything read
+is a stranger's data (spec 6.5): addresses are validated, text is cleaned, and nothing here sets
+``official``, ``quick_check`` or ``sources``.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import tempfile
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from pathlib import Path
+
+from .. import frontmatter
+from ..http import HttpError, RateLimited
+from ..models import Candidate
+from ..paths import uas_home
+from ..robots import parse_robots, robots_allows
+from . import matching
+from .registry import DESCRIPTION_LIMIT, clean_text, count_or_none, load_sources, register, sanitize_candidate, valid_repo
+
+SOURCE_ID = "skills_sh_sitemap"
+PAGES_ID = "skills_sh_pages"  # its own switch in sources.json: install counts and descriptions from pages
+HOST = "www.skills.sh"  # skills.sh itself answers 308 with this host
+SITE = "https://" + HOST
+ROBOTS_URL = SITE + "/robots.txt"
+SITEMAP_URL = SITE + "/sitemap.xml"
+RAW = "https://raw.githubusercontent.com"
+SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
+
+ROBOTS_MAX_BYTES = 500_000
+INDEX_MAX_BYTES = 200_000  # 416 bytes today
+FILE_MAX_BYTES = 5_000_000  # 0.9 MB each today
+TOTAL_MAX_BYTES = 10_000_000  # all skills sitemaps together
+MAX_FILES = 10  # 2 today
+MAX_URLS_PER_FILE = 50_000  # the sitemap protocol's own limit (10,000 per file today)
+MAX_ENTRIES = 100_000  # 20,000 today
+PAGE_MAX_BYTES = 1_000_000  # 84 KB today
+MAX_LD_BLOCKS, MAX_LD_CHARS = 10, 100_000
+SKILL_MD_MAX_BYTES = 256_000
+PAGES_PER_QUERY, PAGES_PER_RUN = 5, 10  # skill pages read per phrase and per search run
+RAW_PER_RUN = 20  # SKILL.md requests per search run
+RAW_GUESSES = ("skills/{s}/SKILL.md", "{s}/SKILL.md", "SKILL.md")  # 19 of 25 real skills sit at one of these
+DESCRIPTION_TTL = 7 * 86400
+MISS_TTL = 86400  # no description found: ask again after a day
+INSTALLS_TTL = 86400
+PAGE_BLOCK_SECONDS = 86400  # after a refusal, no page reads for a day
+CACHE_NAME = "skills_sh_descriptions.json"
+CACHE_MAX_ENTRIES = 3000
+CACHE_MAX_BYTES = 4_000_000
+CLOCK_SKEW = 600
+_CHUNK = 65536
+
+_OWNER_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\Z", re.ASCII)
+_SLUG_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9_-])?\Z", re.ASCII)
+_CHILD_RE = re.compile(r"/sitemap-skills-[0-9]{1,3}\.xml\Z", re.ASCII)
+_MARKUP = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)", re.I)
+_KEY_RE = re.compile(r"[a-z0-9._-]{1,100}/[a-z0-9._-]{1,100}/[a-z0-9._-]{1,100}\Z", re.ASCII)
+
+
+# ---- addresses ------------------------------------------------------------------------------------
+def _split(url):
+    """``urlsplit`` of a plain https address on our host, or None (userinfo, port, query, fragment, odd
+    characters and other hosts are refused)."""
+    if not isinstance(url, str) or not url or len(url) > 400 or "?" in url or "#" in url:
+        return None
+    if any(ord(c) <= 32 or ord(c) >= 127 or c in "\\%<>\"'`{}|^" for c in url):
+        return None
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme != "https" or parts.netloc.lower() != HOST:
+        return None
+    return parts
+
+
+def _valid(owner: str, repo: str, skill: str) -> bool:
+    return (isinstance(skill, str) and _OWNER_RE.match(owner or "") is not None and valid_repo("%s/%s" % (owner, repo))
+            and _SLUG_RE.match(skill) is not None and ".." not in skill)
+
+
+def skill_from_url(url) -> tuple[str, str, str] | None:
+    """``(owner, repo, skill)`` of ``https://www.skills.sh/<owner>/<repo>/<skill>``, or None."""
+    parts = _split(url)
+    segments = parts.path.split("/") if parts else []
+    if len(segments) != 4 or segments[0] != "":
+        return None
+    owner, repo, skill = segments[1:]
+    return (owner, repo, skill) if _valid(owner, repo, skill) else None
+
+
+def page_url(owner: str, repo: str, skill: str) -> str:
+    """The public page of one skill, built only from validated parts (ValueError otherwise)."""
+    if not _valid(owner, repo, skill):
+        raise ValueError("not a skills.sh skill")
+    return "%s/%s/%s/%s" % (SITE, owner, repo, skill)
+
+
+def _site_path(url) -> str | None:
+    parts = _split(url)
+    return parts.path if parts and parts.path.startswith("/") else None
+
+
+# ---- sitemaps (XML) -------------------------------------------------------------------------------
+def _local(tag: str) -> tuple[str, str]:
+    if tag.startswith("{"):
+        ns, _sep, name = tag[1:].partition("}")
+        return ns, name
+    return "", tag
+
+
+def _locs(body, root_name: str, item_name: str, limit: int, max_bytes: int) -> list[str]:
+    """The ``<loc>`` texts of ``<root><item><loc>`` (at most ``limit``). A body over ``max_bytes``, with a
+    NUL, not UTF-8, with a document type or entity declaration, not well-formed, or with another root is
+    refused with ValueError. The parser is fed in pieces and stops at the limit."""
+    if not isinstance(body, (bytes, bytearray)) or not body or len(body) > max_bytes or b"\x00" in body:
+        raise ValueError("bad sitemap body")
+    try:
+        text = bytes(body).decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("sitemap is not UTF-8") from None
+    if _MARKUP.search(text):
+        raise ValueError("a sitemap with a DTD or entities is refused")
+    parser = ET.XMLPullParser(events=("start", "end"))
+    out: list[str] = []
+    path: list[str] = []
+    root = None
+    try:
+        for i in range(0, len(text), _CHUNK):
+            parser.feed(text[i:i + _CHUNK])
+            for event, elem in parser.read_events():
+                ns, name = _local(elem.tag)
+                if event == "start":
+                    if not path:
+                        if name != root_name or ns not in ("", SITEMAP_NS):
+                            raise ValueError("not a %s" % root_name)
+                        root = elem
+                    path.append(name)
+                    continue
+                if path == [root_name, item_name, "loc"]:
+                    out.append((elem.text or "").strip())
+                    if len(out) >= limit:
+                        return out
+                path.pop()
+                if len(path) == 1 and root is not None:
+                    root.clear()  # a finished item is not kept: memory stays flat
+        parser.close()
+    except ET.ParseError:
+        raise ValueError("sitemap is not well-formed XML") from None
+    if root is None:
+        raise ValueError("empty sitemap")
+    return out
+
+
+def parse_sitemap_index(body) -> list[str]:
+    """The skills sitemaps a sitemap index lists: ``https://www.skills.sh/sitemap-skills-<n>.xml`` only, at
+    most ``MAX_FILES``; other sitemaps (misc, owners) and other hosts are ignored."""
+    out: list[str] = []
+    for url in _locs(body, "sitemapindex", "sitemap", MAX_FILES * 50, INDEX_MAX_BYTES):
+        parts = _split(url)
+        if parts and _CHILD_RE.match(parts.path) and url not in out:
+            out.append(url)
+            if len(out) >= MAX_FILES:
+                break
+    return out
+
+
+def parse_skills_sitemap(body, limit: int | None = None) -> list[tuple[str, str, str]]:
+    """``(owner, repo, skill)`` of every valid skill address in one skills sitemap; anything else is
+    dropped. At most ``limit`` (``MAX_URLS_PER_FILE``) addresses are read."""
+    cap = MAX_URLS_PER_FILE if limit is None else limit
+    found = (skill_from_url(u) for u in _locs(body, "urlset", "url", cap, FILE_MAX_BYTES))
+    return [f for f in found if f is not None]
+
+
+# ---- skill pages and SKILL.md ---------------------------------------------------------------------
+def _ld_objects(data) -> list[dict]:
+    items = data if isinstance(data, list) else [data]
+    out = []
+    for item in items[:50]:
+        if isinstance(item, dict):
+            out.append(item)
+            graph = item.get("@graph")
+            out += [g for g in (graph[:50] if isinstance(graph, list) else []) if isinstance(g, dict)]
+    return out
+
+
+def _installs(obj: dict) -> int | None:
+    stats = obj.get("interactionStatistic")
+    for stat in (stats if isinstance(stats, list) else [stats])[:10]:
+        kind = stat.get("interactionType") if isinstance(stat, dict) else None
+        if isinstance(kind, str) and kind.endswith("InstallAction"):
+            return count_or_none(stat.get("userInteractionCount"))
+    return None
+
+
+def parse_skill_page(text, url: str) -> tuple[int | None, str]:
+    """``(installs, description)`` from the JSON-LD block of a skill page whose own ``url`` is ``url``;
+    ``(None, "")`` when there is none. The count must be a plain whole number; the description is cleaned."""
+    if not isinstance(text, str):
+        return None, ""
+    text = text[:PAGE_MAX_BYTES]
+    want = url.rstrip("/").lower()
+    pos = 0
+    for _n in range(MAX_LD_BLOCKS):
+        start = text.find('type="application/ld+json"', pos)
+        opened = text.find(">", start) if start >= 0 else -1
+        close = text.find("</script>", opened) if opened >= 0 else -1
+        if close < 0:
+            break
+        pos = close + len("</script>")
+        block = text[opened + 1:close]
+        if len(block) > MAX_LD_CHARS:
+            continue
+        try:
+            data = json.loads(block)
+        except (ValueError, RecursionError):
+            continue
+        for obj in _ld_objects(data):
+            page = obj.get("url")
+            if obj.get("@type") == "SoftwareApplication" and isinstance(page, str) and page.rstrip("/").lower() == want:
+                return _installs(obj), clean_text(obj.get("description"), DESCRIPTION_LIMIT)
+    return None, ""
+
+
+def skill_md_description(data, slug: str, need_name: bool = False) -> str | None:
+    """The cleaned ``description`` of a SKILL.md front matter; None when there is none. ``need_name``: the
+    file must also say ``name: <slug>`` (a SKILL.md at the repository root may be another skill)."""
+    if not isinstance(data, (bytes, bytearray)):
+        return None
+    fields, _body = frontmatter.parse(bytes(data[:SKILL_MD_MAX_BYTES]).decode("utf-8", errors="replace"))
+    name = fields.get("name")
+    if need_name and not (isinstance(name, str) and name.strip().lower() == slug.lower()):
+        return None
+    text = clean_text(fields.get("description"), DESCRIPTION_LIMIT)
+    return text or None
+
+
+# ---- the description and install-count cache ------------------------------------------------------
+def cache_path() -> Path:
+    return uas_home() / "cache" / CACHE_NAME
+
+
+def _stamp(value, now: float, ahead: float = CLOCK_SKEW) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) and 0 < value <= now + ahead else None
+
+
+class DescriptionCache:
+    """``{"v": 1, "blocked_until": t, "entries": {"owner/repo/skill": {"d", "dt", "i", "it"}}}`` in
+    ``uas_home()/cache``: descriptions a week (an empty one, "none found", a day), install counts a day, and
+    the time until which skill pages are not read after a refusal. Read lazily; a missing, oversized or
+    damaged file, or a damaged entry, counts as empty; entries are cleaned again when read. Written
+    atomically (temp file + replace), at most ``CACHE_MAX_ENTRIES`` newest entries; a failed write is
+    ignored (it is only a cache)."""
+
+    def __init__(self, path: Path | None = None, clock=None):
+        self.path = Path(path) if path is not None else cache_path()
+        self._clock = clock or time.time
+        self._entries: dict[str, dict] | None = None
+        self._blocked_until = 0.0
+        self._dirty = False
+
+    def _load(self) -> dict[str, dict]:
+        if self._entries is not None:
+            return self._entries
+        self._entries = {}
+        now = self._clock()
+        try:
+            with open(self.path, "rb") as fh:
+                raw = fh.read(CACHE_MAX_BYTES + 1)
+            doc = json.loads(raw.decode("utf-8")) if len(raw) <= CACHE_MAX_BYTES else None
+        except (OSError, ValueError, UnicodeDecodeError, RecursionError):
+            return self._entries
+        if not isinstance(doc, dict):
+            return self._entries
+        self._blocked_until = _stamp(doc.get("blocked_until"), now, PAGE_BLOCK_SECONDS + CLOCK_SKEW) or 0.0
+        entries = doc.get("entries")
+        for key, item in list(entries.items())[:CACHE_MAX_ENTRIES * 2] if isinstance(entries, dict) else []:
+            if not isinstance(key, str) or not _KEY_RE.match(key) or not isinstance(item, dict):
+                continue
+            entry: dict = {}
+            dt = _stamp(item.get("dt"), now)
+            if isinstance(item.get("d"), str) and dt is not None:
+                entry.update(d=clean_text(item["d"], DESCRIPTION_LIMIT), dt=dt)
+            it, count = _stamp(item.get("it"), now), item.get("i")
+            if it is not None and (count is None or count_or_none(count) is not None):
+                entry.update(i=count, it=it)
+            if entry:
+                self._entries[key] = entry
+        return self._entries
+
+    def description(self, key: str) -> str | None:
+        """A fresh description, ``""`` for a fresh "none found", None when unknown or stale."""
+        entry = self._load().get(key)
+        if not entry or "d" not in entry:
+            return None
+        ttl = DESCRIPTION_TTL if entry["d"] else MISS_TTL
+        return entry["d"] if self._clock() - entry["dt"] < ttl else None
+
+    def installs(self, key: str) -> tuple[bool, int | None]:
+        """``(fresh, count)``; a fresh entry may hold None (the page had no count)."""
+        entry = self._load().get(key)
+        if entry and "it" in entry and self._clock() - entry["it"] < INSTALLS_TTL:
+            return True, entry.get("i")
+        return False, None
+
+    def described(self) -> dict[str, str]:
+        """Every fresh, non-empty description (for the local search)."""
+        return {k: d for k in self._load() if (d := self.description(k))}
+
+    def set_description(self, key: str, text: str) -> None:
+        self._load().setdefault(key, {}).update(d=clean_text(text, DESCRIPTION_LIMIT) if text else "",
+                                                dt=self._clock())
+        self._dirty = True
+
+    def set_installs(self, key: str, count) -> None:
+        self._load().setdefault(key, {}).update(i=count_or_none(count), it=self._clock())
+        self._dirty = True
+
+    def pages_blocked(self) -> bool:
+        self._load()
+        return self._clock() < self._blocked_until
+
+    def block_pages(self) -> None:
+        self._load()
+        self._blocked_until = self._clock() + PAGE_BLOCK_SECONDS
+        self._dirty = True
+
+    def save(self) -> None:
+        if not self._dirty or self._entries is None:
+            return
+        now = self._clock()
+        live = {k: e for k, e in self._entries.items()
+                if now - e.get("dt", 0) < DESCRIPTION_TTL or now - e.get("it", 0) < INSTALLS_TTL}
+        newest = sorted(live, key=lambda k: -max(live[k].get("dt", 0), live[k].get("it", 0)))[:CACHE_MAX_ENTRIES]
+        while True:
+            doc = {"v": 1, "blocked_until": self._blocked_until, "entries": {k: live[k] for k in newest}}
+            data = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            if len(data) <= CACHE_MAX_BYTES or not newest:
+                break
+            newest = newest[: len(newest) * 3 // 4]
+        tmp = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".skills-sh-", suffix=".tmp", dir=str(self.path.parent))
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp, self.path)
+            self._dirty = False
+        except OSError:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
+
+# ---- the provider ---------------------------------------------------------------------------------
+@dataclass
+class _Entry:
+    owner: str
+    repo: str
+    skill: str
+    pos: int  # place in the sitemap (skills.sh lists popular skills first): breaks ties
+    key: str  # owner/repo/skill, lowercase
+    low: str  # "skill owner/repo", lowercase: the cheap first filter
+
+
+def _pages_switch() -> bool:
+    return any(s.id == PAGES_ID and s.enabled for s in load_sources())
+
+
+@register(SOURCE_ID)
+class SkillsShSitemap:
+    """Local search over the skills.sh sitemap (see the module notes). The sitemap is read once per
+    instance; skill pages and SKILL.md files are read for the best matches of each phrase, within
+    ``PAGES_PER_QUERY``/``PAGES_PER_RUN`` and ``RAW_PER_RUN``. Candidates: ``kind`` skill, ``repo``
+    owner/repo, ``subpath`` the skill slug (resolved to its folder by name at fetch time), ``url`` the
+    skills.sh page, ``flags["skills_sh_listed"]``."""
+
+    id = SOURCE_ID
+    hosts = (HOST,)
+
+    def __init__(self, spec, http, gh, *, pages=None, cache=None, synonyms=None, clock=None):
+        self.spec, self.http = spec, http
+        self.index_url = getattr(spec, "url", SITEMAP_URL)
+        self.pages = _pages_switch() if pages is None else bool(pages)
+        self.clock = clock or time.time
+        self.cache = cache if cache is not None else DescriptionCache(cache_path(), clock=self.clock)
+        self.synonyms = synonyms
+        self.warnings: list[dict] = []
+        self._entries: list[_Entry] | None = None
+        self._rules: list = []
+        self._files_failed = False
+        self._refused: int | None = None
+        self._pages_stopped = self._raw_stopped = False
+        self._pages_used = self._raw_used = 0
+        self._tried: set[str] = set()
+
+    # -- the sitemap
+    def _robots(self) -> list:
+        try:
+            text = self.http.get_text(ROBOTS_URL, max_bytes=ROBOTS_MAX_BYTES)
+        except HttpError as e:
+            # RFC 9309: robots.txt "unavailable" (4xx) allows everything, "unreachable" (5xx, network)
+            # disallows everything. A 401, 403 or 429 is read as a refusal, never as permission.
+            if isinstance(e.status, int) and 400 <= e.status < 500 and e.status not in (401, 403, 429):
+                return []
+            raise
+        return parse_robots(text)
+
+    def _load(self) -> list[_Entry]:
+        if self._entries is not None:
+            return self._entries
+        path = _site_path(self.index_url)
+        if path is None:
+            raise HttpError("not a www.skills.sh sitemap address", None, str(self.index_url)[:100])
+        self._rules = self._robots()
+        if not robots_allows(self._rules, path):
+            raise HttpError("robots.txt disallows the sitemap", None, self.index_url)
+        try:
+            children = parse_sitemap_index(self.http.get_bytes(self.index_url, max_bytes=INDEX_MAX_BYTES))
+        except ValueError:
+            raise HttpError("unexpected response", None, self.index_url) from None
+        entries: list[_Entry] = []
+        seen: set[str] = set()
+        failed = total = 0
+        for url in children:
+            remaining = TOTAL_MAX_BYTES - total
+            if remaining <= 0 or not robots_allows(self._rules, _site_path(url) or "/"):
+                failed += 1
+                continue
+            try:
+                body = self.http.get_bytes(url, max_bytes=min(FILE_MAX_BYTES, remaining))
+                total += len(body)
+                found = parse_skills_sitemap(body)
+            except (HttpError, ValueError):
+                failed += 1
+                continue
+            for owner, repo, skill in found:
+                key = ("%s/%s/%s" % (owner, repo, skill)).lower()
+                if key not in seen and len(entries) < MAX_ENTRIES:
+                    seen.add(key)
+                    entries.append(_Entry(owner, repo, skill, len(entries), key,
+                                          ("%s %s/%s" % (skill, owner, repo)).lower()))
+        if not children or failed == len(children):
+            raise HttpError("no skills sitemap could be read", None, self.index_url)
+        self._files_failed = failed > 0
+        self._entries = entries
+        return entries
+
+    # -- pages and SKILL.md
+    def _page_ok(self, e: _Entry) -> bool:
+        return (self.pages and not self._pages_stopped and self._pages_used < PAGES_PER_RUN
+                and not self.cache.pages_blocked() and robots_allows(self._rules, "/%s/%s/%s" % (e.owner, e.repo, e.skill)))
+
+    def _raw_ok(self) -> bool:
+        return not self._raw_stopped and self._raw_used < RAW_PER_RUN
+
+    def _read_page(self, e: _Entry) -> bool:
+        """Install count and description from the skill's page; True when a description came with it."""
+        url = page_url(e.owner, e.repo, e.skill)
+        self._pages_used += 1
+        try:
+            text = self.http.get_text(url, use_cache=False, max_bytes=PAGE_MAX_BYTES)
+        except HttpError as err:
+            if isinstance(err, RateLimited) or err.status in (403, 429):  # the site said stop: stop for a day
+                self._pages_stopped = True
+                self._refused = err.status or 429
+                self.cache.block_pages()
+            return False
+        except Exception:  # noqa: BLE001  (a page is extra: its failure never fails the search)
+            return False
+        installs, description = parse_skill_page(text, url)
+        self.cache.set_installs(e.key, installs)
+        if description:
+            self.cache.set_description(e.key, description)
+            return True
+        return False
+
+    def _read_skill_md(self, e: _Entry) -> None:
+        """The description from SKILL.md at the likely places; "none found" is remembered for a day, an
+        interrupted search (budget, refusal, error) is not remembered."""
+        for guess in RAW_GUESSES:
+            if not self._raw_ok():
+                return
+            path = guess.format(s=e.skill)
+            url = "%s/%s/%s/HEAD/%s" % (RAW, e.owner, e.repo,
+                                        "/".join(urllib.parse.quote(p, safe="") for p in path.split("/")))
+            self._raw_used += 1
+            try:
+                data = self.http.get_bytes(url, use_cache=False, max_bytes=SKILL_MD_MAX_BYTES)
+            except HttpError as err:
+                if err.status == 404:
+                    continue
+                if isinstance(err, RateLimited) or err.status in (403, 429):
+                    self._raw_stopped = True
+                return
+            except Exception:  # noqa: BLE001
+                return
+            root = path == "SKILL.md"
+            description = skill_md_description(data, e.skill, need_name=root)
+            if description or not root:
+                self.cache.set_description(e.key, description or "")
+                return
+        self.cache.set_description(e.key, "")
+
+    def _enrich(self, top: list[_Entry]) -> None:
+        attempts = 0
+        for e in top:
+            if attempts >= PAGES_PER_QUERY:
+                return
+            if e.key in self._tried:
+                continue
+            known = self.cache.description(e.key) is not None
+            fresh, _count = self.cache.installs(e.key)
+            want_page = not fresh and self._page_ok(e)
+            want_raw = not known and self._raw_ok()
+            if not want_page and not want_raw:
+                continue
+            self._tried.add(e.key)
+            attempts += 1
+            described = self._read_page(e) if want_page else False
+            if not described and self.cache.description(e.key) is None and self._raw_ok():
+                self._read_skill_md(e)
+
+    # -- search
+    def search(self, query: str, limit: int) -> list[Candidate]:
+        self.warnings = []
+        prepared = matching.prepare(query, self.synonyms)
+        if prepared is None:
+            return []
+        entries = self._load()
+        described = self.cache.described()
+        hits = []
+        for e in entries:
+            desc = described.get(e.key, "")
+            low = e.low + " " + desc.lower().replace("ё", "е") if desc else e.low
+            if not all(any(p in low for p in probes) for probes in prepared.probes):
+                continue
+            points, _f = matching.match(prepared, {"name": e.skill, "repo": "%s/%s" % (e.owner, e.repo),
+                                                   "description": desc})
+            if points:
+                hits.append((-points, e.pos, e))
+        hits.sort(key=lambda h: (h[0], h[1]))
+        top = [h[2] for h in hits[:max(1, limit)]]
+        self._enrich(top)
+        out: list[Candidate] = []
+        for e in top:
+            desc = self.cache.description(e.key) or ""
+            fresh, installs = self.cache.installs(e.key)
+            _p, fields = matching.match(prepared, {"name": e.skill, "repo": "%s/%s" % (e.owner, e.repo),
+                                                   "description": desc})
+            c = sanitize_candidate(Candidate(
+                name=e.skill, kind="skill", repo="%s/%s" % (e.owner, e.repo), subpath=e.skill,
+                url=page_url(e.owner, e.repo, e.skill), description=desc, sources=[self.id],
+                installs=installs if fresh else None, flags={"skills_sh_listed": True},
+                matched=[{"query": query, "field": f} for f in fields]), self.hosts)
+            if c is not None:
+                out.append(c)
+        self.cache.save()
+        notes = []
+        if self._files_failed:
+            notes.append("a skills sitemap could not be read, the list may be incomplete")
+        if self._refused is not None:
+            notes.append("skills.sh refused a skill page (HTTP %d): no install counts from pages for a day"
+                         % self._refused)
+        if notes:
+            self.warnings.append({"code": "source_partial", "source": self.id,
+                                  "message": "skills_sh_sitemap: " + "; ".join(notes)})
+        return out
