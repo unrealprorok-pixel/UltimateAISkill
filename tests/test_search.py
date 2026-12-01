@@ -524,6 +524,17 @@ class CliSearchTest(unittest.TestCase):
         self.assertLessEqual(len(calls), 12)  # 60 requests an hour, about 4 per candidate
         self.assertIn("quick_check_capped", [w["code"] for w in out["warnings"]])
 
+    def test_quick_check_is_clamped_to_the_limit(self):
+        calls = []
+
+        def fake(target, gh, **kw):
+            calls.append(1)
+            return {"mark": "green", "reason": "ok"}
+        with mock.patch.object(self.cli.quick, "quick_check", fake),                 mock.patch.object(self.cli, "_official_index", return_value={}):
+            code, out = self.search("excel", "--quick-check", "8", "--limit", "3")
+        self.assertEqual((code, len(calls)), (0, 3))
+        self.assertNotIn("quick_check_capped", [w["code"] for w in out["warnings"]])
+
     def test_quick_check_rate_limit_gives_a_warning_and_a_list(self):
         def fake(target, gh, **kw):
             raise RateLimited("limit", 403)

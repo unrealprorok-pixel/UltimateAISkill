@@ -12,7 +12,7 @@ from uaslib.github import GitHub  # noqa: E402
 from uaslib.http import HttpError, RateLimited  # noqa: E402
 from uaslib.models import Candidate  # noqa: E402
 from uaslib.search import per_source, run_search  # noqa: E402
-from uaslib.search.providers_main import GitHubSearch, SkillsSh, skills_sh_url  # noqa: E402
+from uaslib.search.providers_main import GITHUB_TOPICS, GitHubSearch, SkillsSh, parse_skills_sh, skills_sh_url  # noqa: E402
 from uaslib.search.registry import SourceSpec  # noqa: E402
 
 RESPONSES = Path(__file__).resolve().parent / "data" / "responses"
@@ -69,12 +69,18 @@ class SkillsShTest(unittest.TestCase):
     def test_query_is_url_encoded(self):
         self.assertEqual(skills_sh_url("a b&c=d#x"), "https://skills.sh/api/search?q=a+b%26c%3Dd%23x")
 
-    def test_malformed_or_empty_response_returns_empty_list(self):
-        for body in ("", "{not json", "[]", "null", "5", '"x"', '{"skills": null}', '{"skills": {"a": 1}}',
-                     '{"skills": [1, null, "x", [], {}]}', '{"skills": [{"source": 5, "skillId": []}]}',
-                     "[" * 100000):
+    def test_wrong_shape_is_a_failed_source_but_an_empty_list_is_not(self):
+        for body in ("", "not json", "{not json", "[]", "[1]", "null", "5", '"x"', '{"skills": 5}',
+                     '{"skills": null}', '{"skills": {"a": 1}}', "[" * 100000):
             with self.subTest(body=body[:20]):
-                self.assertEqual(skills_sh({skills_sh_url("q"): body}).search("q", 10), [])
+                with self.assertRaises(HttpError):
+                    skills_sh({skills_sh_url("q"): body}).search("q", 10)
+        self.assertEqual(skills_sh({skills_sh_url("q"): '{"skills": []}'}).search("q", 10), [])
+
+    def test_pure_parser_never_raises(self):
+        for data in (None, [], "x", 5, {}, {"skills": 5}, {"skills": [1, None, "x", [], {}]},
+                     {"skills": [{"source": 5, "skillId": []}]}):
+            self.assertEqual(parse_skills_sh(data, 10), [])
 
     def test_hostile_items_are_dropped_or_cleaned(self):
         body = json.dumps({"skills": [
@@ -163,6 +169,46 @@ class GitHubProviderTest(unittest.TestCase):
                     continue
                 self.assertEqual(got, [])
 
+    def test_one_failing_topic_keeps_the_others_and_warns(self):
+        routes = gh_routes()
+        routes[gh_url("excel", "agent-skills")] = HttpError("HTTP 500", 500)
+        p = github(routes)
+        got = p.search("excel", 10)
+        self.assertEqual(len(p.http.requests), 3)
+        self.assertIn("alchaincyf/huashu-excel", [c.repo for c in got])
+        self.assertIn("ferdinandobons/brand-docs", [c.repo for c in got])  # topic 3 still asked
+        self.assertNotIn("SkyworkAI/Skywork-Skills", [c.repo for c in got])  # only in topic 2
+        self.assertEqual([w["code"] for w in p.warnings], ["source_partial"])
+
+    def test_rate_limit_stops_the_topics_and_warns(self):
+        routes = gh_routes()
+        routes[gh_url("excel", "agent-skills")] = RateLimited("limit", 403)
+        p = github(routes)
+        got = p.search("excel", 10)
+        self.assertEqual(p.http.requests, [gh_url("excel", "claude-skills"), gh_url("excel", "agent-skills")])
+        self.assertTrue(got)
+        self.assertEqual([w["code"] for w in p.warnings], ["github_rate_limited"])
+
+    def test_all_topics_failing_raises(self):
+        p = github({gh_url("excel", t): HttpError("HTTP 500", 500) for t, _k in GITHUB_TOPICS})
+        with self.assertRaises(HttpError):
+            p.search("excel", 10)
+        p = github({gh_url("excel", "claude-skills"): RateLimited("limit", 403)})
+        with self.assertRaises(RateLimited):
+            p.search("excel", 10)
+
+    def test_run_search_reports_a_partial_github_as_a_warning_not_a_missing_source(self):
+        routes = gh_routes(per_page=per_source(10))
+        routes[gh_url("excel", "claude-code-plugin", per_source(10))] = RateLimited("limit", 403)
+        res = run_search(["excel"], [github(routes)], limit=10)
+        self.assertEqual(res.missing_sources, [])
+        self.assertTrue(res.candidates)
+        self.assertEqual([w["code"] for w in res.warnings], ["github_rate_limited"])
+        routes[gh_url("excel", "claude-code-plugin", per_source(10))] = HttpError("HTTP 500", 500)
+        res = run_search(["excel"], [github(routes)], limit=10)
+        self.assertEqual([w["code"] for w in res.warnings], ["source_partial"])
+        self.assertEqual(res.missing_sources, [])
+
     def test_hostile_items(self):
         item = {"full_name": "a/b", "name": "b", "html_url": "https://evil.example/a/b", "stargazers_count": "9",
                 "description": "x\u202e" * 1000, "pushed_at": "now", "archived": "no"}
@@ -185,10 +231,10 @@ class GitHubProviderTest(unittest.TestCase):
         routes[skills_sh_url("excel")] = sample("skills_sh_excel.json")
         provs = [skills_sh(routes), github(routes)]
         res = run_search(["excel"], provs, limit=10)
-        self.assertEqual(res.missing_sources, ["github"])
+        self.assertEqual(res.missing_sources, [])  # topic 1 answered: partial, not missing
         self.assertEqual(res.warnings[0]["code"], "github_rate_limited")
         self.assertTrue(res.candidates)
-        self.assertTrue(all("skills_sh" in c.sources for c in res.candidates))
+        self.assertTrue(any("skills_sh" in c.sources for c in res.candidates))
 
     def test_end_to_end_merge_of_both_providers(self):
         routes = dict(gh_routes(per_page=per_source(50)))

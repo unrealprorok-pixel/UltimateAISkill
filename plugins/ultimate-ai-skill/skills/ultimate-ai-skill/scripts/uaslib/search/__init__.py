@@ -167,6 +167,16 @@ def _queries(queries) -> list[str]:
     return out[:MAX_QUERIES]
 
 
+def _partial(provider, pid, warnings) -> None:
+    """Warnings a provider left after a partly failed search (its ``warnings`` attribute)."""
+    for w in (getattr(provider, "warnings", None) or [])[:5]:
+        if isinstance(w, dict) and w.get("code") in ("github_rate_limited", "source_partial"):
+            if w["code"] == "github_rate_limited" and any(x["code"] == w["code"] for x in warnings):
+                continue
+            message = RATE_LIMIT_HINT if w["code"] == "github_rate_limited" else clean_text(w.get("message"), 200)
+            warnings.append(_warning(w["code"], message, source=pid))
+
+
 def _collect(queries, providers, limit, missing, warnings) -> list[Candidate]:
     """Every provider answers every query; a failure ends that provider and lists it as missing."""
     found: list[Candidate] = []
@@ -176,6 +186,7 @@ def _collect(queries, providers, limit, missing, warnings) -> list[Candidate]:
         try:
             for q in queries:
                 got = provider.search(q, per_source(limit))
+                _partial(provider, pid, warnings)
                 for c in (got if isinstance(got, list) else [])[:MAX_PER_PROVIDER]:
                     clean = sanitize_candidate(c, hosts)
                     if clean is not None:

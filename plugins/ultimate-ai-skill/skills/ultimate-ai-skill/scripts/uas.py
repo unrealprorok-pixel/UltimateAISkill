@@ -182,7 +182,7 @@ def cmd_search(args) -> None:
     extra = finder.build_providers(specs, http, gh, tiers={"extra"})
     lst = official.load_official()
     cap = QUICK_CHECK_CAP_TOKEN if getattr(http, "github_token", None) else QUICK_CHECK_CAP_ANONYMOUS
-    count = min(args.quick_check, cap)
+    count = min(args.quick_check, cap, args.limit)  # never more than the list can show
     popular, state = typosquat.load_popular(), {}
 
     def check(c):  # the candidate's own repository and subpath only: the query never gets here
@@ -196,7 +196,7 @@ def cmd_search(args) -> None:
     result = finder.run_search(queries, main, limit=args.limit, quick_check=count,
                                quick_check_fn=check if count else None, extra_providers=extra,
                                hide_red=args.hide_red, official_list=lst)
-    if count < args.quick_check:
+    if count < min(args.quick_check, args.limit):  # only the budget cap is worth a warning
         result.warnings.append({"code": "quick_check_capped", "message": (
             "The quick check was limited to %d candidates to stay within GitHub's request limit; sign in "
             "with gh auth login or set GITHUB_TOKEN (or GH_TOKEN) to check more" % count)})
