@@ -148,6 +148,57 @@ class HabrTests(unittest.TestCase):
         self.assertTrue(all(g >= 10.0 for g in gaps), gaps)
         self.assertEqual(len(slept), 5)
 
+    def test_default_sources_ask_habr_comments_throttled(self):
+        # R30: habr_comments is on in the shipped sources.json; vcru stays off. Fake clock, fake opener, no sleeping.
+        by_id = {s.id: s for s in load_sources()}
+        self.assertTrue(by_id["habr_comments"].enabled)
+        self.assertEqual(by_id["habr_comments"].min_interval, 10.0)
+        clock = {"t": 5000.0}
+        slept = []
+
+        def sleep(s):
+            slept.append(s)
+            clock["t"] += s
+
+        h = Http(cache_dir=None, user_agent="UltimateAISkill/test", github_token=None,
+                 min_interval={}, monotonic=lambda: clock["t"], sleep=sleep)
+        routes = habr_routes()
+        seen = []
+
+        class Resp:
+            status, headers = 200, {}
+
+            def __init__(self, data):
+                self.data = data
+
+            def read(self, n=-1):
+                return self.data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def opener_open(req, timeout=None):
+            seen.append((req.full_url, clock["t"]))
+            body = routes.get(req.full_url, b"[]")
+            return Resp(body if isinstance(body, bytes) else body.encode("utf-8"))
+
+        h._opener = mock.Mock()
+        h._opener.open = opener_open
+        r = reviews.collect_reviews("microsoft/playwright", "playwright", h, FakeGH())  # default specs
+        self.assertNotIn("habr_comments", r["disabled_sources"])
+        self.assertIn("vcru", r["disabled_sources"])
+        kek = [(u, t) for u, t in seen if "/kek/" in u]
+        self.assertEqual(len(kek), 5)  # at most 5 articles
+        self.assertEqual(len(r["habr"]), 5)
+        self.assertTrue(all(a["comments"] for a in r["habr"]))
+        habr = [t for u, t in seen if "habr.com" in u]
+        self.assertEqual(len(habr), 6)  # RSS + 5 comment requests
+        self.assertTrue(all(b - a >= 10.0 for a, b in zip(habr, habr[1:])), habr)
+        self.assertFalse(any("vc.ru" in u for u, _ in seen))
+
     def test_collect_raises_the_habr_interval_of_a_plain_http(self):
         h = Http(cache_dir=None, user_agent="x", github_token=None, min_interval={})
         h.get_bytes = lambda *a, **k: b"<rss><channel></channel></rss>"
@@ -348,8 +399,7 @@ class OtherSourcesTests(unittest.TestCase):
         note = [s["note"] for s in raw["sources"] if s["id"] == "vcru"][0]
         self.assertIn("robots.txt disallows", note)
         self.assertIn("5.3.8", note)
-        self.assertFalse(by_id["habr_comments"].enabled)
-        for sid in ("habr_rss", "hn", "devto", "github_issues"):
+        for sid in ("habr_rss", "habr_comments", "hn", "devto", "github_issues"):
             self.assertTrue(by_id[sid].enabled, sid)
         self.assertEqual(json.loads(sample("vcru_search_synthetic.json"))["_synthetic"], True)
 

@@ -124,22 +124,22 @@ class ParserTest(unittest.TestCase):
 class ProviderTest(unittest.TestCase):
     def test_providers_are_registered_and_off_ones_are_not_built(self):
         built = {p.id for p in build_providers(load_sources(), FakeHttp({}), None, tiers={"extra"})}
-        self.assertEqual(built, {"claudepluginhub"})  # claude_plugins_dev: site down, off
+        self.assertEqual(built, {"claudepluginhub", "hol"})  # hol on by user decision R30; claude_plugins_dev: site down, off
         every = {p.id for p in build_providers(enabled("skillsmp", "skillsllm", "hol", "claude_plugins_dev"), FakeHttp({}), None,
                                                tiers={"extra"})}
         self.assertEqual(every, {"skillsmp", "claude_plugins_dev", "claudepluginhub", "skillsllm", "hol"})
 
     def test_robots_checked_sources_are_off(self):
-        for sid in ("skillsmp", "skillsllm", "hol"):
+        for sid in ("skillsmp", "skillsllm"):
             self.assertFalse(SPECS[sid].enabled, sid)
         self.assertFalse(SPECS["claude_plugins_dev"].enabled)  # site down since 2026-12-01
-        for sid in ("claudepluginhub", "skills_sh_audit"):
+        for sid in ("claudepluginhub", "skills_sh_audit", "hol"):  # hol: robots allows, enabled by user decision 2026-12-01
             self.assertTrue(SPECS[sid].enabled, sid)
 
     def test_a_disabled_source_makes_no_request(self):
         http = FakeHttp({})
         providers = build_providers(load_sources(), http, None, tiers={"extra"})
-        providers = [p for p in providers if p.id in ("skillsmp", "skillsllm", "hol")]
+        providers = [p for p in providers if p.id in ("skillsmp", "skillsllm", "claude_plugins_dev")]
         self.assertEqual(providers, [])
         self.assertEqual(http.requests, [])
 

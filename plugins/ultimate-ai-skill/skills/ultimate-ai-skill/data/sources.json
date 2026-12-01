@@ -152,8 +152,8 @@
       "tier": "extra",
       "url": "https://hol.org/registry/api/v1/search",
       "documented": false,
-      "enabled": false,
-      "note": "HOL registry. OFF: robots.txt allows it, but the registry lists agents and MCP servers, no skill or plugin turned up in 3 probes (checked 2026-12-01)"
+      "enabled": true,
+      "note": "HOL registry. robots.txt allows it and the public registry search is advertised in its llms.txt (checked 2026-12-01). It currently returns few or no skill/plugin entries, so it is an extra tier. Enabled by the user's decision on 2026-12-01"
     },
     {
       "id": "curated_composio",
@@ -217,9 +217,9 @@
       "tier": "reviews",
       "url": "https://habr.com/kek/v2/articles/",
       "documented": false,
-      "enabled": false,
+      "enabled": true,
       "min_interval": 10,
-      "note": "internal API, may disappear. robots.txt does not disallow /kek/ (checked 2026-12-01; crawl-delay 10), but Habr's API page (habr.com/ru/docs/help/api/) says the API is used exclusively for internal needs. OFF pending a user decision; the provider is implemented and tested with a fake HTTP"
+      "note": "internal API, may disappear. robots.txt does not disallow /kek/ (checked 2026-12-01); Crawl-delay 10 is respected (min_interval 10). Habr's API page (habr.com/ru/docs/help/api/) calls the API internal (\"исключительно для внутренних нужд\"). Enabled by the user's decision on 2026-12-01. Only short excerpts with a link are used"
     },
     {
       "id": "vcru",
