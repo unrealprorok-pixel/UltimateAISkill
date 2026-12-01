@@ -31,7 +31,9 @@ _TARGET_KEYS = {"app", "scope", "path", "real_path", "installed_at"}
 _VERDICTS = {v.value for v in Verdict}
 # Plugins (Task 15): one checked copy in the local marketplace, used by every app installed from it
 LOCAL_MARKETPLACE = "ultimateaiskill-local"  # its name in both apps; a constant (ruling R26.2)
-PLUGIN_STATUSES = ("installed", "manual_pending")  # manual_pending: the user was given the commands
+# manual_pending: the user was given the install commands; removal_pending: its removal failed or
+# could not run, so the app may still have it (an uninstall retries it)
+PLUGIN_STATUSES = ("installed", "manual_pending", "removal_pending")
 _PLUGIN_TARGET_KEYS = {"app", "scope", "project_dir", "marketplace", "path", "real_path", "status", "installed_at"}
 
 

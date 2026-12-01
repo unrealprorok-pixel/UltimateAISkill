@@ -18,14 +18,14 @@ import os
 import re
 import secrets
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import official
 from .install_checks import (check_ours, checked_quarantine, hash_or_none, named_exactly, plugin_name,
                              real_dest, red_override, stored_verdict, unsafe)
-from .installer import (IncompleteUndo, InstallError, PartialUninstall, _now, _rollback, _Step, _swap_in,
-                        batch_safe, is_batch)
+from .installer import IncompleteUndo, InstallError, PartialUninstall, _now, _rollback, _Step, _swap_in
+from .procrun import batch_safe, is_batch
 from .ledger import (APP_DIRS, LOCAL_MARKETPLACE, Ledger, LedgerEntry, official_marketplace_of, plugins_dir,
                      valid_name)
 from .models import Verdict
@@ -42,7 +42,11 @@ _CODEX_POLICY = {"installation": "AVAILABLE", "authentication": "ON_USE"}
 _MANIFESTS = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
 _FOLDERS = ("", ".claude-plugin", ".agents", ".agents/plugins", "plugins")  # in this order
 _ADD_NOTE = "only once: skip it if this marketplace is already added"
-_PENDING_NOTE = "only if you ran the install commands for it"
+_UNINSTALL_NOTES = {  # on a removal the user is given, by the target's status
+    "installed": "UltimateAISkill still records it as installed: run uninstall again after this",
+    "manual_pending": "only if you ran the install commands for it",
+    "removal_pending": "UltimateAISkill no longer records it after this second try: run this yourself "
+                       "if it is still installed"}
 _STDERR_MAX = 2000
 
 
@@ -194,20 +198,61 @@ def _run_cmds(app: str, cmds: list, runner, out: dict, note=None) -> set:
     return done
 
 
-def _shows_ours(text, mroot: Path) -> bool:
-    """``marketplace list`` shows "ultimateaiskill-local" and this marketplace's folder. Anything
-    else -- another folder under that name, output it cannot read -- means ``add`` runs again (a
-    repeat add of the same folder succeeds in Claude Code)."""
-    if not isinstance(text, str) or not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(LOCAL_MARKETPLACE), text):
-        return False
+# "ultimateaiskill-local" as a whole name: not "...-local2", "...-local.bak" or "foo/ultimateaiskill-local"
+_NAME_TOKEN = re.compile(r"(?<![\w.\-/\\@])%s(?![\w.\-/\\@])" % re.escape(LOCAL_MARKETPLACE))
+_CLOSING = {"(": ")", "[": "]", "<": ">", '"': '"', "'": "'"}
+_CONFLICT_NOTE = ("a marketplace named %s is already added from another folder (see `marketplace list`); "
+                  "removing it also uninstalls the plugins installed from it" % LOCAL_MARKETPLACE)
 
-    def norm(s):
-        s = s.replace("\\", "/")
-        return s.casefold() if os.name == "nt" else s
 
-    shown = norm(text)
-    return any(re.search(re.escape(norm(str(p)).rstrip("/")) + r"(?![\w.-])", shown)
-               for p in (mroot, resolved(mroot) or mroot))
+def _norm(s: str) -> str:
+    s = s.replace("\\", "/")
+    return s.casefold() if os.name == "nt" else s
+
+
+def _shows_path(line: str, path: str) -> bool:
+    """``path`` stands alone in ``line``: inside brackets or quotes that close right after it, or at
+    the end of the line after a space, ':' or '='. "<path> old" or "/mnt/backup<path>" never counts:
+    a folder name may hold spaces and brackets, so text after the path makes it another folder."""
+    for m in re.finditer(re.escape(path), line):
+        before = line[m.start() - 1] if m.start() else " "
+        rest = line[m.end():]
+        if rest[:1] == "/":  # a trailing separator
+            rest = rest[1:]
+        if before in _CLOSING:
+            if rest[:1] == _CLOSING[before]:
+                return True
+        elif (before.isspace() or before in ":=") and not rest.strip():
+            return True
+    return False
+
+
+def _listing_state(text, mroot) -> str:
+    """What ``marketplace list`` says about the local marketplace (fix round 1, M3):
+    - "ours": an entry -- the line with the name, plus the more indented lines under it -- names
+      "ultimateaiskill-local" and shows this marketplace's folder;
+    - "conflict": the name shows up, but never in an entry with this folder (another folder under our
+      name, or a mention we cannot read): nothing is installed from it automatically;
+    - "absent": the name does not show up: the marketplace is added."""
+    lines = (text if isinstance(text, str) else "").replace("\r\n", "\n").split("\n")
+    paths = {_norm(str(mroot)).rstrip("/")}
+    real = resolved(mroot)
+    if real is not None:
+        paths.add(_norm(str(real)).rstrip("/"))
+    named = False
+    for i, line in enumerate(lines):
+        if not _NAME_TOKEN.search(line):
+            continue
+        named = True
+        indent = len(line) - len(line.lstrip())
+        entry = [line]
+        for below in lines[i + 1:]:
+            if below.strip() and len(below) - len(below.lstrip()) <= indent:
+                break
+            entry.append(below)
+        if any(_shows_path(_norm(e), p) for e in entry for p in paths if p):
+            return "ours"
+    return "conflict" if named else "absent"
 
 
 def _item(r: _Route, name: str, replaced: bool) -> dict:
@@ -220,7 +265,9 @@ def _item(r: _Route, name: str, replaced: bool) -> dict:
 
 def _install_local(app: str, name: str, routes: list, mroot: Path, runner, refresh: set, out: dict) -> set:
     """Claude: ``marketplace list``, ``add`` unless it shows ours, ``install --scope``. Codex: the same
-    with ``plugin add``; Codex keeps its own copy, so a replaced copy is removed there and added again."""
+    with ``plugin add``; Codex keeps its own copy, so a replaced copy is removed there and added again.
+    When the listing fails, or shows our name for another folder, nothing more runs: an install from
+    the wrong folder would not be the checked copy, so the user gets the commands (and why)."""
     add = [app, "plugin", "marketplace", "add", str(mroot)]
     cmds = []
     for r in routes:
@@ -236,10 +283,23 @@ def _install_local(app: str, name: str, routes: list, mroot: Path, runner, refre
         out["errors"].append(why)
         _give(app, [(add, None, None)] + cmds, out)
         return set()
-    code, shown, _err = runner.run(probe)
-    if not (code == 0 and _shows_ours(shown, mroot)):
-        cmds.insert(0, (add, None, None))
-    return _run_cmds(app, cmds, runner, out)
+    code, shown, stderr = runner.run(probe)
+    state = _listing_state(shown, mroot) if code == 0 else None
+    if state == "ours":
+        return _run_cmds(app, cmds, runner, out)
+    if state == "absent":
+        return _run_cmds(app, [(add, None, None)] + cmds, runner, out)
+    if state is None:  # the listing failed: what is added there is unknown
+        out["errors"].append({"app": app, "reason": "command_failed", "command": " ".join(probe),
+                              "exit_code": code, "stderr": (stderr or "")[-_STDERR_MAX:]})
+        _give(app, [(add, None, None)] + cmds, out)
+        return set()
+    out["errors"].append({"app": app, "reason": "marketplace_conflict", "message": "%s lists a marketplace "
+                          "named %s that is not added from %s, so nothing was installed from it" % (app, LOCAL_MARKETPLACE, mroot)})
+    remove = [app, "plugin", "marketplace", "remove", LOCAL_MARKETPLACE]
+    out["manual_commands"].append(manual_command(app, remove, note=_CONFLICT_NOTE))
+    _give(app, [(add, None, None)] + cmds, out)
+    return set()
 
 
 def install_official_plugin(app: str, name: str, marketplace: str, *, runner, scope: str = "user",
@@ -439,7 +499,8 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
             result["leftovers"] = [{"path": str(step.backup), "note": "the replaced version: it could not be "
                                     "deleted, delete it yourself"}]
     # the apps, now that the checked copy is in place and recorded
-    refresh = {r.key for r in routes if step is not None and recorded_status.get(r.key) == "installed"}
+    refresh = {r.key for r in routes  # Codex may hold the old copy: remove it there, then add this one
+               if step is not None and recorded_status.get(r.key) in ("installed", "removal_pending")}
     statuses = {}
     for app in APP_DIRS:
         mine = [r for r in routes if r.app == app]
@@ -470,7 +531,14 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
 def uninstall_plugin(name: str, *, runner, ledger: Ledger) -> dict:
     """Remove ``name`` from every app it was installed for (``claude plugin uninstall`` / ``codex plugin
     remove``), then its copy from the local marketplace (link-safe), the manifests' entry and the ledger
-    entry. When the local marketplace is left empty, it is removed from the apps that had it."""
+    entry. When the local marketplace is left empty, it is removed from the apps that had it.
+
+    An app whose removal fails or cannot run still has the plugin (fix round 1, M4): it stays recorded
+    as ``removal_pending`` (``still_installed`` in the result), and so do the copy and its listing
+    while such an app uses the local marketplace; uninstall can be run again. The next time its removal
+    fails too, UltimateAISkill lets go of it (``untracked``): the user has had the command twice, and
+    an app that is gone, or a plugin removed by hand, must not keep the entry forever. A target never
+    confirmed installed (``manual_pending``) is let go the first time."""
     if not valid_name(name):
         raise InstallError("invalid_name", "A plugin name is 1-64 characters: a-z, 0-9 and '-'")
     entry = ledger.get(name)
@@ -489,36 +557,48 @@ def uninstall_plugin(name: str, *, runner, ledger: Ledger) -> dict:
         _folders(mroot, create=False)
         if os.path.lexists(dest):
             real = check_ours(dest, local[0]["real_path"], "plugin")
-    out = {"name": name, "kind": "plugin", "removed": [], "manual_commands": [], "errors": []}
-    failed = set()  # apps whose uninstall of a local-marketplace copy did not run
+    out = {"name": name, "kind": "plugin", "removed": [], "still_installed": [], "untracked": [],
+           "manual_commands": [], "errors": []}
+    failed = set()  # apps whose removal of a local-marketplace install did not succeed
+    kept = []  # targets still installed in their app: they stay recorded
     for t in entry.targets:
         r = _Route(t["app"], t["scope"], t["project_dir"], t["marketplace"])
         argv = ([r.app, "plugin", "uninstall", r.plugin(name), "--scope", r.scope] if r.app == "claude"
                 else [r.app, "plugin", "remove", r.plugin(name)])
         cmds = [(argv, r.project_dir, r)]
-        note = None if t["status"] == "installed" else _PENDING_NOTE
+        note = _UNINSTALL_NOTES[t["status"]]
         why = _cannot_run(r.app, runner.which(r.app), [argv])
         if why:
             out["errors"].append(why)
             _give(r.app, cmds, out, note)
+        item = {"app": r.app, "scope": r.scope, "marketplace": r.marketplace}
+        if r.project_dir is not None:
+            item["project_dir"] = r.project_dir
         if not why and _run_cmds(r.app, cmds, runner, out, note):
-            item = {"app": r.app, "scope": r.scope, "marketplace": r.marketplace}
-            if r.project_dir is not None:
-                item["project_dir"] = r.project_dir
             out["removed"].append(item)
-        elif r.local:
+            continue
+        if r.local:
             failed.add(r.app)
+        if t["status"] == "installed":
+            kept.append(dict(t, status="removal_pending"))
+            out["still_installed"].append(dict(item, reason=why["reason"] if why else "command_failed"))
+        else:
+            out["untracked"].append(dict(item, status=t["status"]))
+    drop_copy = bool(local) and not any(t["marketplace"] == LOCAL_MARKETPLACE for t in kept)
     before = _listed(ledger)
-    remaining = before - {name}
+    remaining = before - {name} if drop_copy else before
     trash, wrote = None, False
     try:  # the copy is moved out of sight first, so a failure leaves it in place
-        if real is not None:
+        if drop_copy and real is not None:
             trash = sibling(real, "del")
             rename(real, trash)
-        if local:
+        if drop_copy:
             wrote = True
             write_local_marketplace(mroot, [{"name": n} for n in remaining])
-        ledger.remove(name)
+        if kept:
+            ledger.upsert(replace(entry, targets=kept))
+        else:
+            ledger.remove(name)
     except BaseException as exc:
         left = []
         if trash is not None:
@@ -546,8 +626,8 @@ def uninstall_plugin(name: str, *, runner, ledger: Ledger) -> dict:
         except OSError:
             out["leftovers"] = [{"path": str(trash), "note": "the removed copy: it could not be deleted, "
                                  "delete it yourself"}]
-    if local and not remaining:  # the local marketplace is empty now: out of the apps that had it
-        for app in dict.fromkeys(t["app"] for t in local if t["status"] == "installed"):
+    if drop_copy and not remaining:  # the local marketplace is empty now: out of the apps that had it
+        for app in dict.fromkeys(t["app"] for t in local if t["status"] in ("installed", "removal_pending")):
             argv = [app, "plugin", "marketplace", "remove", LOCAL_MARKETPLACE]
             if app in failed or _cannot_run(app, runner.which(app), [argv]):
                 _give(app, [(argv, None, None)], out)  # after the uninstall above has been run by hand

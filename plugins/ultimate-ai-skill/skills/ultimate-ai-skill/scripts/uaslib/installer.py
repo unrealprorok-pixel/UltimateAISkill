@@ -22,7 +22,6 @@ Rules (controller ruling R25):
 """
 import os
 import shutil
-import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +31,7 @@ from .install_checks import (check_ours, check_parents, checked_quarantine, hash
 from .ledger import APP_DIRS, InstallError, Ledger, LedgerEntry, skills_dir, valid_name  # noqa: F401
 from .models import Verdict
 from .paths import user_home
+from .procrun import Runner, batch_safe, is_batch  # noqa: F401  (re-exported)
 from .safefs import is_link, plain_tree, remove_tree, rename, resolved, same_path, sibling
 from .verdict import apply_raise
 
@@ -70,51 +70,6 @@ class InstallTarget:
     app: str  # "claude" | "codex"
     scope: str  # "user" | "project"
     project_dir: "Path | None" = None
-
-
-# cmd.exe runs a .cmd/.bat launcher (an npm shim, say) and reads its arguments again: & | < > ^ ( )
-# split or redirect the command, % and ! expand variables even inside quotes, and a " ends the
-# quoting Python adds. Such a launcher is started only when every argument, and its own path, holds
-# nothing but letters, digits and these characters (ruling R26.1).
-_BATCH_SAFE_PUNCT = frozenset(" -_.:/\\@+~")
-
-
-def is_batch(exe) -> bool:
-    return str(exe).lower().endswith((".cmd", ".bat"))
-
-
-def batch_safe(argv) -> bool:
-    return all(isinstance(a, str) and a and all(ch.isalnum() or ch in _BATCH_SAFE_PUNCT for ch in a)
-               for a in argv)
-
-
-class Runner:
-    """Starts ``claude`` and ``codex`` for plugin installs: never through a shell, never waiting for
-    input, never longer than ``timeout`` seconds (a timeout is a failure: the caller then gives the
-    user the commands to run)."""
-
-    timeout = 120
-
-    def which(self, exe: str) -> "str | None":
-        return shutil.which(exe)  # on Windows an .exe comes before a .cmd of the same name (PATHEXT)
-
-    def run(self, argv: list, cwd=None) -> tuple:
-        argv = [str(a) for a in argv]
-        exe = shutil.which(argv[0]) or argv[0]
-        if is_batch(exe) and not batch_safe([exe] + argv[1:]):
-            return 126, "", ("not started: %s is a batch launcher, and cmd.exe could misread these "
-                             "arguments" % exe)
-        try:
-            proc = subprocess.run([exe] + argv[1:], capture_output=True, text=True, encoding="utf-8",
-                                  errors="replace", stdin=subprocess.DEVNULL, timeout=self.timeout,
-                                  shell=False, check=False, cwd=None if cwd is None else str(cwd))
-        except FileNotFoundError as e:
-            return 127, "", "program not found: %s" % e
-        except subprocess.TimeoutExpired:
-            return 124, "", "no answer within %d s" % self.timeout
-        except OSError as e:
-            return 126, "", "could not start the program: %s" % e
-        return proc.returncode, proc.stdout or "", proc.stderr or ""
 
 
 def detect_apps(runner) -> dict:

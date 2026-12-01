@@ -9,15 +9,16 @@ import shlex
 import shutil
 import sys
 import tempfile
+import time
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest import mock
 
 from tests.helpers import (ROOT, SCRIPTS, FakeRunner, load_cli, make_dir_link, make_tree, remove_dir_link,
                            run_cli_inproc)
 
 sys.path.insert(0, str(SCRIPTS))
-from uaslib import installer, paths, plugin_installer, quarantine  # noqa: E402
+from uaslib import installer, paths, plugin_installer, procrun, quarantine  # noqa: E402
 from uaslib.installer import (IncompleteUndo, InstallError, InstallTarget, PartialUninstall, Runner,  # noqa: E402
                               batch_safe, install, is_batch, uninstall)
 from uaslib.ledger import Ledger  # noqa: E402
@@ -162,18 +163,28 @@ class LocalMarketplaceTest(_Base):
         self.assertEqual(runner.calls, [LIST_C, c_install("yy")])
         self.assertEqual(self.listed(), ["xl", "yy"])
 
-    def test_name_listed_for_another_folder_is_added_again(self):
+    def test_name_listed_for_another_folder_is_never_installed_from(self):
+        # fix round 1, M3: a marketplace of our name from another folder (a stale UAS_HOME, or not ours
+        # at all) could be what "<p>@ultimateaiskill-local" installs from: nothing runs after the listing
         runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (0, self.listing(self.tmp / "old"), "")})
-        self.install(self.make_q(), runner=runner)
-        self.assertEqual(runner.calls, [LIST_C, ["claude", "plugin", "marketplace", "add", str(self.mkt)],
-                                        c_install()])
+        res = self.install(self.make_q(), runner=runner)
+        self.assertEqual(runner.calls, [LIST_C])
+        self.assertEqual(res["installed"], [])
+        self.assertEqual([m["argv"] for m in res["manual_commands"]],
+                         [["claude", "plugin", "marketplace", "remove", LOCAL_MARKETPLACE],
+                          ["claude", "plugin", "marketplace", "add", str(self.mkt)], c_install()])
+        self.assertIn("another folder", res["manual_commands"][0]["note"])
+        self.assertEqual([(e["app"], e["reason"]) for e in res["errors"]], [("claude", "marketplace_conflict")])
+        self.assertEqual(self.statuses(), {("claude", "user"): "manual_pending"})
 
-    def test_listing_that_fails_still_adds(self):
+    def test_listing_that_fails_gives_manual_commands(self):
         runner = FakeRunner(found=BOTH_CLIS, results={tuple(LIST_C): (1, "", "unknown command")})
         res = self.install(self.make_q(), runner=runner)
-        self.assertEqual(runner.calls, [LIST_C, ["claude", "plugin", "marketplace", "add", str(self.mkt)],
-                                        c_install()])
-        self.assertEqual([i["app"] for i in res["installed"]], ["claude"])
+        self.assertEqual(runner.calls, [LIST_C])  # what is registered is unknown: nothing more runs
+        self.assertEqual([m["argv"] for m in res["manual_commands"]],
+                         [["claude", "plugin", "marketplace", "add", str(self.mkt)], c_install()])
+        self.assertEqual([(e["reason"], e["exit_code"]) for e in res["errors"]], [("command_failed", 1)])
+        self.assertEqual(res["installed"], [])
 
     def test_cli_missing_returns_manual_commands(self):
         runner = FakeRunner()  # neither CLI on PATH -- the case on this machine
@@ -386,17 +397,70 @@ class UninstallPluginTest(_Base):
         self.assertEqual(tree_hash(self.mkt / "plugins/yy"), yy)
         self.assertIsNotNone(self.L.get("yy"))
 
-    def test_uninstall_without_cli_gives_manual_commands(self):
+    def test_uninstall_without_cli_keeps_what_is_still_installed(self):
+        # fix round 1, M4: an app whose removal could not run still has the plugin
         self.install(self.make_q(), [CLAUDE, CODEX])
         res = uninstall_plugin("xl", runner=FakeRunner(), ledger=self.L)
-        self.assertEqual([m["argv"] for m in res["manual_commands"]],
-                         [["claude", "plugin", "uninstall", "xl@ultimateaiskill-local", "--scope", "user"],
-                          ["codex", "plugin", "remove", "xl@ultimateaiskill-local"],
-                          ["claude", "plugin", "marketplace", "remove", "ultimateaiskill-local"],
-                          ["codex", "plugin", "marketplace", "remove", "ultimateaiskill-local"]])
+        uninstalls = [["claude", "plugin", "uninstall", "xl@ultimateaiskill-local", "--scope", "user"],
+                      ["codex", "plugin", "remove", "xl@ultimateaiskill-local"]]
+        self.assertEqual([m["argv"] for m in res["manual_commands"]], uninstalls)
         self.assertEqual(res["removed"], [])
-        self.assertFalse(self.dest.exists())  # the copy is gone either way: nothing loads it any more
+        self.assertEqual([(s["app"], s["reason"]) for s in res["still_installed"]],
+                         [("claude", "cli_not_found"), ("codex", "cli_not_found")])
+        self.assertTrue(self.dest.is_dir())  # still used by both apps
+        self.assertEqual(self.listed(), ["xl"])
+        self.assertEqual(self.statuses(), {("claude", "user"): "removal_pending", ("codex", "user"): "removal_pending"})
+        # the second time (the user was given the commands), UltimateAISkill lets go of it
+        res = uninstall_plugin("xl", runner=FakeRunner(), ledger=self.L)
+        self.assertEqual([m["argv"] for m in res["manual_commands"]], uninstalls + [
+            ["claude", "plugin", "marketplace", "remove", "ultimateaiskill-local"],
+            ["codex", "plugin", "marketplace", "remove", "ultimateaiskill-local"]])
+        self.assertEqual([u["app"] for u in res["untracked"]], ["claude", "codex"])
+        self.assertEqual(res["still_installed"], [])
+        self.assertFalse(self.dest.exists())
         self.assertIsNone(self.L.get("xl"))
+        self.assertEqual(self.listed(), [])
+
+    def test_failed_removal_keeps_the_app_recorded_and_the_copy(self):
+        # review probe 5b: codex plugin remove fails while claude's uninstall works
+        self.install(self.make_q(), [CLAUDE, CODEX])
+        x_rm = ["codex", "plugin", "remove", "xl@ultimateaiskill-local"]
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(x_rm): (1, "", "codex: busy")})
+        res = uninstall_plugin("xl", runner=runner, ledger=self.L)
+        self.assertEqual(runner.calls, [["claude", "plugin", "uninstall", "xl@ultimateaiskill-local", "--scope", "user"], x_rm])
+        self.assertEqual([r["app"] for r in res["removed"]], ["claude"])
+        self.assertEqual([(s["app"], s["reason"]) for s in res["still_installed"]], [("codex", "command_failed")])
+        self.assertTrue(self.dest.is_dir())  # Codex still has it: the copy and its listing stay
+        self.assertEqual(self.listed(), ["xl"])
+        self.assertEqual(self.statuses(), {("codex", "user"): "removal_pending"})
+        self.assertEqual([m["argv"] for m in res["manual_commands"]], [x_rm])
+        # a later uninstall retries only what is left
+        runner = FakeRunner(found=BOTH_CLIS)
+        res = uninstall_plugin("xl", runner=runner, ledger=self.L)
+        self.assertEqual(runner.calls, [x_rm, ["codex", "plugin", "marketplace", "remove", LOCAL_MARKETPLACE]])
+        self.assertEqual([r["app"] for r in res["removed"]], ["codex"])
+        self.assertIsNone(self.L.get("xl"))
+        self.assertFalse(self.dest.exists())
+
+    def test_removal_that_fails_twice_is_let_go(self):
+        self.install(self.make_q(), [CODEX])
+        x_rm = ["codex", "plugin", "remove", "xl@ultimateaiskill-local"]
+        failing = {tuple(x_rm): (1, "", 'plugin "xl" is not installed')}  # e.g. removed by hand meanwhile
+        uninstall_plugin("xl", runner=FakeRunner(found=BOTH_CLIS, results=failing), ledger=self.L)
+        self.assertEqual(self.statuses(), {("codex", "user"): "removal_pending"})
+        res = uninstall_plugin("xl", runner=FakeRunner(found=BOTH_CLIS, results=failing), ledger=self.L)
+        self.assertEqual([u["app"] for u in res["untracked"]], ["codex"])
+        self.assertIn("no longer", res["manual_commands"][0]["note"])
+        self.assertIsNone(self.L.get("xl"))
+        self.assertFalse(self.dest.exists())
+
+    def test_reinstall_after_a_failed_removal(self):
+        qid = self.make_q()
+        self.install(qid, [CODEX])
+        x_rm = ["codex", "plugin", "remove", "xl@ultimateaiskill-local"]
+        uninstall_plugin("xl", runner=FakeRunner(found=BOTH_CLIS, results={tuple(x_rm): (1, "", "busy")}), ledger=self.L)
+        self.install(qid, [CODEX])  # removal_pending is not "installed": no replace needed
+        self.assertEqual(self.statuses(), {("codex", "user"): "installed"})
 
     def test_pending_target_is_marked_in_manual_commands(self):
         self.install(self.make_q(), [CLAUDE], runner=FakeRunner())  # manual_pending
@@ -618,6 +682,7 @@ class RunnerTest(unittest.TestCase):
     def test_batch_file_with_unsafe_argument_is_never_started(self):
         cmd = self.tmp / "tool.cmd"
         cmd.write_text("@echo off\r\necho ran> \"%~dp0marker.txt\"\r\n", encoding="ascii")
+        os.chmod(cmd, 0o755)  # a program by every system's rules: it is the batch check that refuses it
         code, _out, err = Runner().run([str(cmd), "a&b"])
         self.assertEqual(code, 126)
         self.assertIn("not started", err)
@@ -630,6 +695,160 @@ class RunnerTest(unittest.TestCase):
         code, _out, _err = Runner().run([str(cmd), "plugin", "list"])
         self.assertEqual(code, 0)
         self.assertTrue((self.tmp / "marker.txt").exists())
+
+    # ---- fix round 1, I1: never a program from the current folder ----
+    def launcher(self, folder: Path, name: str, marker: Path) -> Path:
+        """A program ``name`` in ``folder`` that creates ``marker`` when it runs."""
+        folder.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            p = folder / (name + ".cmd")
+            p.write_text('@echo off\r\necho ran> "%s"\r\n' % marker, encoding="ascii")
+        else:
+            p = folder / name
+            p.write_text('#!/bin/sh\necho ran > "%s"\n' % marker, encoding="utf-8")
+            os.chmod(p, 0o755)
+        return p
+
+    def test_program_is_never_taken_from_the_current_folder(self):
+        here, marker = self.tmp / "project", self.tmp / "ran.txt"
+        self.launcher(here, "claude", marker)  # planted in the folder the agent works in
+        self.launcher(here / "relbin", "claude", marker)
+        empty = self.tmp / "bin"
+        empty.mkdir()
+        old = os.getcwd()
+        os.chdir(here)
+        self.addCleanup(os.chdir, old)
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(["", ".", "relbin", str(empty)])}):
+            os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)  # restored by patch.dict
+            r = Runner()
+            for name in ("claude", "claude.cmd", "relbin/claude", "./claude", ".\\claude"):
+                with self.subTest(name):
+                    self.assertIsNone(r.which(name))
+                    code, _out, err = r.run([name, "plugin", "marketplace", "list"])
+                    self.assertEqual(code, 127, err)
+        self.assertFalse(marker.exists())
+
+    def test_program_in_an_absolute_path_folder_is_started_by_its_full_path(self):
+        marker, bindir = self.tmp / "ran.txt", self.tmp / "bin"
+        launcher = self.launcher(bindir, "claude", marker)
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join([".", str(bindir)])}):
+            r = Runner()
+            self.assertEqual(os.path.normcase(r.which("claude")), os.path.normcase(str(launcher)))
+            code, _out, err = r.run(["claude", "plugin", "list"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(marker.exists())
+
+    # ---- fix round 1, I2: a timeout stops the program and everything it started ----
+    def assert_tree_stopped(self, argv, pidfile):
+        r = Runner()
+        r.timeout = 2
+        started = time.monotonic()
+        code, _out, err = r.run(argv)
+        took = time.monotonic() - started
+        self.assertEqual(code, 124, err)
+        self.assertLess(took, r.timeout + 8, "the call waited for the child")
+        self.assertTrue(pidfile.exists(), "the child never started")
+        pid = int(pidfile.read_text(encoding="ascii"))
+        deadline = time.monotonic() + 5
+        while _alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(_alive(pid), "the child is still running")
+        return took
+
+    def test_timeout_stops_the_programs_children(self):
+        pidfile = self.tmp / "child.pid"
+        self.assert_tree_stopped([sys.executable, "-c", PARENT, str(pidfile)], pidfile)
+
+    @unittest.skipUnless(os.name == "nt", "batch files run on Windows only")
+    def test_timeout_stops_a_cmd_launchers_child(self):  # the npm shim case: claude.cmd -> node
+        cmd, pidfile = self.tmp / "shim.cmd", self.tmp / "child.pid"
+        cmd.write_text('@echo off\r\n"%s" -c "%s" "%s"\r\n' % (sys.executable, CHILD, pidfile), encoding="ascii")
+        self.assert_tree_stopped([str(cmd)], pidfile)
+
+    @unittest.skipUnless(os.name == "nt", "Windows job objects")
+    def test_timeout_without_a_job_object_still_stops_the_tree(self):
+        cmd, pidfile = self.tmp / "shim.cmd", self.tmp / "child.pid"
+        cmd.write_text('@echo off\r\n"%s" -c "%s" "%s"\r\n' % (sys.executable, CHILD, pidfile), encoding="ascii")
+        with mock.patch.object(procrun._WinJob, "create", classmethod(lambda cls: None)):
+            self.assert_tree_stopped([str(cmd)], pidfile)  # the taskkill fallback
+
+    def test_output_is_read_back_and_capped(self):
+        code, out, err = Runner().run([sys.executable, "-c", "import sys; sys.stdout.write('a' * 3000000); "
+                                       "sys.stderr.write('x' * 3000000 + 'END')"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out), procrun.OUTPUT_MAX)
+        self.assertTrue(err.endswith("END"))  # the end of stderr is what explains a failure
+
+
+CHILD = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+PARENT = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', %r, sys.argv[1]]).wait()" % CHILD
+
+
+def _alive(pid: int) -> bool:
+    if os.name == "nt":
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32")
+        k32.OpenProcess.restype = ctypes.c_void_p
+        k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        h = k32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not h:
+            return False
+        try:
+            return k32.WaitForSingleObject(h, 0) == 0x102  # WAIT_TIMEOUT: still running
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+class ListingTest(_Base):
+    """Fix round 1, M3: ``marketplace list`` shows ours only when one entry has our name and our folder."""
+
+    def state(self, text, mkt=None):
+        return plugin_installer._listing_state(text, self.mkt if mkt is None else mkt)
+
+    def test_our_entry_is_recognised(self):
+        m = str(self.mkt)
+        for text in (self.listing(),
+                     "Configured marketplaces:\n\n  \u276f claude-plugins-official\n    Source: GitHub "
+                     "(anthropics/claude-plugins-official)\n\n  \u276f %s\n    Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
+                     "%s  %s\n" % (LOCAL_MARKETPLACE, m),
+                     "%s\t%s%s\r\n" % (LOCAL_MARKETPLACE, m, os.sep),
+                     '- %s: "%s"\n' % (LOCAL_MARKETPLACE, m.replace("\\", "/"))):
+            with self.subTest(text=text):
+                self.assertEqual(self.state(text), "ours")
+
+    def test_listings_from_the_review_are_not_ours(self):
+        m, sep = str(self.mkt), os.sep
+        conflicts = {
+            "our name for another folder, our folder under another name":
+                "> %s\n  Source: Directory (C:\\other\\place)\n> evil\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
+            "our name only in prose": "note: %s is not configured\n> evil\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
+            "a sibling folder: our folder and more": "> %s\n  Source: Directory (%s old)\n" % (LOCAL_MARKETPLACE, m),
+            "a sibling folder at the end of the line": "%s  %s (copy)\n" % (LOCAL_MARKETPLACE, m),
+            "a folder inside ours": "> %s\n  Source: Directory (%s%splugins%sx)\n" % (LOCAL_MARKETPLACE, m, sep, sep),
+        }
+        for label, text in conflicts.items():
+            with self.subTest(label):
+                self.assertEqual(self.state(text), "conflict")
+        absent = {"a longer name": "> %s2\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
+                  "a .bak name": "> %s.bak\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
+                  "our name inside a path": "> foo/%s\n  Source: Directory (%s)\n" % (LOCAL_MARKETPLACE, m),
+                  "nothing": "", "no marketplaces": "No marketplaces configured\n"}
+        for label, text in absent.items():
+            with self.subTest(label):
+                self.assertEqual(self.state(text), "absent")
+        posix = PurePosixPath("/home/u/.ultimateaiskill/marketplace")
+        backup = "> %s\n  Source: Directory (/mnt/backup/home/u/.ultimateaiskill/marketplace)\n" % LOCAL_MARKETPLACE
+        self.assertEqual(self.state(backup, posix), "conflict")  # a folder that only ends with ours
+        self.assertEqual(self.state(backup.replace("/mnt/backup", ""), posix), "ours")
 
 
 class ManualCommandTest(_Base):
