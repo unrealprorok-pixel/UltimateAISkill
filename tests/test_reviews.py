@@ -333,7 +333,10 @@ class OtherSourcesTests(unittest.TestCase):
         gh = FakeGH((7, ["Steals my token - https://github.com/a/b/issues/1", "Virus? - https://github.com/a/b/issues/2"]))
         r = reviews.collect_reviews("a/b", "bbbbbbbb", FakeHttp({}), gh, specs=self.only("github_issues"))
         self.assertEqual(r["github_issues"], {"complaints": 7, "titles": ["Steals my token", "Virus?"]})
-        self.assertEqual(gh.queries, ["repo:a/b malware OR stealer OR virus OR steal OR вредонос OR вирус OR украли"])
+        # GitHub search answers 422 for more than five AND/OR/NOT operators, and (with a token) for a query without
+        # is:issue or is:pull-request (checked live 2026-12-02)
+        self.assertEqual(gh.queries, ["repo:a/b is:issue malware OR stealer OR virus OR steal OR вредонос OR вирус"])
+        self.assertLessEqual(gh.queries[0].count(" OR "), 5)
 
     def test_issue_titles_are_capped_and_cleaned(self):
         evil = "x" * 600 + " - https://github.com/a/b/issues/1"

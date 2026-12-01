@@ -63,7 +63,7 @@ The agent can only raise the risk, never lower it: if the scanner says 🔴, no 
 
 This list reflects what is enabled in `data/sources.json` in this version.
 
-- **Catalogs:** GitHub; the skills.sh catalog (with install counts); aitmpl.com; 8 community marketplaces: claude-plugins-community, wshobson/agents, alirezarezvani/claude-skills, sickn33/agentic-awesome-skills, trailofbits/skills, jeremylongshore/tons-of-skills-marketplace, obra/superpowers-marketplace and hashgraph-online/awesome-ai-plugins; claudepluginhub; HOL; the lists awesome-claude-skills, awesome-claude-code, awesome-agent-skills and awesome-claude-video-skills.
+- **Catalogs:** GitHub; the skills.sh catalog (with install counts); aitmpl.com; 8 community marketplaces: claude-plugins-community, wshobson/agents, alirezarezvani/claude-skills, sickn33/agentic-awesome-skills, trailofbits/skills, jeremylongshore/tons-of-skills-marketplace, obra/superpowers-marketplace and hashgraph-online/awesome-ai-plugins; claudepluginhub; HOL; the lists ComposioHQ/awesome-claude-skills, hesreallyhim/awesome-claude-code, VoltAgent/awesome-agent-skills, travisvn/awesome-claude-skills, BehiSecc/awesome-claude-skills and zhuyansen/awesome-claude-video-skills.
 - **Reviews and mentions:** Habr, Hacker News, dev.to, GitHub issues.
 - **Security audits:** skills.sh.
 
@@ -126,7 +126,7 @@ You can ask for the rest in plain words: "what did UltimateAISkill install?", "r
 ## Updating and uninstalling
 
 - **Claude Code:** `claude plugin marketplace update ultimateaiskill`, then `claude plugin update ultimate-ai-skill@ultimateaiskill`. Uninstall: `claude plugin uninstall ultimate-ai-skill@ultimateaiskill`.
-- **Codex:** `codex plugin remove ultimate-ai-skill@ultimateaiskill`, then install again with the same two commands (if your version names the commands differently, see `codex plugin --help`).
+- **Codex:** `codex plugin marketplace upgrade ultimateaiskill`, then `codex plugin add ultimate-ai-skill@ultimateaiskill` (running `add` again reinstalls the plugin). Uninstall: `codex plugin remove ultimate-ai-skill@ultimateaiskill`. If you added the marketplace from a local folder, skip `upgrade`: Codex answers that it is not a Git marketplace.
 - **Copied folder:** replace or delete the `ultimate-ai-skill` folder in `~/.agents/skills/` or `~/.claude/skills/`.
 - Skills and plugins that UltimateAISkill installed do not update on their own: this protects against a swap after the check. To update one, ask the agent and it will scan the new version again. Say "show what is installed" or "remove X": the agent does it and, if the app will not run a command from inside a session, gives you ready-made commands.
 

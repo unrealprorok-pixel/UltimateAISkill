@@ -20,7 +20,6 @@ import os
 import sys
 import tempfile
 import urllib.parse
-import urllib.robotparser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -33,6 +32,7 @@ sys.dont_write_bytecode = True
 
 from uaslib.github import GitHub  # noqa: E402
 from uaslib.http import default_http  # noqa: E402
+from uaslib.robots import read_robots, robots_allows  # noqa: E402
 from uaslib.search.providers_main import (  # noqa: E402
     AITMPL_API, CLAUDESKILLS_TYPES, GITHUB_TOPICS, claudeskills_url, skills_sh_url, skillselion_url,
 )
@@ -62,13 +62,13 @@ def robots_allow(http, url: str) -> bool:
     """True when robots.txt of the host of ``url`` lets our User-Agent fetch it (read through ``http``)."""
     parts = urllib.parse.urlsplit(url)
     robots = "%s://%s/robots.txt" % (parts.scheme, parts.netloc)
-    parser = urllib.robotparser.RobotFileParser()
     try:
-        parser.parse(http.get_text(robots, max_bytes=500_000).splitlines())
+        rules, _has_groups = read_robots(http.get_text(robots, max_bytes=500_000), http.user_agent.split("/")[0])
     except Exception as e:  # cannot read it: do not guess, do not record
         print("robots.txt of %s not readable (%s): not recording" % (parts.netloc, e), file=sys.stderr)
         return False
-    return parser.can_fetch(http.user_agent.split("/")[0], url)
+    path = parts.path or "/"
+    return robots_allows(rules, path + ("?" + parts.query if parts.query else ""))
 
 
 def record_aitmpl(http, query: str) -> None:

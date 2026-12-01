@@ -39,6 +39,20 @@ class OfficialTest(unittest.TestCase):
         self.assertFalse(is_official_marketplace("claude", "openai-curated", self.lst))
         self.assertFalse(is_official_marketplace("unknown", "claude-plugins-official", self.lst))
 
+    def test_real_claude_marketplaces_of_official_repos(self):
+        # names as `claude plugin marketplace list` printed them on 2026-12-02 (claude 2.1.334): each one is
+        # the marketplace.json of an official repository (spec 6.1: exact organisation and marketplace name)
+        for name, repo in (("anthropic-agent-skills", "anthropics/skills"),
+                           ("knowledge-work-plugins", "anthropics/knowledge-work-plugins")):
+            with self.subTest(name):
+                self.assertTrue(is_official_marketplace("claude", name, self.lst))
+                self.assertFalse(is_official_marketplace("codex", name, self.lst))
+                self.assertEqual(official_marketplace_repo(name, self.lst), repo)
+        # the built-in directory and Codex's bundled/runtime marketplaces have no GitHub home we could match
+        for app, name in (("claude", "anthropic-plugin-directory"), ("codex", "openai-bundled"),
+                          ("codex", "openai-primary-runtime")):
+            self.assertFalse(is_official_marketplace(app, name, self.lst), name)
+
     def test_marketplace_needs_name_and_official_home(self):
         # spec 6.1: the marketplace name alone is not enough; its repository must be official too
         self.assertEqual(official_marketplace_repo("claude-plugins-official", self.lst),

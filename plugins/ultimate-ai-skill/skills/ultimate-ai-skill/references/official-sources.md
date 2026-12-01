@@ -7,9 +7,9 @@ because they come from the makers of the apps. Everything else is checked, howev
 
 | Source | What it is |
 |---|---|
-| `anthropics/skills` | Anthropic's skills |
+| `anthropics/skills` | Anthropic's skills; its marketplace is `anthropic-agent-skills` |
 | `anthropics/claude-plugins-official` | Claude Code's official marketplace `claude-plugins-official` |
-| `anthropics/knowledge-work-plugins` | Anthropic's plugins by profession: sales, finance, legal, marketing, HR, support, small business |
+| `anthropics/knowledge-work-plugins` | Anthropic's plugins by profession: sales, finance, legal, marketing, HR, support, small business; its marketplace is `knowledge-work-plugins` |
 | `openai/plugins` | OpenAI's plugins, home of Codex's official marketplace `openai-curated` |
 
 The list lives in the skill's `data/official.json` and changes only with an update of

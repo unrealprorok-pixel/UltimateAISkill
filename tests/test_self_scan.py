@@ -115,7 +115,7 @@ class TestReadmes(unittest.TestCase):
             t = self.text(f)
             self.assertIn("marketplace add " + OWNER_REPO, t, f)
             self.assertIn("ultimate-ai-skill@ultimateaiskill", t, f)
-            self.assertIn(REPO_URL, t + REPO_URL)
+            self.assertIn(REPO_URL, t, f)
 
     def test_readmes_link_each_other(self):
         self.assertIn("README.en.md", self.text("README.md"))

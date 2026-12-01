@@ -55,7 +55,7 @@ codex plugin add ultimate-ai-skill@ultimateaiskill
 | 🟡 | есть исполняемый код или средние находки, смотрите причины. Исполняемый код от неофициального автора никогда не получает 🟢 |
 | 🔴 | есть критичная или высокая находка, либо что-то не удалось проверить: не устанавливать |
 
-Агент может только повысить риск, но не понизить: если сканер показал 🔴, рассуждения агента его не отменяют. 🔴 обходится только явной фразой пользователя («всё равно поставь») после повторного показа причин; это записывается в журнал. Если 🔴 вызвана лишь пакетами без фиксированной версии, агент предложит зафиксировать версию.
+Агент может только повысить риск, но не понизить: если сканер показал 🔴, рассуждения агента его не отменяют. 🔴 можно обойти только явной фразой пользователя («всё равно поставь»). Для этого агент сначала ещё раз показывает причины, а обход записывается в журнал. Если 🔴 вызвана лишь пакетами без фиксированной версии, агент предложит зафиксировать версию.
 
 **Дисклеймер.** Вердикт — оценка риска, не гарантия. Ни один сканер не находит всё, это показывают и исследования 2026 года. Статический анализ не увидит вредное поведение, которое проявится только во время работы скилла, поэтому читайте причины, а не только цвет метки.
 
@@ -63,7 +63,7 @@ codex plugin add ultimate-ai-skill@ultimateaiskill
 
 Список отражает то, что включено в `data/sources.json` в этой версии.
 
-- **Каталоги:** GitHub; каталог skills.sh (с числом установок); aitmpl.com; 8 каталогов-маркетплейсов сообщества: claude-plugins-community, wshobson/agents, alirezarezvani/claude-skills, sickn33/agentic-awesome-skills, trailofbits/skills, jeremylongshore/tons-of-skills-marketplace, obra/superpowers-marketplace и hashgraph-online/awesome-ai-plugins; claudepluginhub; HOL; подборки awesome-claude-skills, awesome-claude-code, awesome-agent-skills и awesome-claude-video-skills.
+- **Каталоги:** GitHub; каталог skills.sh (с числом установок); aitmpl.com; 8 каталогов-маркетплейсов сообщества: claude-plugins-community, wshobson/agents, alirezarezvani/claude-skills, sickn33/agentic-awesome-skills, trailofbits/skills, jeremylongshore/tons-of-skills-marketplace, obra/superpowers-marketplace и hashgraph-online/awesome-ai-plugins; claudepluginhub; HOL; подборки ComposioHQ/awesome-claude-skills, hesreallyhim/awesome-claude-code, VoltAgent/awesome-agent-skills, travisvn/awesome-claude-skills, BehiSecc/awesome-claude-skills и zhuyansen/awesome-claude-video-skills.
 - **Отзывы и упоминания:** Хабр, Hacker News, dev.to, GitHub issues.
 - **Аудиты безопасности:** skills.sh.
 
@@ -126,9 +126,9 @@ codex plugin add ultimate-ai-skill@ultimateaiskill
 ## Обновление и удаление
 
 - **Claude Code:** `claude plugin marketplace update ultimateaiskill`, затем `claude plugin update ultimate-ai-skill@ultimateaiskill`. Удаление: `claude plugin uninstall ultimate-ai-skill@ultimateaiskill`.
-- **Codex:** `codex plugin remove ultimate-ai-skill@ultimateaiskill`, затем установка теми же двумя командами заново (если в вашей версии команды называются иначе, смотрите `codex plugin --help`).
+- **Codex:** `codex plugin marketplace upgrade ultimateaiskill`, затем `codex plugin add ultimate-ai-skill@ultimateaiskill` (повторный `add` переустанавливает плагин). Удаление: `codex plugin remove ultimate-ai-skill@ultimateaiskill`. Если вы добавили маркетплейс из локальной папки, `upgrade` не нужен: Codex отвечает, что это не Git-маркетплейс.
 - **Копирование:** замените или удалите папку `ultimate-ai-skill` в `~/.agents/skills/` или `~/.claude/skills/`.
-- Скиллы и плагины, которые поставил UltimateAISkill, сами не обновляются: это защита от подмены после проверки. Чтобы обновить, попросите агента, и он проверит новую версию заново. Скажите «покажи, что установлено» или «удали X»: агент сделает это и, если приложение не даст выполнить команду из сессии, выдаст готовые команды для вас.
+- Скиллы и плагины, которые поставил UltimateAISkill, сами не обновляются: это защита от подмены после проверки. Чтобы обновить, попросите агента: он проверит новую версию заново. Скажите «покажи, что установлено» или «удали X»: агент сделает это. Если приложение не даст выполнить команду из сессии, агент выдаст готовые команды для вас.
 
 ## Безопасность
 

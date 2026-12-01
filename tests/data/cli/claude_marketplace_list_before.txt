@@ -1,0 +1,30 @@
+Configured marketplaces:
+
+  ❯ anthropic-plugin-directory
+    Source: Built in (Anthropic Directory)
+
+  ❯ anthropic-agent-skills
+    Source: GitHub (anthropics/skills)
+
+  ❯ claude-plugins-official
+    Source: GitHub (anthropics/claude-plugins-official)
+
+  ❯ knowledge-work-plugins
+    Source: GitHub (anthropics/knowledge-work-plugins)
+
+  ❯ example-a
+    Source: GitHub (example-org/plugins-a)
+
+  ❯ example-b
+    Source: GitHub (example-org/plugins-b)
+
+  ❯ example-c
+    Source: GitHub (example-org/plugins-c)
+
+  ❯ example-d
+    Source: GitHub (example-org/plugins-d)
+
+From claude.ai:
+
+  ❯ (no CLI name) · listed as "Anthropic Directory" (browse on claude.ai)
+

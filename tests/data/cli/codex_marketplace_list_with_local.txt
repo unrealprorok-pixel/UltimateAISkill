@@ -1,0 +1,8 @@
+MARKETPLACE             ROOT
+openai-primary-runtime  C:\Users\fakeuser\.cache\codex-runtimes\codex-primary-runtime\plugins\openai-primary-runtime
+openai-bundled          C:\Users\fakeuser\.codex\.tmp\bundled-marketplaces\openai-bundled
+example-a               C:\Users\fakeuser\.codex\.tmp\marketplaces\example-a
+example-e    C:\Users\fakeuser\.codex\.tmp\marketplaces\example-e
+openai-curated          C:\Users\fakeuser\.codex\.tmp\plugins
+ultimateaiskill-local   C:\Users\fakeuser\.ultimateaiskill\marketplace
+ultimateaiskill         C:\Users\fakeuser\src\UltimateAISkill

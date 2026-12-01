@@ -33,7 +33,7 @@ GENERIC_NAME_LENGTH = 6  # a shorter name is too common to search for alone: the
 RSS_MAX_BYTES = 1_000_000
 JSON_MAX_BYTES = 3_000_000
 SOURCE_IDS = ("habr_rss", "habr_comments", "vcru", "hn", "devto", "github_issues")
-ISSUE_WORDS = "malware OR stealer OR virus OR steal OR вредонос OR вирус OR украли"
+ISSUE_WORDS = "malware OR stealer OR virus OR steal OR вредонос OR вирус"
 VCRU_HOSTS = ("vc.ru", "www.vc.ru")
 DEVTO_HOSTS = ("dev.to",)
 
@@ -280,7 +280,7 @@ def _devto(http, query: str) -> list[dict]:
 
 # ---- GitHub issues --------------------------------------------------------------------------------
 def _issues(gh, repo: str) -> dict:
-    total, titles = gh.search_issues("repo:%s %s" % (repo, ISSUE_WORDS))
+    total, titles = gh.search_issues("repo:%s is:issue %s" % (repo, ISSUE_WORDS))
     complaints = count_or_none(total)
     if complaints is None or not isinstance(titles, (list, tuple)):
         raise ValueError("bad issue answer")
