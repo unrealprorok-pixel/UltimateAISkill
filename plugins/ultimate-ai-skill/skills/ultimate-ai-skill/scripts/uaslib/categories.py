@@ -79,7 +79,7 @@ def _subcategory(item, group_id: str, seen: set) -> Subcategory:
         raise CategoryDataError("%s: match needs exactly the keys %s" % (where, ", ".join(MATCH_KEYS)))
     return Subcategory(
         id=sid, name_ru=_text(item, "name_ru", where), name_en=_text(item, "name_en", where),
-        queries_en=_strings(item, "queries_en", where, minimum=1),
+        queries_en=_strings(item, "queries_en", where, minimum=2),
         queries_ru=_strings(item, "queries_ru", where, minimum=1),
         match={k: _strings(match, k, where + " match", minimum=0) for k in MATCH_KEYS})
 
@@ -87,7 +87,7 @@ def _subcategory(item, group_id: str, seen: set) -> Subcategory:
 def load_categories(path: Path | None = None) -> list[Group]:
     """The groups of ``data/categories.json`` in file order. Any defect raises ``CategoryDataError``."""
     try:
-        doc = json.loads((path or data_dir() / "categories.json").read_text(encoding="utf-8"))
+        doc = json.loads((path or data_dir() / "categories.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, RecursionError) as e:
         raise CategoryDataError("categories.json cannot be read: %s" % type(e).__name__) from e
     items = doc.get("groups") if isinstance(doc, dict) else None
@@ -126,7 +126,7 @@ def find_group(groups: list[Group], key: str) -> Group | None:
     if not k:
         return None
     if k.isascii() and k.isdigit():
-        n = int(k)
+        n = int(k) if len(k) <= 6 else 0  # a huge number is just unknown (int() of 5000 digits raises)
         return groups[n - 1] if 1 <= n <= len(groups) else None
     for g in groups:
         if k in (_norm(g.id), _norm(g.name_ru), _norm(g.name_en)):
@@ -160,6 +160,26 @@ def _add_warnings(into: list[dict], more: list[dict]) -> None:
             into.append(w)
 
 
+class _CategoryOnly:
+    """A marketplace provider that hands over only the candidates whose own category is one of
+    ``wanted`` (casefolded). Filtering inside ``search`` happens before ``run_search`` cuts the list to
+    its best 50, so a rarely starred exact match is not pushed out by popular word hits."""
+
+    def __init__(self, provider, wanted: set):
+        self._provider, self._wanted = provider, wanted
+        self.id = getattr(provider, "id", "")
+        self.hosts = getattr(provider, "hosts", ())
+
+    @property
+    def warnings(self):
+        return getattr(self._provider, "warnings", None)
+
+    def search(self, query: str, limit: int):
+        got = self._provider.search(query, limit)
+        return [c for c in (got if isinstance(got, list) else [])
+                if any(isinstance(x, str) and x.casefold() in self._wanted for x in (c.categories or []))]
+
+
 def category_search(sub: Subcategory, providers: list, *, github_providers=(), marketplace_providers=(),
                     extra_providers=(), limit: int = 10, quick_check: int = 10, quick_check_fn=None,
                     hide_red: bool = True, official_list=None, curated=None,
@@ -170,8 +190,8 @@ def category_search(sub: Subcategory, providers: list, *, github_providers=(), m
        when they found little);
     2. ``queries_ru`` (up to 2) over ``github_providers`` only, skipped once GitHub said it has no more
        requests (the limit is shared, asking again only wastes them);
-    3. ``match["marketplace_category"]`` as queries over ``marketplace_providers``, keeping the
-       candidates whose own category equals one of the values (case-insensitive).
+    3. ``match["marketplace_category"]`` as queries over ``marketplace_providers``, keeping only
+       candidates whose own category equals one of the values (case-insensitive; filtered before the cut).
 
     The three lists are merged (one entry per repository and subpath), then ranked, quick-checked
     (``quick_check_fn``, the top ``quick_check``) and, with ``hide_red``, stripped of red ones. A source
@@ -207,7 +227,7 @@ def category_search(sub: Subcategory, providers: list, *, github_providers=(), m
     values = [v for v in sub.match.get("marketplace_category", []) if isinstance(v, str)]
     wanted = {v.casefold() for v in values}
     if marketplace_providers and values:
-        mk = run(values, marketplace_providers)
-        found += [c for c in (mk.candidates if mk else []) if any(x.casefold() in wanted for x in c.categories)]
+        mk = run(values, [_CategoryOnly(p, wanted) for p in marketplace_providers])
+        found += mk.candidates if mk else []
     return finish(merge(found), now=now, limit=limit, quick_check=quick_check, quick_check_fn=quick_check_fn,
                   hide_red=hide_red, missing=missing, warnings=warnings)

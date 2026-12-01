@@ -105,14 +105,16 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(find_subcategory(self.groups, "Монтаж").id, "video.editing")
 
     def test_find_normalizes_yo_and_case(self):
-        class S:  # a name with ё is found by the same word spelled with е
-            pass
         groups = [cats.Group("g", "Всё о жизни", "All", "h", "h", [
             cats.Subcategory("g.a", "Ёлки", "Trees", ["a", "b"], ["а"], {})])]
         self.assertEqual(find_group(groups, "все о жизни").id, "g")
         self.assertEqual(find_group(groups, "ВСЁ О ЖИЗНИ").id, "g")
         self.assertEqual(find_subcategory(groups, "елки").id, "g.a")
         self.assertEqual(find_subcategory(groups, "ЁЛКИ").id, "g.a")
+
+    def test_a_huge_numeric_key_is_just_unknown(self):
+        self.assertIsNone(find_group(self.groups, "9" * 5000))
+        self.assertIsNone(find_group(self.groups, "0009999"))
 
     def test_find_unknown_and_malformed_keys(self):
         for key in ("", "  ", "0", "19", "-1", "nope", "video.nope", None, 9):
@@ -158,6 +160,15 @@ class LoaderTest(unittest.TestCase):
         self.assertBad({"groups": [5]})
         with self.assertRaises(CategoryDataError):
             load_categories(Path("does-not-exist.json"))
+
+    def test_one_english_query_is_not_enough(self):
+        d = self.good()
+        d["groups"][0]["subcategories"][0]["queries_en"] = ["python"]
+        self.assertBad(d)
+
+    def test_a_bom_prefixed_file_loads(self):
+        raw = "﻿" + json.dumps(self.good(), ensure_ascii=False)
+        self.assertEqual(len(self.load(None, raw=raw)), 18)
 
     def test_missing_fields(self):
         for path in ("name_ru", "name_en", "hint_ru", "hint_en", "id", "subcategories"):
@@ -262,6 +273,19 @@ class CategorySearchTest(unittest.TestCase):
         self.assertEqual(sorted(merged.categories), ["Shorts", "video"])
         self.assertEqual(mk.calls, self.sub.match["marketplace_category"])  # the values are the queries
 
+    def test_a_true_category_match_below_the_cut_survives(self):
+        # the filter runs before the per-run cut: 60 popular word hits must not push out a 1-star exact match
+        pop = [cand("p/%d" % i, ["other"], stars=10000 + i) for i in range(60)]
+        hit = cand("m/true-shorts", ["video"], stars=1)
+        res = self.run_cat([], [], [Fake("mkt_a", pop + [hit])], quick_check=0, hide_red=False)
+        self.assertEqual([c.repo for c in res.candidates], ["m/true-shorts"])
+
+    def test_many_true_matches_rank_by_popularity(self):
+        hits = [cand("m/%d" % i, ["Video"], stars=i) for i in range(70)]
+        res = self.run_cat([], [], [Fake("mkt_a", hits)], limit=50, quick_check=0, hide_red=False)
+        self.assertEqual(len(res.candidates), 50)
+        self.assertEqual(res.candidates[0].repo, "m/69")
+
     def test_marketplace_pass_filters_other_categories_out(self):
         mk = Fake("mkt_x", [cand("m/hit", ["VIDEO"]), cand("m/miss", ["devops"]), cand("m/none")])
         res = self.run_cat([], [], [mk])
@@ -344,6 +368,15 @@ class CliTest(unittest.TestCase):
         code, out = run_cli("search", "excel", "--category", "video.shorts")
         self.assertEqual((code, out["error"]["code"]), (1, "usage"))
         code, out = run_cli("search")
+        self.assertEqual((code, out["error"]["code"]), (1, "usage"))
+
+    def test_a_group_id_gets_a_hint(self):
+        code, out = run_cli("search", "--category", "lang")
+        self.assertEqual((code, out["error"]["code"]), (1, "not_found"))
+        self.assertIn("categories lang", out["error"]["message"])
+
+    def test_show_red_needs_category(self):
+        code, out = run_cli("search", "excel", "--show-red")
         self.assertEqual((code, out["error"]["code"]), (1, "usage"))
 
     def test_search_category_defaults_and_wiring(self):

@@ -226,8 +226,14 @@ def cmd_search(args) -> None:
             jsonout.fail("usage", "search takes either a query or --category, not both")
         sub = categories.find_subcategory(_load_categories(), args.category)
         if sub is None:
+            hint = ""
+            group = categories.find_group(_load_categories(), args.category)
+            if group is not None:
+                hint = "; %s is a group, use `categories %s` to see its subcategories" % (group.id, group.id)
             jsonout.fail("not_found", "No such subcategory: %s (an id like video.shorts, or a name; "
-                         "see the categories command)" % args.category[:60])
+                         "see the categories command)%s" % (args.category[:60], hint))
+    elif args.show_red:
+        jsonout.fail("usage", "--show-red works only with --category (a plain search shows red ones unless --hide-red)")
     elif not queries:
         jsonout.fail("usage", "search needs a query or --category")
     quick_requested = args.quick_check if args.quick_check is not None else (CATEGORY_QUICK_CHECK if sub else 0)
