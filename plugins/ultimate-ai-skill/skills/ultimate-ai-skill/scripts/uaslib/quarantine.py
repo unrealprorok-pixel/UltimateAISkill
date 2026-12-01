@@ -482,7 +482,7 @@ def _fetch_archive(gh, owner: str, repo: str, sha: str, sub: str, dest: Path, li
 
 
 def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popular=None,
-                 limits: Limits = Limits()) -> tuple:
+                 limits: Limits = Limits(), third_party_http=None, warnings: list | None = None) -> tuple:
     """Fetch ``ref`` at one commit into a new quarantine: (quarantine id, QuarantineMeta).
 
     The commit is resolved once and that sha is used for everything: the default-branch check of an
@@ -493,7 +493,10 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
     MAX_RAW_FILES files come one by one over raw.githubusercontent.com; more files, no subpath, or a
     listing GitHub truncated (never used partially) take the commit archive.  Non-official copies get
     the name checks (typosquat, official marketplace name) in ``meta_findings``, which scan()
-    includes.  The tree hash is stored for every copy, official ones too.  Any failure leaves no
+    includes.  With ``third_party_http`` (an Http) the same non-official copies also get other services'
+    security ratings (``high`` and ``critical`` only, ruling R28) in ``meta_findings``: they can only
+    raise the verdict, official copies are never asked, and a lookup that fails adds a warning to
+    ``warnings`` and nothing else.  The tree hash is stored for every copy, official ones too.  Any failure leaves no
     quarantine behind."""
     # imported here: the scanner imports this module (Limits), and meta imports the scanner
     from . import meta as quick
@@ -540,6 +543,10 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
         if not official:
             findings += quick.fetched_name_findings(dest, owner=owner, repo=name, subpath=sub,
                                                     official_list=lst, popular=popular)
+            if third_party_http is not None:
+                from .search.providers_extra import clean_skill_names
+                findings += quick.third_party_lookup(third_party_http, "%s/%s" % (owner, name),
+                                                     clean_skill_names(quick.local_skill_names(dest, sub, name)), warnings)
         source = "https://github.com/%s/%s/tree/%s%s" % (owner, name, sha, "/" + sub if sub else "")
         meta = QuarantineMeta(
             id=qid, source=source, kind=detect_kind(dest), repo=RepoRef(owner, name, ref.ref, sub),

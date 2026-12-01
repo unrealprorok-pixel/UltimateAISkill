@@ -1,0 +1,191 @@
+{
+ "plugins": [
+  {
+   "id": "b54d83c6-b1ce-4bd7-b979-86126022260c",
+   "name": "document-skills",
+   "namespace": "@anthropics/anthropic-agent-skills",
+   "gitUrl": "https://github.com/anthropics/skills",
+   "description": "Collection of document processing suite including Excel, Word, PowerPoint, and PDF capabilities",
+   "version": "1.0.0",
+   "author": "Keith Lazuka",
+   "keywords": [],
+   "skills": [
+    "xlsx",
+    "docx",
+    "pptx",
+    "pdf"
+   ],
+   "category": null,
+   "stars": 172737,
+   "verified": false,
+   "downloads": 8361,
+   "metadata": {
+    "homepage": null,
+    "repository": null,
+    "license": null,
+    "commands": null,
+    "agents": null,
+    "mcpServers": null
+   },
+   "createdAt": "2025-10-16T16:31:39.385Z",
+   "updatedAt": "2026-08-31 12:22:06"
+  },
+  {
+   "id": "edbb2265-2172-4fc7-93a5-58738ad0c177",
+   "name": "document-skills-xlsx",
+   "namespace": "@ComposioHQ/awesome-claude-skills",
+   "gitUrl": "https://github.com/ComposioHQ/awesome-claude-skills",
+   "description": "Skills for working with Excel spreadsheets including creation, editing, formulas, and data manipulation.",
+   "version": "2.0.0",
+   "author": "ComposioHQ",
+   "keywords": [],
+   "skills": [],
+   "category": "productivity-organization",
+   "stars": 35770,
+   "verified": false,
+   "downloads": 703,
+   "metadata": {
+    "homepage": null,
+    "repository": null,
+    "license": null,
+    "commands": null,
+    "agents": null,
+    "mcpServers": null
+   },
+   "createdAt": "2025-10-29T08:04:08.665Z",
+   "updatedAt": "2026-02-19 04:21:32"
+  },
+  {
+   "id": "e9bd92b8-cc4f-4525-8058-2ca114c800ad",
+   "name": "excel-analyst-pro",
+   "namespace": "@jeremylongshore/claude-code-plugins-plus",
+   "gitUrl": "https://github.com/jeremylongshore/tons-of-skills-marketplace",
+   "description": "Professional financial modeling toolkit for Claude Code with auto-invoked Skills and Excel MCP integration. Build DCF models, LBO analysis, variance reports, and pivot tables using natural language.",
+   "version": "1.22.0",
+   "author": "Intent Solutions",
+   "keywords": [
+    "excel",
+    "financial-modeling",
+    "dcf",
+    "lbo",
+    "valuation",
+    "variance-analysis",
+    "pivot-tables",
+    "investment-banking",
+    "private-equity",
+    "financial-analysis",
+    "skills",
+    "mcp"
+   ],
+   "skills": [],
+   "category": "business-tools",
+   "stars": 2867,
+   "verified": false,
+   "downloads": 664,
+   "metadata": {
+    "homepage": null,
+    "repository": "https://github.com/jeremylongshore/claude-code-plugins",
+    "license": null,
+    "commands": null,
+    "agents": null,
+    "mcpServers": null
+   },
+   "createdAt": "2025-10-28T01:00:13.550Z",
+   "updatedAt": "2026-10-24 04:36:47"
+  },
+  {
+   "id": "199d467b-f2be-40f1-9afb-1b91883512bc",
+   "name": "document-processing",
+   "namespace": "@mrgoonie/claudekit-skills",
+   "gitUrl": "https://github.com/mrgoonie/claudekit-skills",
+   "description": "Document skills: docx (Word documents), pdf (PDF processing), pptx (PowerPoint), xlsx (Excel/financial modeling)",
+   "version": "1.0.0",
+   "author": "ClaudeKit",
+   "keywords": [
+    "documents",
+    "pdf",
+    "word",
+    "excel",
+    "powerpoint"
+   ],
+   "skills": [],
+   "category": "productivity",
+   "stars": 2106,
+   "verified": false,
+   "downloads": 363,
+   "metadata": {
+    "homepage": null,
+    "repository": null,
+    "license": null,
+    "commands": null,
+    "agents": null,
+    "mcpServers": null
+   },
+   "createdAt": "2025-12-29T10:54:25.558Z",
+   "updatedAt": "2026-05-31 19:30:47"
+  },
+  {
+   "id": "6168e773-b1dc-42b4-84e9-cb3902673b04",
+   "name": "wps-office-skills",
+   "namespace": "@lc2panda/wps-mcp-skills",
+   "gitUrl": "https://github.com/lc2panda/wps-skills",
+   "description": "Complete WPS Office automation skills including Excel formula generation, Word formatting, PPT beautification, and cross-app operations",
+   "version": "1.0.0",
+   "author": "lc2panda",
+   "keywords": [],
+   "skills": [
+    "wps-excel",
+    "wps-word",
+    "wps-ppt",
+    "wps-office"
+   ],
+   "category": null,
+   "stars": 306,
+   "verified": false,
+   "downloads": 491,
+   "metadata": {
+    "homepage": null,
+    "repository": null,
+    "license": null,
+    "commands": null,
+    "agents": null,
+    "mcpServers": null
+   },
+   "createdAt": "2026-02-15T00:54:57.248Z",
+   "updatedAt": "2026-06-02 17:33:22"
+  },
+  {
+   "id": "b991c240-1474-474b-b81d-ea99795a3476",
+   "name": "document-skills",
+   "namespace": "@partme-ai/anthropic-agent-skills",
+   "gitUrl": "https://github.com/partme-ai/full-stack-skills",
+   "description": "Collection of document processing suite including Excel, Word, PowerPoint, and PDF capabilities",
+   "version": "1.0.0",
+   "author": "Keith Lazuka",
+   "keywords": [],
+   "skills": [
+    "xlsx",
+    "docx",
+    "pptx",
+    "pdf"
+   ],
+   "category": null,
+   "stars": 500,
+   "verified": false,
+   "downloads": 134,
+   "metadata": {
+    "homepage": null,
+    "repository": null,
+    "license": null,
+    "commands": null,
+    "agents": null,
+    "mcpServers": null
+   },
+   "createdAt": "2026-01-27T10:58:39.224Z",
+   "updatedAt": "2026-06-13 17:51:28"
+  }
+ ],
+ "total": 352,
+ "limit": 20,
+ "offset": 0
+}

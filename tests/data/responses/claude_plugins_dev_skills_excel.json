@@ -1,0 +1,127 @@
+{
+ "skills": [
+  {
+   "id": "da695403-ae6f-4802-9e1b-58038888d5f3",
+   "name": "minimax-xlsx",
+   "namespace": "@MiniMax-AI/skills/minimax-xlsx",
+   "sourceUrl": "https://github.com/MiniMax-AI/skills/tree/main/skills/minimax-xlsx",
+   "description": "Open, create, read, analyze, edit, or validate Excel/spreadsheet files (.xlsx, .xlsm, .csv, .tsv). Use when the user asks to create, build, modify, analyze, read, validate, or format any Excel spreadsheet, financial model, pivot table, or tabular data file. Covers: creating new xlsx from scratch, reading and analyzing existing files, editing existing xlsx with zero format loss, formula recalculation and validation, and applying professional financial formatting standards. Triggers on 'spreadsheet', 'Excel', '.xlsx', '.csv', 'pivot table', 'financial model', 'formula', or any request to produce tabular data in Excel format.",
+   "version": null,
+   "dependencies": null,
+   "author": "MiniMax-AI",
+   "stars": 8862,
+   "installs": 598,
+   "metadata": {
+    "repoOwner": "MiniMax-AI",
+    "repoName": "skills",
+    "directoryPath": "skills/minimax-xlsx",
+    "rawFileUrl": "https://raw.githubusercontent.com/MiniMax-AI/skills/main/skills/minimax-xlsx/SKILL.md"
+   },
+   "createdAt": "2026-04-03T03:07:09.071Z",
+   "updatedAt": "2026-04-03T03:07:09.071Z"
+  },
+  {
+   "id": "28014aa4-c6dd-4544-9991-70f9fd3f8c46",
+   "name": "Excel Analysis",
+   "namespace": "@davila7/claude-code-templates/excel-analysis",
+   "sourceUrl": "https://github.com/davila7/claude-code-templates/tree/main/cli-tool/components/skills/enterprise-communication/excel-analysis",
+   "description": "Analyze Excel spreadsheets, create pivot tables, generate charts, and perform data analysis. Use when analyzing Excel files, spreadsheets, tabular data, or .xlsx files.",
+   "version": null,
+   "dependencies": null,
+   "author": "davila7",
+   "stars": 14929,
+   "installs": 242,
+   "metadata": {
+    "repoOwner": "davila7",
+    "repoName": "claude-code-templates",
+    "directoryPath": "cli-tool/components/skills/enterprise-communication/excel-analysis",
+    "rawFileUrl": "https://raw.githubusercontent.com/davila7/claude-code-templates/main/cli-tool/components/skills/enterprise-communication/excel-analysis/SKILL.md"
+   },
+   "createdAt": "2025-10-30T15:30:22.263Z",
+   "updatedAt": "2026-01-11T16:51:45Z"
+  },
+  {
+   "id": "dad41a54-2e23-4b30-8b37-5a85c2b6e64b",
+   "name": "markdown-converter",
+   "namespace": "@steipete/agent-scripts/markdown-converter",
+   "sourceUrl": "https://github.com/steipete/agent-scripts/tree/main/skills/markdown-converter",
+   "description": "Convert documents and files to Markdown using markitdown. Use when converting PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx, .xls), HTML, CSV, JSON, XML, images (with EXIF/OCR), audio (with transcription), ZIP archives, YouTube URLs, or EPubs to Markdown format for LLM processing or text analysis.",
+   "version": null,
+   "dependencies": null,
+   "author": "steipete",
+   "stars": 948,
+   "installs": 740,
+   "metadata": {
+    "repoOwner": "steipete",
+    "repoName": "agent-scripts",
+    "directoryPath": "skills/markdown-converter",
+    "rawFileUrl": "https://raw.githubusercontent.com/steipete/agent-scripts/main/skills/markdown-converter/SKILL.md"
+   },
+   "createdAt": "2025-12-21T07:35:57.747Z",
+   "updatedAt": "2026-01-11T16:51:45Z"
+  },
+  {
+   "id": "7d946a84-253d-41a8-97b2-9f0180940f4a",
+   "name": "xlsx-author",
+   "namespace": "@anthropics/financial-services/xlsx-author",
+   "sourceUrl": "https://github.com/anthropics/financial-services/tree/main/plugins/agent-plugins/earnings-reviewer/skills/xlsx-author",
+   "description": "Produce a .xlsx file on disk (headless) instead of driving a live Excel workbook â for managed-agent sessions with no open Office app.",
+   "version": null,
+   "dependencies": null,
+   "author": "anthropics",
+   "stars": 26071,
+   "installs": 104,
+   "metadata": {
+    "repoOwner": "anthropics",
+    "repoName": "financial-services",
+    "directoryPath": "plugins/agent-plugins/earnings-reviewer/skills/xlsx-author",
+    "rawFileUrl": "https://raw.githubusercontent.com/anthropics/financial-services/main/plugins/agent-plugins/earnings-reviewer/skills/xlsx-author/SKILL.md"
+   },
+   "createdAt": "2026-05-20T09:07:38.533Z",
+   "updatedAt": "2026-05-20T09:07:38.533Z"
+  },
+  {
+   "id": "28171662-2c9e-4271-b12f-810a703b03a7",
+   "name": "code-review-excellence",
+   "namespace": "@wshobson/agents/code-review-excellence",
+   "sourceUrl": "https://github.com/wshobson/agents/tree/main/plugins/developer-essentials/skills/code-review-excellence",
+   "description": "Master effective code review practices to provide constructive feedback, catch bugs early, and foster knowledge sharing while maintaining team morale. Use when reviewing pull requests, establishing review standards, or mentoring developers.",
+   "version": null,
+   "dependencies": null,
+   "author": "wshobson",
+   "stars": 27838,
+   "installs": 92,
+   "metadata": {
+    "repoOwner": "wshobson",
+    "repoName": "agents",
+    "directoryPath": "plugins/developer-essentials/skills/code-review-excellence",
+    "rawFileUrl": "https://raw.githubusercontent.com/wshobson/agents/main/plugins/developer-essentials/skills/code-review-excellence/SKILL.md"
+   },
+   "createdAt": "2026-02-05T15:48:03.306Z",
+   "updatedAt": "2026-02-05T15:48:03.306Z"
+  },
+  {
+   "id": "4ee0b536-d2aa-480f-b5ff-2b5aa1ea96d3",
+   "name": "initiating-coverage",
+   "namespace": "@anthropics/financial-services/initiating-coverage",
+   "sourceUrl": "https://github.com/anthropics/financial-services/tree/main/plugins/vertical-plugins/equity-research/skills/initiating-coverage",
+   "description": "Create institutional-quality equity research initiation reports through a 5-task workflow. Tasks must be executed individually with verified prerequisites - (1) company research, (2) financial modeling, (3) valuation analysis, (4) chart generation, (5) final report assembly. Each task produces specific deliverables (markdown docs, Excel models, charts, or DOCX reports). Tasks 3-5 have dependencies on earlier tasks.",
+   "version": null,
+   "dependencies": null,
+   "author": "anthropics",
+   "stars": 26073,
+   "installs": 39,
+   "metadata": {
+    "repoOwner": "anthropics",
+    "repoName": "financial-services",
+    "directoryPath": "plugins/vertical-plugins/equity-research/skills/initiating-coverage",
+    "rawFileUrl": "https://raw.githubusercontent.com/anthropics/financial-services/main/plugins/vertical-plugins/equity-research/skills/initiating-coverage/SKILL.md"
+   },
+   "createdAt": "2026-05-20T09:10:33.599Z",
+   "updatedAt": "2026-05-20T09:10:33.599Z"
+  }
+ ],
+ "total": 149,
+ "limit": 20,
+ "offset": 0
+}

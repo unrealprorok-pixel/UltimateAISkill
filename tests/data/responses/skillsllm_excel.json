@@ -1,0 +1,29 @@
+{
+ "_synthetic": "shape guessed from the brief (securityStatus) and llms.txt (PASS / WARNING / FAIL): robots.txt disallows /api/, so the API was not called",
+ "skills": [
+  {
+   "slug": "acme-excel-tool",
+   "name": "Excel Tool",
+   "description": "Excel automation",
+   "githubUrl": "https://github.com/acme/excel-tool",
+   "stars": 340,
+   "securityStatus": "PASS"
+  },
+  {
+   "slug": "bad-excel",
+   "name": "Bad Excel",
+   "description": "Looks fine",
+   "githubUrl": "https://github.com/mal/bad-excel",
+   "stars": 150,
+   "securityStatus": "FAIL"
+  },
+  {
+   "slug": "warn-excel",
+   "name": "Warn Excel",
+   "description": "Some warnings",
+   "githubUrl": "https://github.com/warn/warn-excel",
+   "stars": 110,
+   "securityStatus": "WARNING"
+  }
+ ]
+}

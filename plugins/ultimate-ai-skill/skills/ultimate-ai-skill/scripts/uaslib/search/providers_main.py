@@ -156,7 +156,8 @@ MAX_ITEMS = 1000  # items read from one answer of a search API
 MAX_CATALOG_ITEMS = 20_000  # items read from the aitmpl catalog (2,100 today)
 ENVELOPE_KEYS = ("results", "data", "items", "listings", "components")
 RISK_LEVELS = {"low": "low", "info": "low", "informational": "low", "medium": "medium", "moderate": "medium",
-               "high": "high", "critical": "critical", "severe": "critical"}
+               "high": "high", "danger": "high", "dangerous": "high", "unsafe": "high", "fail": "high",
+               "failed": "high", "critical": "critical", "severe": "critical", "malicious": "critical"}
 
 
 def _items(data, depth: int = 0):

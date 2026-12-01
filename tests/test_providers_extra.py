@@ -1,0 +1,694 @@
+"""Task 19: extra search providers and third-party security signals (rulings R27, R28)."""
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+from tests.helpers import SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc
+
+sys.path.insert(0, str(SCRIPTS))
+from uaslib import quarantine, scanner  # noqa: E402
+from uaslib.github import GitHub  # noqa: E402
+from uaslib.http import HttpError  # noqa: E402
+from uaslib.meta import quick_check  # noqa: E402
+from uaslib.models import Candidate, Severity  # noqa: E402
+from uaslib.official import load_official  # noqa: E402
+from uaslib.search import per_source, run_search  # noqa: E402
+from uaslib.search.providers_extra import (  # noqa: E402
+    SKILLSMP_DAILY_BUDGET, ClaudePluginHub, ClaudePluginsDev, DailyBudget, Hol, SkillsLlm, SkillsMP, audit_ratings,
+    audit_url, claude_plugins_dev_url, claudepluginhub_url, parse_claude_plugins_dev_plugins,
+    parse_claude_plugins_dev_skills, parse_claudepluginhub, parse_hol, parse_risk_flags, parse_skillsllm,
+    parse_skillsmp, skill_names_from_paths, skillsllm_url, skillsmp_url, third_party_findings,
+    CLAUDE_PLUGINS_DEV_PLUGINS, CLAUDE_PLUGINS_DEV_SKILLS,
+)
+from uaslib.search.registry import SourceSpec, build_providers, load_sources  # noqa: E402
+from uaslib.targets import parse_target  # noqa: E402
+
+RESPONSES = Path(__file__).resolve().parent / "data" / "responses"
+REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
+SPECS = {s.id: s for s in load_sources()}
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+
+def sample(name):
+    return json.loads((RESPONSES / name).read_text(encoding="utf-8"))
+
+
+def enabled(*ids):
+    """The real specs with exactly ``ids`` among the extra sources switched on (the rest as in sources.json)."""
+    out = []
+    for s in load_sources():
+        out.append(SourceSpec(s.id, s.tier, s.url, s.documented, s.enabled or s.id in ids, s.min_interval))
+    return out
+
+
+def check_candidates(test, got, source_id, kinds=("skill", "plugin")):
+    test.assertGreaterEqual(len(got), 1)
+    for c in got:
+        test.assertTrue(c.name)
+        test.assertRegex(c.repo, REPO_RE)
+        test.assertTrue(c.url.startswith("https://"))
+        test.assertIn(c.kind, kinds)
+        test.assertEqual(c.sources, [source_id])
+        test.assertFalse(c.official)
+        test.assertIsNone(c.quick_check)
+
+
+class ParserTest(unittest.TestCase):
+    def test_claude_plugins_dev_plugins_parser(self):
+        got = parse_claude_plugins_dev_plugins(sample("claude_plugins_dev_plugins_excel.json"), 10)
+        check_candidates(self, got, "claude_plugins_dev", ("plugin",))
+        self.assertIn("anthropics/skills", [c.repo for c in got])
+
+    def test_claude_plugins_dev_skills_parser(self):
+        got = parse_claude_plugins_dev_skills(sample("claude_plugins_dev_skills_excel.json"), 10)
+        check_candidates(self, got, "claude_plugins_dev", ("skill",))
+        top = got[0]
+        self.assertEqual((top.repo, top.subpath), ("MiniMax-AI/skills", "skills/minimax-xlsx"))
+
+    def test_claudepluginhub_parser_and_flags(self):
+        got = parse_claudepluginhub(sample("claudepluginhub_excel.json"), 10)
+        check_candidates(self, got, "claudepluginhub", ("plugin",))
+        mismatched = [c for c in got if c.flags.get("repository_mismatch")]
+        self.assertTrue(mismatched)
+        for c in mismatched:
+            self.assertEqual(c.flags["third_party_risk"], ["claudepluginhub:high"])
+        for c in got:
+            if not c.flags.get("repository_mismatch"):
+                self.assertNotIn("third_party_risk", c.flags)
+
+    def test_skillsmp_parser_synthetic_sample(self):
+        data = sample("skillsmp_excel.json")
+        self.assertIn("_synthetic", data)
+        got = parse_skillsmp(data, 10)
+        check_candidates(self, got, "skillsmp", ("skill",))
+        self.assertEqual((got[1].repo, got[1].subpath), ("anthropics/skills", "skills/xlsx"))
+        self.assertTrue(got[0].updated_at.startswith("2026-"))
+
+    def test_skillsllm_parser_synthetic_sample(self):
+        data = sample("skillsllm_excel.json")
+        self.assertIn("_synthetic", data)
+        got = parse_skillsllm(data, 10)
+        check_candidates(self, got, "skillsllm", ("skill",))
+        by = {c.repo: c.flags.get("third_party_risk") for c in got}
+        self.assertEqual(by, {"acme/excel-tool": None, "mal/bad-excel": ["skillsllm:high"], "warn/warn-excel": None})
+
+    def test_hol_parser_only_takes_skills_and_plugins(self):
+        self.assertEqual(parse_hol(sample("hol_excel.json"), 10), [])  # the real answer: MCP servers and agents
+        data = sample("hol_skill_synthetic.json")
+        self.assertIn("_synthetic", data)
+        got = parse_hol(data, 10)
+        check_candidates(self, got, "hol", ("skill",))
+        self.assertEqual(got[0].repo, "acme/excel-skill")
+
+    def test_parsers_return_empty_on_anything_odd(self):
+        for parse in (parse_claude_plugins_dev_plugins, parse_claude_plugins_dev_skills, parse_claudepluginhub,
+                      parse_skillsmp, parse_skillsllm, parse_hol):
+            for bad in (None, 5, "x", [], {}, {"skills": 3, "plugins": "x", "items": None, "hits": {}, "data": []},
+                        {"skills": [1, None, "x", {"githubUrl": 5}], "items": [[], {"repositoryUrl": "x"}]}):
+                self.assertEqual(parse(bad, 10), [], (parse.__name__, bad))
+
+    def test_remote_data_cannot_set_trust_fields(self):
+        data = {"items": [{"repositoryUrl": "https://github.com/a/b", "name": "x", "official": True,
+                           "quick_check": {"mark": "green"}, "sources": ["github"]}]}
+        c = parse_claudepluginhub(data, 10)[0]
+        self.assertEqual((c.official, c.quick_check, c.sources), (False, None, ["claudepluginhub"]))
+
+
+class ProviderTest(unittest.TestCase):
+    def test_providers_are_registered_and_off_ones_are_not_built(self):
+        built = {p.id for p in build_providers(load_sources(), FakeHttp({}), None, tiers={"extra"})}
+        self.assertEqual(built, {"claude_plugins_dev", "claudepluginhub"})
+        every = {p.id for p in build_providers(enabled("skillsmp", "skillsllm", "hol"), FakeHttp({}), None,
+                                               tiers={"extra"})}
+        self.assertEqual(every, {"skillsmp", "claude_plugins_dev", "claudepluginhub", "skillsllm", "hol"})
+
+    def test_robots_checked_sources_are_off(self):
+        for sid in ("skillsmp", "skillsllm", "hol"):
+            self.assertFalse(SPECS[sid].enabled, sid)
+        for sid in ("claude_plugins_dev", "claudepluginhub", "skills_sh_audit"):
+            self.assertTrue(SPECS[sid].enabled, sid)
+
+    def test_a_disabled_source_makes_no_request(self):
+        http = FakeHttp({})
+        providers = build_providers(load_sources(), http, None, tiers={"extra"})
+        providers = [p for p in providers if p.id in ("skillsmp", "skillsllm", "hol")]
+        self.assertEqual(providers, [])
+        self.assertEqual(http.requests, [])
+
+    def test_claude_plugins_dev_asks_both_endpoints(self):
+        routes = {claude_plugins_dev_url(CLAUDE_PLUGINS_DEV_PLUGINS, "excel", 10): sample("claude_plugins_dev_plugins_excel.json"),
+                  claude_plugins_dev_url(CLAUDE_PLUGINS_DEV_SKILLS, "excel", 10): sample("claude_plugins_dev_skills_excel.json")}
+        http = FakeHttp(routes)
+        p = ClaudePluginsDev(SPECS["claude_plugins_dev"], http, None)
+        got = p.search("excel", 10)
+        self.assertEqual({c.kind for c in got}, {"skill", "plugin"})
+        self.assertEqual(sorted(http.requests), sorted(routes))
+        self.assertEqual(p.warnings, [])
+
+    def test_claude_plugins_dev_one_failure_is_a_partial_result(self):
+        n = per_source(10)  # what run_search asks for
+        routes = {claude_plugins_dev_url(CLAUDE_PLUGINS_DEV_PLUGINS, "excel", n): HttpError("boom", 500, "u"),
+                  claude_plugins_dev_url(CLAUDE_PLUGINS_DEV_SKILLS, "excel", n): sample("claude_plugins_dev_skills_excel.json")}
+        p = ClaudePluginsDev(SPECS["claude_plugins_dev"], FakeHttp(routes), None)
+        got = p.search("excel", n)
+        self.assertTrue(got)
+        self.assertEqual({c.kind for c in got}, {"skill"})
+        self.assertEqual([w["code"] for w in p.warnings], ["source_partial"])
+        res = run_search(["excel"], [], extra_providers=[p], now=NOW)
+        self.assertIn("source_partial", [w["code"] for w in res.warnings])
+
+    def test_claude_plugins_dev_both_failing_raises_and_wrong_shape_counts_as_failing(self):
+        routes = {claude_plugins_dev_url(CLAUDE_PLUGINS_DEV_PLUGINS, "x", 10): "not json",
+                  claude_plugins_dev_url(CLAUDE_PLUGINS_DEV_SKILLS, "x", 10): {"skills": "no"}}
+        with self.assertRaises(HttpError):
+            ClaudePluginsDev(SPECS["claude_plugins_dev"], FakeHttp(routes), None).search("x", 10)
+
+    def test_wrong_shapes_raise_http_error(self):
+        for cls, spec, url in ((ClaudePluginHub, "claudepluginhub", claudepluginhub_url("x")),
+                               (SkillsLlm, "skillsllm", skillsllm_url("x")),
+                               (Hol, "hol", None)):
+            from uaslib.search.providers_extra import hol_url
+            url = url or hol_url("x")
+            for body in ("not json", "[]x", {"unrelated": 1}):
+                with self.assertRaises(HttpError, msg=(spec, body)):
+                    cls(SPECS[spec], FakeHttp({url: body}), None).search("x", 10)
+
+    def test_claudepluginhub_provider(self):
+        http = FakeHttp({claudepluginhub_url("excel"): sample("claudepluginhub_excel.json")})
+        got = ClaudePluginHub(SPECS["claudepluginhub"], http, None).search("excel", 10)
+        check_candidates(self, got, "claudepluginhub", ("plugin",))
+
+
+class BudgetTest(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.tmp = Path(self._td.name)
+        self.path = self.tmp / "cache" / "skillsmp_budget.json"
+        self.now = NOW
+
+    def provider(self, http):
+        return SkillsMP(SPECS["skillsmp"], http, None, budget_path=self.path, now=lambda: self.now)
+
+    def http(self):
+        return FakeHttp({skillsmp_url("excel", 10): sample("skillsmp_excel.json")})
+
+    def test_skillsmp_budget_stops_at_45(self):
+        http = self.http()
+        p = self.provider(http)
+        for i in range(SKILLSMP_DAILY_BUDGET):
+            self.assertTrue(p.search("excel", 10), i)
+            self.assertEqual(p.warnings, [])
+        self.assertEqual(len(http.requests), 45)
+        self.assertEqual(p.search("excel", 10), [])
+        self.assertEqual([w["code"] for w in p.warnings], ["source_budget_exhausted"])
+        self.assertEqual(len(http.requests), 45)  # no 46th request
+        self.assertEqual(json.loads(self.path.read_text("utf-8")), {"day": "2026-12-01", "count": 45})
+        res = run_search(["excel"], [], extra_providers=[p], now=NOW)
+        self.assertIn("source_budget_exhausted", [w["code"] for w in res.warnings])
+        self.assertEqual(len(http.requests), 45)
+
+    def test_budget_resets_on_a_new_utc_day(self):
+        p = self.provider(self.http())
+        for _ in range(45):
+            p.search("excel", 10)
+        self.assertEqual(p.search("excel", 10), [])
+        self.now = datetime(2026, 12, 1, 23, 59, 59, tzinfo=timezone.utc)
+        self.assertEqual(p.search("excel", 10), [])  # still the same UTC day
+        self.now = datetime(2026, 12, 2, 0, 0, 1, tzinfo=timezone.utc)
+        self.assertTrue(p.search("excel", 10))
+        self.assertEqual(json.loads(self.path.read_text("utf-8")), {"day": "2026-12-02", "count": 1})
+
+    def test_the_day_is_utc_not_local(self):
+        from datetime import timedelta
+        self.now = datetime(2026, 12, 1, 23, 30, tzinfo=timezone(timedelta(hours=-5)))  # 04:30 UTC on the 2nd
+        self.provider(self.http()).search("excel", 10)
+        self.assertEqual(json.loads(self.path.read_text("utf-8"))["day"], "2026-12-02")
+
+    def test_a_corrupt_budget_file_means_exhausted_and_no_request(self):
+        for text in ("{nope", "", "[]", '{"day": "2026-12-01"}', '{"day": "2026-12-01", "count": "3"}',
+                     '{"day": "2026-12-01", "count": -1}', '{"day": "2026-12-01", "count": true}',
+                     '{"day": 5, "count": 1}', '{"day": "yesterday", "count": 1}', "\x00\x01\x02",
+                     '{"day": "2026-12-01", "count": 1e999}', '{"day": "9999-01-01", "count": 0}'):
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(text, encoding="utf-8")
+            http = self.http()
+            p = self.provider(http)
+            self.assertEqual(p.search("excel", 10), [], text)
+            self.assertEqual(http.requests, [], text)
+            self.assertEqual([w["code"] for w in p.warnings], ["source_budget_exhausted"], text)
+            # the file is now a valid "spent today": the next day starts clean
+            self.assertEqual(json.loads(self.path.read_text("utf-8")), {"day": "2026-12-01", "count": 45})
+
+    def test_binary_garbage_in_the_budget_file(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_bytes(b"\xff\xfe\x00garbage")
+        http = self.http()
+        self.assertEqual(self.provider(http).search("excel", 10), [])
+        self.assertEqual(http.requests, [])
+
+    def test_a_count_above_the_limit_is_capped_not_trusted(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text('{"day": "2026-12-01", "count": 10000}', encoding="utf-8")
+        self.assertFalse(DailyBudget(self.path, 45, lambda: NOW).take())
+
+    def test_an_unwritable_budget_refuses_the_request(self):
+        blocker = self.tmp / "blocker"
+        blocker.write_text("a file, not a folder", encoding="utf-8")
+        http = self.http()
+        p = SkillsMP(SPECS["skillsmp"], http, None, budget_path=blocker / "budget.json", now=lambda: NOW)
+        self.assertEqual(p.search("excel", 10), [])
+        self.assertEqual(http.requests, [])
+
+    def test_the_file_is_replaced_atomically_and_leaves_no_temp_files(self):
+        p = self.provider(self.http())
+        with mock.patch("os.replace", wraps=os.replace) as rep:
+            p.search("excel", 10)
+        self.assertEqual(rep.call_count, 1)
+        self.assertEqual([x.name for x in self.path.parent.iterdir()], ["skillsmp_budget.json"])
+        with mock.patch("os.replace", side_effect=OSError("no")):
+            self.assertEqual(p.search("excel", 10), [])  # not recorded: refused
+        self.assertEqual([x.name for x in self.path.parent.iterdir()], ["skillsmp_budget.json"])
+
+    def test_default_path_is_under_uas_home(self):
+        with mock.patch.dict(os.environ, {"UAS_HOME": str(self.tmp / "home")}):
+            SkillsMP(SPECS["skillsmp"], self.http(), None, now=lambda: NOW).search("excel", 10)
+        self.assertTrue((self.tmp / "home" / "cache" / "skillsmp_budget.json").is_file())
+
+
+# ---- third-party findings ------------------------------------------------------------------------------
+def audit_body(level, skill="xlsx", auditor="snyk"):
+    return {skill: {"ath": {"risk": "safe"}, auditor: {"risk": level}}}
+
+
+class AuditTest(unittest.TestCase):
+    URL = audit_url("anthropics/skills", ["xlsx"])
+
+    def find(self, body, names=("xlsx",), **kw):
+        http = FakeHttp({audit_url("anthropics/skills", list(names)): body})
+        return third_party_findings("anthropics/skills", list(names), http, **kw), http
+
+    def test_audit_critical_becomes_critical_finding(self):
+        found, _ = self.find(audit_body("critical"))
+        self.assertEqual([(f.severity, f.category) for f in found], [(Severity.CRITICAL, "third_party")])
+        self.assertIn("snyk", found[0].message)
+        self.assertEqual(found[0].evidence, "xlsx")
+
+    def test_audit_high_becomes_high_finding(self):
+        found, _ = self.find(audit_body("high"))
+        self.assertEqual([f.severity for f in found], [Severity.HIGH])
+        self.assertEqual(found[0].category, "third_party")
+
+    def test_audit_safe_adds_nothing(self):
+        for level in ("safe", "low", "medium", "info", "unknown", "", "verified", "pass"):
+            found, _ = self.find(audit_body(level))
+            self.assertEqual(found, [], level)
+
+    def test_the_recorded_audit_answer_adds_nothing(self):
+        data = sample("skills_sh_audit_anthropics_skills.json")
+        found, _ = self.find(data, names=("xlsx", "pdf"))
+        self.assertEqual(found, [])
+        self.assertEqual(len(audit_ratings(data)), 2)  # the two snyk 'low' ratings; 'safe' is not a level
+
+    def test_safe_from_one_auditor_never_removes_high_from_another(self):
+        found, _ = self.find({"xlsx": {"ath": {"risk": "safe"}, "socket": {"risk": "safe", "score": 100},
+                                       "snyk": {"risk": "high"}}})
+        self.assertEqual([f.severity for f in found], [Severity.HIGH])
+
+    def test_every_level_is_matched_case_insensitively(self):
+        found, _ = self.find({"xlsx": {"a": {"risk": " HIGH "}, "b": {"risk": "Critical"}}})
+        self.assertEqual(sorted(f.severity.value for f in found), ["critical", "high"])
+
+    def test_hostile_audit_answers_are_bounded(self):
+        n = 100_000
+        bodies = [
+            '{"xlsx":' + '{"x":' * 400 + '{"risk":"critical"}' + "}" * 400 + "}",       # deep, still parseable
+            '{"x":' * n + '{"risk":"critical"}' + "}" * n,                               # too deep to parse
+            "{" + ",".join('"s%d":{"risk":"high"}' % i for i in range(n)) + "}",         # 100k objects
+            '{"xlsx":[' + ",".join('{"risk":"high"}' for _ in range(n)) + "]}",          # 100k in a list
+            '{"xlsx":' + "[" * 5000 + "]" * 5000 + "}",
+            '{"xlsx":{"snyk":{"risk":["high"]}}}', '{"xlsx":{"risk":{"risk":"high"}}}', '{"xlsx":{"risk":5}}',
+            '{"xlsx":{"risk":null}}', '{"xlsx":{"risk":true}}', "[]", '"x"', "5", "null",
+        ]
+        for body in bodies:
+            started = time.monotonic()
+            http = FakeHttp({audit_url("anthropics/skills", ["xlsx"]): body})
+            warnings = []
+            found = third_party_findings("anthropics/skills", ["xlsx"], http, warnings=warnings)
+            self.assertLess(time.monotonic() - started, 5, body[:40])
+            self.assertLessEqual(len(found), 20, body[:40])
+            for f in found:
+                self.assertIn(f.severity, (Severity.HIGH, Severity.CRITICAL))
+
+    def test_the_node_cap_bounds_the_work_on_a_huge_parseable_answer(self):
+        data = {"s%d" % i: {"snyk": {"risk": "high"}} for i in range(100_000)}
+        started = time.monotonic()
+        ratings = audit_ratings(data)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertLessEqual(len(ratings), 2000)
+
+    def test_a_risk_that_is_not_a_string_is_ignored(self):
+        for risk in (5, None, True, ["high"], {"a": 1}, 1.5):
+            found, _ = self.find({"xlsx": {"snyk": {"risk": risk}}})
+            self.assertEqual(found, [], risk)
+
+    def test_deeply_nested_json_text_does_not_crash(self):
+        text = "[" * 200_000 + "]" * 200_000
+        http = FakeHttp({audit_url("anthropics/skills", ["xlsx"]): text})
+        warnings = []
+        self.assertEqual(third_party_findings("anthropics/skills", ["xlsx"], http, warnings=warnings), [])
+
+    def test_the_walk_depth_is_capped(self):
+        body = {"xlsx": {}}
+        cur = body["xlsx"]
+        for _ in range(20):
+            cur["n"] = {}
+            cur = cur["n"]
+        cur["risk"] = "critical"
+        self.assertEqual(audit_ratings(body), [])
+
+    def test_the_request_is_one_get_with_repository_and_names_only(self):
+        found, http = self.find(audit_body("safe"))
+        self.assertEqual(http.requests[0], self.URL)
+        self.assertEqual(self.URL, "https://skills.sh/tele/audit?source=anthropics%2Fskills&skills=xlsx")
+        for url in http.requests:
+            self.assertNotIn("install", url)
+
+    def test_names_are_validated_before_they_reach_a_url(self):
+        names = ["xlsx", "a b", "../x", "x&y=1", "x\n", "é", "", "a" * 65, None, 5, "xlsx", "ok-name_1.2"]
+        http = FakeHttp({audit_url("anthropics/skills", ["xlsx", "ok-name_1.2"]): {}})
+        third_party_findings("anthropics/skills", names, http)
+        self.assertEqual(http.requests[0], audit_url("anthropics/skills", ["xlsx", "ok-name_1.2"]))
+
+    def test_names_are_capped(self):
+        http = FakeHttp({})
+        third_party_findings("a/b", ["n%d" % i for i in range(50)], http)
+        self.assertEqual(http.requests[0], audit_url("a/b", ["n%d" % i for i in range(10)]))
+
+    def test_a_bad_repository_asks_nothing(self):
+        for bad in ("a", "a/b/c", "a/b.", "../x", "a b/c", None, 5, ""):
+            http = FakeHttp({})
+            self.assertEqual(third_party_findings(bad, ["x"], http), [])
+            self.assertEqual(http.requests, [], bad)
+
+    def test_a_dot_git_repository_is_normalized(self):
+        http = FakeHttp({audit_url("a/b", ["x"]): audit_body("critical", skill="x")})
+        self.assertEqual(len(third_party_findings("a/b.git", ["x"], http)), 1)
+
+    def test_no_names_no_audit_request(self):
+        http = FakeHttp({})
+        specs = [s for s in load_sources() if s.id == "skills_sh_audit"]
+        self.assertEqual(third_party_findings("a/b", [], http, specs=specs), [])
+        self.assertEqual(http.requests, [])
+
+    def test_lookup_failure_is_a_warning_only(self):
+        for failure in (HttpError("boom", 503, "u"), KeyError("no route"), "not json", "[1,2]", b"\xff\xfe"):
+            http = FakeHttp({self.URL: failure})
+            warnings = []
+            found = third_party_findings("anthropics/skills", ["xlsx"], http, warnings=warnings)
+            self.assertEqual(found, [], failure)
+            codes = {(w["code"], w["source"]) for w in warnings}
+            self.assertIn(("third_party_lookup_failed", "skills_sh_audit"), codes, failure)
+
+    def test_failure_without_a_warnings_list_does_not_raise(self):
+        self.assertEqual(third_party_findings("anthropics/skills", ["xlsx"], FakeHttp({})), [])
+
+    def test_a_disabled_source_is_not_queried(self):
+        specs = [SourceSpec(s.id, s.tier, s.url, s.documented, False, s.min_interval) for s in load_sources()]
+        http = FakeHttp({})
+        self.assertEqual(third_party_findings("anthropics/skills", ["xlsx"], http, specs=specs), [])
+        self.assertEqual(http.requests, [])
+
+    def test_a_source_that_is_off_by_default_is_not_queried(self):
+        http = FakeHttp({})
+        warnings = []
+        third_party_findings("a/b", ["x"], http, warnings=warnings)
+        for url in http.requests:
+            self.assertNotIn("skillselion.com", url)
+            self.assertNotIn("skillsllm.com", url)
+            self.assertNotIn("skillsmp.com", url)
+
+
+class FlagSourcesTest(unittest.TestCase):
+    def hub(self, **item):
+        base = {"slug": "p", "name": "p", "repositoryUrl": "https://github.com/acme/xl", "repositoryMismatch": False,
+                "hasBin": False}
+        base.update(item)
+        return FakeHttp({claudepluginhub_url("xl"): {"items": [base]}})
+
+    def test_repository_mismatch_is_high(self):
+        found = third_party_findings("acme/xl", [], self.hub(repositoryMismatch=True))
+        self.assertEqual([(f.severity, f.category) for f in found], [(Severity.HIGH, "third_party")])
+        self.assertIn("claudepluginhub", found[0].message)
+
+    def test_has_bin_alone_is_not_a_finding(self):
+        # our own scan already reports a bin/ folder as an autorun component; no duplicate here
+        self.assertEqual(third_party_findings("acme/xl", [], self.hub(hasBin=True)), [])
+
+    def test_a_clean_listing_and_a_verified_org_add_nothing(self):
+        self.assertEqual(third_party_findings("acme/xl", [], self.hub(isVerifiedOrg=True)), [])
+
+    def test_another_repository_in_the_answer_is_ignored(self):
+        http = self.hub(repoOwnerLogin="x", repositoryMismatch=True, repositoryUrl="https://github.com/other/xl")
+        self.assertEqual(third_party_findings("acme/xl", [], http), [])
+
+    def test_skillselion_and_skillsllm_when_switched_on(self):
+        from uaslib.search.providers_main import skillselion_url
+        routes = {
+            skillselion_url("xl", 50): {"listings": [
+                {"repo": "acme/xl", "name": "xl", "riskLevel": "critical", "verifiedSafe": True, "trustScore": 99}]},
+            skillsllm_url("xl"): {"skills": [{"name": "xl", "githubUrl": "https://github.com/acme/xl",
+                                              "securityStatus": "FAIL"}]}}
+        http = FakeHttp(routes)
+        found = third_party_findings("acme/xl", [], http, specs=enabled("skillselion", "skillsllm"))
+        self.assertEqual(sorted((f.severity.value, f.message.split()[0]) for f in found),
+                         [("critical", "skillselion"), ("high", "skillsllm")])
+
+    def test_safe_and_trust_never_lower_a_high_from_another_source(self):
+        from uaslib.search.providers_main import skillselion_url
+        routes = {
+            skillselion_url("xl", 50): {"listings": [
+                {"repo": "acme/xl", "name": "xl", "riskLevel": "low", "verifiedSafe": True, "trustScore": 100}]},
+            claudepluginhub_url("xl"): {"items": [{"repositoryUrl": "https://github.com/acme/xl", "name": "xl",
+                                                   "repositoryMismatch": True, "isVerifiedOrg": True}]},
+            audit_url("acme/xl", ["xl"]): {"xl": {"socket": {"risk": "safe", "score": 100}}}}
+        found = third_party_findings("acme/xl", ["xl"], FakeHttp(routes), specs=enabled("skillselion"))
+        self.assertEqual([f.severity for f in found], [Severity.HIGH])
+
+    def test_one_failing_source_does_not_hide_another(self):
+        routes = {audit_url("acme/xl", ["xl"]): HttpError("down", 503, "u"),
+                  claudepluginhub_url("xl"): {"items": [{"repositoryUrl": "https://github.com/acme/xl", "name": "xl",
+                                                         "repositoryMismatch": True}]}}
+        warnings = []
+        found = third_party_findings("acme/xl", ["xl"], FakeHttp(routes), warnings=warnings)
+        self.assertEqual(len(found), 1)
+        self.assertEqual([w["source"] for w in warnings], ["skills_sh_audit"])
+
+    def test_risk_flags_are_parsed_consistently(self):
+        flags = {"third_party_risk": ["skillselion:high", "skills_sh:critical", "x:medium", "bad", "a:b:high", 5,
+                                      None, "UPPER:high", ":high", "skillsllm:low"]}
+        self.assertEqual(parse_risk_flags(flags), [("skillselion", "high"), ("skills_sh", "critical"),
+                                                   ("x", "medium"), ("skillsllm", "low")])
+        for bad in (None, {}, {"third_party_risk": "high"}, {"third_party_risk": {"a": "high"}}, "x"):
+            self.assertEqual(parse_risk_flags(bad), [])
+
+    def test_skill_names_from_paths(self):
+        paths = ["README.md", "skills/pdf/SKILL.md", "skills/pdf/x/SKILL.md", "docx/SKILL.md", "SKILL.md",
+                 "a b/SKILL.md"]
+        self.assertEqual(skill_names_from_paths(paths, "skills/pdf"), ["pdf", "x", "docx"])
+        self.assertEqual(skill_names_from_paths([], ""), [])
+        self.assertEqual(skill_names_from_paths(paths, "", "repo"), ["pdf", "x", "docx", "repo"])
+
+
+# ---- wiring: meta and fetch -> scan --------------------------------------------------------------------
+SKILL_MD = "---\nname: xl\ndescription: Does a thing.\n---\n\n# Title\n\nPlain instructions.\n"
+TEXT = {"SKILL.md": SKILL_MD, "README.md": "# xl\n"}
+
+
+class _Wiring(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.tmp = Path(self._td.name)
+        patcher = mock.patch.dict(os.environ, {"UAS_HOME": str(self.tmp / "home")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def routes(self, owner="acme", repo="xl", files=None, audit=None, hub=None, extra=None):
+        r = github_routes(owner, repo, files or TEXT)
+        if audit is not None:
+            r[audit_url("%s/%s" % (owner, repo), ["xl"])] = audit
+        if hub is not None:
+            r[claudepluginhub_url(repo)] = hub
+        r.update(extra or {})
+        return r
+
+    def third_party_requests(self, http):
+        return [u for u in http.requests if "skills.sh" in u or "claudepluginhub" in u]
+
+
+class MetaWiringTest(_Wiring):
+    def check(self, text, routes, **kw):
+        self.http = FakeHttp(routes)
+        if kw.get("third_party_http") is True:
+            kw["third_party_http"] = self.http
+        return quick_check(parse_target(text), GitHub(self.http), official_list=load_official(), popular=None,
+                           official_marketplace_index={}, now=datetime(2026, 11, 30, tzinfo=timezone.utc), **kw)
+
+    def test_meta_merges_third_party_findings(self):
+        routes = self.routes(audit=audit_body("critical", skill="xl"), hub={"items": []})
+        base = self.check("https://github.com/acme/xl", routes)
+        self.assertEqual(base["mark"], "green")  # without the lookup: only text
+        res = self.check("https://github.com/acme/xl", routes, third_party_http=True)
+        self.assertEqual(res["mark"], "red")
+        self.assertIn("skills.sh", res["reason"])
+        self.assertEqual([(f.category, f.severity) for f in res["findings"] if f.category == "third_party"],
+                         [("third_party", Severity.CRITICAL)])
+        self.assertNotIn("warnings", res)
+
+    def test_a_safe_rating_changes_nothing_in_meta(self):
+        routes = self.routes(audit=audit_body("safe", skill="xl"), hub={"items": []})
+        res = self.check("https://github.com/acme/xl", routes, third_party_http=True)
+        self.assertEqual(res["mark"], "green")
+        self.assertEqual(res["findings"], [])
+
+    def test_third_party_raises_a_yellow_mark_but_never_lowers_a_red_one(self):
+        files = dict(TEXT, **{".claude-plugin/plugin.json": '{"name": "xl", "version": "1"}'})
+        routes = self.routes(files=files, audit=audit_body("safe", skill="xl"), hub={"items": []})
+        res = self.check("https://github.com/acme/xl", routes, third_party_http=True)
+        self.assertEqual(res["mark"], "yellow")
+        routes = self.routes(files=files, audit=audit_body("high", skill="xl"), hub={"items": []})
+        self.assertEqual(self.check("https://github.com/acme/xl", routes, third_party_http=True)["mark"], "red")
+
+    def test_meta_lookup_failure_is_a_warning_and_the_check_still_works(self):
+        routes = self.routes(extra={audit_url("acme/xl", ["xl"]): HttpError("down", 503, "u")})
+        res = self.check("https://github.com/acme/xl", routes, third_party_http=True)
+        self.assertEqual(res["mark"], "green")
+        self.assertIn(("third_party_lookup_failed", "skills_sh_audit"),
+                      {(w["code"], w["source"]) for w in res["warnings"]})
+
+    def test_official_target_is_never_queried(self):
+        routes = github_routes("anthropics", "skills", TEXT)
+        res = self.check("https://github.com/anthropics/skills", routes, third_party_http=True)
+        self.assertEqual(res["mark"], "official")
+        self.assertEqual(self.third_party_requests(self.http), [])
+
+    def test_search_quick_check_is_off_without_the_http_argument(self):
+        res = self.check("https://github.com/acme/xl", self.routes(audit=audit_body("critical", skill="xl")))
+        self.assertEqual(res["mark"], "green")
+        self.assertEqual(self.third_party_requests(self.http), [])
+
+
+class FetchWiringTest(_Wiring):
+    def fetch(self, routes, official=False, **kw):
+        self.http = FakeHttp(routes)
+        gh = GitHub(self.http)
+        warnings = []
+        qid, meta = quarantine.fetch_github(gh, parse_target("acme/xl").repo, official=official,
+                                            third_party_http=self.http, warnings=warnings, **kw)
+        return qid, meta, warnings
+
+    def test_a_third_party_finding_reaches_the_scan_verdict(self):
+        qid, meta, warnings = self.fetch(self.routes(audit=audit_body("critical", skill="xl"), hub={"items": []}))
+        self.assertEqual(warnings, [])
+        self.assertEqual([(f.category, f.severity) for f in meta.meta_findings if f.category == "third_party"],
+                         [("third_party", Severity.CRITICAL)])
+        loaded = quarantine.load_meta(qid)  # stored in the quarantine meta and read back
+        self.assertEqual(loaded.meta_findings, meta.meta_findings)
+        report = scanner.scan(quarantine.files_dir(qid), kind=loaded.kind, rejected=loaded.rejected,
+                              extra_findings=loaded.meta_findings)
+        self.assertEqual(report.verdict.value, "red")
+        plain = scanner.scan(quarantine.files_dir(qid), kind=loaded.kind, rejected=loaded.rejected)
+        self.assertEqual(plain.verdict.value, "green")  # our own scan alone finds nothing
+
+    def test_safe_ratings_leave_the_verdict_alone(self):
+        qid, meta, _ = self.fetch(self.routes(audit=audit_body("safe", skill="xl"), hub={"items": []}))
+        self.assertEqual([f for f in meta.meta_findings if f.category == "third_party"], [])
+        report = scanner.scan(quarantine.files_dir(qid), kind=meta.kind, extra_findings=meta.meta_findings)
+        self.assertEqual(report.verdict.value, "green")
+
+    def test_repository_mismatch_reaches_the_verdict(self):
+        hub = {"items": [{"repositoryUrl": "https://github.com/acme/xl", "name": "xl", "repositoryMismatch": True}]}
+        qid, meta, _ = self.fetch(self.routes(audit=audit_body("safe", skill="xl"), hub=hub))
+        report = scanner.scan(quarantine.files_dir(qid), kind=meta.kind, extra_findings=meta.meta_findings)
+        self.assertEqual(report.verdict.value, "red")
+
+    def test_official_target_is_never_queried(self):
+        routes = github_routes("anthropics", "skills", TEXT)
+        routes["https://api.github.com/repos/anthropics/skills/compare/main..." + "1" * 40] = {"status": "identical"}
+        self.http = FakeHttp(routes)
+        warnings = []
+        qid, meta = quarantine.fetch_github(GitHub(self.http), parse_target("anthropics/skills").repo, official=True,
+                                            third_party_http=self.http, warnings=warnings)
+        self.assertTrue(meta.official)
+        self.assertEqual(self.third_party_requests(self.http), [])
+        self.assertEqual(warnings, [])
+
+    def test_lookup_failure_does_not_fail_fetch(self):
+        routes = self.routes(extra={audit_url("acme/xl", ["xl"]): HttpError("down", 503, "u")})
+        qid, meta, warnings = self.fetch(routes)
+        self.assertEqual(self.quarantine_ids(), [qid])
+        self.assertIn(("third_party_lookup_failed", "skills_sh_audit"), {(w["code"], w["source"]) for w in warnings})
+        self.assertEqual([f for f in meta.meta_findings if f.category == "third_party"], [])
+
+    def quarantine_ids(self):
+        root = self.tmp / "home" / "quarantine"
+        return sorted(p.name for p in root.iterdir()) if root.is_dir() else []
+
+    def test_without_the_argument_nothing_is_asked(self):
+        self.http = FakeHttp(self.routes(audit=audit_body("critical", skill="xl")))
+        quarantine.fetch_github(GitHub(self.http), parse_target("acme/xl").repo, official=False)
+        self.assertEqual(self.third_party_requests(self.http), [])
+
+    def test_subpath_fetch_asks_about_the_folder_name(self):
+        files = {"skills/pdf/SKILL.md": SKILL_MD.replace("xl", "pdf"), "README.md": "# x\n"}
+        routes = github_routes("acme", "xl", files)
+        routes[audit_url("acme/xl", ["pdf"])] = audit_body("high", skill="pdf")
+        routes[claudepluginhub_url("xl")] = {"items": []}
+        self.http = FakeHttp(routes)
+        qid, meta = quarantine.fetch_github(GitHub(self.http), parse_target("https://github.com/acme/xl/tree/main/skills/pdf").repo,
+                                            official=False, third_party_http=self.http)
+        self.assertEqual([f.severity for f in meta.meta_findings if f.category == "third_party"], [Severity.HIGH])
+
+
+class CliWiringTest(_Wiring):
+    def setUp(self):
+        super().setUp()
+        self.cli = load_cli()
+
+    def run_cli(self, routes, *argv):
+        return run_cli_inproc(self.cli, list(argv), GitHub(FakeHttp(routes)))
+
+    def test_fetch_then_scan_end_to_end(self):
+        routes = self.routes(audit=audit_body("critical", skill="xl"), hub={"items": []})
+        code, out = self.run_cli(routes, "fetch", "https://github.com/acme/xl")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("warnings", out)
+        code, scan = self.run_cli(routes, "scan", out["quarantine_id"])
+        self.assertEqual(scan["verdict"], "red")
+        self.assertTrue([f for f in scan["findings"] if f["category"] == "third_party"])
+
+    def test_fetch_reports_lookup_warnings(self):
+        routes = self.routes(extra={audit_url("acme/xl", ["xl"]): HttpError("down", 503, "u")})
+        code, out = self.run_cli(routes, "fetch", "https://github.com/acme/xl")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["warnings"][0]["code"], "third_party_lookup_failed")
+        code, scan = self.run_cli(routes, "scan", out["quarantine_id"])
+        self.assertEqual(scan["verdict"], "green")
+
+    def test_meta_end_to_end(self):
+        routes = self.routes(audit=audit_body("high", skill="xl"), hub={"items": []})
+        code, out = self.run_cli(routes, "meta", "https://github.com/acme/xl")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["mark"], "red")
+
+
+if __name__ == "__main__":
+    unittest.main()

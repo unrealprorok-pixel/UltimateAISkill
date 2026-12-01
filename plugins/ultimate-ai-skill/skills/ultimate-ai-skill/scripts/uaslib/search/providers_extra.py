@@ -1,0 +1,630 @@
+"""Extra sources (SkillsMP, claude-plugins.dev, claudepluginhub, SkillsLLM, HOL) and the third-party
+security signals (skills.sh audits, skillselion ``riskLevel``, SkillsLLM ``securityStatus``,
+claudepluginhub ``repositoryMismatch``).
+
+Everything here is data from strangers. Providers only read (GET), pass every candidate through
+``sanitize_candidate`` and never set ``official``, ``quick_check`` or ``sources`` (ruling R27). A wrong
+shape raises HttpError at provider level; the pure parsers return ``[]``.
+
+Third-party ratings only raise risk (spec 6.3, ruling R28): ``third_party_findings`` turns a rating of
+``high`` or ``critical`` into a finding and every other rating, "safe" and trust scores included, into
+nothing. It never lowers or removes anything. Lookups are GET requests with the repository and skill
+names only; nothing about the user, and no install or usage event, is ever sent.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+import urllib.parse
+from datetime import datetime, timezone
+from pathlib import Path
+
+from ..http import HttpError
+from ..models import Candidate, Finding, Severity
+from ..paths import uas_home
+from . import merge
+from .providers_main import (
+    RISK_LEVELS, MAX_ITEMS, Skillselion, _answer, _github_ref, _items, _json_or_none, _kind, _query_text, _risk, _str,
+)
+from .registry import clean_text, load_sources, normalize_repo, register, sanitize_candidate, valid_repo, valid_subpath
+
+SKILLSMP_API = "https://skillsmp.com/api/v1/skills/search"
+SKILLSMP_DAILY_BUDGET = 45  # the service allows 50 a day without a key; 5 are left for other uses
+SKILLSMP_MAX_RESULTS = 21
+CLAUDE_PLUGINS_DEV_PLUGINS = "https://api.claude-plugins.dev/api/search"
+CLAUDE_PLUGINS_DEV_SKILLS = "https://api.claude-plugins.dev/api/skills/search"
+CLAUDEPLUGINHUB_API = "https://claudepluginhub.com/api/plugins"
+SKILLSLLM_API = "https://skillsllm.com/api/skills"
+HOL_API = "https://hol.org/registry/api/v1/search"
+SKILLS_SH_AUDIT = "https://skills.sh/tele/audit"
+
+AUDIT_MAX_BYTES = 200_000
+AUDIT_MAX_DEPTH = 8  # nesting looked at in an audit answer
+AUDIT_MAX_OBJECTS = 2000  # dicts and lists looked at in one audit answer
+AUDIT_MAX_PER_NODE = 200  # children looked at per dict or list
+AUDIT_MAX_FINDINGS = 20
+MAX_SKILL_NAMES = 10
+_SKILL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z", re.ASCII)
+_SOURCE_ID = re.compile(r"[a-z][a-z0-9_]{0,39}\Z", re.ASCII)
+_AUDITOR = re.compile(r"[a-z][a-z0-9_-]{0,19}\Z", re.ASCII)
+LOOKUP_WARNING = "third_party_lookup_failed"
+
+
+# ---- SkillsMP ----------------------------------------------------------------------------------------
+def _today(now: datetime) -> str:
+    return now.astimezone(timezone.utc).date().isoformat()
+
+
+class DailyBudget:
+    """A request counter kept in a JSON file, one count per UTC day: ``{"day": "YYYY-MM-DD", "count": n}``.
+
+    ``take()`` records one request before it is made and says whether it may be made. A missing file is
+    a new day. A file that cannot be read, is not what we wrote, names a day in the future or counts more
+    than the limit means the budget is spent for today: the count is rewritten as spent, so the service's
+    limit is never exceeded because of a damaged file. A file that cannot be written also refuses the
+    request (an uncounted request could break the limit). The file is replaced atomically."""
+
+    def __init__(self, path: Path, limit: int, now=None):
+        self.path, self.limit = Path(path), limit
+        self._now = now or (lambda: datetime.now(timezone.utc))
+
+    def _read(self, today: str) -> int:
+        """Requests already made today; the limit itself when the file is damaged."""
+        try:
+            raw = self.path.read_bytes()
+        except FileNotFoundError:
+            return 0
+        except OSError:
+            return self.limit
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+            day, count = doc["day"], doc["count"]
+            if (not isinstance(day, str) or isinstance(count, bool) or not isinstance(count, int) or count < 0
+                    or not re.fullmatch(r"\d{4}-\d\d-\d\d", day, re.ASCII)):
+                return self.limit
+        except (ValueError, KeyError, TypeError, RecursionError, UnicodeDecodeError):
+            return self.limit
+        if day > today:  # a date from the future is not a new day
+            return self.limit
+        return min(count, self.limit) if day == today else 0
+
+    def _write(self, today: str, count: int) -> bool:
+        tmp = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".budget-", suffix=".tmp", dir=str(self.path.parent))
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump({"day": today, "count": count}, fh)
+            os.replace(tmp, self.path)
+            return True
+        except OSError:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+            return False
+
+    def take(self) -> bool:
+        today = _today(self._now())
+        used = self._read(today)
+        if used >= self.limit:
+            self._write(today, self.limit)  # a damaged file becomes a valid "spent today"
+            return False
+        return self._write(today, used + 1)
+
+    def remaining(self) -> int:
+        return max(0, self.limit - self._read(_today(self._now())))
+
+
+def _unix_to_iso(value) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def skillsmp_url(query: str, limit: int) -> str:
+    return "%s?%s" % (SKILLSMP_API, urllib.parse.urlencode([("q", query), ("limit", limit)]))
+
+
+def _skillsmp_items(data):
+    """``data.skills[]`` of the documented envelope (or ``skills[]`` at the top); None for another shape."""
+    if not isinstance(data, dict):
+        return None
+    inner = data.get("data")
+    skills = inner.get("skills") if isinstance(inner, dict) else data.get("skills")
+    return skills if isinstance(skills, list) else None
+
+
+@register("skillsmp")
+class SkillsMP:
+    """``GET https://skillsmp.com/api/v1/skills/search?q=...`` (50 requests a day without a key; we use
+    at most 45, counted in ``uas_home()/cache/skillsmp_budget.json`` per UTC day). With the budget spent
+    it returns ``[]`` with a ``source_budget_exhausted`` warning and makes no request. OFF in sources.json:
+    robots.txt disallows ``/api/``."""
+
+    id = "skillsmp"
+    hosts = ("skillsmp.com",)
+
+    def __init__(self, spec, http, gh, budget_path: Path | None = None, now=None):
+        self.spec, self.http = spec, http
+        self.warnings: list[dict] = []
+        self._budget_path, self._now = budget_path, now
+
+    def budget(self) -> DailyBudget:
+        return DailyBudget(self._budget_path or uas_home() / "cache" / "skillsmp_budget.json",
+                           SKILLSMP_DAILY_BUDGET, self._now)
+
+    def search(self, query: str, limit: int) -> list[Candidate]:
+        self.warnings = []
+        q = _query_text(query)
+        if not q:
+            return []
+        if not self.budget().take():
+            self.warnings.append({"code": "source_budget_exhausted", "source": self.id, "message": (
+                "skillsmp: the daily budget of %d requests is spent, it is asked again after 00:00 UTC"
+                % SKILLSMP_DAILY_BUDGET)})
+            return []
+        url = skillsmp_url(q, max(1, min(limit, SKILLSMP_MAX_RESULTS)))
+        data = _json_or_none(self.http.get_text(url))
+        if _skillsmp_items(data) is None:
+            raise HttpError("unexpected response", None, url)
+        return parse_skillsmp(data, limit, self.id, self.hosts)
+
+
+def parse_skillsmp(data, limit: int, source_id: str = "skillsmp", hosts=("skillsmp.com",)) -> list[Candidate]:
+    """The pure parser: ``data.skills[]{name, description, githubUrl, skillUrl, stars, updatedAt (unix)}``."""
+    out: list[Candidate] = []
+    for item in (_skillsmp_items(data) or [])[:MAX_ITEMS]:
+        if len(out) >= limit:
+            break
+        ref = _github_ref(item.get("githubUrl")) if isinstance(item, dict) else None
+        if ref is None:
+            continue
+        repo, sub = ref
+        c = sanitize_candidate(Candidate(
+            name=_str(item.get("name")), kind="skill", repo=repo, subpath=sub, url=_str(item.get("skillUrl")),
+            description=_str(item.get("description")), sources=[source_id], stars=item.get("stars"),
+            updated_at=_unix_to_iso(item.get("updatedAt"))), hosts)
+        if c is not None:
+            out.append(c)
+    return out
+
+
+# ---- claude-plugins.dev ------------------------------------------------------------------------------
+def claude_plugins_dev_url(base: str, query: str, limit: int) -> str:
+    return "%s?%s" % (base, urllib.parse.urlencode([("q", query), ("limit", limit)]))
+
+
+@register("claude_plugins_dev")
+class ClaudePluginsDev:
+    """Two requests: ``/api/search?q=`` (plugins) and ``/api/skills/search?q=`` (skills). One failing keeps
+    the other and leaves a ``source_partial`` warning; both failing raises the first error."""
+
+    id = "claude_plugins_dev"
+    hosts = ("api.claude-plugins.dev",)
+
+    def __init__(self, spec, http, gh):
+        self.spec, self.http = spec, http
+        self.warnings: list[dict] = []
+
+    def search(self, query: str, limit: int) -> list[Candidate]:
+        self.warnings = []
+        q = _query_text(query)
+        if not q:
+            return []
+        found: list[Candidate] = []
+        failure: HttpError | None = None
+        succeeded = 0
+        for base, key, parse in ((CLAUDE_PLUGINS_DEV_PLUGINS, "plugins", parse_claude_plugins_dev_plugins),
+                                 (CLAUDE_PLUGINS_DEV_SKILLS, "skills", parse_claude_plugins_dev_skills)):
+            url = claude_plugins_dev_url(base, q, max(1, min(limit, 50)))
+            try:
+                data = _json_or_none(self.http.get_text(url))
+                if not isinstance(data, dict) or not isinstance(data.get(key), list):
+                    raise HttpError("unexpected response", None, url)
+            except HttpError as e:
+                failure = failure or e
+                continue
+            succeeded += 1
+            found.extend(parse(data, limit, self.id, self.hosts))
+        if failure is not None:
+            if not succeeded:
+                raise failure
+            self.warnings.append({"code": "source_partial", "source": self.id,
+                                  "message": "claude_plugins_dev: one of two requests failed, the list may be incomplete"})
+        merged = merge(found)
+        merged.sort(key=lambda c: -(c.stars or 0))
+        return merged[:limit]
+
+
+def parse_claude_plugins_dev_plugins(data, limit: int, source_id: str = "claude_plugins_dev",
+                                     hosts=("api.claude-plugins.dev",)) -> list[Candidate]:
+    """``plugins[]{name, gitUrl, description, stars, downloads, updatedAt}``: plugins."""
+    items = data.get("plugins") if isinstance(data, dict) else None
+    out: list[Candidate] = []
+    for item in (items if isinstance(items, list) else [])[:MAX_ITEMS]:
+        if len(out) >= limit:
+            break
+        ref = _github_ref(item.get("gitUrl")) if isinstance(item, dict) else None
+        if ref is None:
+            continue
+        c = sanitize_candidate(Candidate(
+            name=_str(item.get("name")), kind="plugin", repo=ref[0], subpath=ref[1],
+            description=_str(item.get("description")), sources=[source_id], installs=item.get("downloads"),
+            stars=item.get("stars"), updated_at=_str(item.get("updatedAt")) or None), hosts)
+        if c is not None:
+            out.append(c)
+    return out
+
+
+def parse_claude_plugins_dev_skills(data, limit: int, source_id: str = "claude_plugins_dev",
+                                    hosts=("api.claude-plugins.dev",)) -> list[Candidate]:
+    """``skills[]{name, sourceUrl, description, stars, installs, metadata{repoOwner, repoName, directoryPath}}``:
+    skills. The folder comes from ``metadata`` when it is valid, else from ``sourceUrl``."""
+    items = data.get("skills") if isinstance(data, dict) else None
+    out: list[Candidate] = []
+    for item in (items if isinstance(items, list) else [])[:MAX_ITEMS]:
+        if len(out) >= limit:
+            break
+        if not isinstance(item, dict):
+            continue
+        meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+        repo = normalize_repo("%s/%s" % (_str(meta.get("repoOwner")), _str(meta.get("repoName"))))
+        sub = _str(meta.get("directoryPath")).strip("/")
+        if repo is None or not valid_subpath(sub):
+            ref = _github_ref(item.get("sourceUrl"))
+            if ref is None:
+                continue
+            repo, sub = ref
+        c = sanitize_candidate(Candidate(
+            name=_str(item.get("name")), kind="skill", repo=repo, subpath=sub,
+            description=_str(item.get("description")), sources=[source_id], installs=item.get("installs"),
+            stars=item.get("stars"), updated_at=_str(item.get("updatedAt")) or None), hosts)
+        if c is not None:
+            out.append(c)
+    return out
+
+
+# ---- claudepluginhub ---------------------------------------------------------------------------------
+def claudepluginhub_url(query: str) -> str:
+    return "%s?%s" % (CLAUDEPLUGINHUB_API, urllib.parse.urlencode([("q", query)]))
+
+
+@register("claudepluginhub")
+class ClaudePluginHub:
+    """``GET https://claudepluginhub.com/api/plugins?q=...`` -> ``items[]``. ``repositoryMismatch`` (the
+    listing's repository is not the one the plugin names) is kept as ``flags["repository_mismatch"]`` and as a
+    high ``third_party_risk``; ``hasBin`` as ``flags["has_bin"]`` (information: our own scan reports bin/)."""
+
+    id = "claudepluginhub"
+    hosts = ("claudepluginhub.com",)
+
+    def __init__(self, spec, http, gh):
+        self.spec, self.http = spec, http
+        self.warnings: list[dict] = []
+
+    def search(self, query: str, limit: int) -> list[Candidate]:
+        self.warnings = []
+        q = _query_text(query)
+        if not q:
+            return []
+        url = claudepluginhub_url(q)
+        return parse_claudepluginhub(_answer(self.http.get_text(url), url), limit, self.id, self.hosts)
+
+
+def parse_claudepluginhub(data, limit: int, source_id: str = "claudepluginhub",
+                          hosts=("claudepluginhub.com",)) -> list[Candidate]:
+    out: list[Candidate] = []
+    for item in (_items(data) or [])[:MAX_ITEMS]:
+        if len(out) >= limit:
+            break
+        ref = _github_ref(item.get("repositoryUrl")) if isinstance(item, dict) else None
+        if ref is None:
+            continue
+        flags: dict = {}
+        if item.get("repositoryMismatch") is True:
+            flags["repository_mismatch"] = True
+            flags["third_party_risk"] = ["%s:high" % source_id]
+        if item.get("hasBin") is True:
+            flags["has_bin"] = True
+        if item.get("isVerifiedOrg") is True:
+            flags["verified_org"] = True  # information only, never a verdict
+        slug = _str(item.get("slug"))
+        c = sanitize_candidate(Candidate(
+            name=_str(item.get("displayName")) or _str(item.get("name")), kind="plugin", repo=ref[0],
+            subpath=ref[1], url="https://claudepluginhub.com/plugins/" + urllib.parse.quote(slug, safe="") if slug else "",
+            description=_str(item.get("description")), sources=[source_id], installs=item.get("installCount"),
+            stars=item.get("starCount"), updated_at=_str(item.get("lastCommitDate")) or None, flags=flags), hosts)
+        if c is not None:
+            out.append(c)
+    return out
+
+
+# ---- SkillsLLM ---------------------------------------------------------------------------------------
+def skillsllm_url(query: str) -> str:
+    return "%s?%s" % (SKILLSLLM_API, urllib.parse.urlencode([("q", query)]))
+
+
+@register("skillsllm")
+class SkillsLlm:
+    """``GET https://skillsllm.com/api/skills?q=...``: skills from 100 stars with a daily ``securityStatus``
+    (PASS / WARNING / FAIL). OFF in sources.json: robots.txt disallows ``/api/``."""
+
+    id = "skillsllm"
+    hosts = ("skillsllm.com",)
+
+    def __init__(self, spec, http, gh):
+        self.spec, self.http = spec, http
+        self.warnings: list[dict] = []
+
+    def search(self, query: str, limit: int) -> list[Candidate]:
+        self.warnings = []
+        q = _query_text(query)
+        if not q:
+            return []
+        url = skillsllm_url(q)
+        data = _json_or_none(self.http.get_text(url))
+        if _skillsllm_items(data) is None:
+            raise HttpError("unexpected response", None, url)
+        return parse_skillsllm(data, limit, self.id, self.hosts)
+
+
+def _skillsllm_items(data):
+    """The list of skills: ``skills[]`` at the top (the shape we expect), or any envelope ``_items`` knows."""
+    if isinstance(data, dict) and isinstance(data.get("skills"), list):
+        return data["skills"]
+    return _items(data)
+
+
+def parse_skillsllm(data, limit: int, source_id: str = "skillsllm", hosts=("skillsllm.com",)) -> list[Candidate]:
+    out: list[Candidate] = []
+    for item in (_skillsllm_items(data) or [])[:MAX_ITEMS]:
+        if len(out) >= limit:
+            break
+        if not isinstance(item, dict):
+            continue
+        ref = next((r for r in (_github_ref(item.get(k)) for k in ("githubUrl", "repositoryUrl", "repo", "repository"))
+                    if r), None)
+        if ref is None:
+            continue
+        risk = _risk(source_id, item.get("securityStatus"))
+        slug = _str(item.get("slug"))
+        c = sanitize_candidate(Candidate(
+            name=_str(item.get("name")), kind="skill", repo=ref[0], subpath=ref[1],
+            url="https://skillsllm.com/skill/" + urllib.parse.quote(slug, safe="") if slug else "",
+            description=_str(item.get("description")), sources=[source_id], stars=item.get("stars"),
+            flags={"third_party_risk": risk} if risk else {}), hosts)
+        if c is not None:
+            out.append(c)
+    return out
+
+
+# ---- HOL ---------------------------------------------------------------------------------------------
+def hol_url(query: str) -> str:
+    return "%s?%s" % (HOL_API, urllib.parse.urlencode([("q", query)]))
+
+
+@register("hol")
+class Hol:
+    """``GET https://hol.org/registry/api/v1/search?q=...`` -> ``hits[]``. The registry lists agents and MCP
+    servers; only a hit whose ``metadata.type`` says ``skill`` or ``plugin`` and that names a GitHub repository
+    is a candidate (in three probes there was none, so the source is off)."""
+
+    id = "hol"
+    hosts = ()
+
+    def __init__(self, spec, http, gh):
+        self.spec, self.http = spec, http
+        self.warnings: list[dict] = []
+
+    def search(self, query: str, limit: int) -> list[Candidate]:
+        self.warnings = []
+        q = _query_text(query)
+        if not q:
+            return []
+        url = hol_url(q)
+        data = _json_or_none(self.http.get_text(url))
+        if not isinstance(data, dict) or not isinstance(data.get("hits"), list):
+            raise HttpError("unexpected response", None, url)
+        return parse_hol(data, limit, self.id, self.hosts)
+
+
+def parse_hol(data, limit: int, source_id: str = "hol", hosts=()) -> list[Candidate]:
+    hits = data.get("hits") if isinstance(data, dict) else None
+    out: list[Candidate] = []
+    for item in (hits if isinstance(hits, list) else [])[:MAX_ITEMS]:
+        if len(out) >= limit:
+            break
+        if not isinstance(item, dict):
+            continue
+        meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+        endpoints = item.get("endpoints") if isinstance(item.get("endpoints"), dict) else {}
+        kind = _kind(meta.get("type"), None)
+        ref = next((r for r in (_github_ref(v) for v in (endpoints.get("repository"), meta.get("repository"))) if r), None)
+        if kind is None or ref is None:
+            continue
+        c = sanitize_candidate(Candidate(
+            name=_str(item.get("name")), kind=kind, repo=ref[0], subpath=ref[1],
+            description=_str(item.get("description")), sources=[source_id]), hosts)
+        if c is not None:
+            out.append(c)
+    return out
+
+
+# ---- third-party security signals ---------------------------------------------------------------------
+def risk_level(value) -> str | None:
+    """The level word of a rating (``low``, ``medium``, ``high`` or ``critical``), or None when it is not
+    a string we know. "safe" and "verified" are not levels: they say nothing."""
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    return RISK_LEVELS.get(value.strip().lower())
+
+
+def audit_ratings(data) -> list[tuple[str, str, str]]:
+    """``(skill, auditor, level)`` for every object with a string ``risk`` key in a skills.sh audit answer
+    (``{skill: {auditor: {"risk": ...}}}`` today). The walk is iterative and bounded in depth, in objects
+    and in children per object, so a hostile answer cannot cost time or memory. A ``risk`` that is not a
+    string, or is not a level we know, is skipped."""
+    out: list[tuple[str, str, str]] = []
+    stack = [(data, ())]
+    seen = 0
+    while stack and seen < AUDIT_MAX_OBJECTS:
+        node, path = stack.pop()
+        seen += 1
+        if isinstance(node, dict):
+            if "risk" in node:
+                level = risk_level(node["risk"])
+                if level is not None:
+                    out.append((path[0] if path else "", path[-1] if path else "", level))
+            children = [(v, path + (k if isinstance(k, str) else "",)) for k, v in list(node.items())[:AUDIT_MAX_PER_NODE]
+                        if isinstance(v, (dict, list))]
+        elif isinstance(node, list):
+            children = [(v, path) for v in node[:AUDIT_MAX_PER_NODE] if isinstance(v, (dict, list))]
+        else:
+            continue
+        if len(path) < AUDIT_MAX_DEPTH:
+            stack.extend(children)
+    return out
+
+
+def audit_url(repo: str, names: list[str]) -> str:
+    return "%s?%s" % (SKILLS_SH_AUDIT, urllib.parse.urlencode([("source", repo), ("skills", ",".join(names))]))
+
+
+def clean_skill_names(names) -> list[str]:
+    """The names that are safe to put into a request: ``[A-Za-z0-9._-]`` up to 64 characters, no
+    duplicates, at most ``MAX_SKILL_NAMES``."""
+    out: list[str] = []
+    for n in names if isinstance(names, (list, tuple)) else []:
+        if isinstance(n, str) and _SKILL_NAME.match(n) and n not in out:
+            out.append(n)
+        if len(out) >= MAX_SKILL_NAMES:
+            break
+    return out
+
+
+def parse_risk_flags(flags) -> list[tuple[str, str]]:
+    """``(source, level)`` from ``flags["third_party_risk"]``, a list of ``"<source>:<level>"``. Anything
+    else in the list is skipped."""
+    items = flags.get("third_party_risk") if isinstance(flags, dict) else None
+    out = []
+    for item in items if isinstance(items, list) else []:
+        source, _sep, level = item.partition(":") if isinstance(item, str) else ("", "", "")
+        if _SOURCE_ID.match(source) and level in ("low", "medium", "high", "critical"):
+            out.append((source, level))
+    return out
+
+
+_SEVERITY = {"high": Severity.HIGH, "critical": Severity.CRITICAL}
+_RULE = {"high": "UAS-EXT-001", "critical": "UAS-EXT-002"}
+
+
+def _rating_finding(source: str, level: str, subject: str = "") -> Finding | None:
+    """A finding for a ``high`` or ``critical`` rating; None for everything else (ruling R28)."""
+    if level not in _SEVERITY:
+        return None
+    return Finding(_RULE[level], _SEVERITY[level], "third_party",
+                   "%s rates this %s as %s risk" % (source, "skill" if source != "claudepluginhub" else "plugin", level),
+                   evidence=clean_text(subject, 120))
+
+
+def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: list | None = None) -> list[Finding]:
+    """What other services say about ``repo`` (``owner/repo``) and its skills, as findings.
+
+    Only ``high`` becomes a high finding and only ``critical`` a critical one; nothing else is reported,
+    so these ratings can raise a verdict and never lower it. Sources: the skills.sh audit (needs skill
+    names), skillselion ``riskLevel``, SkillsLLM ``securityStatus`` and claudepluginhub ``repositoryMismatch``.
+    A source that is off in ``sources.json`` (robots.txt, ``enabled: false``) is not asked. ``hasBin`` is not
+    a finding: the scanner already reports a bin/ folder as an autorun component. A lookup that fails
+    (network, a wrong answer) adds one ``third_party_lookup_failed`` entry to ``warnings`` (when it is a
+    list) and never raises. Only GET requests are made, with the repository and skill names."""
+    repo = normalize_repo(repo)
+    if repo is None:
+        return []
+    names = clean_skill_names(skill_names)
+    try:
+        spec_by_id = {s.id: s for s in (specs if specs is not None else load_sources()) if s.enabled}
+    except Exception:
+        return []
+    enabled = set(spec_by_id)
+    findings: list[Finding] = []
+
+    def failed(source: str, e: Exception) -> None:
+        if isinstance(warnings, list) and not any(w.get("source") == source for w in warnings):
+            status = getattr(e, "status", None)
+            warnings.append({"code": LOOKUP_WARNING, "source": source, "message": (
+                "%s: the security rating could not be read (%s%s)" % (
+                    source, type(e).__name__, ", HTTP %d" % status if isinstance(status, int) else ""))})
+
+    if "skills_sh_audit" in enabled and names:
+        try:
+            data = _json_or_none(http.get_text(audit_url(repo, names), max_bytes=AUDIT_MAX_BYTES))
+            if not isinstance(data, dict):
+                raise HttpError("unexpected response", None, SKILLS_SH_AUDIT)
+            seen = set()
+            for skill, auditor, level in audit_ratings(data):
+                auditor = auditor if _AUDITOR.match(auditor) else "auditor"
+                key = (skill, auditor, level)
+                if level not in _SEVERITY or key in seen or len(seen) >= AUDIT_MAX_FINDINGS:
+                    continue
+                seen.add(key)
+                f = _rating_finding("skills.sh audit (%s)" % auditor, level, skill if skill in names else "")
+                if f is not None:
+                    findings.append(f)
+        except Exception as e:
+            failed("skills_sh_audit", e)
+
+    short = repo.split("/")[1]
+    for source, provider_cls in (("skillselion", Skillselion), ("skillsllm", SkillsLlm), ("claudepluginhub", ClaudePluginHub)):
+        if source not in enabled:
+            continue
+        try:
+            for c in provider_cls(spec_by_id[source], http, None).search(short, 50):
+                if c.repo.lower() != repo.lower():
+                    continue
+                if c.subpath and names and c.subpath.rsplit("/", 1)[-1] not in names:
+                    continue  # another skill of the same repository
+                for src, level in parse_risk_flags(c.flags):
+                    f = _rating_finding(src, level, c.name) if src != "claudepluginhub" else None
+                    if f is not None:  # claudepluginhub's own high rating is the mismatch finding below
+                        findings.append(f)
+                if c.flags.get("repository_mismatch") is True:
+                    findings.append(Finding(
+                        "UAS-EXT-003", Severity.HIGH, "third_party",
+                        "claudepluginhub reports that the plugin's repository does not match the listing",
+                        evidence=clean_text(c.name, 120)))
+        except Exception as e:
+            failed(source, e)
+    return _dedupe(findings)
+
+
+def _dedupe(findings: list[Finding]) -> list[Finding]:
+    seen, out = set(), []
+    for f in findings:
+        key = (f.rule, f.message, f.evidence)
+        if key not in seen:
+            seen.add(key)
+            out.append(f)
+    return out
+
+
+def skill_names_from_paths(paths, subpath: str = "", root_name: str = "") -> list[str]:
+    """Skill folder names from the relative paths of a repository (``skills/<name>/SKILL.md``,
+    ``<name>/SKILL.md``), plus the last segment of ``subpath`` and, for a SKILL.md at the root, the
+    repository name (``root_name``): what to ask the audit about."""
+    names = [subpath.rsplit("/", 1)[-1]] if subpath else []
+    for p in paths:
+        parts = p.split("/") if isinstance(p, str) else []
+        if parts == ["SKILL.md"] and root_name:
+            names.append(root_name)
+        elif len(parts) >= 2 and parts[-1] == "SKILL.md":
+            names.append(parts[-2])
+        if len(names) > 200:
+            break
+    return clean_skill_names(names)

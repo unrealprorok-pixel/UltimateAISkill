@@ -133,12 +133,16 @@ def cmd_fetch(args) -> None:
     if args.ref:
         ref.ref = args.ref
     gh = _github()
+    warnings: list = []
     qid, meta = _remote(lambda: quarantine.fetch_github(
         gh, ref, official=official.is_official_repo(ref, lst), official_list=lst,
-        popular=typosquat.load_popular()), ref.full)
-    jsonout.emit({"quarantine_id": qid, "files_dir": quarantine.files_dir(qid), "kind": meta.kind,
-                  "sha": meta.sha, "tree_hash": meta.tree_hash, "official": meta.official,
-                  "rejected": meta.rejected})
+        popular=typosquat.load_popular(), third_party_http=getattr(gh, "http", None), warnings=warnings), ref.full)
+    out = {"quarantine_id": qid, "files_dir": quarantine.files_dir(qid), "kind": meta.kind,
+           "sha": meta.sha, "tree_hash": meta.tree_hash, "official": meta.official,
+           "rejected": meta.rejected}
+    if warnings:
+        out["warnings"] = warnings
+    jsonout.emit(out)
 
 
 def _official_index(gh) -> dict:
@@ -158,7 +162,8 @@ def cmd_meta(args) -> None:
             index = _official_index(gh)
     what = target.repo.full if target.repo else args.target
     result = _remote(lambda: quick.quick_check(target, gh, official_list=lst, popular=typosquat.load_popular(),
-                                               official_marketplace_index=index), what)
+                                               official_marketplace_index=index,
+                                               third_party_http=getattr(gh, "http", None)), what)
     jsonout.emit(result)
 
 
@@ -166,6 +171,7 @@ def cmd_meta(args) -> None:
 QUICK_CHECK_CAP_ANONYMOUS = 12
 QUICK_CHECK_CAP_TOKEN = 30
 MAX_SEARCH_LIMIT = 50
+MAX_SEARCH_RATINGS = 10
 
 
 def cmd_search(args) -> None:
@@ -191,8 +197,11 @@ def cmd_search(args) -> None:
         if "index" not in state and not official.is_official_repo(RepoRef(owner, repo), lst):
             state["index"] = _official_index(gh)  # read once, only when a non-official one is checked
         target = Target(kind="repo", repo=RepoRef(owner, repo, None, c.subpath), raw=c.repo)
+        # other services' ratings: asked for the first MAX_SEARCH_RATINGS candidates only (two requests each, cached)
+        state["rated"] = state.get("rated", 0) + 1
+        rated = http if state["rated"] <= MAX_SEARCH_RATINGS else None
         return quick.quick_check(target, gh, official_list=lst, popular=popular,
-                                 official_marketplace_index=state.get("index", {}))
+                                 official_marketplace_index=state.get("index", {}), third_party_http=rated)
 
     # Main sources and the eight community marketplaces are asked together (one answer, ranked together).
     # The six curated READMEs only add a flag. Marketplace files and READMEs come from the raw host through

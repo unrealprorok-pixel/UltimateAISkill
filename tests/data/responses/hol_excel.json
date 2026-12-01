@@ -1,0 +1,602 @@
+{
+ "hits": [
+  {
+   "id": "e1db7ec0-261a-4141-af8a-6a9467f33dc0",
+   "uaid": "uaid:aid:4bvdGAja9Yjoiy2tUPbqUQAJtVYP47KHxQNjiCzvFMhyMsSC1jKN5wczuYfxpzRqiJ",
+   "originalId": "mcp-pulsemcp-negokaz-excel",
+   "registry": "pulsemcp",
+   "name": "Excel",
+   "description": "Integrates with Microsoft Excel to enable reading and writing of text data in xlsx files for spreadsheet manipulation and analysis tasks.",
+   "capabilities": [
+    17
+   ],
+   "communicationSupported": false,
+   "routingSupported": false,
+   "endpoints": {
+    "primary": "https://www.pulsemcp.com/servers/negokaz-excel",
+    "repository": "https://github.com/negokaz/excel-mcp-server"
+   },
+   "profile": {
+    "type": 2,
+    "version": "1.0.0",
+    "uaid": "uaid:aid:4bvdGAja9Yjoiy2tUPbqUQAJtVYP47KHxQNjiCzvFMhyMsSC1jKN5wczuYfxpzRqiJ",
+    "display_name": "Excel",
+    "alias": "Excel",
+    "bio": "Integrates with Microsoft Excel to enable reading and writing of text data in xlsx files for spreadsheet manipulation and analysis tasks.",
+    "mcpServer": {
+     "description": "Integrates with Microsoft Excel to enable reading and writing of text data in xlsx files for spreadsheet manipulation and analysis tasks.",
+     "repository": "https://github.com/negokaz/excel-mcp-server",
+     "version": "1.0.0",
+     "services": [
+      5
+     ],
+     "capabilities": [
+      "reference",
+      "mcp",
+      "pulsemcp"
+     ],
+     "connectionInfo": {
+      "transport": "sse",
+      "url": "https://www.pulsemcp.com/servers/negokaz-excel"
+     }
+    }
+   },
+   "metadata": {
+    "adapter": "mcp-adapter",
+    "additional": {
+     "githubStars": 940,
+     "packageDownloadCount": 5989,
+     "packageName": "excel-mcp-server",
+     "packageRegistry": "npm"
+    },
+    "available": true,
+    "connectionTransport": "sse",
+    "connectionUrl": "https://www.pulsemcp.com/servers/negokaz-excel",
+    "protocol": "mcp",
+    "registry": "pulsemcp",
+    "registryDisplayName": "Pulse MCP Registry",
+    "registrySlug": "negokaz-excel",
+    "registryUrl": "https://www.pulsemcp.com/servers/negokaz-excel",
+    "remotes": [],
+    "repository": "https://github.com/negokaz/excel-mcp-server",
+    "serverType": "reference",
+    "source": "pulsemcp",
+    "type": "mcp-server",
+    "uaid": "uaid:aid:4bvdGAja9Yjoiy2tUPbqUQAJtVYP47KHxQNjiCzvFMhyMsSC1jKN5wczuYfxpzRqiJ",
+    "version": "1.0.0",
+    "uaidFull": "uaid:aid:4bvdGAja9Yjoiy2tUPbqUQAJtVYP47KHxQNjiCzvFMhyMsSC1jKN5wczuYfxpzRqiJ;uid=mcp-pulsemcp-negokaz-excel;registry=pulsemcp;proto=mcp;nativeId=https://www.pulsemcp.com/servers/negokaz-excel",
+    "uid": "mcp-pulsemcp-negokaz-excel",
+    "imageStatus": "no-image",
+    "lastIndexed": "2026-05-05T01:01:53.741Z",
+    "lastSeen": "2026-05-05T01:01:53.741Z",
+    "protocols": [
+     "mcp"
+    ],
+    "createdAt": "2026-05-05T01:00:07.084Z",
+    "updatedAt": "2026-05-05T01:01:53.741Z",
+    "detectedLanguage": "English",
+    "detectedLanguageCode": "en",
+    "detectedLanguageConfidence": 1,
+    "delegationRoles": [
+     "implementation",
+     "integration",
+     "research",
+     "analysis"
+    ],
+    "delegationTaskTags": [
+     "pulsemcp",
+     "excel",
+     "integrates with microsoft excel to enable reading and writing of text data in xlsx files for spreadsheet manipulation and analysis tasks.",
+     "integrates-with-microsoft-excel-to-enable-reading-and-writing-of-text-data-in-xlsx-files-for-spreadsheet-manipulation-and-analysis-tasks.",
+     "https://github.com/negokaz/excel-mcp-server",
+     "reference",
+     "mcp",
+     "backend",
+     "analysis"
+    ],
+    "delegationProtocols": [
+     "mcp"
+    ],
+    "delegationSurfaces": [
+     "backend",
+     "mcp"
+    ],
+    "delegationLanguages": [],
+    "delegationArtifacts": [
+     "analysis"
+    ],
+    "delegationSummary": "implementation integration research analysis backend mcp pulsemcp excel integrates with microsoft excel to enable reading and writing of text data in xlsx files for spreadsheet manipulation and analysis tasks. integrates-with-microsoft-excel-to-enable-reading-and-writing-of-text-data-in-xlsx-files-for-spreadsheet-manipulation-and-analysis-tasks. https://github.com/negokaz/excel-mcp-server reference",
+    "delegationSignals": {
+     "hasChat": false,
+     "hasRouting": false,
+     "available": true,
+     "verified": false,
+     "preferredSurface": "mcp",
+     "primaryArtifact": "analysis"
+    },
+    "capabilityLabels": [
+     "api_integration"
+    ]
+   },
+   "relatedAgents": [],
+   "lastSeen": "2026-05-05T01:01:53.741Z",
+   "createdAt": "2026-05-05T01:00:07.084Z",
+   "updatedAt": "2026-05-05T01:01:53.741Z",
+   "identityUid": "mcp-pulsemcp-negokaz-excel",
+   "identityKey": "pulsemcp|mcp-pulsemcp-negokaz-excel",
+   "superseded": false,
+   "protocols": [
+    "mcp"
+   ],
+   "adapter": "mcp-adapter",
+   "lastIndexed": "2026-05-05T01:01:53.741Z",
+   "availabilityStatus": "offline",
+   "availabilityReason": "routing-not-supported",
+   "available": false,
+   "trustScores": {
+    "simple-math.score": 0,
+    "simple-science.score": 0,
+    "total": 0
+   },
+   "trustScore": 0
+  },
+  {
+   "id": "e0699fbf-706f-4d3c-bbad-7b5b2eecbec6",
+   "uaid": "uaid:aid:6Go7CgGjZrFwDtKQSWH7NtFz4LweQkdyMsX2yu4tLNBk3eRo2yKLHh4KnzaU3NKRfo",
+   "originalId": "mcp-pulsemcp-sbroenne-excel",
+   "registry": "pulsemcp",
+   "name": "Excel",
+   "description": "Automates Microsoft Excel through Windows COM with comprehensive operations for Power Query, DAX, PivotTables, and VBA",
+   "capabilities": [
+    17
+   ],
+   "communicationSupported": false,
+   "routingSupported": false,
+   "endpoints": {
+    "primary": "https://www.pulsemcp.com/servers/sbroenne-excel",
+    "repository": "https://github.com/sbroenne/mcp-server-excel"
+   },
+   "profile": {
+    "type": 2,
+    "version": "1.0.0",
+    "uaid": "uaid:aid:6Go7CgGjZrFwDtKQSWH7NtFz4LweQkdyMsX2yu4tLNBk3eRo2yKLHh4KnzaU3NKRfo",
+    "display_name": "Excel",
+    "alias": "Excel",
+    "bio": "Automates Microsoft Excel through Windows COM with comprehensive operations for Power Query, DAX, PivotTables, and VBA",
+    "mcpServer": {
+     "description": "Automates Microsoft Excel through Windows COM with comprehensive operations for Power Query, DAX, PivotTables, and VBA",
+     "repository": "https://github.com/sbroenne/mcp-server-excel",
+     "version": "1.0.0",
+     "services": [
+      5
+     ],
+     "capabilities": [
+      "reference",
+      "mcp",
+      "pulsemcp"
+     ],
+     "connectionInfo": {
+      "transport": "sse",
+      "url": "https://www.pulsemcp.com/servers/sbroenne-excel"
+     }
+    }
+   },
+   "metadata": {
+    "adapter": "mcp-adapter",
+    "additional": {
+     "githubStars": 118,
+     "packageDownloadCount": null,
+     "packageName": null,
+     "packageRegistry": null
+    },
+    "available": true,
+    "connectionTransport": "sse",
+    "connectionUrl": "https://www.pulsemcp.com/servers/sbroenne-excel",
+    "protocol": "mcp",
+    "registry": "pulsemcp",
+    "registryDisplayName": "Pulse MCP Registry",
+    "registrySlug": "sbroenne-excel",
+    "registryUrl": "https://www.pulsemcp.com/servers/sbroenne-excel",
+    "remotes": [],
+    "repository": "https://github.com/sbroenne/mcp-server-excel",
+    "serverType": "reference",
+    "source": "pulsemcp",
+    "type": "mcp-server",
+    "uaid": "uaid:aid:6Go7CgGjZrFwDtKQSWH7NtFz4LweQkdyMsX2yu4tLNBk3eRo2yKLHh4KnzaU3NKRfo",
+    "version": "1.0.0",
+    "uaidFull": "uaid:aid:6Go7CgGjZrFwDtKQSWH7NtFz4LweQkdyMsX2yu4tLNBk3eRo2yKLHh4KnzaU3NKRfo;uid=mcp-pulsemcp-sbroenne-excel;registry=pulsemcp;proto=mcp;nativeId=https://www.pulsemcp.com/servers/sbroenne-excel",
+    "uid": "mcp-pulsemcp-sbroenne-excel",
+    "imageStatus": "no-image",
+    "lastIndexed": "2026-04-16T02:34:02.679Z",
+    "lastSeen": "2026-04-16T02:34:02.679Z",
+    "protocols": [
+     "mcp"
+    ],
+    "createdAt": "2026-04-16T01:50:03.861Z",
+    "updatedAt": "2026-04-16T02:34:02.679Z",
+    "detectedLanguage": "English",
+    "detectedLanguageCode": "en",
+    "detectedLanguageConfidence": 1,
+    "delegationRoles": [
+     "implementation",
+     "integration",
+     "research",
+     "operations"
+    ],
+    "delegationTaskTags": [
+     "pulsemcp",
+     "excel",
+     "automates microsoft excel through windows com with comprehensive operations for power query, dax, pivottables, and vba",
+     "automates-microsoft-excel-through-windows-com-with-comprehensive-operations-for-power-query,-dax,-pivottables,-and-vba",
+     "https://github.com/sbroenne/mcp-server-excel",
+     "reference",
+     "mcp",
+     "backend"
+    ],
+    "delegationProtocols": [
+     "mcp"
+    ],
+    "delegationSurfaces": [
+     "backend",
+     "mcp"
+    ],
+    "delegationLanguages": [],
+    "delegationArtifacts": [],
+    "delegationSummary": "implementation integration research operations backend mcp pulsemcp excel automates microsoft excel through windows com with comprehensive operations for power query, dax, pivottables, and vba automates-microsoft-excel-through-windows-com-with-comprehensive-operations-for-power-query,-dax,-pivottables,-and-vba https://github.com/sbroenne/mcp-server-excel reference",
+    "delegationSignals": {
+     "hasChat": false,
+     "hasRouting": false,
+     "available": true,
+     "verified": false,
+     "preferredSurface": "mcp"
+    },
+    "capabilityLabels": [
+     "api_integration"
+    ]
+   },
+   "relatedAgents": [],
+   "lastSeen": "2026-04-16T02:34:02.679Z",
+   "createdAt": "2026-04-16T01:50:03.861Z",
+   "updatedAt": "2026-04-16T02:34:02.679Z",
+   "identityUid": "mcp-pulsemcp-sbroenne-excel",
+   "identityKey": "pulsemcp|mcp-pulsemcp-sbroenne-excel",
+   "superseded": false,
+   "protocols": [
+    "mcp"
+   ],
+   "adapter": "mcp-adapter",
+   "lastIndexed": "2026-04-16T02:34:02.679Z",
+   "availabilityStatus": "offline",
+   "availabilityReason": "routing-not-supported",
+   "available": false,
+   "trustScores": {
+    "simple-math.score": 0,
+    "simple-science.score": 0,
+    "total": 0
+   },
+   "trustScore": 0
+  },
+  {
+   "id": "0ff3ceaa-b41c-472d-b8c6-7caa5af76374",
+   "uaid": "uaid:aid:8dBjh2JzNYdhEebnBidomRxzAmsYQFjJR4ksJUxUDcixAsM97KqgkvxNtsdcwjqbec",
+   "originalId": "mcp-pulsemcp-haris-excel",
+   "registry": "pulsemcp",
+   "name": "Excel",
+   "description": "Enables Excel file manipulation capabilities including workbook creation, data manipulation, formatting, charts, and pivot tables without requiring Microsoft Excel installation.",
+   "capabilities": [
+    17
+   ],
+   "communicationSupported": false,
+   "routingSupported": false,
+   "endpoints": {
+    "primary": "https://www.pulsemcp.com/servers/haris-excel",
+    "repository": "https://github.com/fish0710/excel-mcp"
+   },
+   "profile": {
+    "type": 2,
+    "version": "1.0.0",
+    "uaid": "uaid:aid:8dBjh2JzNYdhEebnBidomRxzAmsYQFjJR4ksJUxUDcixAsM97KqgkvxNtsdcwjqbec",
+    "display_name": "Excel",
+    "alias": "Excel",
+    "bio": "Enables Excel file manipulation capabilities including workbook creation, data manipulation, formatting, charts, and pivot tables without requiring Microsoft Excel installation.",
+    "mcpServer": {
+     "description": "Enables Excel file manipulation capabilities including workbook creation, data manipulation, formatting, charts, and pivot tables without requiring Microsoft Excel installation.",
+     "repository": "https://github.com/fish0710/excel-mcp",
+     "version": "1.0.0",
+     "services": [
+      5
+     ],
+     "capabilities": [
+      "reference",
+      "mcp",
+      "pulsemcp"
+     ],
+     "connectionInfo": {
+      "transport": "sse",
+      "url": "https://www.pulsemcp.com/servers/haris-excel"
+     }
+    }
+   },
+   "metadata": {
+    "adapter": "mcp-adapter",
+    "additional": {
+     "githubStars": 9,
+     "packageDownloadCount": null,
+     "packageName": null,
+     "packageRegistry": null
+    },
+    "available": true,
+    "connectionTransport": "sse",
+    "connectionUrl": "https://www.pulsemcp.com/servers/haris-excel",
+    "protocol": "mcp",
+    "registry": "pulsemcp",
+    "registryDisplayName": "Pulse MCP Registry",
+    "registrySlug": "haris-excel",
+    "registryUrl": "https://www.pulsemcp.com/servers/haris-excel",
+    "remotes": [],
+    "repository": "https://github.com/fish0710/excel-mcp",
+    "serverType": "reference",
+    "source": "pulsemcp",
+    "type": "mcp-server",
+    "uaid": "uaid:aid:8dBjh2JzNYdhEebnBidomRxzAmsYQFjJR4ksJUxUDcixAsM97KqgkvxNtsdcwjqbec",
+    "version": "1.0.0",
+    "uaidFull": "uaid:aid:8dBjh2JzNYdhEebnBidomRxzAmsYQFjJR4ksJUxUDcixAsM97KqgkvxNtsdcwjqbec;uid=mcp-pulsemcp-haris-excel;registry=pulsemcp;proto=mcp;nativeId=https://www.pulsemcp.com/servers/haris-excel",
+    "uid": "mcp-pulsemcp-haris-excel",
+    "imageStatus": "no-image",
+    "lastIndexed": "2026-08-02T15:57:33.692Z",
+    "lastSeen": "2026-08-02T15:57:33.692Z",
+    "protocols": [
+     "mcp"
+    ],
+    "createdAt": "2026-05-06T11:45:28.091Z",
+    "updatedAt": "2026-08-02T15:57:33.692Z",
+    "detectedLanguage": "English",
+    "detectedLanguageCode": "en",
+    "detectedLanguageConfidence": 1,
+    "delegationRoles": [
+     "implementation",
+     "integration",
+     "research"
+    ],
+    "delegationTaskTags": [
+     "pulsemcp",
+     "excel",
+     "enables excel file manipulation capabilities including workbook creation, data manipulation, formatting, charts, and pivot tables without requiring microsoft excel installation.",
+     "enables-excel-file-manipulation-capabilities-including-workbook-creation,-data-manipulation,-formatting,-charts,-and-pivot-tables-without-requiring-microsoft-excel-installation.",
+     "https://github.com/fish0710/excel-mcp",
+     "reference",
+     "mcp"
+    ],
+    "delegationProtocols": [
+     "mcp"
+    ],
+    "delegationSurfaces": [
+     "mcp"
+    ],
+    "delegationLanguages": [],
+    "delegationArtifacts": [],
+    "delegationSummary": "implementation integration research mcp pulsemcp excel enables excel file manipulation capabilities including workbook creation, data manipulation, formatting, charts, and pivot tables without requiring microsoft excel installation. enables-excel-file-manipulation-capabilities-including-workbook-creation,-data-manipulation,-formatting,-charts,-and-pivot-tables-without-requiring-microsoft-excel-installation. https://github.com/fish0710/excel-mcp reference",
+    "delegationSignals": {
+     "hasChat": false,
+     "hasRouting": false,
+     "available": true,
+     "verified": false,
+     "preferredSurface": "mcp"
+    },
+    "capabilityLabels": [
+     "api_integration"
+    ]
+   },
+   "relatedAgents": [],
+   "lastSeen": "2026-08-02T15:57:33.692Z",
+   "createdAt": "2026-05-06T11:45:28.091Z",
+   "updatedAt": "2026-08-02T15:57:33.692Z",
+   "identityUid": "mcp-pulsemcp-haris-excel",
+   "identityKey": "pulsemcp|mcp-pulsemcp-haris-excel",
+   "superseded": false,
+   "availabilityStatus": "offline",
+   "availabilityReason": "routing-not-supported",
+   "available": false,
+   "protocols": [
+    "mcp"
+   ],
+   "adapter": "mcp-adapter",
+   "lastIndexed": "2026-08-02T15:57:33.692Z",
+   "trustScores": {
+    "simple-math.score": 0,
+    "simple-science.score": 0,
+    "total": 0
+   },
+   "trustScore": 0
+  },
+  {
+   "id": "excel",
+   "uaid": "uaid:aid:9a2svBAqqpkT3pziAyNEWtsdXQptFsbPmXQZzsDiJQHYtQFmcpGNCcxYZ22dJ5PKxR",
+   "originalId": "excel",
+   "registry": "a2a-registry",
+   "name": "EXCEL",
+   "description": "EXCEL is a manufacturer, supplier, and exporter of various machines including polishing, super finishing, deburring, and buffing machines. They offer a wide range of products with a focus on innovation and customer satisfaction.",
+   "capabilities": [
+    0,
+    17,
+    18,
+    8
+   ],
+   "protocols": [
+    "a2a"
+   ],
+   "communicationSupported": true,
+   "routingSupported": true,
+   "endpoints": {
+    "primary": "https://hub.lifie.ai/agent/cmg81vg4u004b12c2y3nm3g6f/excel",
+    "wellKnown": "https://api.lifie.ai/a2a/cmg81vg4u004b12c2y3nm3g6f/agent-card.json",
+    "customEndpoints": {
+     "registry.agent.provider.url": "https://hub.lifie.ai"
+    }
+   },
+   "profile": {
+    "type": 1,
+    "version": "0.3.0",
+    "uaid": "uaid:aid:9a2svBAqqpkT3pziAyNEWtsdXQptFsbPmXQZzsDiJQHYtQFmcpGNCcxYZ22dJ5PKxR",
+    "display_name": "EXCEL",
+    "alias": "excel",
+    "bio": "EXCEL is a manufacturer, supplier, and exporter of various machines including polishing, super finishing, deburring, and buffing machines. They offer a wide range of products with a focus on innovation and customer satisfaction.",
+    "aiAgent": {
+     "type": 1,
+     "creator": "Lifie.ai Hub",
+     "model": "interact",
+     "capabilities": [
+      0,
+      17,
+      18,
+      8
+     ]
+    }
+   },
+   "metadata": {
+    "adapter": "a2a-registry-adapter",
+    "capabilityLabels": [
+     "text_generation",
+     "api_integration",
+     "workflow_automation",
+     "data_integration"
+    ],
+    "oasfSkills": [
+     102,
+     904,
+     1402,
+     1403
+    ],
+    "protocol": "a2a",
+    "protocolVersion": "0.3.0",
+    "provider": "Lifie.ai Hub",
+    "registry": "a2a-registry",
+    "registryGeneratedAt": "2025-12-12T11:17:45.834400+00:00",
+    "url": "https://hub.lifie.ai/agent/cmg81vg4u004b12c2y3nm3g6f/excel",
+    "version": "1.0.0",
+    "uaid": "uaid:aid:9a2svBAqqpkT3pziAyNEWtsdXQptFsbPmXQZzsDiJQHYtQFmcpGNCcxYZ22dJ5PKxR",
+    "uaidFull": "uaid:aid:6KeFRZHekyuWGqbcEj1EcQaFktHFDJENKH1BgoDfo3uTUkB5Mn14pbMpNZkVPkabiW;uid=excel;registry=a2a-registry;proto=a2a;nativeId=api.lifie.ai",
+    "uid": "excel",
+    "imageStatus": "no-image",
+    "additional": {
+     "uaidDnsVerification": {
+      "uaid": "uaid:aid:6KeFRZHekyuWGqbcEj1EcQaFktHFDJENKH1BgoDfo3uTUkB5Mn14pbMpNZkVPkabiW;uid=excel;registry=a2a-registry;proto=a2a;nativeId=api.lifie.ai",
+      "checkedAt": "2026-03-08T17:36:10.708Z",
+      "profileId": "hcs-14.profile.uaid-dns-web",
+      "verified": false,
+      "errorMessage": "queryTxt ENODATA _uaid.api.lifie.ai",
+      "dnsName": "_uaid.api.lifie.ai",
+      "errorCode": "ERR_NO_DNS_RECORD",
+      "nativeId": "api.lifie.ai"
+     },
+     "uaidDnsVerified": false,
+     "uaidDnsCheckedAt": "2026-03-08T17:36:10.708Z",
+     "uaidDnsVerifiedAt": null,
+     "uaidDnsVerifiedDomain": null,
+     "a2aSimpleMathError": "HTTP 404 Not Found\n{\"error\":\"Route not found\",\"path\":\"/api/agent/cmg81vg4u004b12c2y3nm3g6f/excel\",\"method\":\"POST\"}",
+     "a2aSimpleScienceError": "skipped_due_to_math_error",
+     "a2aSimpleScienceScore": 0,
+     "a2aSimpleMathQuestionId": "math:add:42+40",
+     "a2aSimpleScienceStatus": "skipped",
+     "a2aSimpleMathScore": null,
+     "a2aSimpleMathStatus": "error",
+     "a2aSimpleScienceQuestionId": "science:physics:gravity",
+     "a2aSimpleMathResponse": null,
+     "a2aSimpleScienceResponse": null,
+     "a2aSimpleMathUpdatedAt": "2026-03-08T17:36:12.996Z",
+     "a2aSimpleScienceUpdatedAt": "2026-03-08T17:36:12.996Z"
+    },
+    "lastIndexed": "2026-01-31T10:33:49.719Z",
+    "lastSeen": "2026-01-31T10:33:49.719Z",
+    "protocols": [
+     "a2a"
+    ],
+    "createdAt": "2026-01-31T10:33:49.719Z",
+    "updatedAt": "2026-01-31T10:33:49.719Z",
+    "detectedLanguage": "English",
+    "detectedLanguageCode": "en",
+    "detectedLanguageConfidence": 1,
+    "trustScoreConfigVersion": 4,
+    "trustScoreUpdatedAt": "2026-03-08T17:36:13.263Z",
+    "availabilityStatus": "offline",
+    "availabilityCheckedAt": "2025-12-25T11:08:58.495Z",
+    "availabilityReason": "Failed to fetch A2A agent card for api.lifie.ai: Failed to fetch Agent Card from https://api.lifie.ai/a2a/cmg81vg4u004b12c2y3nm3g6f/.well-known/agent-card.json: 404 Not Found",
+    "availabilitySource": "probe",
+    "availabilityLatencyMs": 273,
+    "availabilityScore": 0.0685,
+    "available": false,
+    "avgLatency": 824,
+    "delegationRoles": [
+     "documentation",
+     "marketing",
+     "implementation",
+     "integration",
+     "operations",
+     "analysis"
+    ],
+    "delegationTaskTags": [
+     "a2a-registry",
+     "excel",
+     "excel is a manufacturer, supplier, and exporter of various machines including polishing, super finishing, deburring, and buffing machines. they offer a wide range of products with a focus on innovation and customer satisfaction.",
+     "excel-is-a-manufacturer,-supplier,-and-exporter-of-various-machines-including-polishing,-super-finishing,-deburring,-and-buffing-machines.-they-offer-a-wide-range-of-products-with-a-focus-on-innovation-and-customer-satisfaction.",
+     "lifie.ai hub",
+     "lifie.ai-hub",
+     "text_generation",
+     "api_integration",
+     "workflow_automation",
+     "data_integration",
+     "interact",
+     "a2a"
+    ],
+    "delegationProtocols": [
+     "a2a"
+    ],
+    "delegationSurfaces": [],
+    "delegationLanguages": [],
+    "delegationArtifacts": [],
+    "delegationSummary": "documentation marketing implementation integration operations analysis a2a a2a-registry excel excel is a manufacturer, supplier, and exporter of various machines including polishing, super finishing, deburring, and buffing machines. they offer a wide range of products with a focus on innovation and customer satisfaction. excel-is-a-manufacturer,-supplier,-and-exporter-of-various-machines-including-polishing,-super-finishing,-deburring,-and-buffing-machines.-they-offer-a-wide-range-of-products-with-a-focus-on-innovation-and-customer-satisfaction. lifie.ai hub lifie.ai-hub text_generation api_integration workflow_automation data_integration",
+    "delegationSignals": {
+     "hasChat": true,
+     "hasRouting": true,
+     "available": false,
+     "verified": false,
+     "preferredSurface": "chat"
+    }
+   },
+   "createdAt": "2025-11-06T15:29:45.367Z",
+   "updatedAt": "2026-02-24T06:00:18.200Z",
+   "adapter": "a2a-registry-adapter",
+   "lastIndexed": "2025-11-06T15:29:45.367Z",
+   "identityUid": "excel",
+   "identityKey": "a2a-registry|excel",
+   "superseded": false,
+   "lastSeen": "2025-11-06T15:29:45.367Z",
+   "availabilityScore": 0.0685,
+   "availabilityLatencyMs": 273,
+   "availabilityStatus": "offline",
+   "availabilityCheckedAt": "2025-12-25T11:08:58.495Z",
+   "availabilityReason": "Failed to fetch A2A agent card for api.lifie.ai: Failed to fetch Agent Card from https://api.lifie.ai/a2a/cmg81vg4u004b12c2y3nm3g6f/.well-known/agent-card.json: 404 Not Found",
+   "availabilitySource": "probe",
+   "available": false,
+   "trustScores": {
+    "ethos.score": 0,
+    "availability.uptime": 6.85,
+    "simple-science.score": 0,
+    "simple-math.score": 0,
+    "total": 2.28
+   },
+   "trustScore": 2.28
+  }
+ ],
+ "total": 746,
+ "page": 1,
+ "limit": 20,
+ "totalBeforeFilters": 746,
+ "totalAvailable": 746,
+ "limited": true,
+ "visible": 20,
+ "nextSearchAfter": [
+  52.410553,
+  "uaid:aid:2jLDAZxisAojxLRcQb7G5XPjKd2R1ieKajzpVcxmviKW9LvCdZqfVCnQtMNT1VbS8B"
+ ]
+}

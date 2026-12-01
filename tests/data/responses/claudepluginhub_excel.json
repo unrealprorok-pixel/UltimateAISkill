@@ -1,0 +1,408 @@
+{
+ "items": [
+  {
+   "id": "6dd0dcc9-9795-4c46-b035-dabd2b87c3e6",
+   "slug": "jeremylongshore-excel-analyst-pro-plugins-business-tools-excel-analyst-pro-3",
+   "name": "excel-analyst-pro",
+   "displayName": null,
+   "description": "Builds DCF valuation, LBO, budget-vs-actual variance and pivot table workbooks in Excel from plain-language requests. Says all Excel work happens locally, with no cloud upload; requires Node.js 18+.",
+   "repositoryUrl": "https://github.com/jeremylongshore/tons-of-skills-marketplace",
+   "repoOwnerLogin": "jeremylongshore",
+   "repoOwnerAvatarUrl": "https://avatars.githubusercontent.com/u/213859472?u=e8717b0d9f121000e5d61c1b704a751399b6dda0&v=4",
+   "starCount": 2940,
+   "installCount": 3,
+   "activeSparks": 0,
+   "alwaysOnTokens": 244,
+   "hasVerifiedOwner": false,
+   "isVerifiedOrg": false,
+   "lastCommitDate": "2026-11-22T12:31:15.000Z",
+   "maintenanceScore": 7,
+   "enrichedTechnologies": [
+    "excel",
+    "node"
+   ],
+   "enrichedTopics": [
+    "automation",
+    "data-engineering"
+   ],
+   "docsSignals": {
+    "hasReadme": true,
+    "hasInstallSection": true,
+    "hasUsageExamples": true,
+    "hasScreenshots": false,
+    "score": 0.75
+   },
+   "publicReposSeenIn": 0,
+   "communityHealthPercentage": 100,
+   "repositoryMismatch": true,
+   "license": "MIT",
+   "hasBin": false,
+   "hasMods": false,
+   "confidence": {
+    "score": 54,
+    "tier": "promising",
+    "badges": [
+     "Well maintained",
+     "Strong docs",
+     "Popular"
+    ],
+    "reviewFlags": [
+     "Repository mismatch"
+    ]
+   },
+   "currentVersion": {
+    "version": "1.22.0",
+    "commandCount": 0,
+    "agentCount": 0,
+    "skillCount": 4,
+    "hasHooksDetail": false,
+    "hasMcpDetail": false,
+    "hasLspDetail": false,
+    "outputStyleCount": 0,
+    "hasOutputStylesDetail": false,
+    "themeCount": 0,
+    "hasThemesDetail": false,
+    "monitorCount": 0,
+    "hasMonitorsDetail": false,
+    "workflowCount": 0,
+    "hasWorkflowsDetail": false
+   },
+   "freshness": {
+    "tier": "active",
+    "timeText": "1w"
+   }
+  },
+  {
+   "id": "b21b75fa-25a8-4c62-9db0-5b44c3f5c347",
+   "slug": "thelobbi-excel-office-scripts-excel-office-scripts",
+   "name": "excel-office-scripts",
+   "displayName": null,
+   "description": "Writes, reviews and validates Excel Office Scripts from plain-language descriptions, and generates Power Automate flow definitions to run them. Scripts target TypeScript 4.0.3 restrictions, so the validator checks against those limits.",
+   "repositoryUrl": "https://github.com/thelobbi/claude-m",
+   "repoOwnerLogin": "TheLobbi",
+   "repoOwnerAvatarUrl": "https://avatars.githubusercontent.com/u/294060569?v=4",
+   "starCount": 19,
+   "installCount": 0,
+   "activeSparks": 0,
+   "alwaysOnTokens": 293,
+   "hasVerifiedOwner": false,
+   "isVerifiedOrg": true,
+   "lastCommitDate": "2026-09-18T01:26:03.000Z",
+   "maintenanceScore": 3,
+   "enrichedTechnologies": [
+    "typescript",
+    "excel",
+    "powershell"
+   ],
+   "enrichedTopics": [
+    "automation",
+    "code-quality"
+   ],
+   "docsSignals": {
+    "hasReadme": true,
+    "hasInstallSection": true,
+    "hasUsageExamples": true,
+    "hasScreenshots": false,
+    "score": 0.75
+   },
+   "publicReposSeenIn": 0,
+   "communityHealthPercentage": 25,
+   "repositoryMismatch": true,
+   "license": "MIT",
+   "hasBin": false,
+   "hasMods": false,
+   "confidence": {
+    "score": 34,
+    "tier": "limited",
+    "badges": [
+     "Strong docs"
+    ],
+    "reviewFlags": [
+     "Repository mismatch"
+    ]
+   },
+   "currentVersion": {
+    "version": "1.0.0",
+    "commandCount": 3,
+    "agentCount": 2,
+    "skillCount": 2,
+    "hasHooksDetail": false,
+    "hasMcpDetail": false,
+    "hasLspDetail": false,
+    "outputStyleCount": 0,
+    "hasOutputStylesDetail": false,
+    "themeCount": 0,
+    "hasThemesDetail": false,
+    "monitorCount": 0,
+    "hasMonitorsDetail": false,
+    "workflowCount": 0,
+    "hasWorkflowsDetail": false
+   },
+   "freshness": {
+    "tier": "active",
+    "timeText": "2mo"
+   }
+  },
+  {
+   "id": "96f5fd54-0215-4e87-a347-77d2be3e3ffb",
+   "slug": "thelobbi-excel-automation-excel-automation",
+   "name": "excel-automation",
+   "displayName": null,
+   "description": "Turns messy spreadsheet data into pandas cleaning scripts and formatted .xlsx files, plus Office Scripts and Power Automate flows. The VBA command is deprecated and needs --legacy-vba to generate anything.",
+   "repositoryUrl": "https://github.com/thelobbi/claude-m",
+   "repoOwnerLogin": "TheLobbi",
+   "repoOwnerAvatarUrl": "https://avatars.githubusercontent.com/u/294060569?v=4",
+   "starCount": 19,
+   "installCount": 0,
+   "activeSparks": 0,
+   "alwaysOnTokens": 472,
+   "hasVerifiedOwner": false,
+   "isVerifiedOrg": true,
+   "lastCommitDate": "2026-09-18T01:26:03.000Z",
+   "maintenanceScore": 3,
+   "enrichedTechnologies": [
+    "excel",
+    "pandas",
+    "python",
+    "openpyxl",
+    "typescript"
+   ],
+   "enrichedTopics": [
+    "data-engineering",
+    "automation"
+   ],
+   "docsSignals": {
+    "hasReadme": true,
+    "hasInstallSection": true,
+    "hasUsageExamples": true,
+    "hasScreenshots": false,
+    "score": 0.75
+   },
+   "publicReposSeenIn": 0,
+   "communityHealthPercentage": 25,
+   "repositoryMismatch": true,
+   "license": "MIT",
+   "hasBin": false,
+   "hasMods": false,
+   "confidence": {
+    "score": 34,
+    "tier": "limited",
+    "badges": [
+     "Strong docs"
+    ],
+    "reviewFlags": [
+     "Repository mismatch"
+    ]
+   },
+   "currentVersion": {
+    "version": "1.0.0",
+    "commandCount": 8,
+    "agentCount": 2,
+    "skillCount": 3,
+    "hasHooksDetail": false,
+    "hasMcpDetail": false,
+    "hasLspDetail": false,
+    "outputStyleCount": 0,
+    "hasOutputStylesDetail": false,
+    "themeCount": 0,
+    "hasThemesDetail": false,
+    "monitorCount": 0,
+    "hasMonitorsDetail": false,
+    "workflowCount": 0,
+    "hasWorkflowsDetail": false
+   },
+   "freshness": {
+    "tier": "active",
+    "timeText": "2mo"
+   }
+  },
+  {
+   "id": "dc5f01b3-0d4b-4426-a3d2-18568539580e",
+   "slug": "weirdapps-excel-plugins-excel",
+   "name": "excel",
+   "displayName": null,
+   "description": "Excel analysis commands: summary, pivot, variance, deck handoff. Uses document-skills:xlsx when available, falls back to openpyxl/pandas. NBG-shaped patterns (EUR, fiscal year, Aptos styling).",
+   "repositoryUrl": "https://github.com/weirdapps/plessas-marketplace",
+   "repoOwnerLogin": "weirdapps",
+   "repoOwnerAvatarUrl": "https://avatars.githubusercontent.com/u/1268798?v=4",
+   "starCount": 0,
+   "installCount": 0,
+   "activeSparks": 0,
+   "alwaysOnTokens": 335,
+   "hasVerifiedOwner": false,
+   "isVerifiedOrg": false,
+   "lastCommitDate": "2026-11-13T23:13:47.000Z",
+   "maintenanceScore": 9,
+   "enrichedTechnologies": [],
+   "enrichedTopics": [],
+   "docsSignals": {
+    "hasReadme": true,
+    "hasInstallSection": true,
+    "hasUsageExamples": false,
+    "hasScreenshots": false,
+    "score": 0.5
+   },
+   "publicReposSeenIn": 0,
+   "communityHealthPercentage": 85,
+   "repositoryMismatch": false,
+   "license": "MIT",
+   "hasBin": false,
+   "hasMods": false,
+   "confidence": {
+    "score": 40,
+    "tier": "promising",
+    "badges": [
+     "Well maintained"
+    ],
+    "reviewFlags": []
+   },
+   "currentVersion": {
+    "version": "1.2.2",
+    "commandCount": 4,
+    "agentCount": 0,
+    "skillCount": 1,
+    "hasHooksDetail": false,
+    "hasMcpDetail": false,
+    "hasLspDetail": false,
+    "outputStyleCount": 0,
+    "hasOutputStylesDetail": false,
+    "themeCount": 0,
+    "hasThemesDetail": false,
+    "monitorCount": 0,
+    "hasMonitorsDetail": false,
+    "workflowCount": 0,
+    "hasWorkflowsDetail": false
+   },
+   "freshness": {
+    "tier": "active",
+    "timeText": "2w"
+   }
+  },
+  {
+   "id": "e0af6c51-c0b9-4bc0-9842-3299b5281c16",
+   "slug": "angri450-excel-excel",
+   "name": "excel",
+   "displayName": null,
+   "description": "Excel operations through nong CLI — sheets, read, to-groups, create, restructure, dissect, style, formula, pivot",
+   "repositoryUrl": "https://github.com/angri450/nong.toolkit.net",
+   "repoOwnerLogin": "angri450",
+   "repoOwnerAvatarUrl": "https://avatars.githubusercontent.com/u/209135867?u=55fa59d092641b734d92da3208c9487fc9f41c9e&v=4",
+   "starCount": 1,
+   "installCount": 3,
+   "activeSparks": 0,
+   "alwaysOnTokens": 67,
+   "hasVerifiedOwner": false,
+   "isVerifiedOrg": false,
+   "lastCommitDate": "2026-06-20T08:17:59.000Z",
+   "maintenanceScore": 2,
+   "enrichedTechnologies": [],
+   "enrichedTopics": [],
+   "docsSignals": {
+    "hasReadme": false,
+    "hasInstallSection": false,
+    "hasUsageExamples": false,
+    "hasScreenshots": false,
+    "score": 0
+   },
+   "publicReposSeenIn": 0,
+   "communityHealthPercentage": 28,
+   "repositoryMismatch": false,
+   "license": "Apache-2.0",
+   "hasBin": false,
+   "hasMods": false,
+   "confidence": {
+    "score": 24,
+    "tier": "limited",
+    "badges": [],
+    "reviewFlags": []
+   },
+   "currentVersion": {
+    "version": "2.0",
+    "commandCount": 0,
+    "agentCount": 0,
+    "skillCount": 1,
+    "hasHooksDetail": false,
+    "hasMcpDetail": false,
+    "hasLspDetail": false,
+    "outputStyleCount": 0,
+    "hasOutputStylesDetail": false,
+    "themeCount": 0,
+    "hasThemesDetail": false,
+    "monitorCount": 0,
+    "hasMonitorsDetail": false,
+    "workflowCount": 0,
+    "hasWorkflowsDetail": false
+   },
+   "freshness": {
+    "tier": "maintained",
+    "timeText": "5mo"
+   }
+  },
+  {
+   "id": "57b611d0-b118-4b91-b29c-0ea200d4d8ed",
+   "slug": "nickmiceli7-excel-excel",
+   "name": "excel",
+   "displayName": null,
+   "description": "Create a new Excel spreadsheet (.xlsx) — trackers, Gantt-style project timelines, budget sheets, or data tables — following DSL formatting standards.",
+   "repositoryUrl": "https://github.com/nickmiceli7/dsl",
+   "repoOwnerLogin": "nickmiceli7",
+   "repoOwnerAvatarUrl": "https://avatars.githubusercontent.com/u/119694745?v=4",
+   "starCount": 0,
+   "installCount": 0,
+   "activeSparks": 0,
+   "alwaysOnTokens": 178,
+   "hasVerifiedOwner": false,
+   "isVerifiedOrg": false,
+   "lastCommitDate": "2026-10-23T13:11:31.000Z",
+   "maintenanceScore": 5,
+   "enrichedTechnologies": [],
+   "enrichedTopics": [],
+   "docsSignals": {
+    "hasReadme": false,
+    "hasInstallSection": false,
+    "hasUsageExamples": false,
+    "hasScreenshots": false,
+    "score": 0
+   },
+   "publicReposSeenIn": 0,
+   "communityHealthPercentage": 14,
+   "repositoryMismatch": false,
+   "license": null,
+   "hasBin": false,
+   "hasMods": false,
+   "confidence": {
+    "score": 20,
+    "tier": "limited",
+    "badges": [],
+    "reviewFlags": []
+   },
+   "currentVersion": {
+    "version": "1.0.0",
+    "commandCount": 0,
+    "agentCount": 0,
+    "skillCount": 1,
+    "hasHooksDetail": false,
+    "hasMcpDetail": false,
+    "hasLspDetail": false,
+    "outputStyleCount": 0,
+    "hasOutputStylesDetail": false,
+    "themeCount": 0,
+    "hasThemesDetail": false,
+    "monitorCount": 0,
+    "hasMonitorsDetail": false,
+    "workflowCount": 0,
+    "hasWorkflowsDetail": false
+   },
+   "freshness": {
+    "tier": "active",
+    "timeText": "1mo"
+   }
+  }
+ ],
+ "promoted": null,
+ "pagination": {
+  "currentPage": 1,
+  "totalPages": 8,
+  "total": 706
+ }
+}

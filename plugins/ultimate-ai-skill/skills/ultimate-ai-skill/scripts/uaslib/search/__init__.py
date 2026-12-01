@@ -25,6 +25,7 @@ MAX_QUERIES = 3  # GitHub search allows 10 requests a minute without a token, 3 
 MAX_QUERY_LEN = 200
 MAX_PER_PROVIDER = 200
 RECENT_DAYS, STALE_DAYS = 180, 365
+PARTIAL_CODES = ("github_rate_limited", "source_partial", "source_budget_exhausted")
 MARKS = ("official", "green", "yellow", "red")
 # Whose description wins when sources disagree: skill-level catalogs before repository-level text.
 DESCRIPTION_ORDER = ("aitmpl", "skillselion", "claudeskills_info", "skillsmp", "claude_plugins_dev",
@@ -178,7 +179,7 @@ def _partial(provider, pid, warnings) -> None:
         return
     for w in items:
         try:
-            if not isinstance(w, dict) or w.get("code") not in ("github_rate_limited", "source_partial"):
+            if not isinstance(w, dict) or w.get("code") not in PARTIAL_CODES:
                 continue
             code = w["code"]
             if any(x["code"] == code and (code == "github_rate_limited" or x.get("source") == pid)

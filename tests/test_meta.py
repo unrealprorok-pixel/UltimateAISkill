@@ -774,8 +774,9 @@ class CliMetaTest(unittest.TestCase):
             {"name": "xl", "source": {"source": "github", "repo": "acme/xl"}}]}
         code, out = self.run_meta("https://github.com/acme/xl", routes)
         self.assertEqual(code, 0, out)
-        self.assertEqual(set(out), {"ok", "target", "official", "official_alternative", "repo", "owner",
-                                    "inventory", "findings", "mark", "reason"})
+        # "warnings" appears only when a rating lookup failed (these routes have no rating services)
+        self.assertEqual(set(out) - {"warnings"}, {"ok", "target", "official", "official_alternative", "repo",
+                                                    "owner", "inventory", "findings", "mark", "reason"})
         self.assertEqual(out["official_alternative"], "xl@claude-plugins-official")
         self.assertEqual(out["mark"], "green")
 

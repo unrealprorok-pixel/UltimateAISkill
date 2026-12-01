@@ -48,7 +48,7 @@
       "url": "https://skills.sh/tele/audit",
       "documented": false,
       "enabled": true,
-      "note": "audits Gen, Socket, Snyk; undocumented"
+      "note": "audits Gen, Socket, Snyk; undocumented, GET only. robots.txt of skills.sh disallows /api/, /search and /internal/, not /tele/ (checked 2026-12-01)"
     },
     {
       "id": "mkt_claude_plugins_community",
@@ -119,9 +119,9 @@
       "tier": "extra",
       "url": "https://skillsmp.com/api/v1/skills/search",
       "documented": true,
-      "enabled": true,
+      "enabled": false,
       "min_interval": 2.0,
-      "note": "50 requests a day without a key; at most 21 results"
+      "note": "50 requests a day without a key (we use at most 45, counted per UTC day); at most 21 results. OFF: robots.txt disallows /api/ for every agent it does not name (checked 2026-12-01); turn on only if that changes"
     },
     {
       "id": "claude_plugins_dev",
@@ -129,7 +129,7 @@
       "url": "https://api.claude-plugins.dev/api/skills",
       "documented": false,
       "enabled": true,
-      "note": "the site is suspended, the API still works"
+      "note": "the site is suspended, the API still works; two requests per search (/api/search, /api/skills/search). robots.txt of the API host: 404, no rules (checked 2026-12-01)"
     },
     {
       "id": "claudepluginhub",
@@ -137,23 +137,23 @@
       "url": "https://claudepluginhub.com/api/plugins",
       "documented": false,
       "enabled": true,
-      "note": "flags repositoryMismatch, hasBin, isVerifiedOrg"
+      "note": "flags repositoryMismatch, hasBin, isVerifiedOrg. robots.txt allows everything (checked 2026-12-01)"
     },
     {
       "id": "skillsllm",
       "tier": "extra",
       "url": "https://skillsllm.com/api/skills",
       "documented": false,
-      "enabled": true,
-      "note": "skills from 100 stars; daily securityStatus"
+      "enabled": false,
+      "note": "skills from 100 stars; daily securityStatus. OFF: robots.txt disallows /api/ for every agent (checked 2026-12-01); no real sample, the parser follows a guessed shape"
     },
     {
       "id": "hol",
       "tier": "extra",
       "url": "https://hol.org/registry/api/v1/search",
       "documented": false,
-      "enabled": true,
-      "note": "HOL registry"
+      "enabled": false,
+      "note": "HOL registry. OFF: robots.txt allows it, but the registry lists agents and MCP servers, no skill or plugin turned up in 3 probes (checked 2026-12-01)"
     },
     {
       "id": "curated_composio",

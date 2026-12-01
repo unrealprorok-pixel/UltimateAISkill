@@ -1,0 +1,146 @@
+{
+ "_synthetic": "the first real hit with metadata.type changed to skill: the registry returned no skill or plugin in 3 probes",
+ "hits": [
+  {
+   "id": "e1db7ec0-261a-4141-af8a-6a9467f33dc0",
+   "uaid": "uaid:aid:4bvdGAja9Yjoiy2tUPbqUQAJtVYP47KHxQNjiCzvFMhyMsSC1jKN5wczuYfxpzRqiJ",
+   "originalId": "mcp-pulsemcp-negokaz-excel",
+   "registry": "pulsemcp",
+   "name": "Excel Skill",
+   "description": "Integrates with Microsoft Excel to enable reading and writing of text data in xlsx files for spreadsheet manipulation and analysis tasks.",
+   "capabilities": [
+    17
+   ],
+   "communicationSupported": false,
+   "routingSupported": false,
+   "endpoints": {
+    "primary": "https://www.pulsemcp.com/servers/negokaz-excel",
+    "repository": "https://github.com/acme/excel-skill"
+   },
+   "profile": {
+    "type": 2,
+    "version": "1.0.0",
+    "uaid": "uaid:aid:4bvdGAja9Yjoiy2tUPbqUQAJtVYP47KHxQNjiCzvFMhyMsSC1jKN5wczuYfxpzRqiJ",
+    "display_name": "Excel",
+    "alias": "Excel",
+    "bio": "Integrates with Microsoft Excel to enable reading and writing of text data in xlsx files for spreadsheet manipulation and analysis tasks.",
+    "mcpServer": {
+     "description": "Integrates with Microsoft Excel to enable reading and writing of text data in xlsx files for spreadsheet manipulation and analysis tasks.",
+     "repository": "https://github.com/negokaz/excel-mcp-server",
+     "version": "1.0.0",
+     "services": [
+      5
+     ],
+     "capabilities": [
+      "reference",
+      "mcp",
+      "pulsemcp"
+     ],
+     "connectionInfo": {
+      "transport": "sse",
+      "url": "https://www.pulsemcp.com/servers/negokaz-excel"
+     }
+    }
+   },
+   "metadata": {
+    "adapter": "mcp-adapter",
+    "additional": {
+     "githubStars": 940,
+     "packageDownloadCount": 5989,
+     "packageName": "excel-mcp-server",
+     "packageRegistry": "npm"
+    },
+    "available": true,
+    "connectionTransport": "sse",
+    "connectionUrl": "https://www.pulsemcp.com/servers/negokaz-excel",
+    "protocol": "mcp",
+    "registry": "pulsemcp",
+    "registryDisplayName": "Pulse MCP Registry",
+    "registrySlug": "negokaz-excel",
+    "registryUrl": "https://www.pulsemcp.com/servers/negokaz-excel",
+    "remotes": [],
+    "repository": "https://github.com/acme/excel-skill",
+    "serverType": "reference",
+    "source": "pulsemcp",
+    "type": "skill",
+    "uaid": "uaid:aid:4bvdGAja9Yjoiy2tUPbqUQAJtVYP47KHxQNjiCzvFMhyMsSC1jKN5wczuYfxpzRqiJ",
+    "version": "1.0.0",
+    "uaidFull": "uaid:aid:4bvdGAja9Yjoiy2tUPbqUQAJtVYP47KHxQNjiCzvFMhyMsSC1jKN5wczuYfxpzRqiJ;uid=mcp-pulsemcp-negokaz-excel;registry=pulsemcp;proto=mcp;nativeId=https://www.pulsemcp.com/servers/negokaz-excel",
+    "uid": "mcp-pulsemcp-negokaz-excel",
+    "imageStatus": "no-image",
+    "lastIndexed": "2026-05-05T01:01:53.741Z",
+    "lastSeen": "2026-05-05T01:01:53.741Z",
+    "protocols": [
+     "mcp"
+    ],
+    "createdAt": "2026-05-05T01:00:07.084Z",
+    "updatedAt": "2026-05-05T01:01:53.741Z",
+    "detectedLanguage": "English",
+    "detectedLanguageCode": "en",
+    "detectedLanguageConfidence": 1,
+    "delegationRoles": [
+     "implementation",
+     "integration",
+     "research",
+     "analysis"
+    ],
+    "delegationTaskTags": [
+     "pulsemcp",
+     "excel",
+     "integrates with microsoft excel to enable reading and writing of text data in xlsx files for spreadsheet manipulation and analysis tasks.",
+     "integrates-with-microsoft-excel-to-enable-reading-and-writing-of-text-data-in-xlsx-files-for-spreadsheet-manipulation-and-analysis-tasks.",
+     "https://github.com/negokaz/excel-mcp-server",
+     "reference",
+     "mcp",
+     "backend",
+     "analysis"
+    ],
+    "delegationProtocols": [
+     "mcp"
+    ],
+    "delegationSurfaces": [
+     "backend",
+     "mcp"
+    ],
+    "delegationLanguages": [],
+    "delegationArtifacts": [
+     "analysis"
+    ],
+    "delegationSummary": "implementation integration research analysis backend mcp pulsemcp excel integrates with microsoft excel to enable reading and writing of text data in xlsx files for spreadsheet manipulation and analysis tasks. integrates-with-microsoft-excel-to-enable-reading-and-writing-of-text-data-in-xlsx-files-for-spreadsheet-manipulation-and-analysis-tasks. https://github.com/negokaz/excel-mcp-server reference",
+    "delegationSignals": {
+     "hasChat": false,
+     "hasRouting": false,
+     "available": true,
+     "verified": false,
+     "preferredSurface": "mcp",
+     "primaryArtifact": "analysis"
+    },
+    "capabilityLabels": [
+     "api_integration"
+    ]
+   },
+   "relatedAgents": [],
+   "lastSeen": "2026-05-05T01:01:53.741Z",
+   "createdAt": "2026-05-05T01:00:07.084Z",
+   "updatedAt": "2026-05-05T01:01:53.741Z",
+   "identityUid": "mcp-pulsemcp-negokaz-excel",
+   "identityKey": "pulsemcp|mcp-pulsemcp-negokaz-excel",
+   "superseded": false,
+   "protocols": [
+    "mcp"
+   ],
+   "adapter": "mcp-adapter",
+   "lastIndexed": "2026-05-05T01:01:53.741Z",
+   "availabilityStatus": "offline",
+   "availabilityReason": "routing-not-supported",
+   "available": false,
+   "trustScores": {
+    "simple-math.score": 0,
+    "simple-science.score": 0,
+    "total": 0
+   },
+   "trustScore": 0
+  }
+ ],
+ "total": 1
+}

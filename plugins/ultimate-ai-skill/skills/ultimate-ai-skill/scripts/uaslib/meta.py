@@ -265,6 +265,46 @@ def fetched_name_findings(root, *, owner: str, repo: str, subpath: str, official
     return out
 
 
+def third_party_lookup(http, repo: str, names, warnings: list | None = None) -> list:
+    """Other services' security ratings of ``repo`` as findings (ruling R28): they can only raise the
+    mark and the verdict. Never raises: a failed lookup leaves a warning in ``warnings`` and no finding."""
+    if http is None:
+        return []
+    try:
+        from .search.providers_extra import third_party_findings
+        return third_party_findings(repo, names, http, warnings=warnings)
+    except Exception as e:  # a stranger's rating is a bonus: it never stops a fetch or a check
+        if isinstance(warnings, list):
+            warnings.append({"code": "third_party_lookup_failed", "source": "third_party",
+                             "message": "the security ratings of other services could not be read (%s)"
+                                        % type(e).__name__})
+        return []
+
+
+def local_skill_names(root, subpath: str = "", repo_name: str = "") -> list:
+    """Skill names of a fetched folder: its own SKILL.md name, the folder name, and the folders of
+    ``skills/`` and of the root that hold a SKILL.md (a bounded look; the names go into a request, so they
+    are cleaned by the caller)."""
+    root = Path(root)
+    names = [subpath.rsplit("/", 1)[-1]] if subpath else []
+    try:
+        skill_md = root / "SKILL.md"
+        if skill_md.is_file():
+            names.append(_skill_md_name(_read_head(skill_md, MAX_SKILL_MD)) or "")
+            if not subpath:
+                names.append(repo_name)  # a skill at the root of a repository is listed under the repository's name
+        for base in (root / "skills", root):
+            if base.is_dir():
+                for n, child in enumerate(sorted(base.iterdir())):
+                    if n >= 200:
+                        break
+                    if child.is_dir() and not child.is_symlink() and (child / "SKILL.md").is_file():
+                        names.append(child.name)
+    except OSError:
+        pass
+    return names
+
+
 # ---- skill folders -----------------------------------------------------------------------------
 def _depth(folder: str) -> int:
     return folder.count("/") + 1 if folder else 0
@@ -693,12 +733,14 @@ def _plugin_ref(target, official_list) -> dict:
 
 
 def quick_check(target, gh, *, official_list=None, popular=None, official_marketplace_index=None,
-                now: datetime | None = None) -> dict:
+                now: datetime | None = None, third_party_http=None) -> dict:
     """The quick check of a GitHub target or a plugin reference, with the fields of the CLI table.
 
     ``popular``: None (the data file), ``typosquat.load_popular()``'s (names, brands), or names only.
     Raises TargetError (bad_target, not_found, marketplace_unknown); GitHub errors (RateLimited,
-    HttpError) propagate for the caller to report."""
+    HttpError) propagate for the caller to report.  ``third_party_http`` (an Http): when given, other
+    services' security ratings of a non-official repository are looked up and added as findings, so the
+    mark can only go up (ruling R28); a failed lookup becomes ``warnings`` in the result."""
     lst = official_list if official_list is not None else load_official()
     if target.kind == "plugin_ref":
         return _plugin_ref(target, lst)
@@ -757,6 +799,14 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         out["inventory"] = inventory(files, kind)
         out["inventory"].update(autorun=autorun, components_read=complete)
         findings += _file_findings(entries, sub, files, kind) + found
+    if third_party_http is not None:
+        from .search.providers_extra import skill_names_from_paths
+        paths = [e.path for e in entries if e.type == "blob"] if entries is not None else []
+        warnings: list = []
+        findings += third_party_lookup(third_party_http, ref.full, skill_names_from_paths(paths, sub or asked, ref.repo),
+                                       warnings)
+        if warnings:
+            out["warnings"] = warnings
     out["target"].update(sha=sha, subpath=sub)
     index = official_marketplace_index or {}
     alternative = (index.get("%s/%s" % (ref.full.lower(), sub.lower())) if sub else None) or index.get(ref.full.lower())
