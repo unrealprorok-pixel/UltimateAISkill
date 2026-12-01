@@ -39,6 +39,19 @@ class TokenTest(unittest.TestCase):
             self.assertEqual(stem(a), stem(b), (a, b))
         self.assertEqual(stem("1c"), "1c")
 
+    def test_stemming_is_consistent_across_forms(self):
+        # fix round 1 (M2): the suffix pass runs to a fixed point, so -er and -ed forms agree
+        for group in (("filter", "filtering", "filtered", "filters"), ("render", "rendering", "rendered"),
+                      ("order", "ordering", "ordered", "orders"), ("embed", "embedding", "embeddings", "embedded"),
+                      ("test", "tester", "testers", "testing"), ("convert", "converter", "converting")):
+            self.assertEqual({stem(w) for w in group}, {stem(group[0])}, group)
+
+    def test_stemming_makes_no_false_relatives(self):
+        # fix round 1 (M2): a minimum stem length and a few exceptions
+        for a, b in (("docker", "dock"), ("string", "str"), ("news", "new"), ("hammer", "ham"),
+                     ("почта", "почти"), ("poster", "post"), ("letter", "let"), ("corner", "corn")):
+            self.assertNotEqual(stem(a), stem(b), (a, b))
+
 
 class MatchTest(unittest.TestCase):
     @classmethod
@@ -111,6 +124,10 @@ class SynonymDataTest(unittest.TestCase):
                 self.assertFalse(term.isascii(), term)
         index = load_synonyms()
         self.assertGreaterEqual(len(index), 200)
+        # fix round 1 (M3): words that pull in unrelated skills are not synonyms
+        terms = {term for g in groups for term in g["en"] + g["ru"]}
+        for noisy in ("highlights", "cv", "word", "sheet", "support", "post", "store"):
+            self.assertNotIn(noisy, terms)
         for need in ("office.excel", "video.editing", "video.shorts", "office.pdf", "quality.testing",
                      "devops.ci-cd", "ru.1c", "quality.code-docs"):
             self.assertIn(need, {g["category"] for g in groups})
@@ -172,11 +189,45 @@ class RobotsTest(unittest.TestCase):
         self.assertFalse(robots_allows(parse_robots("User-agent: *\nDisallow: /\n"), "/x"))
         self.assertTrue(robots_allows(parse_robots(""), "/x"))
 
-    def test_hostile_robots_txt_is_bounded(self):
+    def test_hostile_robots_txt_fails_closed(self):
+        # fix round 1 (I2c): a file past a cap is never half read: everything but robots.txt is disallowed
         text = "User-agent: *\n" + "Disallow: /" + "*a" * 5000 + "\n" + "Disallow: /x\n" * 100_000
         rules = parse_robots(text)
-        self.assertLessEqual(len(rules), 1000)
-        self.assertTrue(robots_allows(rules, "/y" + "a" * 3000))
+        self.assertLessEqual(len(rules), 1)
+        self.assertFalse(robots_allows(rules, "/y" + "a" * 3000))
+        self.assertTrue(robots_allows(rules, "/robots.txt"))
+
+    def test_a_rule_after_many_rules_or_lines_still_counts(self):
+        # fix round 1 (I2c): RFC 9309 asks for at least 500 KiB to be parsed
+        many_allows = "User-agent: *\n" + "".join("Allow: /zz%d\n" % i for i in range(1000)) + "Disallow: /api/\n"
+        self.assertFalse(robots_allows(parse_robots(many_allows), "/api/x"))
+        many_comments = "User-agent: *\n" + "#\n" * 20_000 + "Disallow: /api/\n"
+        self.assertFalse(robots_allows(parse_robots(many_comments), "/api/x"))
+        too_many = "User-agent: *\n" + "".join("Allow: /zz%d\n" % i for i in range(20_000)) + "Disallow: /api/\n"
+        self.assertFalse(robots_allows(parse_robots(too_many), "/zz5"))  # past the rule cap: closed
+        too_long = "User-agent: *\nAllow: /\n" + "#" * 600_000 + "\n"
+        self.assertFalse(robots_allows(parse_robots(too_long), "/x"))
+
+    def test_a_byte_order_mark_does_not_hide_the_rules(self):
+        # fix round 1 (I2a)
+        real = (RESPONSES / "skills_sh_robots.txt").read_text(encoding="utf-8")
+        rules = parse_robots("\ufeff" + real)
+        self.assertFalse(robots_allows(rules, "/api/x"))
+        self.assertTrue(robots_allows(rules, "/sitemap.xml"))
+
+    def test_percent_encoding_is_normalised(self):
+        # fix round 1 (I2b), RFC 9309 2.2.2: /foo/bar/%62%61%7A is /foo/bar/baz
+        self.assertFalse(robots_allows(parse_robots("User-agent: *\nDisallow: /%61pi/\n"), "/api/x"))
+        self.assertFalse(robots_allows(parse_robots("User-agent: *\nDisallow: /api/\n"), "/%61pi/x"))
+        self.assertFalse(robots_allows(parse_robots("User-agent: *\nDisallow: /foo/bar/baz\n"), "/foo/bar/%62%61%7A"))
+        self.assertFalse(robots_allows(parse_robots("User-agent: *\nDisallow: /%c3%a4/\n"), "/\u00e4/x"))
+        # a reserved character stays encoded: %2F is not a path separator
+        self.assertTrue(robots_allows(parse_robots("User-agent: *\nDisallow: /a%2Fb\n"), "/a/b"))
+
+    def test_our_product_token_with_a_version(self):
+        # fix round 1 (M8)
+        text = "User-agent: *\nAllow: /\n\nUser-agent: UltimateAISkill/1.0\nDisallow: /\n"
+        self.assertFalse(robots_allows(parse_robots(text), "/x"))
 
 
 if __name__ == "__main__":

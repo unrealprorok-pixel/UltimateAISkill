@@ -34,6 +34,8 @@ DESCRIPTION_ORDER = ("aitmpl", "skillselion", "claudeskills_info", "skillsmp", "
 # R32: how much one phrase's best matched field adds to the score (at most RELEVANCE_CAP for all phrases)
 RELEVANCE = {"name": 1.0, "keywords": 0.6, "repo": 0.5, "description": 0.4, "readme": 0.2, "source": 0.2}
 RELEVANCE_CAP = 2.0
+# Sources that name a skill by its skills.sh slug (subpath "xlsx") where others give its folder ("skills/xlsx").
+BARE_SLUG_SOURCES = ("skills_sh_sitemap", "skills_sh")
 
 
 def per_source(limit: int) -> int:
@@ -87,13 +89,35 @@ def _latest(values):
     return max(stamps, key=lambda s: s[0])[1] if stamps else None
 
 
+def _attach_slugs(groups: dict) -> None:
+    """A skills.sh slug (``repo``, ``xlsx``) joins the one group of the same repository whose folder ends in
+    that name (``repo``, ``skills/xlsx``): the same skill, named two ways. With no such folder, or with
+    several (which one is meant is unknown), it stays a candidate of its own."""
+    folders: dict[tuple[str, str], list] = {}
+    for repo, sub in groups:
+        if repo and "/" in sub:
+            folders.setdefault((repo, sub.rsplit("/", 1)[1]), []).append((repo, sub))
+    for key in list(groups):
+        repo, sub = key
+        if not repo or not sub or "/" in sub:
+            continue
+        if not any(s in BARE_SLUG_SOURCES for m in groups[key] for s in m.sources):
+            continue
+        targets = folders.get(key, [])
+        if len(targets) == 1:
+            groups[targets[0]].extend(groups.pop(key))
+
+
 def merge(cands: list[Candidate]) -> list[Candidate]:
     """One candidate per ``(repo, subpath)`` (case-insensitive; the name when there is no repo), in
-    order of first appearance. Sources, categories and flag lists are united; installs and stars are
-    the largest seen; the description comes from the first source in ``DESCRIPTION_ORDER`` that has one."""
+    order of first appearance; a skills.sh slug joins its folder (``_attach_slugs``). Sources, categories
+    and flag lists are united; installs and stars are the largest seen; the description comes from the
+    first source in ``DESCRIPTION_ORDER`` that has one; the address is the skills.sh page when a skills.sh
+    catalog listed it (so ``flags.skills_sh_listed`` always comes with its page)."""
     groups: dict[tuple[str, str], list[Candidate]] = {}
     for c in cands:
         groups.setdefault(_key(c), []).append(c)
+    _attach_slugs(groups)
     out = []
     for members in groups.values():
         first = members[0]
@@ -113,6 +137,8 @@ def merge(cands: list[Candidate]) -> list[Candidate]:
         merged.updated_at = _latest(m.updated_at for m in members)
         ordered = sorted(enumerate(members), key=lambda p: (_description_rank(p[1]), p[0]))
         merged.description = next((m.description for _i, m in ordered if m.description), "")
+        page = next((m.url for m in members if m.url and any(s in BARE_SLUG_SOURCES for s in m.sources)), "")
+        merged.url = page or merged.url
         out.append(merged)
     return out
 
@@ -174,14 +200,19 @@ def _describe(e: Exception) -> str:
     return type(e).__name__ + (" (HTTP %d)" % status if isinstance(status, int) else "")
 
 
-def _queries(queries) -> list[str]:
+def _distinct_queries(queries) -> list[str]:
     out, seen = [], set()
     for q in queries if isinstance(queries, (list, tuple)) else []:
         text = " ".join(q.split())[:MAX_QUERY_LEN] if isinstance(q, str) else ""
         if text and text.lower() not in seen:
             seen.add(text.lower())
             out.append(text)
-    return out[:MAX_QUERIES]
+    return out
+
+
+def _queries(queries) -> list[str]:
+    """The phrases searched: blanks dropped, case-insensitive duplicates dropped, the first ``MAX_QUERIES``."""
+    return _distinct_queries(queries)[:MAX_QUERIES]
 
 
 def _partial(provider, pid, warnings) -> None:
@@ -305,6 +336,9 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
     qs = _queries(queries)
     missing: list[str] = []
     warnings: list[dict] = []
+    if len(_distinct_queries(queries)) > MAX_QUERIES:
+        warnings.append(_warning("queries_capped", "Only the first %d phrases were searched; put the most "
+                                                   "telling ones first" % MAX_QUERIES))
     found = _collect(qs, providers, limit, missing, warnings)
     merged = merge(found)
     if len(merged) < MIN_MAIN and extra_providers:

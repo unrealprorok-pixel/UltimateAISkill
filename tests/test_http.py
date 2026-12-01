@@ -46,6 +46,8 @@ class _Handler(BaseHTTPRequestHandler):
             body = b"x" * 1000
         elif self.path == "/remaining":
             headers = {"X-RateLimit-Remaining": "42"}
+        elif self.path == "/redir":
+            status, headers = 302, {"Location": "/counter"}
         self.send_response(status)
         for k, v in headers.items():
             self.send_header(k, v)
@@ -113,6 +115,14 @@ class HttpTest(unittest.TestCase):
 
     def test_get_json(self):
         self.assertEqual(self.http.get_json(self.url("/json")), {"a": 1})
+
+    def test_redirects_can_be_refused(self):
+        # Task 21b fix round 1 (M5): skills.sh requests never follow a redirect
+        with self.assertRaises(HttpError) as cm:
+            self.http.get_text(self.url("/redir"), use_cache=False, follow_redirects=False)
+        self.assertEqual(cm.exception.status, 302)
+        self.assertNotIn("/counter", self.server.hits)
+        self.assertEqual(self.http.get_text(self.url("/redir"), use_cache=False), "1")  # the default follows
 
     def test_404_raises_http_error(self):
         with self.assertRaises(HttpError) as cm:

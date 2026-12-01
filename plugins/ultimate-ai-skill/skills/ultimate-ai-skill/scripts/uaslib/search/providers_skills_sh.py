@@ -4,7 +4,10 @@ What is requested, and why it is allowed. robots.txt of www.skills.sh (checked 2
 agent: ``Allow: /``; ``Disallow: /internal/``, ``/debug-security/``, ``/search``, ``/api/``; and it
 advertises ``Sitemap: https://www.skills.sh/sitemap.xml``. So, in this order:
 
-- ``/robots.txt``, and afterwards nothing it disallows for our User-Agent (``robots.robots_allows``);
+- ``/robots.txt``, and afterwards nothing it disallows for our User-Agent (``robots.robots_allows``). When
+  it cannot be read normally (missing, refused, unreachable, or without any rules) the source is skipped
+  for the run. Whatever it says, ``DENIED_PREFIXES`` (``/api``, ``/search``, ``/internal``,
+  ``/debug-security``) are never requested, and no redirect is followed on www.skills.sh;
 - ``/sitemap.xml`` and the ``/sitemap-skills-<n>.xml`` files it lists (``Http`` keeps them a day; size and
   entry caps; a DTD or an entity is refused);
 - for the best few matches of a search only, the public skill page ``/<owner>/<repo>/<skill>``: its own
@@ -33,10 +36,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import frontmatter
-from ..http import HttpError, RateLimited
+from ..http import HttpError, RateLimited, TooLarge
 from ..models import Candidate
 from ..paths import uas_home
-from ..robots import parse_robots, robots_allows
+from ..robots import read_robots, robots_allows
 from . import matching
 from .registry import DESCRIPTION_LIMIT, clean_text, count_or_none, load_sources, register, sanitize_candidate, valid_repo
 
@@ -49,6 +52,9 @@ SITEMAP_URL = SITE + "/sitemap.xml"
 RAW = "https://raw.githubusercontent.com"
 SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 
+# robots.txt of skills.sh disallows these (checked 2026-12-01); they are never requested whatever robots.txt
+# says now. A prefix match on the lowercased path, so a little wider than robots.txt (/apis/... too).
+DENIED_PREFIXES = ("/api", "/search", "/internal", "/debug-security")
 ROBOTS_MAX_BYTES = 500_000
 INDEX_MAX_BYTES = 200_000  # 416 bytes today
 FILE_MAX_BYTES = 5_000_000  # 0.9 MB each today
@@ -56,6 +62,8 @@ TOTAL_MAX_BYTES = 10_000_000  # all skills sitemaps together
 MAX_FILES = 10  # 2 today
 MAX_URLS_PER_FILE = 50_000  # the sitemap protocol's own limit (10,000 per file today)
 MAX_ENTRIES = 100_000  # 20,000 today
+MAX_DEPTH = 3  # <urlset><url><loc>: anything deeper refuses the file
+MAX_ELEMENTS = 300_000  # elements in one sitemap file (50,000 URLs with loc, lastmod, changefreq, priority)
 PAGE_MAX_BYTES = 1_000_000  # 84 KB today
 MAX_LD_BLOCKS, MAX_LD_CHARS = 10, 100_000
 SKILL_MD_MAX_BYTES = 256_000
@@ -123,6 +131,11 @@ def _site_path(url) -> str | None:
     return parts.path if parts and parts.path.startswith("/") else None
 
 
+def denied(path) -> bool:
+    """True for a path we never request on skills.sh, whatever its robots.txt says (``DENIED_PREFIXES``)."""
+    return not isinstance(path, str) or not path.startswith("/") or path.lower().startswith(DENIED_PREFIXES)
+
+
 # ---- sitemaps (XML) -------------------------------------------------------------------------------
 def _local(tag: str) -> tuple[str, str]:
     if tag.startswith("{"):
@@ -133,8 +146,9 @@ def _local(tag: str) -> tuple[str, str]:
 
 def _locs(body, root_name: str, item_name: str, limit: int, max_bytes: int) -> list[str]:
     """The ``<loc>`` texts of ``<root><item><loc>`` (at most ``limit``). A body over ``max_bytes``, with a
-    NUL, not UTF-8, with a document type or entity declaration, not well-formed, or with another root is
-    refused with ValueError. The parser is fed in pieces and stops at the limit."""
+    NUL, not UTF-8, with a document type or entity declaration, not well-formed, with another root, nested
+    deeper than ``MAX_DEPTH`` or with more than ``MAX_ELEMENTS`` elements is refused with ValueError. The
+    parser is fed in pieces and stops at the limit."""
     if not isinstance(body, (bytes, bytearray)) or not body or len(body) > max_bytes or b"\x00" in body:
         raise ValueError("bad sitemap body")
     try:
@@ -147,12 +161,16 @@ def _locs(body, root_name: str, item_name: str, limit: int, max_bytes: int) -> l
     out: list[str] = []
     path: list[str] = []
     root = None
+    elements = 0
     try:
         for i in range(0, len(text), _CHUNK):
             parser.feed(text[i:i + _CHUNK])
             for event, elem in parser.read_events():
                 ns, name = _local(elem.tag)
                 if event == "start":
+                    elements += 1
+                    if len(path) >= MAX_DEPTH or elements > MAX_ELEMENTS:
+                        raise ValueError("sitemap nested too deep or with too many elements")
                     if not path:
                         if name != root_name or ns not in ("", SITEMAP_NS):
                             raise ValueError("not a %s" % root_name)
@@ -423,28 +441,36 @@ class SkillsShSitemap:
         self._tried: set[str] = set()
 
     # -- the sitemap
+    def _get(self, url: str, **kw):
+        """Every skills.sh request: never a denied path, never a redirect (a 30x is an HttpError)."""
+        if denied(_site_path(url)):
+            raise HttpError("a path skills.sh does not allow", None, url)
+        return self.http.get_bytes(url, follow_redirects=False, **kw)
+
     def _robots(self) -> list:
-        try:
-            text = self.http.get_text(ROBOTS_URL, max_bytes=ROBOTS_MAX_BYTES)
-        except HttpError as e:
-            # RFC 9309: robots.txt "unavailable" (4xx) allows everything, "unreachable" (5xx, network)
-            # disallows everything. A 401, 403 or 429 is read as a refusal, never as permission.
-            if isinstance(e.status, int) and 400 <= e.status < 500 and e.status not in (401, 403, 429):
-                return []
-            raise
-        return parse_robots(text)
+        """The rules for us. Stricter than RFC 9309 on purpose: robots.txt missing (any 4xx), unreachable,
+        refused, or without any user-agent group (an HTML page in its place) skips the source for this run
+        (``HttpError``): the catalog is read only with the site's rules in hand."""
+        text = self._get(ROBOTS_URL, max_bytes=ROBOTS_MAX_BYTES).decode("utf-8", errors="replace")
+        rules, has_groups = read_robots(text)
+        if not has_groups:
+            raise HttpError("robots.txt of skills.sh has no rules", None, ROBOTS_URL)
+        return rules
+
+    def _allowed(self, path) -> bool:
+        return not denied(path) and robots_allows(self._rules, path)
 
     def _load(self) -> list[_Entry]:
         if self._entries is not None:
             return self._entries
         path = _site_path(self.index_url)
-        if path is None:
+        if path is None or denied(path):
             raise HttpError("not a www.skills.sh sitemap address", None, str(self.index_url)[:100])
         self._rules = self._robots()
-        if not robots_allows(self._rules, path):
+        if not self._allowed(path):
             raise HttpError("robots.txt disallows the sitemap", None, self.index_url)
         try:
-            children = parse_sitemap_index(self.http.get_bytes(self.index_url, max_bytes=INDEX_MAX_BYTES))
+            children = parse_sitemap_index(self._get(self.index_url, max_bytes=INDEX_MAX_BYTES))
         except ValueError:
             raise HttpError("unexpected response", None, self.index_url) from None
         entries: list[_Entry] = []
@@ -452,11 +478,11 @@ class SkillsShSitemap:
         failed = total = 0
         for url in children:
             remaining = TOTAL_MAX_BYTES - total
-            if remaining <= 0 or not robots_allows(self._rules, _site_path(url) or "/"):
+            if remaining <= 0 or not self._allowed(_site_path(url)):
                 failed += 1
                 continue
             try:
-                body = self.http.get_bytes(url, max_bytes=min(FILE_MAX_BYTES, remaining))
+                body = self._get(url, max_bytes=min(FILE_MAX_BYTES, remaining))
                 total += len(body)
                 found = parse_skills_sitemap(body)
             except (HttpError, ValueError):
@@ -477,7 +503,7 @@ class SkillsShSitemap:
     # -- pages and SKILL.md
     def _page_ok(self, e: _Entry) -> bool:
         return (self.pages and not self._pages_stopped and self._pages_used < PAGES_PER_RUN
-                and not self.cache.pages_blocked() and robots_allows(self._rules, "/%s/%s/%s" % (e.owner, e.repo, e.skill)))
+                and not self.cache.pages_blocked() and self._allowed("/%s/%s/%s" % (e.owner, e.repo, e.skill)))
 
     def _raw_ok(self) -> bool:
         return not self._raw_stopped and self._raw_used < RAW_PER_RUN
@@ -487,14 +513,17 @@ class SkillsShSitemap:
         url = page_url(e.owner, e.repo, e.skill)
         self._pages_used += 1
         try:
-            text = self.http.get_text(url, use_cache=False, max_bytes=PAGE_MAX_BYTES)
+            text = self._get(url, use_cache=False, max_bytes=PAGE_MAX_BYTES).decode("utf-8", errors="replace")
         except HttpError as err:
             if isinstance(err, RateLimited) or err.status in (403, 429):  # the site said stop: stop for a day
                 self._pages_stopped = True
                 self._refused = err.status or 429
                 self.cache.block_pages()
+            elif err.status is None and not isinstance(err, TooLarge):
+                self._pages_stopped = True  # timeout or network failure: no more pages this run
             return False
         except Exception:  # noqa: BLE001  (a page is extra: its failure never fails the search)
+            self._pages_stopped = True
             return False
         installs, description = parse_skill_page(text, url)
         self.cache.set_installs(e.key, installs)
@@ -518,10 +547,12 @@ class SkillsShSitemap:
             except HttpError as err:
                 if err.status == 404:
                     continue
-                if isinstance(err, RateLimited) or err.status in (403, 429):
-                    self._raw_stopped = True
+                if (isinstance(err, RateLimited) or err.status in (403, 429)
+                        or err.status is None and not isinstance(err, TooLarge)):
+                    self._raw_stopped = True  # refused, or a timeout / network failure: no more this run
                 return
             except Exception:  # noqa: BLE001
+                self._raw_stopped = True
                 return
             root = path == "SKILL.md"
             description = skill_md_description(data, e.skill, need_name=root)

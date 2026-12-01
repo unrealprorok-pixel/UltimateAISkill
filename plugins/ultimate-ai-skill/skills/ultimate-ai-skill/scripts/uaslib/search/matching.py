@@ -40,6 +40,14 @@ STOPWORDS = frozenset({
     "и", "в", "во", "на", "с", "со", "для", "по", "из", "к", "о", "об", "от", "до", "за", "как", "что", "это",
     "мне", "мой", "скилл", "скиллы", "скилла", "навык", "навыки", "плагин", "плагины", "плагина",
 })
+# Words the stemmer leaves whole: the ending is part of the root, so stripping it would meet an unrelated
+# word (docker/dock, poster/post, news/new, letter/let; почти/почта).
+STEM_EXCEPTIONS = frozenset({
+    "news", "series", "species", "docker", "twitter", "flutter", "jupyter", "hammer", "poster", "banner",
+    "corner", "letter", "matter", "better", "butter", "number", "member", "master", "border", "summer",
+    "почти",
+})
+MIN_STEM = 4  # -ing, -ed, -er come off only when at least this much is left (string stays string)
 _RU_ENDINGS = tuple(sorted((
     "иями", "ями", "ами", "ией", "иям", "иях", "ого", "его", "ому", "ему", "ыми", "ими", "ать", "ять", "ить",
     "еть", "ия", "ии", "ию", "ие", "ий", "ая", "яя", "ое", "ее", "ые", "ой", "ей", "ом", "ем", "ам", "ям",
@@ -59,9 +67,11 @@ def tokens(text) -> list[str]:
 
 
 def stem(word: str) -> str:
-    """A light stem, the same for the usual forms of one word (both the phrase and the text use it)."""
+    """A light stem, the same for the usual forms of one word (both the phrase and the text use it).
+    English: one plural ending, then -ing / -ed / -er repeatedly (filtering -> filter -> filt, the same
+    stem as filter) while ``MIN_STEM`` letters remain, then a final -e. ``STEM_EXCEPTIONS`` stay whole."""
     w = word
-    if len(w) <= 3:
+    if len(w) <= 3 or w in STEM_EXCEPTIONS:
         return w
     if w.isascii():
         if not w.isalpha():
@@ -72,12 +82,18 @@ def stem(word: str) -> str:
             w = w[:-2]
         elif w.endswith("s") and not w.endswith(("ss", "us", "is")):
             w = w[:-1]
-        for suffix in ("ing", "ed", "er"):
-            if w.endswith(suffix) and len(w) - len(suffix) >= 3:
-                w = w[:-len(suffix)]
-                if len(w) >= 4 and w[-1] == w[-2] and w[-1] not in "lsz":
-                    w = w[:-1]  # running -> run
-                break
+        if w in STEM_EXCEPTIONS:  # dockers -> docker
+            return w
+        stripped = True
+        while stripped:
+            stripped = False
+            for suffix in ("ing", "ed", "er"):
+                if w.endswith(suffix) and len(w) - len(suffix) >= MIN_STEM:
+                    w = w[:-len(suffix)]
+                    if w[-1] == w[-2] and w[-1] not in "lsz":
+                        w = w[:-1]  # running -> run
+                    stripped = True
+                    break
         if w.endswith("e") and len(w) > 4:
             w = w[:-1]
         return w

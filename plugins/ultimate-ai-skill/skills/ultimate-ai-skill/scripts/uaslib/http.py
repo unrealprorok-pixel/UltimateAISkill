@@ -103,6 +103,15 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
         return new
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """For callers that must not be sent elsewhere (skills.sh): any 30x is an ``HttpError`` with its status."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if fp is not None:
+            fp.close()
+        raise HttpError("redirect refused", code, req.full_url)
+
+
 class Http:
     def __init__(self, *, cache_dir: Path | None, user_agent: str, github_token: str | None,
                  min_interval: dict[str, float], timeout: float = 20.0, ttl: int = 86400,
@@ -122,6 +131,7 @@ class Http:
         self._last: dict[str, float] = {}
         self._blocked: dict[str, tuple[float, int]] = {}  # host -> (until, status): back off after 403/429
         self._opener = urllib.request.build_opener(_SafeRedirect(github_host))
+        self._opener_no_redirect = urllib.request.build_opener(_NoRedirect())
 
     def _headers_for(self, url: str) -> dict[str, str]:
         headers = {"User-Agent": self.user_agent, "Accept": "*/*"}
@@ -180,7 +190,10 @@ class Http:
         if remaining is not None:
             self.github_remaining = remaining
 
-    def get_bytes(self, url: str, *, use_cache: bool = True, max_bytes: int = 50_000_000) -> bytes:
+    def get_bytes(self, url: str, *, use_cache: bool = True, max_bytes: int = 50_000_000,
+                  follow_redirects: bool = True) -> bytes:
+        """The body of ``url`` (from the day cache when ``use_cache``). ``follow_redirects=False``: a 30x
+        answer raises ``HttpError`` with its status instead of being followed."""
         if use_cache:
             cached = self._cache_read(url, max_bytes)
             if cached is not None:
@@ -194,7 +207,8 @@ class Http:
         self._throttle(host)
         request = urllib.request.Request(url, headers=self._headers_for(url))
         try:
-            with self._opener.open(request, timeout=self.timeout) as resp:
+            opener = self._opener if follow_redirects else self._opener_no_redirect
+            with opener.open(request, timeout=self.timeout) as resp:
                 self._note_headers(host, resp.headers)
                 length = _int_or_none(resp.headers.get("Content-Length"))
                 if length is not None and length > max_bytes:

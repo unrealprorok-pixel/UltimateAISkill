@@ -414,6 +414,31 @@ class MeaningTest(unittest.TestCase):
         self.assertGreater(score(replace(by_name, matched=[{"query": "excel", "field": "name"}]), NOW),
                            score(by_name, NOW))
 
+    def test_a_skills_sh_slug_merges_with_the_same_skills_folder(self):
+        # fix round 1 (M4): skills.sh names the skill by its slug, other catalogs by its folder
+        page = SKILLS_SH + "/acme/skills/xlsx"
+        sitemap = Fake("skills_sh_sitemap", [cand("acme/skills", "xlsx", url=page, flags={"skills_sh_listed": True},
+                                                  installs=50)], hosts=("www.skills.sh",))
+        catalog = Fake("aitmpl", [cand("acme/skills", "skills/xlsx", description="Excel files", stars=3)])
+        res = run(["excel"], [sitemap, catalog])
+        self.assertEqual(len(res.candidates), 1)
+        c = res.candidates[0]
+        self.assertEqual((c.subpath, c.url, c.installs, c.stars), ("skills/xlsx", page, 50, 3))
+        self.assertEqual(sorted(c.sources), ["aitmpl", "skills_sh_sitemap"])
+        self.assertTrue(c.flags["skills_sh_listed"])
+        # two folders with that name: which one is meant is unknown, nothing is merged
+        two = Fake("aitmpl", [cand("acme/skills", "skills/xlsx"), cand("acme/skills", "old/xlsx")])
+        self.assertEqual(len(run(["excel"], [sitemap, two]).candidates), 3)
+        # another source's bare name is not a skills.sh slug
+        other = Fake("hol", [cand("acme/skills", "xlsx")])
+        self.assertEqual(len(run(["excel"], [other, catalog]).candidates), 2)
+
+    def test_phrases_past_six_are_dropped_with_a_warning(self):
+        # fix round 1 (M7)
+        res = run(["q%d" % i for i in range(1, 9)], [Fake("p")])
+        self.assertEqual([w["code"] for w in res.warnings], ["queries_capped"])
+        self.assertEqual(run(["q1", "Q1", "q2", "q3", "q4", "q5", "q6"], [Fake("p")]).warnings, [])
+
     def test_relevance_is_capped(self):
         many = [{"query": "q%d" % i, "field": "name"} for i in range(6)]
         self.assertAlmostEqual(score(cand(matched=many), NOW), 2.0)

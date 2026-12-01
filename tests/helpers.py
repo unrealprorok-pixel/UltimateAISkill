@@ -225,10 +225,12 @@ class FakeHttp:
         self.routes = dict(routes)
         self.requests = []
         self.max_bytes = {}  # url -> the cap the caller asked for
+        self.redirects = {}  # url -> whether the caller let Http follow a redirect
 
-    def get_bytes(self, url, *, use_cache=True, max_bytes=50_000_000):
+    def get_bytes(self, url, *, use_cache=True, max_bytes=50_000_000, follow_redirects=True):
         self.requests.append(url)
         self.max_bytes[url] = max_bytes
+        self.redirects[url] = follow_redirects
         if url not in self.routes:
             raise KeyError("FakeHttp: no route for " + url)
         value = self.routes[url]

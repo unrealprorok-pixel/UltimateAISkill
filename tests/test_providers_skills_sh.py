@@ -167,6 +167,19 @@ class HostileSitemapTest(unittest.TestCase):
             parse_skills_sitemap(body)
         self.assertLess(time.monotonic() - t, 2)
 
+    def test_deep_nesting_and_element_floods_are_refused_fast(self):
+        # fix round 1 (M1)
+        deep = ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url>' + "<a>" * 600_000
+                + "</a>" * 600_000 + "</url></urlset>").encode()
+        flood = ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + "<x/>" * 1_200_000
+                 + "</urlset>").encode()
+        for body in (deep, flood):
+            self.assertLess(len(body), ps.FILE_MAX_BYTES)
+            t = time.monotonic()
+            with self.assertRaises(ValueError):
+                parse_skills_sitemap(body)
+            self.assertLess(time.monotonic() - t, 3)
+
     def test_more_urls_than_the_cap_within_the_size_cap_are_cut_fast(self):
         n = ps.MAX_URLS_PER_FILE + 10_000
         body = sitemap_xml(["%s/a/b/s%d" % (SKILLS_SH, i) for i in range(n)]).encode()
@@ -333,16 +346,61 @@ class ProviderTest(Base):
         routes = self.routes(robots="User-agent: *\nDisallow: /\n\nUser-agent: UltimateAISkill\nAllow: /\n")
         self.assertTrue(self.provider(routes, pages=False).search("excel", 10))
 
-    def test_robots_txt_missing_allows_and_unreachable_refuses(self):
+    def test_without_a_readable_robots_txt_the_source_is_skipped(self):
+        # fix round 1 (I1): missing (404, 410), unreachable or without any rules: nothing else is asked
         routes = self.routes()
-        routes[SKILLS_SH + "/robots.txt"] = HttpError("HTTP 404", 404)
-        self.assertTrue(self.provider(routes, pages=False).search("excel", 10))
-        for error in (HttpError("HTTP 503", 503), HttpError("request failed", None)):
-            routes[SKILLS_SH + "/robots.txt"] = error
+        for answer in (HttpError("HTTP 404", 404), HttpError("HTTP 410", 410), HttpError("HTTP 503", 503),
+                       HttpError("request failed", None), HttpError("HTTP 403", 403),
+                       "<html><body>Not found</body></html>", ""):
+            routes[SKILLS_SH + "/robots.txt"] = answer
             p = self.provider(routes, pages=False)
-            with self.assertRaises(HttpError):
+            with self.assertRaises(HttpError, msg=repr(answer)[:40]):
                 p.search("excel", 10)
             self.assertEqual(p.http.requests, [SKILLS_SH + "/robots.txt"])
+
+    HOSTILE = ["api/kit/excel-b", "search/kit/excel-c", "internal/kit/excel-d", "debug-security/kit/excel-e",
+               "API/kit/excel-g", "searchlight/kit/excel-h", "ok/kit/excel-f"]
+
+    def pages_asked(self, http):
+        return [u for u in http.requests if u.startswith(SKILLS_SH + "/") and "sitemap" not in u
+                and not u.endswith("/robots.txt")]
+
+    def test_hard_deny_list_whatever_robots_txt_says(self):
+        # fix round 1 (I1): /api/, /search, /internal/, /debug-security/ are never asked, even when
+        # robots.txt allows everything
+        routes = self.routes(self.HOSTILE, robots="User-agent: *\nAllow: /\n")
+        for path in self.HOSTILE:
+            routes[SKILLS_SH + "/" + path] = page_html(SKILLS_SH + "/" + path)
+        p = self.provider(routes)
+        self.assertEqual(len(p.search("excel", 10)), len(self.HOSTILE))  # listed, only no page read
+        self.assertEqual(self.pages_asked(p.http), [SKILLS_SH + "/ok/kit/excel-f"])
+        for url in (SKILLS_SH + "/api/sitemap.xml", SKILLS_SH + "/search/sitemap.xml"):
+            http = FakeHttp(routes)
+            q = SkillsShSitemap(SourceSpec("skills_sh_sitemap", "main", url, True, True), http, None, pages=True,
+                                cache=DescriptionCache(self.cache_file), synonyms=load_synonyms())
+            with self.assertRaises(HttpError):
+                q.search("excel", 10)
+            self.assertEqual(http.requests, [])
+
+    def test_a_byte_order_mark_in_robots_txt_keeps_its_rules(self):
+        real = (RESPONSES / "skills_sh_robots.txt").read_text(encoding="utf-8")
+        routes = self.routes(self.HOSTILE, robots="\ufeff" + real)
+        for path in self.HOSTILE:
+            routes[SKILLS_SH + "/" + path] = page_html(SKILLS_SH + "/" + path)
+        p = self.provider(routes)
+        p.search("excel", 10)
+        self.assertEqual(self.pages_asked(p.http), [SKILLS_SH + "/ok/kit/excel-f"])
+
+    def test_no_redirect_is_followed_on_skills_sh(self):
+        # fix round 1 (M5): a 30x from skills.sh could point anywhere on the site
+        routes = self.routes()
+        for path in self.PATHS:
+            routes[SKILLS_SH + "/" + path] = page_html(SKILLS_SH + "/" + path)
+        p = self.provider(routes)
+        p.search("excel", 10)
+        asked = [u for u in p.http.requests if u.startswith(SKILLS_SH)]
+        self.assertGreaterEqual(len(asked), 4)
+        self.assertEqual({p.http.redirects[u] for u in asked}, {False})
 
     def test_page_of_a_robots_disallowed_path_is_never_asked(self):
         paths = ["search-tools/kit/excel-a", "api/kit/excel-b", "internal/kit/excel-c", "ok/kit/excel-d"]
@@ -423,6 +481,24 @@ class EnrichmentTest(Base):
         p = self.provider(routes)
         p.search("excel", 50)
         self.assertEqual(len(self.pages(p.http)), 1)
+
+    def test_a_network_failure_stops_page_and_raw_reads_for_the_run(self):
+        # fix round 1 (M6): a hanging host costs one timeout, not ten
+        routes, paths = self.routes()
+        routes[SKILLS_SH + "/" + paths[0]] = HttpError("request failed: timed out", None)
+        p = self.provider(routes)
+        p.search("excel", 50)
+        p.search("excel", 50)
+        self.assertEqual(self.pages(p.http), [SKILLS_SH + "/" + paths[0]])
+        self.assertFalse(p.cache.pages_blocked())  # a failure is not a refusal: nothing kept for the next run
+        raw = [u for u in p.http.requests if u.startswith(RAW)]
+        self.assertLessEqual(len(raw), 1)
+        routes = skills_sh_site_routes(["a/b/excel-1", "c/d/excel-2"])
+        routes[RAW + "/a/b/HEAD/skills/excel-1/SKILL.md"] = HttpError("request failed", None)
+        self.cache_file.unlink(missing_ok=True)
+        p = self.provider(routes, pages=False)
+        p.search("excel", 10)
+        self.assertEqual([u for u in p.http.requests if u.startswith(RAW)], [RAW + "/a/b/HEAD/skills/excel-1/SKILL.md"])
 
     def test_pages_switched_off_read_descriptions_from_skill_md_on_the_raw_host(self):
         paths = ["acme/tools/excel-report", "beta/kit/excel-root", "gamma/kit/excel-none"]

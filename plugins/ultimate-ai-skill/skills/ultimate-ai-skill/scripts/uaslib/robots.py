@@ -1,27 +1,63 @@
 """robots.txt rules (RFC 9309): which paths of a site we may request.
 
-The group for our product token is used when there is one, else the ``*`` group. The most specific
-(longest) matching rule decides; on a tie ``Allow`` wins; ``*`` and a final ``$`` are understood. The
-standard library's ``urllib.robotparser`` is not used because before Python 3.14 it applies the first
+The group for our product token is used when there is one (``UltimateAISkill``, also written with a
+version, ``UltimateAISkill/1.0``), else the ``*`` group. The most specific (longest) matching rule decides;
+on a tie ``Allow`` wins; ``*`` and a final ``$`` are understood. Percent-encoding is normalised in patterns
+and paths alike (RFC 9309 2.2.2: ``%62%61%7A`` is ``baz``; a reserved character such as ``%2F`` stays
+encoded). A leading byte order mark is ignored.
+
+Failing closed: a file longer than ``MAX_CHARS`` (more than the 500 KiB the RFC asks a crawler to read),
+with more than ``MAX_RULES`` rules for us, or with a pattern longer than ``MAX_PATTERN`` is never half read:
+it gives a single "disallow everything" rule (only ``/robots.txt`` itself stays allowed).
+
+The standard library's ``urllib.robotparser`` is not used because before Python 3.14 it applies the first
 matching rule, so a leading ``Allow: /`` (as on skills.sh) would allow ``/api/`` as well.
 """
 from __future__ import annotations
 
+import re
+
 PRODUCT = "UltimateAISkill"
-MAX_LINES = 20_000
-MAX_RULES = 1000
-MAX_PATTERN = 500
+MAX_CHARS = 512_000  # RFC 9309: at least 500 KiB must be parsed
+MAX_RULES = 10_000
+MAX_PATTERN = 2_000
+DISALLOW_ALL = [(False, "/")]
+BOM = chr(0xFEFF)  # a byte order mark (written as a number: our scanner reports an invisible literal)
+
+_PCT = re.compile(r"%([0-9A-Fa-f]{2})")
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
 
-def parse_robots(text, product: str = PRODUCT) -> list[tuple[bool, str]]:
-    """``(allow, pattern)`` rules that apply to ``product``; an empty list allows everything."""
+def normalize(value: str) -> str:
+    """Percent-encoding made comparable: an encoded unreserved character is decoded, other escapes are
+    upper-cased, and a character outside ASCII is UTF-8 percent-encoded."""
+    def unescape(m):
+        ch = chr(int(m.group(1), 16))
+        return ch if ch in _UNRESERVED else "%" + m.group(1).upper()
+    text = _PCT.sub(unescape, value)
+    if text.isascii():
+        return text
+    return "".join(c if ord(c) < 128 else "".join("%%%02X" % b for b in c.encode("utf-8", "replace")) for c in text)
+
+
+def _token(value: str) -> str:
+    """The product token of a ``User-agent`` value (``UltimateAISkill/1.0`` -> ``ultimateaiskill``)."""
+    words = value.split()
+    return words[0].split("/", 1)[0].lower() if words else ""
+
+
+def read_robots(text, product: str = PRODUCT) -> tuple[list[tuple[bool, str]], bool]:
+    """``(rules for product, has_groups)``. ``has_groups`` is False when the file names no user agent at
+    all (an empty file or, often, an HTML page served in its place)."""
     if not isinstance(text, str):
-        return []
+        return [], False
+    if len(text) > MAX_CHARS:
+        return list(DISALLOW_ALL), True
     groups: list[tuple[list[str], list[tuple[bool, str]]]] = []
     agents: list[str] = []
     rules: list[tuple[bool, str]] = []
     in_rules = False
-    for raw in text.splitlines()[:MAX_LINES]:
+    for raw in text.lstrip(BOM).splitlines():
         line = raw.split("#", 1)[0].strip()
         if ":" not in line:
             continue
@@ -31,18 +67,27 @@ def parse_robots(text, product: str = PRODUCT) -> list[tuple[bool, str]]:
             if in_rules:
                 groups.append((agents, rules))
                 agents, rules, in_rules = [], [], False
-            agents.append(value.lower())
+            agents.append(value.strip() if value.strip() == "*" else _token(value))
         elif key in ("allow", "disallow"):
             in_rules = True
-            if agents and value and len(value) <= MAX_PATTERN and len(rules) < MAX_RULES:
-                rules.append((key == "allow", value))
+            if agents and value:
+                if len(value) > MAX_PATTERN:
+                    return list(DISALLOW_ALL), True
+                rules.append((key == "allow", normalize(value)))
     if agents:
         groups.append((agents, rules))
-    token = product.lower()
-    mine = [r for names, rs in groups if token in names for r in rs]
-    if any(token in names for names, _rs in groups):
-        return mine[:MAX_RULES]
-    return [r for names, rs in groups if "*" in names for r in rs][:MAX_RULES]
+    token = _token(product)
+    named = [rs for names, rs in groups if token in names]
+    chosen = named or [rs for names, rs in groups if "*" in names]
+    out = [r for rs in chosen for r in rs]
+    if len(out) > MAX_RULES:
+        return list(DISALLOW_ALL), True
+    return out, bool(groups)
+
+
+def parse_robots(text, product: str = PRODUCT) -> list[tuple[bool, str]]:
+    """``(allow, pattern)`` rules that apply to ``product``; an empty list allows everything."""
+    return read_robots(text, product)[0]
 
 
 def _matches(pattern: str, path: str) -> bool:
@@ -70,6 +115,7 @@ def robots_allows(rules, path: str) -> bool:
     """Whether ``path`` (with its query, if any) may be requested under ``rules``."""
     if path == "/robots.txt":
         return True
+    path = normalize(path)
     best: tuple[int, bool] | None = None
     for allow, pattern in rules or ():
         if _matches(pattern, path):

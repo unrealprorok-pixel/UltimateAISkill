@@ -16,9 +16,10 @@ phrases of one to three words each:
   phrases too (`1С`, `выгрузка 1С`): GitHub has Russian repositories, the catalogs hardly any.
 
 Order matters: without a GitHub token only the first three phrases reach GitHub
-(`github_queries_capped` says so), with one all six; every phrase reaches the catalogs. Put the
-most telling phrase first and a needed Russian one among the first three. Short phrases find more:
-every word of a phrase must match. Keep personal and company data out of them.
+(`github_queries_capped` says so), with one all six; every phrase reaches the catalogs. More than
+six are cut (`queries_capped`). Put the most telling phrase first and a needed Russian one among
+the first three. Short phrases find more: every word of a phrase must match. Keep personal and
+company data out of them.
 
 The tool helps in two ways. It splits names (`video-clipper`, `ExcelTools`), reads word forms
 (`tests`, `testing`, `tested`) and knows a small table of synonyms with Russian equivalents
@@ -134,7 +135,9 @@ In use:
 - GitHub: repository search (name, description, topics and README) and the repositories
   themselves.
 - The skills.sh catalog, through its public sitemap: robots.txt advertises it, and the tool reads
-  robots.txt first and requests nothing it disallows. Skill names are matched on this computer, so
+  robots.txt first and requests nothing it disallows (when robots.txt cannot be read, the catalog is
+  skipped for that search; `/api/`, `/search`, `/internal/` and `/debug-security/` are never asked,
+  and no redirect there is followed). Skill names are matched on this computer, so
   your phrases are not sent to skills.sh. For the best few matches the tool reads the public skill
   page (install count and description) and, failing that, the skill's SKILL.md on GitHub; it stops
   for a day at the first refusal. Such candidates carry `flags.skills_sh_listed` and their skills.sh

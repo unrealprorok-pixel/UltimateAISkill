@@ -396,9 +396,9 @@ with what you have.
 
 The tool asks only sources whose robots.txt and terms allow it; some catalogs are switched off
 until their owners allow access. The skills.sh catalog is read through its public sitemap, which its
-robots.txt advertises; its search API stays off. Never work around a switched-off source: no calls to its API and
-no scraping of its pages. If the user asks why a catalog is missing, explain this briefly; the list
-and reasons are in [references/search-guide.md](references/search-guide.md).
+robots.txt advertises; its search API stays off. Never work around a switched-off source: no calls
+to its API and no scraping of its pages. If the user asks why a catalog is missing, explain this
+briefly; the list and reasons are in [references/search-guide.md](references/search-guide.md).
 
 ## Official sources
 

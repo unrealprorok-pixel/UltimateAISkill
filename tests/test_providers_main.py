@@ -287,7 +287,7 @@ class GitHubBudgetAndMeaningTest(unittest.TestCase):
         p = GitHubSearch(GITHUB_SPEC, http, GitHub(http))
         res = run_search(qs + ["q7"], [p], limit=5)
         self.assertEqual(len(http.requests), 18)
-        self.assertEqual(res.warnings, [])
+        self.assertEqual([w["code"] for w in res.warnings], ["queries_capped"])  # the 7th phrase, not GitHub"s cap
 
     def test_matched_fields_of_github_candidates(self):
         item = {"full_name": "a/excel-kit", "name": "excel-kit", "html_url": "https://github.com/a/excel-kit",
