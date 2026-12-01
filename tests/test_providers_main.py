@@ -250,5 +250,58 @@ class GitHubProviderTest(unittest.TestCase):
             self.assertTrue(c.url.startswith("https://"))
 
 
+class WarningsCarryOverTest(unittest.TestCase):
+    def test_empty_phrase_does_not_leak_stale_warnings(self):
+        n = per_source(10)
+        routes = gh_routes("a", n)
+        routes[gh_url("a", "agent-skills", n)] = HttpError("HTTP 500", 500)
+        p = github(routes)
+        p.search("a", n)
+        self.assertEqual([w["code"] for w in p.warnings], ["source_partial"])
+        self.assertEqual(p.search('"', n), [])
+        self.assertEqual(p.warnings, [])
+        res = run_search(["a", '"'], [p], limit=10)
+        self.assertEqual([w["code"] for w in res.warnings], ["source_partial"])
+
+    def test_duplicate_partial_warnings_are_deduplicated(self):
+        class P:
+            id, hosts = "x", ()
+            warnings = [{"code": "source_partial", "source": "x", "message": "a"}] * 3
+
+            def search(self, q, limit):
+                return []
+        res = run_search(["one", "two", "three"], [P()], limit=10)
+        self.assertEqual([w["code"] for w in res.warnings], ["source_partial"])
+
+    def test_malformed_warnings_attribute_keeps_the_results(self):
+        c = Candidate(name="n", kind="skill", repo="a/b", url="https://github.com/a/b", sources=["x"])
+        for bad in ("oops", 5, {"code": "source_partial"}, [1, None, "s"], object()):
+            class P:
+                id, hosts = "x", ()
+                warnings = bad
+
+                def search(self, q, limit):
+                    return [c]
+            res = run_search(["q"], [P()], limit=10)
+            self.assertEqual([x.repo for x in res.candidates], ["a/b"])
+            self.assertEqual(res.missing_sources, [])
+
+    def test_warnings_property_that_raises_keeps_the_results(self):
+        c = Candidate(name="n", kind="skill", repo="a/b", url="https://github.com/a/b", sources=["x"])
+
+        class P:
+            id, hosts = "x", ()
+
+            @property
+            def warnings(self):
+                raise RuntimeError("boom")
+
+            def search(self, q, limit):
+                return [c]
+        res = run_search(["q"], [P()], limit=10)
+        self.assertEqual([x.repo for x in res.candidates], ["a/b"])
+        self.assertEqual(res.missing_sources, [])
+
+
 if __name__ == "__main__":
     unittest.main()

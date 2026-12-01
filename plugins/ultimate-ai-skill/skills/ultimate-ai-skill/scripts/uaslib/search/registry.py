@@ -55,6 +55,11 @@ class SourceSpec:
 
 
 class Provider(Protocol):
+    """A source of candidates. Optional attribute ``warnings``: a list of ``{"code", "source",
+    "message"}`` dicts a provider sets when one ``search`` call only partly worked (it still returns
+    what it found). It is reset at the start of every ``search`` call; ``run_search`` reads it right
+    after each call and ignores anything malformed."""
+
     id: str
 
     def search(self, query: str, limit: int) -> list[Candidate]: ...

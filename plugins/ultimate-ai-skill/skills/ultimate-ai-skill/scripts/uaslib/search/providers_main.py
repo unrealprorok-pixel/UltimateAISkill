@@ -59,7 +59,8 @@ def parse_skills_sh(data, limit: int, source_id: str = "skills_sh", hosts=("skil
     for item in skills:
         if len(out) >= limit:
             break
-        if not isinstance(item, dict) or not valid_repo(item.get("source"))                 or not isinstance(item.get("skillId"), str):
+        if (not isinstance(item, dict) or not valid_repo(item.get("source"))
+                or not isinstance(item.get("skillId"), str)):
             continue
         repo, skill = item["source"], item["skillId"]
         c = sanitize_candidate(Candidate(
@@ -91,11 +92,11 @@ class GitHubSearch:
         self.warnings: list[dict] = []
 
     def search(self, query: str, limit: int) -> list[Candidate]:
+        self.warnings = []
         phrase = _github_query(query)
         if not phrase:
             return []
         found: list[Candidate] = []
-        self.warnings = []
         failure: HttpError | None = None
         succeeded = 0
         for topic, kind in GITHUB_TOPICS:

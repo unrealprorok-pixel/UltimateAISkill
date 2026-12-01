@@ -485,7 +485,8 @@ class CliSearchTest(unittest.TestCase):
         def fake(target, gh, **kw):
             seen.append(repr((target, sorted(kw))) + repr(kw.get("official_marketplace_index")))
             return {"mark": "green", "reason": "ok"}
-        with mock.patch.object(self.cli.quick, "quick_check", fake),                 mock.patch.object(self.cli, "_official_index", return_value={}):
+        with mock.patch.object(self.cli.quick, "quick_check", fake), \
+                mock.patch.object(self.cli, "_official_index", return_value={}):
             code, out = run_cli_inproc(self.cli, ["search", needle, "--quick-check", "2"], gh=GitHub(http))
         self.assertEqual(code, 0, out)
         self.assertEqual(len(seen), 2)
@@ -530,7 +531,8 @@ class CliSearchTest(unittest.TestCase):
         def fake(target, gh, **kw):
             calls.append(1)
             return {"mark": "green", "reason": "ok"}
-        with mock.patch.object(self.cli.quick, "quick_check", fake),                 mock.patch.object(self.cli, "_official_index", return_value={}):
+        with mock.patch.object(self.cli.quick, "quick_check", fake), \
+                mock.patch.object(self.cli, "_official_index", return_value={}):
             code, out = self.search("excel", "--quick-check", "8", "--limit", "3")
         self.assertEqual((code, len(calls)), (0, 3))
         self.assertNotIn("quick_check_capped", [w["code"] for w in out["warnings"]])

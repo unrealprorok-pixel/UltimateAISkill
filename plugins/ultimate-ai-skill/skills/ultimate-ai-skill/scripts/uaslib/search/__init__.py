@@ -168,13 +168,26 @@ def _queries(queries) -> list[str]:
 
 
 def _partial(provider, pid, warnings) -> None:
-    """Warnings a provider left after a partly failed search (its ``warnings`` attribute)."""
-    for w in (getattr(provider, "warnings", None) or [])[:5]:
-        if isinstance(w, dict) and w.get("code") in ("github_rate_limited", "source_partial"):
-            if w["code"] == "github_rate_limited" and any(x["code"] == w["code"] for x in warnings):
+    """Warnings a provider left after a partly failed search (its optional ``warnings`` attribute).
+    A missing, malformed or raising attribute never costs the provider its results; the same
+    ``(code, source)`` is reported once."""
+    try:
+        raw = getattr(provider, "warnings", None)
+        items = list(raw[:5]) if isinstance(raw, list) else []
+    except Exception:
+        return
+    for w in items:
+        try:
+            if not isinstance(w, dict) or w.get("code") not in ("github_rate_limited", "source_partial"):
                 continue
-            message = RATE_LIMIT_HINT if w["code"] == "github_rate_limited" else clean_text(w.get("message"), 200)
-            warnings.append(_warning(w["code"], message, source=pid))
+            code = w["code"]
+            if any(x["code"] == code and (code == "github_rate_limited" or x.get("source") == pid)
+                   for x in warnings):
+                continue
+            message = RATE_LIMIT_HINT if code == "github_rate_limited" else clean_text(w.get("message"), 200)
+            warnings.append(_warning(code, message, source=pid))
+        except Exception:
+            continue
 
 
 def _collect(queries, providers, limit, missing, warnings) -> list[Candidate]:
