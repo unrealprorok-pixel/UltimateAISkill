@@ -108,6 +108,29 @@ class CleanTest(unittest.TestCase):
         code, out = self.run_clean("--older-than", "-1")
         self.assertEqual(out["error"]["code"], "usage")
 
+    def test_older_than_must_be_a_finite_number_of_days(self):
+        before = snapshot(self.home)
+        for value in ("nan", "NaN", "inf", "-inf", "Infinity", "-1", "-0.5", "1e999", "abc"):
+            for extra in ((), ("--cache",), ("--quarantine",), ("--dry-run",)):
+                with self.subTest(value=value, extra=extra):
+                    code, out = self.run_clean("--older-than=" + value, *extra)
+                    self.assertNotEqual(code, 0)
+                    self.assertEqual(out["error"]["code"], "usage")
+                    self.assertEqual(snapshot(self.home), before)
+        code, out = self.run_clean("--older-than", "0", "--dry-run")
+        self.assertEqual(code, 0, out)
+        import sys
+        from unittest import mock
+        from tests.helpers import SCRIPTS
+        sys.path.insert(0, str(SCRIPTS))
+        from uaslib import cleanup
+        with mock.patch.dict(os.environ, {"UAS_HOME": str(self.home)}):  # the library refuses it as well
+            for value in (float("nan"), float("inf"), float("-inf"), -1, "7"):
+                with self.assertRaises(cleanup.CleanError) as ctx:
+                    cleanup.clean(quarantines="all", older_than=value, cache=True)
+                self.assertEqual(ctx.exception.code, "usage")
+        self.assertEqual(snapshot(self.home), before)
+
     def test_cache_keeps_the_daily_budget_and_the_rest_of_the_home(self):
         before = snapshot(self.home)
         code, out = self.run_clean("--cache")

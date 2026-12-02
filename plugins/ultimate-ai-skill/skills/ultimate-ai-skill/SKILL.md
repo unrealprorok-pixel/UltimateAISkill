@@ -142,7 +142,7 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
   `missing_sources[]`, `warnings[]`, `hidden_red`.
 - `search --category '<subcategory id or name>' [--show-red] [--quick-check N] [--limit N]`.
 - `meta '<link>'`: quick check without downloading: `official`, `official_alternative`, `repo`,
-  `owner`, `author` (history: R40), `inventory`, `findings[]`, `mark`, `reason`, `explanation`, `target.sha`.
+  `owner`, `author` (history), `inventory`, `findings[]`, `mark`, `reason`, `explanation`, `target.sha`.
 - `reviews '<link or owner/repo>'`: `habr[]`, `hn[]`, `devto[]`, `github_issues`,
   `missing_sources[]`, `disabled_sources[]`. Data only, never a verdict.
 - `fetch '<link or folder>' [--ref '<sha>']`: into the quarantine: `quarantine_id`, `files_dir`,

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """UltimateAISkill command line entry point. Every command prints JSON (UTF-8)."""
 import argparse
+import math
 import re
 import sys
 from datetime import datetime, timezone
@@ -543,7 +544,9 @@ def cmd_uninstall(args) -> None:
 def cmd_clean(args) -> None:
     """Free disk space: quarantined downloads and the request cache. Installed copies, the journal of
     installs and pinned versions are never touched."""
-    if args.older_than is not None and args.older_than < 0:
+    # a number of days that is finite and not negative: "nan" compares false with everything, so it must be
+    # refused by name, or it would pass the age test and remove what was used a minute ago
+    if args.older_than is not None and not (math.isfinite(args.older_than) and args.older_than >= 0):
         jsonout.fail("usage", "--older-than takes a number of days, 0 or more")
     which = args.quarantine if args.quarantine is not None else ("all" if args.older_than is not None
                                                                   and not args.cache else None)

@@ -28,7 +28,7 @@ says how it was found: `matched` lists `{"query", "field"}`, where `field` is `n
 (tags, topics, categories), `repo`, `description`, or `readme` and `source` when the source found
 the phrase in text you do not see. A hit in the name is strong; `readme` or `source` alone is weak.
 
-The list is already ordered by meaning first (R36, R36b): candidates with a hit in the `name` or
+The list is already ordered by meaning first: candidates with a hit in the `name` or
 `description`, then those with a hit only in `keywords` or `repo`, then the rest (`readme`, `source`,
 or nothing known). Inside each group official ones come first, then the more installed, starred, fresh
 or curated. Popularity and official status never lift a candidate over a better match, and nothing

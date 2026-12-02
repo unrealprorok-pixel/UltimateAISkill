@@ -11,6 +11,7 @@ inside a quarantine is removed as a link and what it points to is left alone.  A
 ``cache`` folder that is itself a link is not entered at all.
 """
 import json
+import math
 import os
 import stat
 import time
@@ -126,6 +127,9 @@ def clean(*, quarantines=None, older_than=None, cache=False, dry_run=False, ledg
     ``older_than``: only what was last used at least that many days ago.  ``ledger_entries``: a
     callable giving the journal entries (it may raise: then no quarantine is removed).  Returns
     ``{"dry_run", "removed": [...], "kept": [...], "errors": [...], "bytes_freed"}``."""
+    if older_than is not None and not (isinstance(older_than, (int, float)) and math.isfinite(older_than)
+                                       and older_than >= 0):
+        raise CleanError("usage", "--older-than takes a number of days, 0 or more")  # also "nan" and "inf"
     home = uas_home()
     limit = None if older_than is None else now() - older_than * DAY
     removed, kept, errors = [], [], []
