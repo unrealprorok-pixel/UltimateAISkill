@@ -152,6 +152,22 @@ def denied(path) -> bool:
     return low.startswith(DENIED_PREFIXES) or any(low == d or low.startswith(d + "/") for d in DENIED_FOLDERS)
 
 
+def robots_rules(http) -> list:
+    """The robots.txt rules of skills.sh for us, read live. Stricter than RFC 9309 on purpose: robots.txt
+    missing (any 4xx), unreachable, refused, or without any user-agent group (an HTML page in its place)
+    raises ``HttpError``: the site is asked for nothing else without its rules in hand."""
+    text = skills_sh_get(http, ROBOTS_URL, max_bytes=ROBOTS_MAX_BYTES).decode("utf-8", errors="replace")
+    rules, has_groups = read_robots(text)
+    if not has_groups:
+        raise HttpError("robots.txt of skills.sh has no rules", None, ROBOTS_URL)
+    return rules
+
+
+def site_allows(rules, path) -> bool:
+    """May ``path`` of skills.sh be requested: not on our own deny list, and allowed by its robots.txt."""
+    return not denied(path) and robots_allows(rules, path)
+
+
 def skills_sh_get(http, url: str, *, allow_query: bool = False, **kw) -> bytes:
     """Every request to www.skills.sh (the catalog and the audit lookup): never a denied path, never a
     redirect (a 30x is an ``HttpError`` with its status)."""
@@ -478,14 +494,10 @@ class SkillsShSitemap:
         """The rules for us. Stricter than RFC 9309 on purpose: robots.txt missing (any 4xx), unreachable,
         refused, or without any user-agent group (an HTML page in its place) skips the source for this run
         (``HttpError``): the catalog is read only with the site's rules in hand."""
-        text = self._get(ROBOTS_URL, max_bytes=ROBOTS_MAX_BYTES).decode("utf-8", errors="replace")
-        rules, has_groups = read_robots(text)
-        if not has_groups:
-            raise HttpError("robots.txt of skills.sh has no rules", None, ROBOTS_URL)
-        return rules
+        return robots_rules(self.http)
 
     def _allowed(self, path) -> bool:
-        return not denied(path) and robots_allows(self._rules, path)
+        return site_allows(self._rules, path)
 
     def _load(self) -> list[_Entry]:
         if self._entries is not None:

@@ -403,6 +403,38 @@ class AuditTest(unittest.TestCase):
         http = FakeHttp({audit_url("a/b", ["x"]): audit_body("critical", skill="x")})
         self.assertEqual(len(third_party_findings("a/b.git", ["x"], http)), 1)
 
+    def test_robots_disallow_blocks_the_audit(self):
+        # final review I5: the audit goes through the live robots.txt check, like the catalog
+        robots = "https://www.skills.sh/robots.txt"
+        for rules in ("User-Agent: *\nDisallow: /tele/\n", "User-Agent: *\nDisallow: /tele/audit\n",
+                      "User-Agent: *\nDisallow: /\n", "User-Agent: UltimateAISkill\nDisallow: /tele/\n"):
+            with self.subTest(rules=rules):
+                http = FakeHttp({robots: rules, self.URL: audit_body("critical")})
+                warnings = []
+                found = third_party_findings("anthropics/skills", ["xlsx"], http, warnings=warnings)
+                self.assertEqual(found, [])
+                self.assertEqual(http.requests[0], robots)
+                self.assertNotIn(self.URL, http.requests)  # the audit address is never requested
+                self.assertIn(("third_party_lookup_failed", "skills_sh_audit"),
+                              [(w["code"], w["source"]) for w in warnings])
+
+    def test_robots_missing_or_broken_blocks_the_audit(self):
+        robots = "https://www.skills.sh/robots.txt"
+        for answer in (HttpError("HTTP 404", 404, robots), HttpError("HTTP 503", 503, robots),
+                       "<html><body>not a robots file</body></html>", ""):
+            with self.subTest(answer=str(answer)[:20]):
+                http = FakeHttp({robots: answer, self.URL: audit_body("critical")})
+                self.assertEqual(third_party_findings("anthropics/skills", ["xlsx"], http), [])
+                self.assertEqual(http.requests[0], robots)
+                self.assertNotIn(self.URL, http.requests)
+
+    def test_robots_that_allow_the_path_let_the_audit_through(self):
+        robots = "https://www.skills.sh/robots.txt"
+        http = FakeHttp({robots: (RESPONSES / "skills_sh_robots.txt").read_text(encoding="utf-8"), self.URL: audit_body("critical")})
+        self.assertEqual(len(third_party_findings("anthropics/skills", ["xlsx"], http)), 1)
+        self.assertEqual(http.requests[:2], [robots, self.URL])
+        self.assertIs(http.redirects[robots], False)
+
     def test_no_names_no_audit_request(self):
         http = FakeHttp({})
         specs = [s for s in load_sources() if s.id == "skills_sh_audit"]

@@ -586,7 +586,7 @@ class RegistryTest(unittest.TestCase):
         # R1: the built-in 10 s for habr.com and the interval merged from data/sources.json
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.dict(os.environ, {"UAS_HOME": tmp, "GITHUB_TOKEN": "", "GH_TOKEN": ""}), \
-                mock.patch.object(uhttp.shutil, "which", return_value=None):
+                mock.patch.object(uhttp, "find_program", return_value=None):
             h = uhttp.default_http()
         self.assertEqual(h.min_interval["habr.com"], 10.0)
         raw = json.loads((SCRIPTS.parent / "data" / "sources.json").read_text(encoding="utf-8"))

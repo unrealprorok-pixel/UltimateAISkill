@@ -216,6 +216,9 @@ def make_tar(files, *, symlinks=None, hardlinks=None, fifo=None):
     return buf.getvalue()
 
 
+SKILLS_SH_ROBOTS = "https://www.skills.sh/robots.txt"
+
+
 class FakeHttp:
     """In-memory stand-in for uaslib.http.Http (same read interface)."""
 
@@ -228,6 +231,11 @@ class FakeHttp:
         self.redirects = {}  # url -> whether the caller let Http follow a redirect
 
     def get_bytes(self, url, *, use_cache=True, max_bytes=50_000_000, follow_redirects=True):
+        if url == SKILLS_SH_ROBOTS and url not in self.routes:
+            # the audit lookup reads the site's rules first: a permissive default, counted apart so that
+            # the tests which list the requests of a lookup stay about the lookup itself
+            self.robots_requests = getattr(self, "robots_requests", 0) + 1
+            return b"User-Agent: *\nAllow: /\nDisallow: /api/\n"
         self.requests.append(url)
         self.max_bytes[url] = max_bytes
         self.redirects[url] = follow_redirects
