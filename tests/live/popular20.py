@@ -15,6 +15,7 @@ UAS_HOME in the scratch folder), results in ``scans.json`` (resumable). Nothing 
 executed or imported. The GitHub token is never printed or stored.
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -40,19 +41,15 @@ def collect(scratch: Path, pool: int) -> int:
     from uaslib import official
     from uaslib.http import HttpError, default_http
     from uaslib.models import RepoRef
-    from uaslib.robots import read_robots, robots_allows
+    from uaslib.robots import robots_allows
     from uaslib.search import providers_skills_sh as sh
 
     http = default_http()
-    text = sh.skills_sh_get(http, sh.ROBOTS_URL, max_bytes=sh.ROBOTS_MAX_BYTES).decode("utf-8", "replace")
-    rules, has_groups = read_robots(text)
-    if not has_groups:
-        print("robots.txt has no rules: stop", file=sys.stderr)
-        return 1
-    index = sh.skills_sh_get(http, sh.SITEMAP_URL, max_bytes=sh.INDEX_MAX_BYTES)
-    first = [u for u in sh.parse_sitemap_index(index) if robots_allows(rules, sh._site_path(u))][:1]
-    body = sh.skills_sh_get(http, first[0], max_bytes=sh.FILE_MAX_BYTES)
-    entries = sh.parse_skills_sitemap(body, limit=2000)
+    from uaslib.search.registry import load_sources
+    spec = next(x for x in load_sources() if x.id == sh.SOURCE_ID)
+    prov = sh.SkillsShSitemap(spec, http, None, pages=False)
+    entries = [(e.owner, e.repo, e.skill) for e in prov._load()]  # robots.txt, index and files: the provider's own path
+    rules = prov._rules
     lst = official.load_official()
     chosen = []
     for owner, repo, skill in entries:
@@ -135,6 +132,7 @@ def scan_all(scratch: Path, only=None) -> int:
 
 def anonymise(text: str) -> str:
     text = re.sub(r"[A-Za-z]:[\\/]Users[\\/][^\\/\s\"']+", "C:/Users/user", text)
+    text = re.sub(r"(?<![\w.])/(Users|home)/[^/\s\"']+", r"/\1/user", text)
     return text.replace("\\", "/")
 
 
@@ -152,7 +150,7 @@ def report(scratch: Path, path: Path) -> int:
     scans = json.loads((scratch / "scans.json").read_text(encoding="utf-8"))
     top = json.loads((scratch / "top20.json").read_text(encoding="utf-8"))
     lines = ["# Popular 20 community skills (live scan)", "",
-             "Date: 2026-12-02. Source: skills.sh catalog (sitemap, robots-allowed) and the install count in each "
+             "Date: " + datetime.date.today().isoformat() + ". Source: skills.sh catalog (sitemap, robots-allowed) and the install count in each "
              "skill page's JSON-LD; the pool is the first %d non-official entries in sitemap order; stopped: %s. "
              "Each skill was fetched into a temporary quarantine and scanned with the plugin's own CLI; no "
              "candidate code was run." % (top["pool"], top["stopped"] or "no (no refusal)"), ""]

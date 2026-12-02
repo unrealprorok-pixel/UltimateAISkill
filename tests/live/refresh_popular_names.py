@@ -171,18 +171,88 @@ def verify_owner(gh, name, owner):
     return False, "not found in %s" % ", ".join("%s/%s" % (owner, r) for r in OWNER_REPOS.get(owner, [])) or "no repository hint"
 
 
-def corpus_names(http):
-    """[(owner, skill)] of the first skills.sh sitemap file, read the way the provider reads it."""
-    from uaslib.robots import read_robots, robots_allows
+def corpus_names(http, gh):
+    """[(owner, name)] of every name a user could meet: all skills.sh sitemap files (read through the provider's
+    own loader: robots.txt first, deny-list, no redirects) and the plugin / skill names of the enabled
+    marketplaces (``owner`` is the marketplace repository's owner). Returns (corpus, notes)."""
+    from uaslib.search import providers_mkt as mk
     from uaslib.search import providers_skills_sh as sh
-    text = sh.skills_sh_get(http, sh.ROBOTS_URL, max_bytes=sh.ROBOTS_MAX_BYTES).decode("utf-8", "replace")
-    rules, has_groups = read_robots(text)
-    if not has_groups:
-        return []
-    index = sh.skills_sh_get(http, sh.SITEMAP_URL, max_bytes=sh.INDEX_MAX_BYTES)
-    first = [u for u in sh.parse_sitemap_index(index) if robots_allows(rules, sh._site_path(u))][:1]
-    body = sh.skills_sh_get(http, first[0], max_bytes=sh.FILE_MAX_BYTES)
-    return [(o, s) for o, _r, s in sh.parse_skills_sitemap(body)]
+    from uaslib.search.registry import _load_builtin, PROVIDER_CLASSES, load_sources
+
+    _load_builtin()
+    corpus, notes = [], []
+    for spec in load_sources():
+        if not spec.enabled:
+            continue
+        cls = PROVIDER_CLASSES.get(spec.id)
+        try:
+            if spec.id == sh.SOURCE_ID:
+                entries = sh.SkillsShSitemap(spec, http, gh, pages=False)._load()
+                corpus += [(e.owner, e.skill) for e in entries]
+                notes.append("skills.sh sitemap: %d names" % len(entries))
+            elif cls is mk.MarketplaceProvider or cls is mk.Sickn33Provider:
+                prov = cls(spec, http, gh)
+                data = prov._load()
+                items = mk._plugins(data) if cls is mk.MarketplaceProvider else mk._index_entries(data)
+                owner = prov.repo.split("/")[0]
+                names = [i.get("name") or i.get("id") for i in items if isinstance(i, dict)]
+                names = [n for n in names if isinstance(n, str) and n]
+                corpus += [(owner, n) for n in names]
+                notes.append("%s: %d names" % (spec.id, len(names)))
+        except Exception as e:
+            notes.append("%s: not read (%s)" % (spec.id, type(e).__name__))
+    return corpus, notes
+
+
+# Distinctiveness (see the module notes): a name is worth protecting only when ordinary neighbours of it are not
+# real names. An exact copy is never flagged, so a generic name adds almost no protection and many false findings.
+GENERIC_PARTS = {"example", "examples", "sample", "samples", "template", "templates", "project", "theme", "themes"}
+INFLECTIONS = [("generation", "generator", "generate"), ("analysis", "analyzer", "analytics"),
+               ("search", "research", "searcher"), ("security", "secure", "secured"), ("review", "reviewer"),
+               ("management", "manager", "manage"), ("design", "designer"), ("research", "search")]
+FAMILIES = [("claude", "cloud", "clause"), ("example", "sample", "template"), ("codex", "code", "codec")]
+LSP_FAMILY = ("-lsp", "-ls")
+ACRONYMS = {"cli", "pdf", "ios", "web", "mcp", "api", "sdk", "css", "sql", "aws", "gcp", "php", "ide", "gpu"}
+
+
+def variants(name):
+    """Ordinary neighbours of ``name``: common inflections of a part, sibling-family words, and a language-server
+    spelling of any ``<x>-lsp`` name."""
+    parts = name.split("-")
+    out = set()
+    for i, part in enumerate(parts):
+        for group in INFLECTIONS + FAMILIES:
+            if part in group:
+                for other in group:
+                    if other != part:
+                        out.add("-".join(parts[:i] + [other] + parts[i + 1:]))
+    return out
+
+
+def distinctive(name, names, brands):
+    """(ok, why): False for generic parts, very short parts, the lsp family, or a name with an ordinary neighbour
+    that the detector would flag as a typo of it."""
+    from uaslib.scanner import typosquat
+    parts = name.split("-")
+    if name.endswith(LSP_FAMILY):
+        return False, "language-server family (<lang>-lsp neighbours are real names)"
+    if any(p in GENERIC_PARTS for p in parts):
+        return False, "generic part"
+    if any(len(p) <= 3 and p not in ACRONYMS for p in parts):
+        return False, "a part of 3 letters or fewer that is not a known acronym (neighbours at distance 1 are common)"
+    probe = dict(names)
+    probe[name] = "someone-else"
+    for v in sorted(variants(name)):
+        f = typosquat.check(v, "unrelated", probe, brands)
+        if f is not None and f.severity.value == "high" and ("'%s' by" % name) in f.message:
+            return False, "neighbour %s would be flagged" % v
+    return True, ""
+
+
+def count_high(names, brands, corpus):
+    from uaslib.scanner import typosquat
+    return sum(1 for o, s in corpus
+               if (f := typosquat.check(s, o, names, brands)) is not None and f.severity.value == "high")
 
 
 def noise_gate(old, added, brands, corpus):
@@ -239,12 +309,21 @@ def main(argv) -> int:
             elif n not in names:
                 names[n] = o
                 added[n] = o
+    skipped = []
+    for n in list(added):
+        ok, why = distinctive(n, data["names"], data["brands"])
+        if not ok:
+            skipped.append((n, why))
+            names.pop(n, None)
+            added.pop(n)
+    print("not distinctive, skipped %d:" % len(skipped), *["%s (%s)" % d for d in skipped], sep="\n  ")
     try:
-        corpus = corpus_names(gh.http)
+        corpus, corpus_notes = corpus_names(gh.http, gh)
     except Exception as e:
-        corpus = []
-        print("noise gate skipped: corpus not read (%s)" % type(e).__name__)
+        corpus, corpus_notes = [], ["not read (%s)" % type(e).__name__]
+    print("corpus:", *corpus_notes, sep="\n  ")
     if corpus:
+        before = count_high(data["names"], data["brands"], corpus)
         kept, dropped = noise_gate(data["names"], added, data["brands"], corpus)
         for n in added:
             if n not in kept:
@@ -252,6 +331,10 @@ def main(argv) -> int:
         added = kept
         print("noise gate (%d corpus names): dropped %d:" % (len(corpus), len(dropped)),
               *["%s (would flag %s)" % d for d in dropped], sep="\n  ")
+        print("high near-copy findings over the corpus: old file %d, new file %d" % (
+            before, count_high(names, data["brands"], corpus)))
+    else:
+        print("noise gate skipped: no corpus")
     owners = sorted({o for o in names.values() if o not in ("anthropics", "openai")})
     results = {}
     for n, o in sorted(names.items()):
@@ -271,7 +354,8 @@ def main(argv) -> int:
                                                      "notes": notes + notes2}, indent=1), encoding="utf-8")
     if a.write:
         data["names"] = names  # existing order kept, new names appended; brands and the comment stay as they are
-        DATA.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        with open(DATA, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
         print("written", DATA)
     return 0
 

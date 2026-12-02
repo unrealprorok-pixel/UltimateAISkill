@@ -50,10 +50,6 @@ class RecordRobotsTest(unittest.TestCase):
         self.assertFalse(record.robots_allow(FakeHttp(OSError("down")), "https://x.example/a"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PopularScriptsTest(unittest.TestCase):
     """Pure helpers of popular20.py, refresh_popular_names.py and category_coverage.py (no network)."""
 
@@ -64,6 +60,13 @@ class PopularScriptsTest(unittest.TestCase):
         self.assertNotIn("\\", text)
         self.assertNotIn("|", text)
         self.assertNotIn("\n", text)
+
+    def test_anonymise_covers_posix_home_folders(self):
+        popular = load("popular20")
+        for raw in ("/Users/alice/x/y", "see /home/bob/.cache/z", r"C:\Users\Carol\a"):
+            out = popular.anonymise(raw)
+            for name in ("alice", "bob", "Carol"):
+                self.assertNotIn(name, out)
 
     def test_capabilities_text(self):
         popular = load("popular20")
@@ -91,3 +94,7 @@ class PopularScriptsTest(unittest.TestCase):
         self.assertIn("0 with 3 or more", text)
         self.assertIn("| a | a.x | 0 |", text)
         self.assertIn("\u043c\u0430\u043b\u043e", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

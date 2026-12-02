@@ -13,6 +13,7 @@ each subcategory (the resume file); a re-run skips what is already there (``--re
 The token is never printed or stored. Report: Markdown table.
 """
 import argparse
+import datetime
 import json
 import os
 import subprocess
@@ -69,7 +70,7 @@ def run_one(sid: str, home: str, retries: int = 1) -> dict:
 def report(rows: dict, order, path: Path) -> None:
     lines = ["# Category coverage (live)", "",
              "Run of `search --category <id> --quick-check 0 --limit 30` for every subcategory, with a read-only "
-             "GitHub token (never printed). Date: 2026-12-02.", ""]
+             "GitHub token (never printed). Date: " + datetime.date.today().isoformat() + ".", ""]
     ok = [r for r in rows.values() if r["ok"]]
     n3 = sum(1 for r in ok if r["count"] >= FEW)
     few = [r for r in ok if 0 < r["count"] < FEW]

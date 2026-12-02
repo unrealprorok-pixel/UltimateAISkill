@@ -111,8 +111,9 @@ Column «match»: candidates (of the list) whose own name or description matched
   English `linux server` / `sysadmin` / `server administration` became `linux server administration` / `nginx systemd` /
   `ssh server hardening`; the Russian `linux` became `настройка сервера linux nginx`. Re-run: 12 candidates, 7 with a name or
   description match, `linux-server-expert` first.
-- GitHub (with the token) contributed to all 89, the skills.sh sitemap to 82, aitmpl to 69, the hashgraph list to 31,
-  the community marketplace to 16, sickn33 to 13, alirezarezvani to 1.
+- Subcategories whose list contains at least one candidate from each source (counted from the per-run results, of 89): GitHub 88
+  (not `quality.refactoring`), skills.sh sitemap 82, aitmpl 60, hashgraph list 26, sickn33 21, community marketplace 11,
+  trailofbits 3, alirezarezvani 1.
 - Warnings: one, `source_partial` for `automation.mail-calendar-messengers`. No `github_rate_limited`, no `missing_sources`,
   no failed run. The first full run took about 59 minutes at roughly 35 seconds per subcategory (GitHub search allows 30
   requests a minute; one category search spends about 15); the second pass (adds the `match` column) used the 24-hour cache.
