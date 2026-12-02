@@ -1251,10 +1251,11 @@ class TestFixRound5(Base):
         pad = chr(1) * (len(line) // 5 + 4)
         return pad + line if front else line + " #" + pad
 
-    def noise(self, n=60_000, seed=1):
+    def noise(self, n=20_000, seed=1):
+        # binary data around the text: its size does not matter to these checks (all below the archive size
+        # thresholds), so it is kept small; randbytes is the fast form of the same seeded noise
         import random
-        rng = random.Random(seed)
-        return bytes(rng.getrandbits(8) for _ in range(n))
+        return random.Random(seed).randbytes(n)
 
     def rules_of(self, name, data):
         """Rules found for the file at the top level and as a stored zip member."""
@@ -1326,7 +1327,7 @@ class TestFixRound5(Base):
             with self.subTest(seed=seed):
                 self.assertEqual(severe(evasion.unicode_findings("NOTES", evasion.noisy_lines(text))), [])
         # archives without an extension, at the top level and as members
-        noise = self.noise(300_000, 2)
+        noise = self.noise(100_000, 2)  # above the 64 KB thresholds of the archive checks, like any real blob
         files = {"stored": make_zip({"data.bin": noise, "readme.txt": "hello\n"}, compression=0),
                  "deflated": make_zip({"data.bin": noise, "readme.txt": "hello\n" * 400}),
                  "tgz": make_tar({"data.bin": noise, "readme.txt": b"hello\n"}),

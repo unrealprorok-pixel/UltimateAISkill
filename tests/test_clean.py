@@ -110,13 +110,16 @@ class CleanTest(unittest.TestCase):
 
     def test_older_than_must_be_a_finite_number_of_days(self):
         before = snapshot(self.home)
-        for value in ("nan", "NaN", "inf", "-inf", "Infinity", "-1", "-0.5", "1e999", "abc"):
-            for extra in ((), ("--cache",), ("--quarantine",), ("--dry-run",)):
-                with self.subTest(value=value, extra=extra):
-                    code, out = self.run_clean("--older-than=" + value, *extra)
-                    self.assertNotEqual(code, 0)
-                    self.assertEqual(out["error"]["code"], "usage")
-                    self.assertEqual(snapshot(self.home), before)
+        # one CLI run per bad value, the other flags taken in turn (each flag at least twice); the library
+        # check below covers every value with the same code path, without a process per case
+        extras = ((), ("--cache",), ("--quarantine",), ("--dry-run",))
+        for k, value in enumerate(("nan", "NaN", "inf", "-inf", "Infinity", "-1", "-0.5", "1e999", "abc")):
+            extra = extras[k % len(extras)]
+            with self.subTest(value=value, extra=extra):
+                code, out = self.run_clean("--older-than=" + value, *extra)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out["error"]["code"], "usage")
+                self.assertEqual(snapshot(self.home), before)
         code, out = self.run_clean("--older-than", "0", "--dry-run")
         self.assertEqual(code, 0, out)
         import sys
