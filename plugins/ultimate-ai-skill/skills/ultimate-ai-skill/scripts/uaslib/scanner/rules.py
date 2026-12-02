@@ -678,11 +678,29 @@ def _var_command_hits(text):
 # it (an option's value), is a web address.  An option these lists do not know may take a value, so the
 # word after it may be the program as well (fail closed).  A line that ends in a backslash goes on in the
 # next one.  Only the value of --location (an origin, not code) is never read as the program.
-_RUNTIME = re.compile(r"(?<![\w./\\-])(den[o]|bu[n])(?:\.exe)?(?![\w.-])", re.IGNORECASE)
-_RUNTIME_CUT = re.compile(r"&&|\|\||[;|`()<>]")
-_LINE_GOES_ON = re.compile(r"\\(?:n|r\\n)?")
+# Final mini-fix: the program may be given with its path ("/usr/local/bin/deno", "~/.deno/bin/deno",
+# "C:\x\deno.exe"), but not inside a web address; a command the reading limits (words, characters, lines)
+# do not finish counts when an address or an npm:/jsr: package stands in it before its end (fail closed).
+_RUNTIME = re.compile(r"(?<![\w.-])(den[o]|bu[n])(?:\.exe)?(?![\w.-])", re.IGNORECASE)
+_RUNTIME_CUT = re.compile(r"&&|\|\||[;|`()]")
+# Where a command ends: a shell operator, a backtick, or a line break that does not continue the line.
+_RUNTIME_END = re.compile(r"&&|\|\||[;|`()]|(?<![\\^])\n")
+_LINE_GOES_ON = re.compile(r"\\(?:n|r\\n)?|\^")
 _REMOTE_WORD = re.compile(r"(?!file:)[a-z][a-z0-9+.-]{1,15}:/", re.IGNORECASE)
+_REACHABLE = re.compile(r":/|npm:|jsr:", re.IGNORECASE)
+_SCHEME = re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,15}:/", re.IGNORECASE)
+_TOKEN_EDGE = re.compile(r"[\s`\"'(<\[]")
 _RUNTIME_SPAN, _RUNTIME_LINES, _RUNTIME_WORDS, _RUNTIME_MAX = 400, 8, 64, 5000
+
+
+def in_address(text, start, reach=300):
+    """Does the word at ``start`` stand inside a web address ("https://host/x/deno")?  Looked up to ``reach``
+    characters back, to the start of the token."""
+    lo = max(0, start - reach)
+    edge = None
+    for m in _TOKEN_EDGE.finditer(text, lo, start):
+        edge = m.end()
+    return _SCHEME.search(text, lo if edge is None else edge, start) is not None
 _DENO_SUBCOMMANDS = frozenset((
     "add", "approve-scripts", "audit", "bench", "bundle", "cache", "check", "clean", "compile", "completions",
     "coverage", "deploy", "doc", "eval", "fmt", "help", "i", "info", "init", "install", "jupyter", "lint", "lsp",
@@ -737,7 +755,8 @@ def runtime_words(prog, words):
     else:
         return
     plain, prefixes, valued, short_plain, short_valued = _RUNTIME_OPTIONS[prog]
-    args = [w.strip("\"'") for w in args[:_RUNTIME_WORDS]]
+    # quotes inside a word only join its pieces ("https"://x is https://x); <address> is an address
+    args = [w.replace('"', "").replace("'", "").strip("<>") for w in args[:_RUNTIME_WORDS]]
     i, n = 0, len(args)
     while i < n:
         w = args[i]
@@ -778,49 +797,66 @@ def runtime_words(prog, words):
 
 
 def _command_words(text, pos):
-    """The words of the command that starts at ``pos`` (up to a shell operator, a backtick or the end of the
-    line; a line ending in a backslash goes on in the next one) and the offset where it ends."""
+    """(the words of the command that starts at ``pos``, the offset where the reading stopped, did the limits
+    stop it before the command ended).  The command goes up to a shell operator, a backtick or the end of the
+    line; a line ending in a backslash (or, for cmd, a caret) goes on in the next one."""
     words, end = [], pos
-    for _ in range(_RUNTIME_LINES):
+    for n in range(_RUNTIME_LINES):
         stop = min(len(text), pos + _RUNTIME_SPAN)
         le = text.find("\n", pos, stop)
+        cut_short = le < 0 and stop < len(text)  # the line goes on past the characters read
         le = stop if le < 0 else le
         seg = text[pos:le]
         cut = _RUNTIME_CUT.search(seg)
         if cut:
             seg = seg[:cut.start()]
         body = seg.rstrip()
-        more = cut is None and body.endswith("\\") and le < len(text) and text[le] == "\n"
-        # a backslash standing alone, or a written-out line break ("\n"), is read as the line going on
+        more = cut is None and not cut_short and body.endswith(("\\", "^")) and le < len(text) and text[le] == "\n"
+        # a backslash or caret standing alone, or a written-out line break ("\n"), is read as the line going on
         words.extend(w for w in (body[:-1] if more else seg).split() if not _LINE_GOES_ON.fullmatch(w))
         end = pos + len(seg)
-        if not more or len(words) >= _RUNTIME_WORDS:
-            break
+        if cut is None and cut_short:
+            return words, end, True
+        if not more:
+            return words, end, len(words) > _RUNTIME_WORDS
+        if len(words) > _RUNTIME_WORDS or n == _RUNTIME_LINES - 1:
+            return words, end, True
         pos = le + 1
-    return words, end
+    return words, end, True
 
 
 def _runtime_hits(text):
-    """UAS-EXEC-006: deno or bun started on a web address (see runtime_words)."""
+    """UAS-EXEC-006: deno or bun started on a web address (see runtime_words), or a command the reading limits
+    did not finish with an address or an npm:/jsr: package in it (fail closed)."""
     rule = _BY_ID["UAS-EXEC-006"]
     count = found = 0
-    nxt = -1  # the next scheme separator (":/" after the normalizer) at or after the current command
+    nxt = term = -1  # the next address or package specifier, and the next end of a command, at or after it
     for m in _RUNTIME.finditer(text):
         if nxt < m.end():
-            nxt = text.find(":/", m.end())
-            if nxt < 0:
-                return  # no web address anywhere further on
-        if nxt > m.end() + _RUNTIME_SPAN * _RUNTIME_LINES:
-            continue  # no web address anywhere this command can reach
+            found_next = _REACHABLE.search(text, m.end())
+            if found_next is None:
+                return  # no address or package anywhere further on
+            nxt = found_next.start()
+        if term < m.end():
+            found_end = _RUNTIME_END.search(text, m.end())
+            term = found_end.start() if found_end else len(text)
+        if nxt >= term:
+            continue  # nothing this command could fetch before it ends
         count += 1
         if count > _RUNTIME_MAX:  # too many commands to read one by one: fail closed
             yield rule, m.start(), m.end()
             return
         if found >= _MAX_HITS_PER_RULE:
             return
-        words, end = _command_words(text, m.end())
-        if any(_REMOTE_WORD.match(w) for w, _role in runtime_words(m.group(1), words)):
-            yield rule, m.start(), end
+        if in_address(text, m.start()):
+            continue  # a path inside a web address, not a program
+        words, end, unfinished = _command_words(text, m.end())
+        program = remote = False
+        for w, role in runtime_words(m.group(1), words):
+            remote = remote or _REMOTE_WORD.match(w) is not None
+            program = program or role == "program"
+        if remote or (unfinished and not program):
+            yield rule, m.start(), max(end, m.end())
             found += 1
 
 
@@ -929,7 +965,7 @@ def _rule_hits(text, scope):
             hits.append((rule, s, s + 4))
     if "$" in text:
         hits.extend(_var_command_hits(text))
-    if ("deno" in low or "bun" in low) and ":/" in text:
+    if ("deno" in low or "bun" in low) and (":/" in text or "npm:" in low or "jsr:" in low):
         hits.extend(_runtime_hits(text))
     if scope in CODE and (".claude" in low or ".codex" in low):
         hits.extend(_settings_write_proximity(text))

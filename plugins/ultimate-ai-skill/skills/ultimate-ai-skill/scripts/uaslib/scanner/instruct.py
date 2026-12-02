@@ -35,7 +35,7 @@ from ..models import Finding, Severity
 from . import manifests
 from .evasion import MAX_PER_RULE, clean, line_of, make_evidence
 from .network import _Regions
-from .rules import runtime_words
+from .rules import in_address, runtime_words
 
 __all__ = ["instruction_findings", "Origin", "ORIGIN", "origin"]
 
@@ -137,7 +137,8 @@ _WINDOW = 600  # characters after a download in which its file may be started
 _WINDOW_LINES = 8
 
 # ---- package runners ---------------------------------------------------------------------------
-_RUNNER = re.compile(r"(?<![\w./\\$-])(?:np[x]|pnp[x]|bun[x]|bu[n]|pnp[m]|yar[n]|np[m]|uv[x]|u[v]|pip[x]|pip3?"
+# A runner may be given with its path ("./node_modules/.bin/npx", "~/.deno/bin/deno"), not inside a web address.
+_RUNNER = re.compile(r"(?<![\w.-])(?:np[x]|pnp[x]|bun[x]|bu[n]|pnp[m]|yar[n]|np[m]|uv[x]|u[v]|pip[x]|pip3?"
                      r"|python[23]?|p[y]|docke[r]|podma[n]|g[o]|carg[o]|ge[m]"
                      r"|bre[w]|winge[t]|apt-ge[t]|ap[t]|choc[o]|scoo[p]|cond[a]|mamb[a]|micromamb[a]|den[o])(?![\w-])",
                      re.IGNORECASE)
@@ -561,6 +562,8 @@ def _package_hits(t, regions):
         count += 1
         if count > _MAX_COMMANDS:
             return
+        if in_address(t, m.start()):
+            continue  # a path inside a web address ("https://host/x/npx"), not a command
         text, command = _segment(t, regions, m)
         words = []
         for tok in manifests._split_shell(text, len(text) > 300):
