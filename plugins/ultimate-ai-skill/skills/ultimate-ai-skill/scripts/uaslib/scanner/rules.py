@@ -183,7 +183,7 @@ RULES = (
     # ---- secrets ----------------------------------------------------------
     _rule("UAS-SECRET-001", "secrets", C,
           _HOME + _SEP + r"\.(?:ssh|aws|gnupg|kube|netrc|npmrc|pypirc|docker" + _SEP + r"config)\b"
-          r"|\bid_(?:rsa|ed25519|ecdsa|dsa)\b"
+          r"|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.(?:wav|mp[34]|png|jpe?g|gif|webp|svg)\b)"  # not a media file
           r"|" + _HOMEFN + r"[^\n]{0,60}?[\"']\.(?:ssh|aws|gnupg|kube)[\"']",
           ANY, "Reads private keys or cloud credentials from the user's home folder"),
     _rule("UAS-SECRET-002", "secrets", C,

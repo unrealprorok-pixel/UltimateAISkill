@@ -608,3 +608,21 @@ class TestRound4(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMediaFileNamedLikeAKey(Base):
+    """Live acceptance (popular 20): a test file listing ``"id_rsa.wav"`` among names was a critical hit."""
+
+    def secret(self, text, rel="a.mjs", scope="code"):
+        return [f for f in scan_text(rel, text, scope) if f.rule == "UAS-SECRET-001"]
+
+    def test_media_file_with_a_key_like_stem_is_not_a_key(self):
+        for name in ("id_rsa.wav", "id_ed25519.png", "id_rsa.mp3", "id_ecdsa.jpeg", "id_dsa.svg"):
+            with self.subTest(name=name):
+                self.assertEqual(self.secret('for (const n of [".env", "%s", "take1.png"]) {}' % name), [])
+
+    def test_real_key_names_still_match(self):
+        for text in ("cat id_rsa", "scp id_rsa host:", "cat id_rsa.pub id_rsa", "cp id_rsa.bak /tmp/x",
+                     'open("id_ed25519")', "cat ~/.ssh/id_rsa.png", "read id_rsa.\n", "id_rsa.wav id_rsa"):
+            with self.subTest(text=text):
+                self.assertTrue(self.secret(text, "a.sh"), text)

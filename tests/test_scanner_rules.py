@@ -196,6 +196,13 @@ class TestReport(ScannerTestCase):
         self.assertTrue(r.capabilities.reads_outside_project)
         self.assertFalse([f for f in r.findings if f.severity.value in ("high", "critical")])
 
+    def test_media_bytes_do_not_become_outside_paths(self):
+        """Live acceptance (popular 20): audio files read as text gave paths such as ~/<garbage> in the capabilities."""
+        noise = bytes([0x7e, 0x2f, 0xd6, 0x97, 0xdd, 0xa1, 0x4d, 0x2a, 0x33, 0xff, 0x2f, 0x80, 0x4d, 0x00, 0x38])
+        r = scan(make_tree(self.tmp, {"SKILL.md": "hi", "sfx/a.mp3": b"ID3" + noise * 3}), kind="skill")
+        self.assertEqual([p for p in r.capabilities.reads_outside_project if not p.isprintable()], [])
+        self.assertEqual([p for p in r.capabilities.reads_outside_project if "�" in p], [])
+
     def test_runs_programs_variants(self):
         files = {"a.py": "os.system('ffmpeg -i a b')\nsubprocess.run(['git', 'status'])\n",
                  "b.js": "execSync('pandoc x.md')\nspawn('node', ['y.js'])\n",

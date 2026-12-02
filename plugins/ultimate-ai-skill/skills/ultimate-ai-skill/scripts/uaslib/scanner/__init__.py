@@ -327,6 +327,12 @@ def _scan_file(full, rel, ftype, size, state, hosts=None):
     return findings + found, progs, outs, False
 
 
+def _printable_paths(paths):
+    """Paths for display: media bytes read as text give "paths" with control or replacement characters
+    (a real path in a file has none); they are left out of the capabilities list only, never of the scan."""
+    return {p for p in paths if p.isprintable() and "�" not in p}
+
+
 def _scan(root, *, kind, rejected=(), extra_findings=()):
     root = Path(root)
     if not root.is_dir():  # os.walk would yield nothing silently; that must not look like a clean scan
@@ -390,7 +396,7 @@ def _scan(root, *, kind, rejected=(), extra_findings=()):
         verdict=compute_verdict(findings, official=False, text_only=text_only),
         findings=findings,
         capabilities=Capabilities(network=sorted(hosts), runs_programs=sorted(runs),
-                                  reads_outside_project=sorted(outside), autorun=caps.autorun),
+                                  reads_outside_project=sorted(_printable_paths(outside)), autorun=caps.autorun),
         text_only=text_only,
         stats={"files": n_files, "bytes": n_bytes},
     )
