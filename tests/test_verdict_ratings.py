@@ -247,7 +247,9 @@ class BasisTest(unittest.TestCase):  # m4, scan JSON
     def test_basis_names_the_agent_raise(self):
         from uaslib.verdict import verdict_basis
         self.assertEqual(verdict_basis([], Verdict.RED), ["agent_raise:red"])
-        self.assertEqual(verdict_basis([own("high")], Verdict.RED), ["UAS-X-001", "agent_raise:red"])
+        self.assertEqual(verdict_basis([own("high")], Verdict.RED), ["UAS-X-001"])  # no change: not listed
+        self.assertEqual(verdict_basis([own("high")], Verdict.YELLOW), ["UAS-X-001"])
+        self.assertEqual(verdict_basis([own("medium")], Verdict.RED), ["agent_raise:red"])
 
 
 class JsonTest(unittest.TestCase):  # m6

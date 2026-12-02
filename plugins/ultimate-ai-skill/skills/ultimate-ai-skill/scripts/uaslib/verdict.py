@@ -83,9 +83,11 @@ def red_findings(findings) -> list:
     return red
 
 
-def verdict_basis(findings, agent_raise=None) -> list:
+def verdict_basis(findings, agent_raise=None, text_only=True) -> list:
     """Rule ids behind a red verdict, or behind a yellow one that comes from a third-party rating. When one
-    service's rating is red because of a finding of ours, that finding is listed as well."""
+    service's rating is red because of a finding of ours, that finding is listed as well. When the agent's
+    raise actually changed the verdict (it is above what the findings give), the entry ``agent_raise:<verdict>``
+    is added; a raise that changed nothing is not listed."""
     findings = list(findings)
     red = red_findings(findings)
     ratings = [f for f in findings if is_rating(f)]
@@ -95,8 +97,10 @@ def verdict_basis(findings, agent_raise=None) -> list:
         if ratings_make_red(findings) and len(rating_services(findings)) < 2:
             out += [f.rule for f in corroborating_findings(findings)]
     out = sorted(set(out))
-    if agent_raise is not None:  # the agent's raise is part of what the verdict rests on
-        out.append("agent_raise:%s" % Verdict(agent_raise).value)
+    if agent_raise is not None:
+        base = compute_verdict(findings, official=False, text_only=text_only)
+        if _RANK[Verdict(agent_raise)] > _RANK[base]:  # the raise is part of what the verdict rests on
+            out.append("agent_raise:%s" % Verdict(agent_raise).value)
     return out
 
 

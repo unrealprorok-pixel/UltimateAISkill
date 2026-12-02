@@ -203,7 +203,8 @@ critical, when one service agrees with a finding of ours (medium or above), or w
 malicious (`rating.malicious`). "One of our findings" means a finding about behaviour: running programs
 without asking, secrets, hidden or obfuscated code, suspicious instructions. A mention of an ordinary
 site (`UAS-NET-001`) does not count (RU: «упоминание обычного сайта не считается нашей находкой»).
-The scan answer lists the rules behind the verdict in `verdict_basis`. The mismatch finding (`UAS-EXT-003`, claudepluginhub says the
+The scan answer lists the rules behind the verdict in `verdict_basis`, plus `agent_raise:<verdict>` when the
+agent's own raise changed the verdict. The mismatch finding (`UAS-EXT-003`, claudepluginhub says the
 repository does not match) is a fact about identity, not a rating: it stays 🔴. Never lower a verdict
 because other services say "safe".
 

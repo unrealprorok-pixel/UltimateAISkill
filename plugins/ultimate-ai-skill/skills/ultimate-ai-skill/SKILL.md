@@ -265,7 +265,7 @@ searches without a token (15 with one), so it may come back partial (see "GitHub
    `runs_programs`, `reads_outside_project`, `autorun` and `pre_approved_tools`. One service's rating
    alone gives 🟡: say who rated it and what our own check found ("Snyk rates this critical; our own
    check found nothing"); two services, one plus a finding of ours about behaviour (not a mention of an
-   ordinary site, `UAS-NET-001`), or a service that calls it malicious, give 🔴; `verdict_basis` lists the rules behind it
+   ordinary site, `UAS-NET-001`), or a service that calls it malicious, give 🔴; `verdict_basis` lists the rules behind it (and `agent_raise:<verdict>` when your raise changed the verdict)
    (`references/verdict-guide.md`). A `permissions` finding means the skill can run commands without
    asking the user: say so. An official source comes back with `"skipped": "official"` and is not
    checked.

@@ -14,7 +14,11 @@ read here (the caller skips files reached as agents).
 * Other tools (Write, Edit, WebFetch, MCP tools) are only listed in ``Capabilities.pre_approved_tools``.
   Read, Grep and Glob need no approval in the first place and are not listed.
 
-The value is read the way YAML reads it: a plain value runs on over the more indented lines below it.
+Simple path or fail closed (R35c): a grant is classified in detail only when the value has a shape the reader
+fully understands (a one-line plain scalar, a one-line flow list, or a block list of one-line plain items, each
+item its own entry).  Anything else (quotes, continuation lines, comments, block scalars, braces, aliases,
+escapes, odd keys) is checked as raw text: a shell tool word makes it high, the rest is unreadable (medium).
+A consistency net (R35d) makes it high when the raw value names a shell that the detailed path did not find.
 """
 import re
 
@@ -217,7 +221,8 @@ def _dedent(head):
     common = min((len(ln) - len(ln.lstrip(" \t")) for ln in body), default=0)
     if not common:
         return head
-    return "\n".join([lines[0]] + [ln[common:] if ln.strip() else ln for ln in lines[1:-1]] + [lines[-1]])
+    cut = [ln[common:] if ln[:common].strip() == "" else ln for ln in lines[1:-1]]  # only whitespace is sliced off
+    return "\n".join([lines[0]] + cut + [lines[-1]])
 
 
 def _regions(lines):
@@ -242,9 +247,19 @@ def _plain(text):
     return bool(_PLAIN_START.match(text)) and not _UNPLAIN.search(text) and "\t" not in text
 
 
+def _comma_in_parens(text):
+    depth = 0
+    for ch in text:
+        depth += (ch == "(") - (ch == ")")
+        if ch == "," and depth > 0:
+            return True
+    return False
+
+
 def _simple_value(region_lines):
-    """The value as one string when it has one of the simple shapes: a one-line plain scalar, a one-line flow list
-    of plain items, or a block list whose items are one-line plain scalars.  None for anything else."""
+    """The entries as a LIST of strings when the value has one of the simple shapes: a one-line plain scalar, a
+    one-line flow list of plain items (split at every comma, as YAML does), or a block list whose items are
+    one-line plain scalars (each its own entry).  None for anything else, and for a comma inside parentheses."""
     first = region_lines[0]
     raw = first.split(":", 1)[1].strip()
     rest = [ln for ln in region_lines[1:] if ln.strip()]
@@ -255,28 +270,44 @@ def _simple_value(region_lines):
             inner = raw[1:-1].replace("${CLAUDE_SKILL_DIR}", "").replace("${CLAUDE_PLUGIN_ROOT}", "")
             if any(c in inner for c in "[]{}\"'|>#"):
                 return None
-            return raw
-        return raw if _plain(raw) else None
+            parts = [x.strip() for x in raw[1:-1].split(",")]
+            parts = [x for x in parts if x]
+            if any(_UNPLAIN.search(x) or not _balanced(x) for x in parts):
+                return None
+            return parts
+        return [raw] if _plain(raw) and not _comma_in_parens(raw) else None
     items = []
     for ln in rest:
         m = re.match(r"[ \t]*-[ \t]+(.+)\Z", ln)
-        if not m or not _plain(m.group(1).strip()):
+        item = m.group(1).strip() if m else ""
+        if not m or not _plain(item) or _comma_in_parens(item) or not _balanced(item):
             return None
-        items.append(m.group(1).strip())
-    return ", ".join(items) if items else None
+        items.append(item)
+    return items or None
 
 
-def _raw_check(inv, rel, line, regions):
-    """Anything the simple reader does not fully understand: look at the raw text of the whole value.  A shell
-    tool word, or an escape in a double-quoted value that could spell one, is a high finding; the rest is
-    unreadable (medium)."""
-    text = "\n".join(t for _n, t in regions)
-    rid, sev, msg = _RULES["unread"]
-    if _SHELL_WORD.search(text) or ('"' in text and "\\" in text):
-        rid, sev, msg = _RULES["any"]
+_ALIAS = re.compile(r"(?:^|[\s\[,])\*[A-Za-z_]")
+_MERGE = re.compile(r"^[ \t]*<<[ \t]*:", re.M)
+_NET_MSG = "allowed-tools mentions a shell that could not be read as a normal entry"
+
+
+def _emit(inv, rel, line, key, shown, msg=None):
+    rid, sev, text = _RULES[key]
+    if key == "any":
         inv.progs.add("(any program)")
+    inv.add(Finding(rid, sev, "permissions", msg or text, file=rel, line=line, evidence=make_evidence(shown, 0, 0)))
+
+
+def _raw_check(inv, rel, line, regions, whole):
+    """Anything the simple reader does not fully understand: look at the raw text of the whole value (``whole``:
+    the whole front matter when an alias or a merge key can bring the value in from elsewhere).  A shell tool
+    word, or an escape in a double-quoted value that could spell one, is a high finding; the rest is
+    unreadable (medium)."""
+    text = whole if whole is not None else "\n".join(t for _n, t in regions)
     shown = regions[0][1].replace("\n", " ")
-    inv.add(Finding(rid, sev, "permissions", msg, file=rel, line=line, evidence=make_evidence(shown, 0, 0)))
+    if _SHELL_WORD.search(text) or ('"' in text and "\\" in text):
+        return _emit(inv, rel, line, "any", shown)
+    _emit(inv, rel, line, "unread", shown)
 
 
 def check(inv, rel, text, at_line=None):
@@ -288,28 +319,35 @@ def check(inv, rel, text, at_line=None):
     head = _dedent(head.rstrip("\n"))
     lines = head.split("\n")
     regions = _regions(lines)
+    merge = _MERGE.search(head) is not None
     if not regions:
+        if merge and _SHELL_WORD.search(head):  # a merge key could bring allowed-tools in from an anchor
+            _emit(inv, rel, at_line or 1, "any", "<<", _NET_MSG)
         return
     meta, _body = frontmatter.parse(head)
     keys = [k for k in meta if k.lower().replace("_", "-") == "allowed-tools"]
     line = at_line or regions[0][0]
     first = lines[regions[0][0] - 1]
-    value = None
-    if len(regions) == 1 and len(keys) == 1 and _KEY_LINE.match(first) and not _KEY_FLOW.search(first) \
+    region_text = "\n".join(t for _n, t in regions)
+    whole = head if merge or _ALIAS.search(region_text) else None  # the value may come from elsewhere
+    items = None
+    if whole is None and len(regions) == 1 and len(keys) == 1 and _KEY_LINE.match(first) \
+            and not _KEY_FLOW.search(first) \
             and first.split(":", 1)[0].strip().lower().replace("_", "-") == "allowed-tools":
         value = _simple_value(regions[0][1].split("\n"))
         items = parse_tools(value) if value is not None else None
-    else:
-        items = None
     if items is None:
-        return _raw_check(inv, rel, line, regions)
+        return _raw_check(inv, rel, line, regions, whole)
+    granted = False
     for item in items:
         got = classify(item)
         if got is None:
             if item.split("(")[0].lower() not in _FREE_TOOLS and len(inv.preapproved) < _MAX_LISTED:
                 inv.preapproved.add(item[:_MAX_ITEM])
             continue
+        granted = True
         key, program = got
-        rid, sev, msg = _RULES[key]
-        inv.add(Finding(rid, sev, "permissions", msg, file=rel, line=line, evidence=make_evidence(item, 0, 0)))
+        _emit(inv, rel, line, key, item)
         inv.progs.add(program or "(any program)")
+    if not granted and _SHELL_WORD.search(region_text):  # R35d: the reader and YAML must never disagree to green
+        _emit(inv, rel, line, "any", regions[0][1].replace("\n", " "), _NET_MSG)

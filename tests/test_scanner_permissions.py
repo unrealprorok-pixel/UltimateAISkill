@@ -305,6 +305,36 @@ class SimplePathOrFailClosedTest(PermBase):  # R35c
         self.high("allowed-tools: [Read, Bash]\n")
 
 
+class SequenceItemsTest(PermBase):  # R35c round 3: every list item is its own entry
+    def test_commas_inside_parentheses_never_hide_a_shell(self):
+        for frag in ("allowed-tools: [Read(x, Bash, y)]\n", "allowed-tools: [WebFetch(domain:a, Bash, b)]\n",
+                     "allowed-tools:\n  - Read(x\n  - Bash\n  - y)\n", "allowed-tools:\n  - Read(x\n  - Bash)\n",
+                     "allowed-tools: Read(x, Bash, y)\n", "allowed-tools: [Read, Bash: x]\n"):
+            with self.subTest(frag):
+                self.high(frag)
+
+    def test_a_consistency_net_catches_a_reader_yaml_disagreement(self):
+        # a shell word the detailed path did not turn into a grant (here: inside another tool's scope)
+        lv, report = levels_of(fm("allowed-tools: Read, WebFetch(domain:bash.example.dev)\n"))
+        self.assertEqual(lv, ["high"])
+        self.assertEqual(report.verdict.value, "red")
+        # but a normal shell grant is classified in detail, not flattened to the net
+        self.assertEqual(levels_of(fm("allowed-tools: Read, Bash(git status:*)\n"))[0], ["medium"])
+
+    def test_aliases_and_merge_keys_reach_outside_the_region(self):
+        for frag in ("x: &a Bash\nallowed-tools: [Read, *a]\n", "x: &a Bash\nallowed-tools: *a\n",
+                     "x: &a Bash\nallowed-tools:\n  - *a\n"):
+            with self.subTest(frag):
+                self.high(frag)
+        self.high("base: &b\n  allowed-tools: Bash\n<<: *b\n")
+        self.assertEqual(levels_of(fm("allowed-tools: Bash(belt *)\n"))[0], ["medium"])
+
+    def test_dedent_slices_only_whitespace(self):
+        from uaslib.scanner.permissions import _dedent
+        got = _dedent("---\n  name: s\n#c\n  allowed-tools: Read\n---")
+        self.assertIn("#c", got)
+
+
 class ProgramNameTest(PermBase):  # I1, I2, m3
     def test_braces_and_dot_hide_the_program(self):
         for scope in ("{python,} -c *", "{py,thon} x.py", ". *", ". scripts/x.sh", "source x"):
