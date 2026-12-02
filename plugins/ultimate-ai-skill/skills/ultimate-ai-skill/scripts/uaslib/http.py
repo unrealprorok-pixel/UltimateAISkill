@@ -6,7 +6,6 @@ import hashlib
 import http.client
 import json
 import os
-import shutil
 import subprocess
 import time
 import urllib.error
@@ -17,6 +16,7 @@ from typing import Any
 
 from . import PROJECT_URL, __version__
 from .paths import data_dir, uas_home
+from .procrun import find_program, is_batch
 
 GITHUB_API_HOST = "api.github.com"
 BUILTIN_MIN_INTERVAL = {"habr.com": 10.0}
@@ -267,17 +267,28 @@ def _github_token() -> str | None:
         value = os.environ.get(var, "").strip()
         if value:
             return value
-    gh = shutil.which("gh")
+    gh = _gh_program()
     if gh:
         try:
-            proc = subprocess.run([gh, "auth", "token"], capture_output=True, timeout=5,
-                                  shell=False, check=False)
+            # pipes, not procrun's temporary files: the token must never be written to disk
+            proc = subprocess.run([gh, "auth", "token"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, timeout=5, shell=False, check=False)
             value = proc.stdout.decode("utf-8", errors="replace").strip()
             if proc.returncode == 0 and value:
                 return value
         except (OSError, subprocess.SubprocessError):
             pass
     return None
+
+
+def _gh_program() -> str | None:
+    """The GitHub CLI by its absolute path, from the absolute folders of PATH only: never the current
+    folder (the commands run in the user's project, where a planted ``gh.bat`` would otherwise run),
+    and never a batch launcher (the real program is gh.exe; cmd.exe is not started for it)."""
+    gh = find_program("gh")
+    if gh is None or is_batch(gh) or not os.path.isabs(gh):
+        return None
+    return gh
 
 
 def default_http() -> Http:

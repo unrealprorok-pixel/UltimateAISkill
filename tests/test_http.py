@@ -284,7 +284,7 @@ class DefaultHttpTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
 
     def test_builtin_intervals_and_cache_dir(self):
-        with mock.patch.object(uhttp.shutil, "which", return_value=None):
+        with mock.patch.object(uhttp, "find_program", return_value=None):
             h = uhttp.default_http()
         self.assertEqual(h.min_interval["habr.com"], 10.0)
         self.assertEqual(Path(h.cache_dir), Path(self.tmp.name) / "cache")
@@ -293,7 +293,7 @@ class DefaultHttpTest(unittest.TestCase):
 
     def test_token_env_order(self):
         os.environ["GH_TOKEN"] = "b"
-        with mock.patch.object(uhttp.shutil, "which", return_value=None):
+        with mock.patch.object(uhttp, "find_program", return_value=None):
             self.assertEqual(uhttp.default_http().github_token, "b")
             os.environ["GITHUB_TOKEN"] = "a"
             self.assertEqual(uhttp.default_http().github_token, "a")
@@ -304,7 +304,7 @@ class DefaultHttpTest(unittest.TestCase):
         (data / "sources.json").write_text(json.dumps({"sources": [
             {"url": "https://example.org/x", "min_interval": 2.5}, {"url": "https://n.org/"}]}))
         with mock.patch.object(uhttp, "data_dir", return_value=data), \
-                mock.patch.object(uhttp.shutil, "which", return_value=None):
+                mock.patch.object(uhttp, "find_program", return_value=None):
             h = uhttp.default_http()
         self.assertEqual(h.min_interval["example.org"], 2.5)
         self.assertNotIn("n.org", h.min_interval)
@@ -315,8 +315,82 @@ class DefaultHttpTest(unittest.TestCase):
         data.mkdir()
         (data / "sources.json").write_text("{not json")
         with mock.patch.object(uhttp, "data_dir", return_value=data), \
-                mock.patch.object(uhttp.shutil, "which", return_value=None):
+                mock.patch.object(uhttp, "find_program", return_value=None):
             self.assertEqual(uhttp.default_http().min_interval["habr.com"], 10.0)
+
+
+class GhProgramTest(unittest.TestCase):
+    """C1: the GitHub CLI is looked up only in the absolute folders of PATH and never as a batch file."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cwd = Path(self.tmp.name) / "project"
+        self.cwd.mkdir()
+        self.marker = Path(self.tmp.name) / "ran.txt"
+        old = os.getcwd()
+        os.chdir(self.cwd)
+        self.addCleanup(os.chdir, old)
+        env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_TOKEN")}
+        env["UAS_HOME"] = str(Path(self.tmp.name) / "home")
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def plant(self, folder, name="gh.bat"):
+        if os.name == "nt":
+            (folder / name).write_text('@echo off\r\necho planted> "%s"\r\necho tok\r\n' % self.marker)
+        else:
+            f = folder / "gh"
+            f.write_text('#!/bin/sh\necho planted > "%s"\necho tok\n' % self.marker)
+            f.chmod(0o755)
+
+    def test_a_gh_planted_in_the_current_folder_is_not_found_and_not_run(self):
+        self.plant(self.cwd)
+        empty = Path(self.tmp.name) / "empty"
+        empty.mkdir()
+        # PATH with the current folder written as relative entries: they are skipped
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join([".", "", str(empty)])}):
+            self.assertIsNone(uhttp._gh_program())
+            self.assertIsNone(uhttp._github_token())
+        self.assertFalse(self.marker.exists())
+
+    @unittest.skipUnless(os.name == "nt", "batch launchers are a Windows matter")
+    def test_a_batch_gh_on_path_is_refused(self):
+        bindir = Path(self.tmp.name) / "bin"
+        bindir.mkdir()
+        for name in ("gh.bat", "gh.cmd"):
+            self.plant(bindir, name)
+        with mock.patch.dict(os.environ, {"PATH": str(bindir), "PATHEXT": ".BAT;.CMD"}):
+            self.assertIsNone(uhttp._gh_program())
+            self.assertIsNone(uhttp._github_token())
+        self.assertFalse(self.marker.exists())
+
+    def test_gh_runs_by_absolute_path_without_a_shell(self):
+        calls = []
+
+        class P:
+            returncode, stdout = 0, b" tok \n"
+
+        def run(argv, **kw):
+            calls.append((argv, kw))
+            return P()
+
+        exe = str(Path(self.tmp.name) / "bin" / ("gh.exe" if os.name == "nt" else "gh"))
+        with mock.patch.object(uhttp, "find_program", return_value=exe), \
+                mock.patch.object(uhttp.subprocess, "run", run):
+            self.assertEqual(uhttp._github_token(), "tok")
+        argv, kw = calls[0]
+        self.assertEqual(argv, [exe, "auth", "token"])
+        self.assertIs(kw["shell"], False)
+        self.assertEqual(kw["stdin"], uhttp.subprocess.DEVNULL)
+
+    def test_the_module_does_not_use_shutil_which(self):
+        for f in sorted(SCRIPTS.rglob("*.py")):
+            text = f.read_text("utf-8")
+            if f.name == "procrun.py":
+                continue
+            self.assertFalse("shutil" + ".which(" in text, f.name)
 
 
 class JsonDepthTest(unittest.TestCase):
