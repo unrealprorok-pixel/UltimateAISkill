@@ -178,7 +178,9 @@ asks the user for permission once more.
 4. Fewer than 3 useful candidates: add your own web search as
    [references/search-guide.md](references/search-guide.md) says. Run `meta` on every GitHub link
    you find there; no candidate is shown without it.
-5. Drop junk (see search-guide) and keep 3 to 5: official ones first, then by fit and reputation.
+5. Drop junk (see search-guide) and keep 3 to 5 in the tool's order (best match first; among equal
+   matches official ones first, then by fit and reputation). Move a candidate up only when its name
+   and description fit the task better; being official or popular alone is no reason.
    A candidate with `flags.skills_sh_listed` comes from the skills.sh catalog: show its `url`, the
    skills.sh page, next to it.
 6. Reputation for each non-official one you keep: `installs`, `stars`, `updated_at`, `sources`,

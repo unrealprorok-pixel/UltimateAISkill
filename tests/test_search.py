@@ -531,11 +531,14 @@ class TierMergeTest(unittest.TestCase):
         self.assertEqual([m["query"] for m in merge([a])[0].matched], ["x", "y"])
 
     def test_two_providers_only_the_second_has_the_name_match(self):
-        weak = [{"query": "w%d" % i, "field": "keywords"} for i in range(9)]
+        # four phrases: provider 1 gives keywords + readme for each (8 entries), provider 2 the name hits after them
+        weak = hit("keywords", "readme")
         p1 = Fake("p1", [cand("a/b", name="zzz", matched=weak)])
-        p2 = Fake("p2", [cand("a/b", name="excel-kit")])
-        res = run(["excel"], [p1, p2])
-        self.assertEqual(tier(res.candidates[0]), 1)
+        p2 = Fake("p2", [cand("a/b", name="excel-sheet-table-csv")])
+        res = run(["excel", "sheet", "table", "csv"], [p1, p2])
+        got = res.candidates[0]
+        self.assertEqual(len(got.matched), 8)
+        self.assertEqual(tier(got), 1)
 
     def test_run_search_provider_filled_matched_lands_in_its_tier(self):
         topic = cand("big/topic", name="zzz", stars=500000, matched=hit("keywords", query="excel"))

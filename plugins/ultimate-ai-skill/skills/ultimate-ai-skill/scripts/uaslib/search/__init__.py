@@ -72,7 +72,8 @@ def _union(a: list, b: list) -> list:
 def _best_first(matched: list) -> list:
     """``matched`` capped to ``MAX_MATCHED`` with the best fields kept: a stable sort by tier first, so the
     cap can never cost a candidate the name or description entry that decides its tier (R36). A list that
-    fits is left in arrival order."""
+    fits is left in arrival order. Nothing reads the order of the entries, so tier-first above the cap and
+    arrival order within it are both fine."""
     if len(matched) <= MAX_MATCHED:
         return matched
     def key(m):
