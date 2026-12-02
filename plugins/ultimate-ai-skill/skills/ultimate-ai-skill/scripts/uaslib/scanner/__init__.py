@@ -95,12 +95,14 @@ def _run_targets(text):
 #   license by its name or a synonym, a template by its name, ".github") or tells the agent to read all
 #   the files, every Markdown file, "*.md" or the folder.  The text is compared with HTML entities and
 #   percent escapes decoded, in lower case, without spaces, hyphens and underscores;
-# * more capped candidates than a real package has: no cap at all (it keeps the check bounded).
+# * more capped candidates, or more text in the files that may read them, than a real package has: no cap
+#   at all (it keeps the check bounded).
 _LICENSE_DOC = re.compile(r"(LICEN[CS]E|COPYING)(?:\.md|\.txt)?\Z", re.IGNORECASE)
 _LICENSE_WORDS = ("license", "licence", "copying", "лицензи")
 _CAPPED = frozenset(("remote_exec", "packages", "agent_instructions", "remote_instructions", "destructive"))
 _PEOPLE_MESSAGE = "In a document for people, which the agent does not load: "
 _MAX_PEOPLE_DOCS = 50
+_MAX_READER_TEXT = 2_000_000  # characters of the files that may read them; more: no cap
 _SQUASH = re.compile(r"[\s_-]+")
 # Plugin manifests (the component paths), hook and MCP configurations (what a hook command may print).
 _MANIFEST_NAMES = frozenset(("plugin.json", "marketplace.json"))
@@ -245,6 +247,8 @@ def _people_docs(texts, configs=None):
             return frozenset()
     words = set(_LICENSE_WORDS) | set(candidates.values()) | {".github"}
     readers = [text for rel, text in texts.items() if rel not in candidates] + list(configs.values())
+    if sum(map(len, readers)) > _MAX_READER_TEXT:
+        return frozenset()  # more text than a real package reads: no cap (keeps the check bounded)
     for text in readers:  # each reader is decoded and folded once
         low, squashed = _reader_views(text)
         if any(w in squashed for w in words) or _reads_everything(low):

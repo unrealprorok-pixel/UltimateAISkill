@@ -395,16 +395,20 @@ class DocumentsForPeople(Base):
     def test_the_check_stays_fast_with_many_readers(self):
         from tests.helpers import best_time
         from uaslib.scanner import _people_docs
-        reader = "lorem ipsum dolor sit amet " * 80_000  # about 2 MB
-        readers = {"r%d.md" % i: reader for i in range(9)}
-        for count, capped in ((40, 40), (4990, 0)):
-            texts = dict(readers)
+        # nine readers just under the text budget, one of them crafted for the read-everything phrases
+        plain, crafted = "lorem ipsum dolor sit amet " * 8_000, "all the a b c d files " * 9_000
+        readers = {"r%d.md" % i: plain for i in range(8)}
+        readers["r8.md"] = crafted
+        big = {"r%d.md" % i: plain * 10 for i in range(9)}  # about 19 MB: over the budget
+        for name, base, count, capped in (("budget", readers, 40, 40), ("many candidates", readers, 4990, 0),
+                                          ("large readers", big, 40, 0)):
+            texts = dict(base)
             texts.update({".github/ISSUE_TEMPLATE/t%05dqzx.md" % i: "x" for i in range(count)})
-            with self.subTest(count=count):
+            with self.subTest(name=name):
                 out = []
                 elapsed = best_time(lambda t=texts: out.append(_people_docs(t)), runs=1)
                 self.assertLess(elapsed, 10.0)
-                self.assertEqual(len(out[-1]), capped)  # too many candidates: no cap at all (fail closed)
+                self.assertEqual(len(out[-1]), capped)  # too many candidates or too much text: no cap (fail closed)
 
 
 if __name__ == "__main__":
