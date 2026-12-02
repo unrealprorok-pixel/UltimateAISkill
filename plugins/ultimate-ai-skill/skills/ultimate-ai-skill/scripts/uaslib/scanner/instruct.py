@@ -10,7 +10,9 @@ text of an instruction file (evasion.clean: invisible characters dropped, look-a
   of a named package from the official registry of its ecosystem is medium, pinned or not, and the
   finding names the registry (the package is in the evidence), and so is an install by name with the
   package manager of the system; an install from a web address, from git, from another index, tap or
-  channel, or from a requirements file at a web address is high; a container image is medium, high when it is handed the home folder, the
+  channel, or from a requirements file at a web address is high (an index is the official one only when
+  its address is exactly that of the registry; an index set in the environment counts as well); a
+  container image is medium, high when it is handed the home folder, the
   whole disk or the container service;
 * a file fetched by a download tool and then started (the same name on the same line or the lines
   right after it): critical;
@@ -26,6 +28,7 @@ patterns are written with character classes.
 import re
 from contextvars import ContextVar
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from .. import frontmatter
 from ..models import Finding, Severity
@@ -135,9 +138,12 @@ _WINDOW_LINES = 8
 # ---- package runners ---------------------------------------------------------------------------
 _RUNNER = re.compile(r"(?<![\w./\\$-])(?:np[x]|pnp[x]|bun[x]|bu[n]|pnp[m]|yar[n]|np[m]|uv[x]|u[v]|pip[x]|pip3?"
                      r"|python[23]?|p[y]|docke[r]|podma[n]|g[o]|carg[o]|ge[m]"
-                     r"|bre[w]|winge[t]|apt-ge[t]|ap[t]|choc[o]|scoo[p]|cond[a])(?![\w-])", re.IGNORECASE)
-# Words that are ordinary words far more often than commands: they count only with "install" after them.
-_NEEDS_INSTALL = frozenset(("go", "cargo", "gem", "brew", "winget", "apt-get", "apt", "choco", "scoop", "conda"))
+                     r"|bre[w]|winge[t]|apt-ge[t]|ap[t]|choc[o]|scoo[p]|cond[a]|mamb[a]|micromamb[a])(?![\w-])",
+                     re.IGNORECASE)
+# Words that are ordinary words far more often than commands: they count only with "install" after them
+# (Homebrew also with "reinstall", or "upgrade" and a name).
+_NEEDS_INSTALL = frozenset(("go", "cargo", "gem", "brew", "winget", "apt-get", "apt", "choco", "scoop", "conda",
+                            "mamba", "micromamba"))
 # What may stand before a command at the start of a line: quote and list markers, a prompt, sudo.
 _LINE_LEAD = re.compile(r"(?:(?:[ ]{4,}|[ ]{0,3}\t)[ \t]*(?:(?:\$|PS>)[ \t]+)?|[ \t]*(?:\$|PS>)[ \t]+)(?:sudo[ \t]+)?\Z")
 _OPERATOR = frozenset("();<>|&")
@@ -161,6 +167,7 @@ _GO_VERSION = re.compile(r"v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?\Z")
 _CRATE_VERSION = re.compile(r"=?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?\Z")
 _NPM_ADD = frozenset(("install", "i", "add"))
 _INSTALL_NEXT = re.compile(r"[ \t]+install(?![\w-])", re.IGNORECASE)
+_BREW_NEXT = re.compile(r"[ \t]+(?:re)?install(?![\w-])|[ \t]+upgrade[ \t]+[^\s-]", re.IGNORECASE)
 # What a container must not be handed: the home folder, a disk root, the container service socket.
 _HOST_MOUNT = re.compile(
     r"(?:~|\$\{?HOME\}?|%USERPROFILE%|\$env:USERPROFILE|/|[A-Za-z]:[\\/]?|/(?:home|Users)(?:/[\w.-]+)?"
@@ -239,9 +246,48 @@ _REGISTRY = {"pypi": "PyPI", "npm": "the npm registry", "cargo": "crates.io", "r
              "brew": "Homebrew", "winget": "the winget catalog", "apt": "the system's package sources (apt)",
              "choco": "the Chocolatey community repository", "scoop": "Scoop's default buckets",
              "conda": "the default conda channels"}
-_OFFICIAL_INDEX = re.compile(r"[\"']?https://(?:pypi\.org|files\.pythonhosted\.org|registry\.npmjs\.org)(?:[/:?#\"']|\Z)",
-                             re.IGNORECASE)
+# The official registries by host name (closing fix, item 1).  An address is official only when it is
+# exactly one of them: an address that merely starts like one ("<host>:443@<other host>") is another index.
+_OFFICIAL_HOSTS = frozenset(("pypi.org", "files.pythonhosted.org", "registry.npmjs.org"))
 _CONDA_CHANNELS = frozenset(("defaults", "conda-forge", "main", "anaconda"))
+# The conda family: mamba and micromamba take the same commands and channels.
+_CONDA_FAMILY = frozenset(("conda", "mamba", "micromamba"))
+# Environment variables that point a package manager at another index, as an assignment anywhere before
+# the command ("NAME=value pip install x", "export NAME=value", "$env:NAME = value", "set NAME=value").
+_INDEX_ENV = re.compile(
+    r"(?<![\w$-])(?:(PIP_INDEX_URL|PIP_EXTRA_INDEX_URL|PIP_FIND_LINKS|PIPX_DEFAULT_INDEX_URL|UV_INDEX_URL"
+    r"|UV_EXTRA_INDEX_URL|UV_DEFAULT_INDEX|UV_INDEX|UV_FIND_LINKS)|(NPM_CONFIG_REGISTRY|YARN_REGISTRY"
+    r"|YARN_NPM_REGISTRY_SERVER|BUN_CONFIG_REGISTRY))[ \t]*=[ \t]*[\"']?([^\s\"'`;&|]*)", re.IGNORECASE)
+
+
+def _official_index(value):
+    """Is ``value`` exactly the address of an official registry?  https, no user name or password, the
+    host exactly one of ours, the default port.  An at sign, a backslash, a fragment, a query, an escape
+    or a space anywhere in it makes it another index (fail closed)."""
+    v = value.strip().strip("\"'")
+    if not v.isascii() or any(c in v for c in "@\\#?%") or any(c.isspace() or not c.isprintable() for c in v):
+        return False
+    try:
+        parts = urlsplit(v)
+        port = parts.port
+    except ValueError:
+        return False
+    return (parts.scheme.lower() == "https" and parts.username is None and parts.password is None
+            and (parts.hostname or "") in _OFFICIAL_HOSTS and port in (None, 443))
+
+
+def _index_env(t):
+    """{ecosystem: offset of the first assignment of another index in ``t``}."""
+    first = {}
+    for m in _INDEX_ENV.finditer(t):
+        eco = "pypi" if m.group(1) else "npm"
+        if eco not in first and not _official_index(m.group(3)):
+            first[eco] = m.start()
+        if len(first) == 2:
+            break
+    return first
+
+
 _SYSTEM_VALUE = {
     "brew": (), "apt": ("-t", "--target-release", "-o", "--option", "-c", "--config-file"),
     "winget": ("--id", "--name", "--moniker", "-q", "--query", "-v", "--version", "-s", "--source", "--scope",
@@ -268,9 +314,21 @@ def _option_values(a, names):
     return out
 
 
+def _conda_channels(a):
+    """The channels a conda command names: "-c x", "-c=x", "--channel x", "--channel=x", and the short
+    option glued to its value or to other short options ("-cx", "-yc x")."""
+    out = list(_option_values(a, ("--channel",)))
+    for i, x in enumerate(a):
+        if x.startswith("-") and not x.startswith("--") and "c" in x[1:].partition("=")[0]:
+            flags, eq, val = x[1:].partition("=")
+            rest = flags[flags.index("c") + 1:]
+            out.append(rest or (val if eq else (a[i + 1] if i + 1 < len(a) else "")))
+    return out
+
+
 def _system_install(prog, a):
     """"<manager> install <names>": packages of the system's package manager."""
-    eco = "apt" if prog in ("apt", "apt-get") else prog
+    eco = "apt" if prog in ("apt", "apt-get") else "conda" if prog in _CONDA_FAMILY else prog
     custom = False
     if eco == "winget":
         sources = _option_values(a, ("-s", "--source"))
@@ -279,7 +337,7 @@ def _system_install(prog, a):
     elif eco == "choco":
         custom = bool(_option_values(a, ("-s", "--source")))
     elif eco == "conda":
-        custom = any(c.strip("\"'").lower() not in _CONDA_CHANNELS for c in _option_values(a, ("-c", "--channel")))
+        custom = any(c.strip("\"'").lower() not in _CONDA_CHANNELS for c in _conda_channels(a))
     names = _positional(a, _SYSTEM_VALUE[eco])
     if eco == "winget" and not names:
         names = _option_values(a, ("--id", "--name", "--moniker", "-q", "--query"))
@@ -289,9 +347,11 @@ def _system_install(prog, a):
         if not name or manifests._local(name) and "://" not in name:
             continue  # a file of the project itself
         s = manifests._spec(eco, name, False, None, None, tok)
-        # an address, a manifest file, or (Homebrew) a formula of a third-party tap: user/tap/name
+        # an address, a manifest file, (Homebrew) a formula of a third-party tap: user/tap/name, or (conda)
+        # a package of a named channel: channel::name
         s["custom"] = custom or "://" in name or (eco == "brew" and name.count("/") >= 2
-                                                   and not name.lower().startswith("homebrew/"))
+                                                   and not name.lower().startswith("homebrew/")) or (
+            eco == "conda" and "::" in name and name.split("::", 1)[0].lower() not in _CONDA_CHANNELS)
         out.append(s)
     return out
 
@@ -332,11 +392,22 @@ def _gem_install(a):
     return out
 
 
+def _subcommand_first(prog, a):
+    """Options written before the subcommand ("npm --registry <address> install x") go behind it, so the
+    subcommand is read where it is and the options still count."""
+    values = (manifests._NPM_VALUE if prog in ("npm", "pnpm", "yarn", "bun")
+              else manifests._PIP_VALUE if prog in ("pip", "pip3") else None)
+    if values is None or not a or not a[0].startswith("-") or a[0] == "-":
+        return a
+    k = manifests._options(a, values)
+    return a if k is None else a[k:] + a[:k]
+
+
 def _specs(words):
     """(package dicts, is it a one-time install) for one command line (program first); the dicts are
     None / [] when it fetches nothing.  An install puts a package on the machine once; a runner fetches
     and starts it on every use."""
-    prog, a = manifests._program(words[0]), words[1:]
+    prog, a = manifests._program(words[0]), _subcommand_first(manifests._program(words[0]), words[1:])
     low = [x.lower() for x in a]
     head = low[0] if a else ""
     if prog == "go":
@@ -345,7 +416,9 @@ def _specs(words):
         return (_cargo_install(a[1:]) if head == "install" else None), True
     if prog == "gem":
         return (_gem_install(a[1:]) if head == "install" else None), True
-    if prog in ("brew", "winget", "apt-get", "apt", "choco", "scoop", "conda"):
+    if prog == "brew":  # reinstall and upgrade fetch the formula again, from the same place
+        return (_system_install(prog, a[1:]) if head in ("install", "reinstall", "upgrade") else None), True
+    if prog in ("winget", "apt-get", "apt", "choco", "scoop") or prog in _CONDA_FAMILY:
         return (_system_install(prog, a[1:]) if head == "install" else None), True
     if head == "create" and prog in ("npm", "pnpm", "yarn", "bun") or head in ("init", "innit") and prog == "npm":
         return _initializer(a[1:]), False
@@ -366,12 +439,17 @@ def _from_elsewhere(s, words):
     """Is the package taken from a web address, from git or from an index other than the official one?"""
     if s.get("custom") or s["ecosystem"] == "git" or "://" in (s["package"] or ""):
         return True
+    pip = manifests._program(words[0]) in ("pip", "pip3", "python", "python3", "py", "uv", "uvx", "pipx")
     for i, w in enumerate(words[1:], 1):
         name, eq, val = w.partition("=")
         if name in manifests._CUSTOM_INDEX:
             val = val if eq else (words[i + 1] if i + 1 < len(words) else "")
-            if not _OFFICIAL_INDEX.match(val):  # the official registry spelled out is not another index
-                return True
+        elif pip and re.match(r"-[if][^-]", w):  # pip's short option glued to its value: -i<address>
+            val = w[2:].lstrip("=")
+        else:
+            continue
+        if not _official_index(val):  # the official registry spelled out exactly is not another index
+            return True
     return False
 
 
@@ -432,9 +510,10 @@ def _segment(t, regions, m):
 
 
 def _package_hits(t, regions):
-    count, tap = 0, None
+    count, tap, env = 0, None, None
     for m in _RUNNER.finditer(t):
-        if m.group(0).lower() in _NEEDS_INSTALL and not _INSTALL_NEXT.match(t, m.end()):
+        word = m.group(0).lower()
+        if word in _NEEDS_INSTALL and not (_BREW_NEXT if word == "brew" else _INSTALL_NEXT).match(t, m.end()):
             continue  # ordinary words far more often than commands
         count += 1
         if count > _MAX_COMMANDS:
@@ -478,6 +557,12 @@ def _package_hits(t, regions):
             if tap < m.start():
                 for s in specs:
                     s["custom"] = True  # what is installed after it may come from that tap
+        if any(s["ecosystem"] in ("pypi", "npm") for s in specs):
+            if env is None:  # where the text first points pip, uv or npm at another index (once per text)
+                env = _index_env(t)
+            for s in specs:
+                if env.get(s["ecosystem"], len(t)) < m.start():
+                    s["custom"], s["pinned"] = True, False  # a version number does not fix what another index serves
         for s in specs:
             if s["ecosystem"] == "docker":
                 key = "image_host" if _hands_over_the_host(words[1:]) else "image"
