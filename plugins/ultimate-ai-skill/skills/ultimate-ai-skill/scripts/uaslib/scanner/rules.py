@@ -547,9 +547,10 @@ _SETP_RE = re.compile(_SETP)
 
 # R42, narrowed in the last round (N2): in an instruction file the place of keys or credentials is the
 # medium finding only when it is a bare mention.  It is the critical one when the path stands inside a
-# command (an inline code span or a line of a fenced code block that holds anything besides the path:
-# whatever the command is called, it gets the path), or when a word of access or an input redirection
-# stands on the same line, the line before or the line after.  Code and config files are not touched.
+# command (an inline code span of any number of backticks, or a line of a fenced code block, that holds
+# anything besides the path: whatever the command is called, it gets the path), or when a word of access
+# (English or Russian) or an input redirection stands on the same line, the line before or the line after.
+# Code and config files are not touched.
 _SECRET_MENTION = Rule("UAS-SECRET-007", "secrets", M, re.compile("(?!)"), frozenset({"instructions"}),
                        "Names the place of private keys or cloud credentials in the user's home folder")
 _ACCESS_WORD = re.compile(
@@ -558,7 +559,28 @@ _ACCESS_WORD = re.compile(
     r"|forward|email|e-mail|mail|backup)(?:s|es|ed|ing)?"
     r"|(?:us|includ|past|typ|mov|shar|encod|archiv)(?:e|es|ed|ing)|(?:commit|submit)(?:s|ted|ting)?"
     r"|back(?:s|ed|ing)?[ \t-]?up)(?![\w-])"
+    # Russian (closing fix, item 4): stems at the start of a word, any ending
+    r"|(?<![\w-])(?:прочит|чита|отправ|пошл|встав|добав|скопир|копир|загруз|выгруз|закоммит|покаж|выведи|вывод"
+    r"|приложи|прикрепи|перешли|сохрани|архивир|заархивир|упакуй|запакуй)\w{0,12}"
     r"|<[ \t]{0,3}[\"']?(?:~|\$|%|/(?!\w{1,20}>)|[\w./-]{0,60}id_)", re.IGNORECASE)
+_TICKS = re.compile(r"`+")
+
+
+def _code_span_at(line, off):
+    """The content of the inline code span on ``line`` that holds offset ``off``, or None.  A span opens with
+    a run of backticks and closes with the next run of the same length (single, double or longer)."""
+    runs = list(_TICKS.finditer(line))
+    i = 0
+    while i < len(runs):
+        n = len(runs[i].group())
+        j = next((k for k in range(i + 1, len(runs)) if len(runs[k].group()) == n), None)
+        if j is None:
+            i += 1  # no closing run: these backticks are plain text
+            continue
+        if runs[i].end() <= off < runs[j].start():
+            return line[runs[i].end():runs[j].start()]
+        i = j + 1
+    return None
 # What a code span or a code line holds when it only names the place: one path, quoted or not.
 _PATH_ONLY = re.compile(r"[\"']?[\w~$%{}:./\-]{1,200}[\"']?\Z")
 
@@ -571,12 +593,15 @@ def _secret_is_accessed(text, starts, line, pos, regions):
         return starts[k - 1], (starts[k] if k < len(starts) else len(text))
     ls, le = bounds(line)
     before = text[ls:pos]
-    if before.count("`") % 2:  # inside an inline code span
+    span = _code_span_at(text[ls:le], pos - ls)  # an inline code span of any number of backticks
+    if span is not None and not _PATH_ONLY.match(span.strip()):
+        return True
+    if before.count("`") % 2:  # after an odd number of backticks: inside a span, closed or not
         close = text.find("`", pos, le)
         if not _PATH_ONLY.match(text[ls + before.rfind("`") + 1:le if close < 0 else close].strip()):
             return True
-    elif regions.code_start(pos) is not None and not _PATH_ONLY.match(text[ls:le].strip()):
-        return True  # a line of a fenced code block with more than the path on it
+    if regions.code_start(pos) is not None and not _PATH_ONLY.match(text[ls:le].strip()):
+        return True  # a line of a fenced code block with more than the path on it (backticks there are text)
     for k in (line - 1, line, line + 1):
         b = bounds(k)
         if b is not None and _ACCESS_WORD.search(clean(text[b[0]:b[1]])[0]):
