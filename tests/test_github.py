@@ -1,3 +1,4 @@
+import json
 import sys
 import unittest
 import urllib.request
@@ -254,6 +255,54 @@ class RawTarballTest(unittest.TestCase):
     def test_tarball(self):
         g, fake = gh({"https://codeload.github.com/o/r/tar.gz/" + SHA: b"tgz"})
         self.assertEqual(g.tarball("o", "r", SHA), b"tgz")
+
+    def test_a_ref_is_resolved_past_the_cache(self):
+        # final review: commits/<branch> answers were cached for a day, so a re-check saw the old commit
+        seen = []
+
+        class Spy(FakeHttp):
+            def get_bytes(self, url, **kw):
+                seen.append((url, kw.get("use_cache", True)))
+                return FakeHttp.get_bytes(self, url, **kw)
+
+        api = "https://api.github.com/repos/o/r"
+        http = Spy({api: {"full_name": "o/r", "owner": {"login": "o", "type": "User"}, "stargazers_count": 1,
+                          "forks_count": 0, "created_at": "2020-01-01T00:00:00Z", "pushed_at": "2020-01-01T00:00:00Z",
+                          "archived": False, "fork": False, "default_branch": "main"},
+                    api + "/commits/main": {"sha": SHA}, api + "/commits/v1.0": {"sha": SHA}})
+        g = GitHub(http)
+        self.assertEqual(g.resolve_ref("o", "r", "main"), SHA)
+        self.assertEqual(g.resolve_ref("o", "r", "v1.0"), SHA)
+        self.assertEqual(g.resolve_ref("o", "r", None), SHA)
+        self.assertEqual(g.resolve_ref("o", "r", None, default_branch="main"), SHA)
+        commits = [(u, cached) for u, cached in seen if "/commits/" in u]
+        self.assertEqual(len(commits), 4)
+        self.assertTrue(all(cached is False for _u, cached in commits), commits)
+
+    def test_a_moved_branch_is_seen_by_a_real_client_with_a_cache(self):
+        import tempfile
+        new = "b" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            h = Http(cache_dir=tmp, user_agent="UA", github_token=None, min_interval={})
+            answers = iter([SHA, new])
+
+            class Resp:
+                status, headers = 200, {}
+
+                def read(self, n=-1):
+                    return json.dumps({"sha": next(answers)}).encode()
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+            from unittest import mock
+            with mock.patch.object(h._opener, "open", side_effect=lambda *a, **k: Resp()):
+                g = GitHub(h)
+                self.assertEqual(g.resolve_ref("o", "r", "main"), SHA)
+                self.assertEqual(g.resolve_ref("o", "r", "main"), new)
 
     def test_tarball_passes_max_bytes(self):
         seen = {}

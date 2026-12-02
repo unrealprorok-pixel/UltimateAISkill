@@ -177,7 +177,7 @@ class TestCiWorkflow(unittest.TestCase):
 
     def test_matrix_and_command(self):
         for w in ("ubuntu-latest", "macos-latest", "windows-latest", "'3.10'", "'3.14'", "fail-fast: false",
-                  "python -B -m unittest discover -s tests -t . -v", "contents: read", "timeout-minutes",
+                  "python -B -W error -m unittest discover -s tests -t . -v", "contents: read", "timeout-minutes",
                   "PYTHONDONTWRITEBYTECODE"):
             self.assertIn(w, self.t, w)
 

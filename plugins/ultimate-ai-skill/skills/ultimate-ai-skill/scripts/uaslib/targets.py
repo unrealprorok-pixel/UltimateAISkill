@@ -8,7 +8,9 @@ from .models import RepoRef, Target
 _OWNER = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
 _REPO = r"[A-Za-z0-9._-]+"
 _BARE = re.compile(rf"^({_OWNER})/({_REPO})\Z", re.ASCII)
-_GH = re.compile(rf"^(?:https?://)?(?:www\.)?github\.com/({_OWNER})/({_REPO})(?:/(.*))?\Z", re.I | re.ASCII)
+# after the repository: a path, or right away the query or fragment of the page ("?tab=readme-ov-file",
+# "#readme"), which is dropped as it is after tree/blob links
+_GH = re.compile(rf"^(?:https?://)?(?:www\.)?github\.com/({_OWNER})/({_REPO})(?:/(.*)|[?#].*)?\Z", re.I | re.ASCII)
 _SKILLS_SH = re.compile(rf"^(?:https?://)?(?:www\.)?skills\.sh/({_OWNER})/({_REPO})(?:/([^/?#]+))?/?\Z", re.I | re.ASCII)
 _PLUGIN = re.compile(r"^([a-z0-9][a-z0-9._-]*)@([a-z0-9][a-z0-9_-]*)\Z", re.I | re.ASCII)
 _VALUE_FLAGS = {"--skill", "-s", "--ref", "--branch", "-b", "--agent", "-a"}

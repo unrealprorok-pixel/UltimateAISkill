@@ -114,8 +114,8 @@ class GitHub:
     def __init__(self, http):
         self.http = http
 
-    def _json(self, url: str):
-        return self.http.get_json(url)
+    def _json(self, url: str, **kw):
+        return self.http.get_json(url, **kw)
 
     def repo(self, owner: str, repo: str) -> RepoInfo:
         url = "%s/repos/%s/%s" % (API, _owner(owner), _repo_name(repo))
@@ -163,7 +163,9 @@ class GitHub:
             return ref.lower()
         url = "%s/repos/%s/%s/commits/%s" % (
             API, _owner(owner), _repo_name(repo), _quote_ref(_ref(ref, from_api=from_api)))
-        sha = _field(self._json(url), "sha", str, url)
+        # never from the day cache: a branch moves, and a check repeated after the author's fix must see
+        # the new commit
+        sha = _field(self._json(url, use_cache=False), "sha", str, url)
         if not _SHA_RE.fullmatch(sha):
             raise _bad("bad commit sha", url)
         return sha

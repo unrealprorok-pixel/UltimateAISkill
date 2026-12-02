@@ -116,7 +116,10 @@ class Http:
     def __init__(self, *, cache_dir: Path | None, user_agent: str, github_token: str | None,
                  min_interval: dict[str, float], timeout: float = 20.0, ttl: int = 86400,
                  monotonic=time.monotonic, sleep=time.sleep, now=time.time,
-                 github_host: str = GITHUB_API_HOST):
+                 github_host: str = GITHUB_API_HOST, plain_http_hosts=()):
+        # plain_http_hosts: hosts that may be asked over plain http. Empty outside the tests of this
+        # class, which talk to a server on the loopback address.
+        self.plain_http_hosts = frozenset(h.lower() for h in plain_http_hosts)
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
         self.user_agent = user_agent
         self.github_token = github_token
@@ -193,7 +196,9 @@ class Http:
     def get_bytes(self, url: str, *, use_cache: bool = True, max_bytes: int = 50_000_000,
                   follow_redirects: bool = True) -> bytes:
         """The body of ``url`` (from the day cache when ``use_cache``). ``follow_redirects=False``: a 30x
-        answer raises ``HttpError`` with its status instead of being followed."""
+        answer raises ``HttpError`` with its status instead of being followed.  Only https addresses are
+        asked: any other scheme (http, file, ftp, ...) is refused before anything is read."""
+        self._require_https(url)
         if use_cache:
             cached = self._cache_read(url, max_bytes)
             if cached is not None:
@@ -237,6 +242,18 @@ class Http:
         if use_cache:
             self._cache_write(url, data)
         return data
+
+    def _require_https(self, url: str) -> None:
+        try:
+            parts = urllib.parse.urlsplit(url)
+            scheme, host = parts.scheme.lower(), (parts.hostname or "").lower()
+        except (ValueError, AttributeError, TypeError):
+            raise HttpError("not a web address", None, str(url)[:200]) from None
+        if scheme == "https" and host:
+            return
+        if scheme == "http" and host in self.plain_http_hosts:
+            return
+        raise HttpError("refusing an address that is not https", None, str(url)[:200])
 
     def get_text(self, url: str, **kw) -> str:
         return self.get_bytes(url, **kw).decode("utf-8", errors="replace")

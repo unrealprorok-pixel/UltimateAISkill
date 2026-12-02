@@ -18,7 +18,20 @@ CASES = {
     "https://skills.sh/acme/xl/pdf": ("repo", "acme/xl", None, "pdf"),
     "https://github.com/acme/xl.git": ("repo", "acme/xl", None, ""),
     "npx skills add https://github.com/acme/xl": ("repo", "acme/xl", None, ""),
+    # final review: the query and fragment of a repository page are dropped
+    "https://github.com/acme/xl?tab=readme-ov-file": ("repo", "acme/xl", None, ""),
+    "github.com/acme/xl#readme": ("repo", "acme/xl", None, ""),
+    "https://github.com/acme/xl/?tab=readme-ov-file#usage": ("repo", "acme/xl", None, ""),
+    "https://github.com/acme/xl.git?x=1": ("repo", "acme/xl", None, ""),
+    "https://github.com/acme/xl/tree/main/skills/pdf?plain=1#L3": ("repo", "acme/xl", "main", "skills/pdf"),
 }
+
+
+class RepoRootSuffixTest(unittest.TestCase):
+    def test_other_pages_with_a_query_are_still_not_file_links(self):
+        for text in ("https://github.com/acme/xl/issues?q=is%3Aopen", "https://github.com/acme/xl/pulls#top",
+                     "https://github.com/acme?tab=repositories", "https://github.com/acme/xl@evil?x"):
+            self.assertIsNone(parse_target(text).repo, text)
 
 
 class TargetsTest(unittest.TestCase):

@@ -29,4 +29,4 @@ jobs:
           python-version: ${{ matrix.python }}
           allow-prereleases: true  # 3.14 may still be a release candidate on some runners
       - name: Run the tests (no network, no secrets)
-        run: python -B -m unittest discover -s tests -t . -v
+        run: python -B -W error -m unittest discover -s tests -t . -v

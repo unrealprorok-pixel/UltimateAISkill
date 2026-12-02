@@ -1,5 +1,7 @@
 """The live scripts under tests/live/ are not run here (they need the network); only their pure helpers are."""
+import contextlib
 import importlib.util
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -47,7 +49,10 @@ class RecordRobotsTest(unittest.TestCase):
         record = load("record")
         http = FakeHttp("User-agent: UltimateAISkill\nDisallow: /\n\nUser-agent: *\nAllow: /\n")
         self.assertFalse(record.robots_allow(http, "https://x.example/a"))
-        self.assertFalse(record.robots_allow(FakeHttp(OSError("down")), "https://x.example/a"))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):  # the script says why it records nothing
+            self.assertFalse(record.robots_allow(FakeHttp(OSError("down")), "https://x.example/a"))
+        self.assertIn("robots.txt of x.example not readable", err.getvalue())
 
 
 class PopularScriptsTest(unittest.TestCase):

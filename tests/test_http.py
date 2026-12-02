@@ -74,7 +74,7 @@ class HttpTest(unittest.TestCase):
 
     def make(self, **kw):
         args = dict(cache_dir=Path(self.tmp.name) / "cache", user_agent="UltimateAISkill/0.1.0 (+x)",
-                    github_token=None, min_interval={})
+                    github_token=None, min_interval={}, plain_http_hosts=("127.0.0.1",))
         args.update(kw)
         return Http(**args)
 
@@ -317,6 +317,58 @@ class DefaultHttpTest(unittest.TestCase):
         with mock.patch.object(uhttp, "data_dir", return_value=data), \
                 mock.patch.object(uhttp, "find_program", return_value=None):
             self.assertEqual(uhttp.default_http().min_interval["habr.com"], 10.0)
+
+
+class HttpsOnlyTest(unittest.TestCase):
+    """Final review: get_bytes asks https addresses only."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.secret = Path(self.tmp.name) / "secret.txt"
+        self.secret.write_text("local file")
+        self.http = Http(cache_dir=Path(self.tmp.name) / "cache", user_agent="UltimateAISkill/0.1.0 (+x)",
+                         github_token=None, min_interval={})
+
+    def test_other_schemes_are_refused_before_any_request(self):
+        opened = []
+        urls = ("http://example.com/x", self.secret.as_uri(), "file:///etc/hosts", "ftp://example.com/x",
+                "HTTP://example.com/x", "data:text/plain,hi", "//example.com/x", "example.com/x", "", "https://",
+                "gopher://example.com/", "jar:https://example.com/x!/y", "https:example.com/x")
+        with mock.patch.object(self.http._opener, "open", side_effect=lambda *a, **k: opened.append(a)), \
+                mock.patch.object(self.http._opener_no_redirect, "open", side_effect=lambda *a, **k: opened.append(a)):
+            for url in urls:
+                for kw in ({}, {"use_cache": False}, {"follow_redirects": False}):
+                    with self.subTest(url=url, kw=kw), self.assertRaises(HttpError):
+                        self.http.get_bytes(url, **kw)
+        self.assertEqual(opened, [])
+
+    def test_a_cached_answer_of_another_scheme_is_not_served(self):
+        url = "http://example.com/x"
+        self.http._cache_write(url, b"poisoned")
+        with self.assertRaises(HttpError):
+            self.http.get_bytes(url)
+
+    def test_the_default_client_allows_no_plain_http_host(self):
+        with mock.patch.dict(os.environ, {"UAS_HOME": self.tmp.name}), \
+                mock.patch.object(uhttp, "find_program", return_value=None):
+            self.assertEqual(uhttp.default_http().plain_http_hosts, frozenset())
+
+    def test_https_is_asked(self):
+        class Resp:
+            status, headers = 200, {}
+
+            def read(self, n=-1):
+                return b"ok"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch.object(self.http._opener, "open", return_value=Resp()):
+            self.assertEqual(self.http.get_bytes("https://example.com/x", use_cache=False), b"ok")
 
 
 class GhProgramTest(unittest.TestCase):
