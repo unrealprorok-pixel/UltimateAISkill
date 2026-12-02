@@ -52,3 +52,42 @@ class RecordRobotsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PopularScriptsTest(unittest.TestCase):
+    """Pure helpers of popular20.py, refresh_popular_names.py and category_coverage.py (no network)."""
+
+    def test_report_text_has_no_home_path(self):
+        popular = load("popular20")
+        text = popular.cell(r"C:\Users\Someone Name\x\a|b" + chr(10) + "c")
+        self.assertNotIn("Someone", text)
+        self.assertNotIn("\\", text)
+        self.assertNotIn("|", text)
+        self.assertNotIn("\n", text)
+
+    def test_capabilities_text(self):
+        popular = load("popular20")
+        self.assertEqual(popular.caps_text({"network": [], "runs_programs": []}), "none")
+        self.assertEqual(popular.caps_text({"network": ["a.com", "b.com"], "runs_programs": []}), "network: a.com, b.com")
+
+    def test_noise_gate_drops_names_that_make_ordinary_names_look_like_typosquats(self):
+        refresh = load("refresh_popular_names")
+        sys.path.insert(0, str(Path(refresh.SKILL) / "scripts"))
+        corpus = [("semgrep", "code-security"), ("someone", "pdf-extractor")]
+        kept, dropped = refresh.noise_gate({}, {"codex-security": "openai", "claude-cookbook": "anthropics"}, {}, corpus)
+        self.assertEqual(kept, {"claude-cookbook": "anthropics"})
+        self.assertEqual([d[0] for d in dropped], ["codex-security"])
+
+    def test_category_report_marks_few_and_zero(self):
+        cov = load("category_coverage")
+        rows = {"a.x": {"id": "a.x", "ok": True, "count": 0, "top3": [], "sources": [], "warnings": [], "missing": [],
+                        "error": None}, "a.y": {"id": "a.y", "ok": True, "count": 2, "top3": ["n"], "sources": ["github"],
+                                                "warnings": [], "missing": [], "error": None}}
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "r.md"
+            cov.report(rows, [("a", "a.x", "X"), ("a", "a.y", "Y")], out)
+            text = out.read_text(encoding="utf-8")
+        self.assertIn("0 with 3 or more", text)
+        self.assertIn("| a | a.x | 0 |", text)
+        self.assertIn("\u043c\u0430\u043b\u043e", text)

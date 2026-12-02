@@ -736,13 +736,13 @@
      "name_ru": "Администрирование серверов",
      "name_en": "Server administration",
      "queries_en": [
-      "linux server",
-      "sysadmin",
-      "server administration"
+      "linux server administration",
+      "nginx systemd",
+      "ssh server hardening"
      ],
      "queries_ru": [
       "администрирование серверов",
-      "linux"
+      "настройка сервера linux nginx"
      ],
      "match": {
       "marketplace_category": [
