@@ -29,7 +29,7 @@ Add it to every verdict, once.
 
 ## Lists (search and categories)
 
-Official ones first, then by reputation. One line with name, author or reputation and the mark
+Among equal matches official ones first, then by reputation. One line with name, author or reputation and the mark
 with its reason (retold, shortened); one line with what it does; one optional line of reviews.
 
 RU:

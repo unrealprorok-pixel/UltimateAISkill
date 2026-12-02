@@ -69,6 +69,17 @@ def _union(a: list, b: list) -> list:
     return a + [x for x in b if x not in a]
 
 
+def _best_first(matched: list) -> list:
+    """``matched`` capped to ``MAX_MATCHED`` with the best fields kept: a stable sort by tier first, so the
+    cap can never cost a candidate the name or description entry that decides its tier (R36). A list that
+    fits is left in arrival order."""
+    if len(matched) <= MAX_MATCHED:
+        return matched
+    def key(m):
+        return TIERS.get(m.get("field"), LAST_TIER) if isinstance(m, dict) else LAST_TIER
+    return sorted(matched, key=key)[:MAX_MATCHED]
+
+
 def _merge_flags(a: dict, b: dict) -> dict:
     out = {k: (list(v) if isinstance(v, list) else v) for k, v in a.items()}
     for key, value in b.items():
@@ -125,16 +136,17 @@ def merge(cands: list[Candidate]) -> list[Candidate]:
     for members in groups.values():
         first = members[0]
         merged = replace(first, sources=list(first.sources), categories=list(first.categories),
-                         flags=_merge_flags({}, first.flags), matched=list(first.matched or [])[:MAX_MATCHED])
+                         flags=_merge_flags({}, first.flags), matched=list(first.matched or []))
         for m in members[1:]:
             merged.sources = _union(merged.sources, m.sources)
-            merged.matched = _union(merged.matched, list(m.matched or []))[:MAX_MATCHED]
+            merged.matched = _union(merged.matched, list(m.matched or []))
             merged.categories = _union(merged.categories, m.categories)
             merged.flags = _merge_flags(merged.flags, m.flags)
             merged.official = merged.official or m.official
             merged.name = merged.name or m.name
             merged.url = merged.url or m.url
             merged.quick_check = merged.quick_check or m.quick_check
+        merged.matched = _best_first(merged.matched)
         merged.installs = _max_count(m.installs for m in members)
         merged.stars = _max_count(m.stars for m in members)
         merged.updated_at = _latest(m.updated_at for m in members)

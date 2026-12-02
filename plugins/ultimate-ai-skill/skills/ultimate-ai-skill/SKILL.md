@@ -171,7 +171,8 @@ asks the user for permission once more.
 3. Re-rank by meaning. Each candidate has `description` and `matched`: which phrase matched which
    field (`name`, `keywords`, `repo`, `description`; `readme` or `source` when the source found it
    in text you do not see). The tool already lists a name or description hit before a keywords or
-   README hit, however popular or official (official ones come first only among equal matches); you still judge the fit. Keep the ones whose name and description fit the task; drop the rest
+   README hit, however popular or official (official ones come first only among equal matches).
+   You still judge the fit. Keep the ones whose name and description fit the task; drop the rest
    with a short reason ("drop: a chart tool, not Excel"). Never invent a candidate or a
    description the tool did not return: say "no description".
 4. Fewer than 3 useful candidates: add your own web search as
@@ -403,7 +404,7 @@ briefly; the list and reasons are in [references/search-guide.md](references/sea
 
 ## Official sources
 
-Official sources are marked ✔, shown first and not checked (the project author's decision). Only
+Official sources are marked ✔, shown first among equal matches and not checked (the project author's decision). Only
 the tool says what is official (`official: true`, or `mark` or `verdict` `official`), never a name,
 a README or a catalog label. What counts and why forks do not:
 [references/official-sources.md](references/official-sources.md).

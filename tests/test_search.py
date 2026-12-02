@@ -506,6 +506,53 @@ class TierTest(unittest.TestCase):
         self.assertEqual([c.repo for c in rank([plain, weak], NOW)], ["w/weak", "big/plain"])
 
 
+class TierMergeTest(unittest.TestCase):
+    """R36 fix round 1: the cap on ``matched`` never costs a candidate its best field."""
+
+    def test_merge_keeps_the_best_field_past_the_cap(self):
+        weak = [{"query": "w%d" % i, "field": "readme"} for i in range(9)]
+        a = cand("a/b", matched=weak)
+        b = cand("a/b", matched=[{"query": "w9", "field": "name"}])
+        merged = merge([a, b])[0]
+        self.assertEqual(len(merged.matched), 8)
+        self.assertEqual(tier(merged), 1)
+        self.assertEqual(merged.matched[0]["field"], "name")
+
+    def test_merge_order_is_stable_inside_a_tier(self):
+        a = cand("a/b", matched=[{"query": "r%d" % i, "field": "readme"} for i in range(6)]
+                 + [{"query": "k", "field": "keywords"}])
+        b = cand("a/b", matched=[{"query": "n", "field": "name"}, {"query": "d", "field": "description"},
+                                 {"query": "k2", "field": "keywords"}])
+        got = [m["query"] for m in merge([a, b])[0].matched]
+        self.assertEqual(got, ["n", "d", "k", "k2", "r0", "r1", "r2", "r3"])  # best tier first, arrival order inside
+
+    def test_a_list_within_the_cap_keeps_arrival_order(self):
+        a = cand("a/b", matched=[{"query": "x", "field": "readme"}, {"query": "y", "field": "name"}])
+        self.assertEqual([m["query"] for m in merge([a])[0].matched], ["x", "y"])
+
+    def test_two_providers_only_the_second_has_the_name_match(self):
+        weak = [{"query": "w%d" % i, "field": "keywords"} for i in range(9)]
+        p1 = Fake("p1", [cand("a/b", name="zzz", matched=weak)])
+        p2 = Fake("p2", [cand("a/b", name="excel-kit")])
+        res = run(["excel"], [p1, p2])
+        self.assertEqual(tier(res.candidates[0]), 1)
+
+    def test_run_search_provider_filled_matched_lands_in_its_tier(self):
+        topic = cand("big/topic", name="zzz", stars=500000, matched=hit("keywords", query="excel"))
+        named = cand("tiny/excel-kit", name="excel-kit", stars=10, matched=hit("name", query="excel"))
+        res = run(["excel"], [Fake("p", [topic, named])])
+        self.assertEqual([c.repo for c in res.candidates], ["tiny/excel-kit", "big/topic"])
+        self.assertEqual([tier(c) for c in res.candidates], [1, 2])  # the provider named keywords for the first
+
+    def test_run_search_empty_matched_falls_back_to_the_local_match(self):
+        desc = cand("a/aaa", name="aaa", description="Excel tools", stars=1)
+        blind = cand("b/bbb", name="bbb", stars=900000)  # nothing matches here: the source's own search
+        named = cand("c/excel-ccc", name="excel-ccc", stars=2)
+        res = run(["excel"], [Fake("p", [blind, desc, named])])
+        self.assertEqual([c.repo for c in res.candidates], ["c/excel-ccc", "a/aaa", "b/bbb"])
+        self.assertEqual([tier(c) for c in res.candidates], [1, 1, 3])
+
+
 class RegistryTest(unittest.TestCase):
     def test_sources_json_lists_all_spec_sources(self):
         specs = load_sources()
