@@ -35,7 +35,7 @@ from .official import is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
 from .scanner import manifests, name_findings, rejected_finding, typosquat
 from .scanner.evasion import reveal
-from .scanner.files import INERT_MEDIA_EXT, kind_by_name
+from .scanner.files import INERT_MEDIA_EXT, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
 from .verdict import corroborating_findings, is_rating, rating_services, red_findings
 
@@ -65,10 +65,6 @@ _MANIFEST_SUFFIXES = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
 _COMPONENT_NAMES = ("hooks.json", ".mcp.json", "mcp.json", ".lsp.json", ".app.json", "monitors.json")
 _CONFIG_FIELDS = ("hooks", "mcpServers", "lspServers", "monitors", "apps", "experimental")
 _MD_FIELDS = ("commands", "agents")
-# extensionless files that are documents, not programs (LICENSE, LICENSE-MIT, README, ...)
-_DOC_NAME = re.compile(r"(?:LICEN[CS]E|UNLICENSE|COPYING|NOTICE|README|CHANGELOG|CHANGES|HISTORY|AUTHORS|"
-                       r"CONTRIBUTORS|CONTRIBUTING|CODEOWNERS|OWNERS|MAINTAINERS|VERSION|PATENTS|SECURITY|TODO)"
-                       r"(?:[-_][A-Z0-9_-]*)?")
 _RANK = {Severity.LOW: 0, Severity.MEDIUM: 1, Severity.HIGH: 2, Severity.CRITICAL: 3}
 _BARE_REPO = re.compile(rf"({_OWNER})/({_REPO})", re.ASCII)
 _PLUGIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", re.ASCII)
@@ -385,7 +381,7 @@ def _file_kind(rel: str, mode=None) -> str:
     dot = name.rfind(".")
     ext = name[dot:].lower() if dot > 0 else ""
     if not ext:
-        return "instructions" if name.startswith(".") or _DOC_NAME.fullmatch(name.upper()) else "code"
+        return extensionless_kind(name.lower())
     return "media" if ext in INERT_MEDIA_EXT else "other"
 
 

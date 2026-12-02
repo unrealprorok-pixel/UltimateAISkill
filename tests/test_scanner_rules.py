@@ -45,9 +45,12 @@ class TestClassify(ScannerTestCase):
         pe = self.tmp / "prog.dat"
         pe.write_bytes(b"MZ\x90\x00" + b"\0" * 20)
         self.assertEqual(classify(pe), "binary")
-        text = self.tmp / "notes"
+        text = self.tmp / "NOTICE"
         text.write_text("MZ is a prefix of this text file\n", encoding="utf-8")
         self.assertEqual(classify(text), "instructions")
+        text = self.tmp / "notes"  # not a document name: it may be a program (final review C2)
+        text.write_text("MZ is a prefix of this text file\n", encoding="utf-8")
+        self.assertEqual(classify(text), "code")
 
     def test_shebang_without_extension_is_code(self):
         p = self.tmp / "run"

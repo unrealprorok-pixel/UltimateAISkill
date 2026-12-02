@@ -46,6 +46,40 @@ REJECT_MESSAGES = {
 
 _MCP_NAMES = {".mcp.json", "mcp.json"}
 
+# ---- package files that an instruction hands to an interpreter ----------------------------------
+# "python notes.txt", "bash setup.txt", "node x.md": the file is a program whatever its name says, so it
+# is read with the code rules as well and the package is not text only.
+_RUN_FILE = re.compile(
+    r"(?<![\w.-])(?:python[\d.]{0,4}|pyw?|(?:ba|z|da|k|fi)?sh|node|deno|bun|ruby|perl|php|lua|pwsh|powershell"
+    r"|source|tsx|ts-node)(?:\.exe)?(?:[ \t]{1,8}-[\w-]{1,20}){0,4}[ \t]{1,8}[\"']?([^\s\"'`|;&<>()]{1,300})",
+    re.IGNORECASE)
+_RUN_VARS = ("${CLAUDE_SKILL_DIR}/", "${CLAUDE_PLUGIN_ROOT}/", "$CLAUDE_SKILL_DIR/", "$CLAUDE_PLUGIN_ROOT/")
+_MAX_RUN_REFS = 500
+
+
+def _run_targets(text):
+    """Relative paths (lower case, forward slashes) that the instructions pass to an interpreter."""
+    out = set()
+    for m in _RUN_FILE.finditer(text):
+        tok = m.group(1).replace("\\", "/")
+        for var in _RUN_VARS:
+            if tok.startswith(var):
+                tok = tok[len(var):]
+                break
+        while tok.startswith("./"):
+            tok = tok[2:]
+        tok = tok.rstrip(".,:")
+        if tok and not tok.startswith(("/", "~", "-", "$")) and "://" not in tok and ".." not in tok.split("/"):
+            out.add(tok.lower())
+            if len(out) >= _MAX_RUN_REFS:
+                break
+    return out
+
+
+def _is_run_target(rel, targets):
+    low = rel.lower()
+    return any(low == t or low.endswith("/" + t) for t in targets)
+
 # ---- capabilities (R14): no findings, only facts for the report ------------
 _PROG_PATTERNS = (
     re.compile(r"\bsubprocess\.\w+\(\s*[\[(]\s*[\"']([^\"'\s]+)[\"']"),
@@ -359,33 +393,51 @@ def _scan(root, *, kind, rejected=(), extra_findings=()):
     n_files = n_bytes = 0
     state = archives.ScanState()
 
+    entries = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames.sort()
         for fname in sorted(filenames):
             full = Path(dirpath) / fname
-            rel = full.relative_to(root).as_posix()
+            entries.append((full, full.relative_to(root).as_posix(), classify(full)))
+    targets = set()  # files the instructions pass to an interpreter
+    for full, _rel, ftype in entries:
+        if ftype == "instructions" and len(targets) < _MAX_RUN_REFS:
             try:
-                size = full.stat().st_size
+                with open(full, "rb") as fh:
+                    targets |= _run_targets(decode_bytes(fh.read(MAX_READ)))
             except OSError:
-                size = 0
-            n_files += 1
-            n_bytes += size
-            ftype = classify(full)
-            file_kinds.append("media" if ftype == "other" and is_inert_media(full) else ftype)
+                pass  # the scan of the file below reports it
 
-            findings.extend(_settings_findings(rel, kind))
-            try:
-                found, progs, outs, holds_archive = _scan_file(full, rel, ftype, size, state, hosts)
-            except Exception as exc:  # fail closed: a scanner error is a finding, never a crash
-                found, progs, outs, holds_archive = [Finding(
-                    "UAS-SCAN-006", Severity.HIGH, "unscannable",
-                    "The scanner failed on a file, which was not fully inspected", file=rel,
-                    evidence=type(exc).__name__)], set(), set(), False
-            if holds_archive:
-                file_kinds[-1] = "archive"
-            findings.extend(found)
-            runs |= progs
-            outside |= outs
+    for full, rel, ftype in entries:
+        try:
+            size = full.stat().st_size
+        except OSError:
+            size = 0
+        n_files += 1
+        n_bytes += size
+        file_kinds.append("media" if ftype == "other" and is_inert_media(full) else ftype)
+        as_code = ftype in ("instructions", "config", "other") and _is_run_target(rel, targets)
+
+        findings.extend(_settings_findings(rel, kind))
+        try:
+            found, progs, outs, holds_archive = _scan_file(full, rel, ftype, size, state, hosts)
+            if as_code:  # its own rules above, and the code rules as well
+                more, progs2, outs2, _arch = _scan_file(full, rel, "code", size, state, hosts)
+                have = {(f.rule, f.line) for f in found}
+                found = found + [f for f in more if (f.rule, f.line) not in have]
+                progs, outs = progs | progs2, outs | outs2
+        except Exception as exc:  # fail closed: a scanner error is a finding, never a crash
+            found, progs, outs, holds_archive = [Finding(
+                "UAS-SCAN-006", Severity.HIGH, "unscannable",
+                "The scanner failed on a file, which was not fully inspected", file=rel,
+                evidence=type(exc).__name__)], set(), set(), False
+        if as_code:
+            file_kinds[-1] = "code"
+        if holds_archive:
+            file_kinds[-1] = "archive"
+        findings.extend(found)
+        runs |= progs
+        outside |= outs
 
     for item in rejected or ():
         findings.append(rejected_finding(item.get("name", ""), item.get("reason", "")))

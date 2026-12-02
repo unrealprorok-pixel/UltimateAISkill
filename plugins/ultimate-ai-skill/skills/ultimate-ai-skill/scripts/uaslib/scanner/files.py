@@ -1,5 +1,6 @@
 """File classification for the static scanner (no candidate code is ever run)."""
 import codecs
+import re
 from pathlib import Path
 
 INSTRUCTION_EXT = {".md", ".mdx", ".txt", ".rst", ".adoc"}
@@ -25,7 +26,14 @@ ARCHIVE_EXT = {
 }
 SHELL_DOTFILES = {
     ".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".zshenv", ".bash_login",
+    ".envrc",  # shell code that direnv sources when the folder is entered
 }
+# Files without an extension that are documents, not programs (LICENSE, LICENSE-MIT, README, ...).  Any
+# other file without an extension is code: an interpreter runs it whatever its name is.  One list for the
+# scanner and the quick check (meta).
+DOC_NAME = re.compile(r"(?:LICEN[CS]E|UNLICENSE|COPYING|NOTICE|README|CHANGELOG|CHANGES|HISTORY|AUTHORS|"
+                      r"CONTRIBUTORS|CONTRIBUTING|CODEOWNERS|OWNERS|MAINTAINERS|VERSION|PATENTS|SECURITY|TODO)"
+                      r"(?:[-_][A-Z0-9_-]*)?")
 # build and task files without an extension: their recipes are commands that a tool runs
 CODE_NAMES = {
     "makefile", "gnumakefile", "dockerfile", "containerfile", "justfile", "rakefile", "vagrantfile",
@@ -111,6 +119,17 @@ def archive_type(head):
     return None
 
 
+def is_doc_name(name):
+    """Is this file name (no extension) the name of a document?"""
+    return DOC_NAME.fullmatch(name.replace("\\", "/").rsplit("/", 1)[-1].upper()) is not None
+
+
+def extensionless_kind(lname):
+    """The kind of a text file without an extension: a document name and the dot files of tools
+    (.gitignore, ...) are text; anything else may be a program (fail closed)."""
+    return "instructions" if lname.startswith(".") or is_doc_name(lname) else "code"
+
+
 def is_inert_media(path):
     return Path(path).suffix.lower() in INERT_MEDIA_EXT
 
@@ -162,7 +181,7 @@ def classify_name(name, head):
     if ext in CONFIG_EXT:
         return "config"
     if ext == "" and b"\0" not in head:
-        return "instructions"
+        return extensionless_kind(lname)
     return "other"
 
 
