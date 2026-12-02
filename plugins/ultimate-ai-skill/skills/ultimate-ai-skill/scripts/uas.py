@@ -345,7 +345,7 @@ def cmd_scan(args) -> None:
     out = {"verdict": verdict, "findings": report.findings,
            "capabilities": report.capabilities, "text_only": report.text_only,
            "stats": report.stats}
-    basis = verdict_basis(report.findings)
+    basis = verdict_basis(report.findings, Verdict(meta.agent_raise["to"]) if meta.agent_raise else None)
     if basis:  # which findings (own and third-party) the verdict rests on
         out["verdict_basis"] = basis
     jsonout.emit(out)

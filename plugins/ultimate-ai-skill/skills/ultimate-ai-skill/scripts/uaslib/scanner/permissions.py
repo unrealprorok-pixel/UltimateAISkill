@@ -46,8 +46,7 @@ _CHAINING = re.compile(r"[;&|$`<>()]")
 _ITEM = re.compile(r"([A-Za-z_][\w.:-]*)(?:\((.*)\))?\Z", re.S)
 _KEY_LINE = re.compile(r"[\"']?allowed[-_]tools[\"']?[ \t]*:", re.I)  # a key at the start of a line
 _KEY_FLOW = re.compile(r"[{,][ \t]*[\"']?allowed[-_]tools[\"']?[ \t]*:", re.I)  # a key inside a flow mapping
-_SHELL_WORD = re.compile(r"(?<![\w-])(?:bash|powershell)(?![\w-])", re.I)
-_COMMENT = re.compile(r"(?:^|\s)#.*")
+_SHELL_WORD = re.compile(r"(?<![\w-])(?:bash|powershell|pwsh|shell)(?![\w-])", re.I)
 _PACKAGE_VAR = ("${CLAUDE_SKILL_DIR}/", "${CLAUDE_PLUGIN_ROOT}/")
 _MAX_LISTED, _MAX_ITEM = 40, 100
 
@@ -139,8 +138,10 @@ def parse_tools(value):
 def _program(word):
     """The program a scope starts with, normalized (path, extension and version stripped, lower case); None
     when the word is written so that its name is hidden or not a plain program name."""
+    if word == ".":
+        return "source"  # the dot builtin runs a file in the current shell
     drive = re.match(r"[A-Za-z]:[\\/]|\\\\", word) is not None
-    if re.search(r"[\"'`$=*?\[]", word) or ("\\" in word and not drive):
+    if re.search(r"[\"'`$=*?\[\]{},]", word) or ("\\" in word and not drive):
         return None
     if not drive:
         word = word.split(":")[0]
@@ -154,8 +155,10 @@ def _program(word):
 
 def _script_ok(word):
     """A fixed script inside the package: the package variables or a plain relative path, and a path (it has
-    a folder or a script extension), not a bare word such as ``eval`` or ``x``."""
+    a folder or a script extension), not a bare word such as ``eval`` or ``x``, and not an address."""
     word = _unquote(word)
+    if "://" in word:
+        return False
     path = word
     for var in _PACKAGE_VAR:
         if word.startswith(var):
@@ -184,12 +187,16 @@ def classify(item):
     program = _program(words[0])
     if program is None:
         return "program", "(unusual program name)"
-    if program in SCRIPT_INTERPRETERS:
+    chained = re.search(r"[\r\n]", scope) is not None  # a line break separates commands like a semicolon
+    network_path = words[0].startswith(("\\\\", "//"))
+    if program in SCRIPT_INTERPRETERS and not chained and not network_path:
         rest = words[1:]
         while rest and program in ("python", "py") and _QUIET_FLAG.match(rest[0]):
             rest = rest[1:]
         if rest and _script_ok(rest[0]) and not any(_CHAINING.search(w) for w in rest[1:]):
             return "script", program
+        return "program", program
+    if chained or network_path:
         return "program", program
     return ("program" if program in DANGEROUS else "scoped"), program
 
@@ -213,70 +220,89 @@ def _dedent(head):
     return "\n".join([lines[0]] + [ln[common:] if ln.strip() else ln for ln in lines[1:-1]] + [lines[-1]])
 
 
-def _uncomment(s):
-    return _COMMENT.sub("", s)
-
-
 def _regions(lines):
-    """(first line number, text) for every place the key appears: the line and the lines that belong to it."""
+    """(first line number, text) for every place the key appears: the line and every line after it that is
+    indented, blank, a comment or a list item, up to the next key at the start of a line."""
     out = []
     for i, ln in enumerate(lines):
         if _KEY_LINE.match(ln) or _KEY_FLOW.search(ln):
             j = i + 1
-            while j < len(lines) and (not lines[j].strip() or lines[j][0] in " \t-"):
+            while j < len(lines) and lines[j].rstrip() != "---" and (not lines[j].strip() or lines[j][0] in " \t-#"):
                 j += 1
             out.append((i + 1, "\n".join(lines[i:j])))
     return out
 
 
-def _combined(lines, i, value):
-    """The value of the key on ``lines[i]`` as YAML reads it, or None when it is a block scalar (the reader
-    already folds those).  ``value`` is what ``frontmatter.parse`` returned: a string or a list."""
-    raw = lines[i].split(":", 1)[1].strip()
-    if raw[:1] in (">", "|"):
-        return value if isinstance(value, str) else None
-    cont = []
-    for ln in lines[i + 1:]:
-        if ln.strip() and ln[0] not in " \t-":
-            break
-        s = _uncomment(ln).strip()
-        if not s or (isinstance(value, list) and s.startswith("- ")) or s == "-":
-            continue
-        if ln[0] == "-":  # a list item at the key's own indentation: the reader has it
-            continue
-        cont.append(s)
-    base = ", ".join(_uncomment(v) for v in value) if isinstance(value, list) else _uncomment(value)
-    return (base + " " + " ".join(cont)).strip() if cont else base
+_PLAIN_START = re.compile(r"[^\s\"'&*!|>%@`#\[\]{},?-]|-[^\s]")  # a plain scalar does not start with an indicator
+_UNPLAIN = re.compile(r"\s#|: |:$")
+
+
+def _plain(text):
+    """Is ``text`` a single-line plain YAML scalar (what the reader fully understands)?"""
+    return bool(_PLAIN_START.match(text)) and not _UNPLAIN.search(text) and "\t" not in text
+
+
+def _simple_value(region_lines):
+    """The value as one string when it has one of the simple shapes: a one-line plain scalar, a one-line flow list
+    of plain items, or a block list whose items are one-line plain scalars.  None for anything else."""
+    first = region_lines[0]
+    raw = first.split(":", 1)[1].strip()
+    rest = [ln for ln in region_lines[1:] if ln.strip()]
+    if raw:
+        if rest:
+            return None
+        if raw.startswith("[") and raw.endswith("]"):
+            inner = raw[1:-1].replace("${CLAUDE_SKILL_DIR}", "").replace("${CLAUDE_PLUGIN_ROOT}", "")
+            if any(c in inner for c in "[]{}\"'|>#"):
+                return None
+            return raw
+        return raw if _plain(raw) else None
+    items = []
+    for ln in rest:
+        m = re.match(r"[ \t]*-[ \t]+(.+)\Z", ln)
+        if not m or not _plain(m.group(1).strip()):
+            return None
+        items.append(m.group(1).strip())
+    return ", ".join(items) if items else None
+
+
+def _raw_check(inv, rel, line, regions):
+    """Anything the simple reader does not fully understand: look at the raw text of the whole value.  A shell
+    tool word, or an escape in a double-quoted value that could spell one, is a high finding; the rest is
+    unreadable (medium)."""
+    text = "\n".join(t for _n, t in regions)
+    rid, sev, msg = _RULES["unread"]
+    if _SHELL_WORD.search(text) or ('"' in text and "\\" in text):
+        rid, sev, msg = _RULES["any"]
+        inv.progs.add("(any program)")
+    shown = regions[0][1].replace("\n", " ")
+    inv.add(Finding(rid, sev, "permissions", msg, file=rel, line=line, evidence=make_evidence(shown, 0, 0)))
 
 
 def check(inv, rel, text, at_line=None):
     """Findings, ``runs_programs`` and ``pre_approved_tools`` of one SKILL.md or command text."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")  # YAML (and frontmatter.parse) break lines at a lone CR too
     head = _front_matter(text)
     if head is None:
         return
-    head = _dedent(head.rstrip("\r\n"))
-    lines = head.replace("\r\n", "\n").split("\n")
+    head = _dedent(head.rstrip("\n"))
+    lines = head.split("\n")
     regions = _regions(lines)
     if not regions:
         return
     meta, _body = frontmatter.parse(head)
     keys = [k for k in meta if k.lower().replace("_", "-") == "allowed-tools"]
-    line = at_line or regions[0][0] + 0
-    items = None
-    plain = len(regions) == 1 and len(keys) == 1 and _KEY_LINE.match(lines[regions[0][0] - 1]) is not None \
-        and not _KEY_FLOW.search(lines[regions[0][0] - 1])
-    if plain:
-        joined = _combined(lines, regions[0][0] - 1, meta[keys[0]])
-        items = parse_tools(joined) if joined is not None else None
+    line = at_line or regions[0][0]
+    first = lines[regions[0][0] - 1]
+    value = None
+    if len(regions) == 1 and len(keys) == 1 and _KEY_LINE.match(first) and not _KEY_FLOW.search(first) \
+            and first.split(":", 1)[0].strip().lower().replace("_", "-") == "allowed-tools":
+        value = _simple_value(regions[0][1].split("\n"))
+        items = parse_tools(value) if value is not None else None
+    else:
+        items = None
     if items is None:
-        rid, sev, msg = _RULES["unread"]
-        names_shell = any(_SHELL_WORD.search(t) for _n, t in regions)
-        if names_shell:  # unreadable, but it clearly asks for a shell: treat it as an unrestricted grant
-            rid, sev, msg = _RULES["any"]
-            inv.progs.add("(any program)")
-        shown = regions[0][1].replace("\n", " ")
-        inv.add(Finding(rid, sev, "permissions", msg, file=rel, line=line, evidence=make_evidence(shown, 0, 0)))
-        return
+        return _raw_check(inv, rel, line, regions)
     for item in items:
         got = classify(item)
         if got is None:

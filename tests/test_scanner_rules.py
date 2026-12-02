@@ -7,7 +7,7 @@ from tests.helpers import BENIGN_SKILL, DANGER, SCRIPTS, make_tree
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.models import Verdict  # noqa: E402
-from uaslib.scanner import scan, scan_text  # noqa: E402
+from uaslib.scanner import _printable_paths, scan, scan_text  # noqa: E402
 from uaslib.scanner.files import classify  # noqa: E402
 from uaslib.scanner.rules import RULES  # noqa: E402
 
@@ -222,6 +222,15 @@ class TestReport(ScannerTestCase):
         for prog in ("ffmpeg", "git", "pandoc", "node", "notepad", "rsync"):
             self.assertIn(prog, r.capabilities.runs_programs)
         self.assertNotIn("if", r.capabilities.runs_programs)
+
+
+class PathCutTest(unittest.TestCase):  # m3
+    def test_the_cut_never_splits_an_escape(self):
+        shown = _printable_paths({"~/" + "a" * 190 + "\u200b\u200b\u200b"})
+        text = next(iter(shown))
+        self.assertLessEqual(len(text), 200)
+        self.assertNotRegex(text.replace("...", ""), r"\\u\{[0-9A-F]{0,3}$")
+        self.assertNotRegex(text.replace("...", ""), r"\\$")
 
 
 if __name__ == "__main__":

@@ -483,7 +483,7 @@ def audit_ratings(data) -> list[tuple[str, str, str]]:
             if "risk" in node:
                 level = risk_level(node["risk"])
                 if level is not None:
-                    out.append((path[0] if path else "", path[-1] if path else "", level))
+                    out.append((path[0] if path else "", path[1] if len(path) > 1 else "", level))
             children = [(v, path + (k if isinstance(k, str) else "",)) for k, v in list(node.items())[:AUDIT_MAX_PER_NODE]
                         if isinstance(v, (dict, list))]
         elif isinstance(node, list):
@@ -501,7 +501,7 @@ def _auditor_id(raw: str) -> str:
     low = raw.strip().lower()
     if _AUDITOR.match(low):
         return low
-    return "x" + hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:10]
+    return "x" + hashlib.sha1(low.encode("utf-8", "replace")).hexdigest()[:10]
 
 
 def audit_url(repo: str, names: list[str]) -> str:

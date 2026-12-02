@@ -17,9 +17,10 @@ from uaslib.search import finish  # noqa: E402
 from uaslib.search.providers_extra import audit_url, claudepluginhub_url, skillsllm_url, third_party_findings  # noqa: E402
 from uaslib.search.providers_main import skillselion_url  # noqa: E402
 from uaslib.targets import parse_target  # noqa: E402
-from uaslib.verdict import compute_verdict  # noqa: E402
+from uaslib.verdict import compute_verdict, corroborating_findings  # noqa: E402
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
 
 
 def rating(service, level="high", malicious=False):
@@ -169,6 +170,91 @@ class QuickCheckTest(unittest.TestCase):
         c = Candidate(name="xl", kind="skill", repo="acme/xl", sources=["p"])
         out = finish([c], now=NOW, limit=5, quick_check=1, quick_check_fn=lambda cand: res, hide_red=True)
         self.assertEqual((len(out.candidates), out.hidden_red), (0, 1))
+
+
+class AuditorIdentityTest(unittest.TestCase):  # I2
+    def find(self, body):
+        return third_party_findings("acme/xl", ["xl"], FakeHttp({audit_url("acme/xl", ["xl"]): body}))
+
+    def test_unusual_auditor_keys_stay_distinct(self):
+        found = self.find({"xl": {"Snyk": {"risk": "high"}, "Socket": {"risk": "high"}}})
+        self.assertEqual(len({f.rating["service"] for f in found}), 2)
+        self.assertEqual(verdict(found), Verdict.RED)
+        found = self.find({"xl": {"a" * 30: {"risk": "critical"}, "b" * 30: {"risk": "critical"}}})
+        self.assertEqual(len(found), 2)
+        self.assertEqual(verdict(found), Verdict.RED)
+
+    def test_case_does_not_split_a_service(self):
+        found = self.find({"xl": {"Snyk": {"risk": "high"}, "snyk": {"risk": "critical"}}})
+        self.assertEqual(verdict(found), Verdict.YELLOW)
+
+
+class AuditorKeyTest(unittest.TestCase):  # m1, m1b
+    def find(self, body):
+        return third_party_findings("acme/xl", ["xl"], FakeHttp({audit_url("acme/xl", ["xl"]): body}))
+
+    def test_the_hash_is_of_the_lower_case_key(self):
+        a = self.find({"xl": {"Bad Key!": {"risk": "high"}}})
+        b = self.find({"xl": {"bad key!": {"risk": "high"}}})
+        self.assertEqual(a[0].rating["service"], b[0].rating["service"])
+
+    def test_a_nested_answer_keeps_the_auditor(self):
+        found = self.find({"xl": {"snyk": {"details": {"risk": "high"}}, "socket": {"details": {"risk": "high"}}}})
+        self.assertEqual(sorted(f.rating["service"] for f in found), ["skills_sh_audit/snyk", "skills_sh_audit/socket"])
+        self.assertEqual(verdict(found), Verdict.RED)
+
+
+class R34bTest(unittest.TestCase):
+    def test_net_001_does_not_corroborate(self):
+        self.assertEqual(verdict([rating("skillselion"), own("medium", "network")]), Verdict.RED)  # other rule: counts
+        net = Finding("UAS-NET-001", Severity.MEDIUM, "network", "unknown host")
+        self.assertEqual(verdict([rating("skillselion"), net]), Verdict.YELLOW)
+        self.assertEqual(verdict([rating("skillselion"), net], text_only=False), Verdict.YELLOW)
+
+    def test_perm_and_any_other_medium_rule_corroborate(self):
+        perm = Finding("UAS-PERM-003", Severity.MEDIUM, "permissions", "x")
+        other = Finding("UAS-FUTURE-001", Severity.MEDIUM, "whatever", "x")
+        self.assertEqual(verdict([rating("a"), perm]), Verdict.RED)
+        self.assertEqual(verdict([rating("a"), other]), Verdict.RED)
+        self.assertEqual(verdict([rating("a"), rating("b")]), Verdict.RED)
+
+    def test_net_001_with_another_corroborating_finding(self):
+        net = Finding("UAS-NET-001", Severity.MEDIUM, "network", "unknown host")
+        self.assertEqual(verdict([rating("a"), net, own("medium")]), Verdict.RED)
+        self.assertEqual([f.rule for f in corroborating_findings([rating("a"), net, own("medium")])], ["UAS-X-001"])
+
+
+class ReasonTest(unittest.TestCase):  # m4
+    def test_quick_check_names_the_corroborating_finding(self):
+        files = {"SKILL.md": "---\nname: xl\ndescription: d\nallowed-tools: Bash(belt *)\n---\n\n# T\n\nPlain.\n"}
+        routes = github_routes("acme", "xl", files)
+        routes[audit_url("acme/xl", ["xl"])] = audit({"snyk": "critical"})
+        http = FakeHttp(routes)
+        res = quick_check(parse_target("https://github.com/acme/xl"), GitHub(http), official_list=load_official(),
+                          popular=None, official_marketplace_index={}, now=NOW, third_party_http=http)
+        self.assertEqual(res["mark"], "red")
+        self.assertIn("snyk", res["reason"].lower())
+        self.assertIn("without asking", res["reason"])
+
+
+class BasisTest(unittest.TestCase):  # m4, scan JSON
+    def test_basis_lists_rating_and_corroborating_rule(self):
+        from uaslib.verdict import verdict_basis
+        self.assertEqual(verdict_basis([rating("a"), own("medium")]), ["UAS-EXT-001", "UAS-X-001"])
+        self.assertEqual(verdict_basis([rating("a")]), ["UAS-EXT-001"])
+        self.assertEqual(verdict_basis([own("low")]), [])
+
+    def test_basis_names_the_agent_raise(self):
+        from uaslib.verdict import verdict_basis
+        self.assertEqual(verdict_basis([], Verdict.RED), ["agent_raise:red"])
+        self.assertEqual(verdict_basis([own("high")], Verdict.RED), ["UAS-X-001", "agent_raise:red"])
+
+
+class JsonTest(unittest.TestCase):  # m6
+    def test_rating_is_omitted_when_null(self):
+        plain = to_jsonable(Finding("UAS-X-001", Severity.LOW, "c", "m"))
+        self.assertNotIn("rating", plain)
+        self.assertEqual(to_jsonable(rating("a"))["rating"]["service"], "a")
 
 
 if __name__ == "__main__":
