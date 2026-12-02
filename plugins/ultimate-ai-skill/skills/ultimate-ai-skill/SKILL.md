@@ -155,9 +155,11 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
   [--replace] [--override-red '<their confirmation, rule 6>']`: `installed[]`, `manual_commands[]`,
   `errors[]`.
 - `list`: `entries[]`. `uninstall <name>`: `removed[]`, `manual_commands[]`.
+- `clean [--quarantine [<qid>]] [--older-than <days>] [--cache] [--dry-run]`: frees disk space:
+  `removed[]`, `kept[]`, `errors[]`, `bytes_freed`.
 
-`install`, `uninstall` and `pin` change things, so they are deliberately not pre-approved: the app
-asks the user for permission once more.
+`install`, `uninstall`, `pin` and `clean` change things, so they are deliberately not pre-approved:
+the app asks the user for permission once more.
 
 ## Scenario A: find something for a task
 
@@ -384,6 +386,19 @@ stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was
   `missing`): nothing was removed there, the record is dropped.
 - For a plugin, show `manual_commands` as in "Installing"; `still_installed[]` lists apps where
   the removal failed (run `uninstall` again later), `untracked[]` the ones no longer recorded.
+
+## Freeing disk space
+
+Every `fetch` keeps a copy in the quarantine (up to 100 MB each), and answers from the catalogs are
+cached. Nothing removes them on its own. Offer a clean-up when the user asks to free space, and
+after a candidate was rejected as 🔴 (its files may also bother an antivirus):
+
+- `uas.py clean --quarantine --dry-run` lists every quarantined download with its size, source and
+  verdict; show the list and the total, then run it without `--dry-run` once the user agrees.
+- `--quarantine <qid>` removes one download, `--older-than <days>` only what was not used for that
+  long, `--cache` the cached answers (the next search then asks the sources again).
+- Installed skills and plugins, the journal `installed.json` and pinned versions are never touched.
+  A quarantine is needed only until its candidate is installed; removing it later loses nothing.
 
 ## GitHub limits and tokens
 

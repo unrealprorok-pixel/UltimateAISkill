@@ -1,0 +1,179 @@
+"""Final review I3: ``uas.py clean`` frees the quarantine and the request cache, and nothing else."""
+import json
+import os
+import re
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from tests.helpers import ROOT, SKILL_MD, make_dir_link, make_tree, remove_dir_link, run_cli
+
+
+def snapshot(root: Path) -> dict:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+class CleanTest(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.tmp = Path(self._td.name)
+        self.home = self.tmp / "home"
+        make_tree(self.home, {
+            "installed.json": '{"version": 1, "entries": []}\n',
+            "marketplace/plugins/kept-plugin/.claude-plugin/plugin.json": '{"name": "kept-plugin"}\n',
+            "marketplace/.claude-plugin/marketplace.json": '{"name": "local", "plugins": []}\n',
+            "cache/" + "a" * 64 + ".bin": b"x" * 1000,
+            "cache/" + "a" * 64 + ".json": '{"url": "u", "fetched_at": 1}',
+            "cache/skills_sh_descriptions.json": "{}",
+            "cache/skillsmp_budget.json": '{"day": "2026-12-02", "used": 3}',
+        })
+        self.q("old-aaaa1111", b"o" * 300, verdict="red")
+        self.q("new-bbbb2222", b"n" * 500, verdict="green")
+        old = time.time() - 30 * 86400
+        for p in [self.qdir("old-aaaa1111"), self.qdir("old-aaaa1111") / "meta.json", self.qdir("old-aaaa1111") / "files"]:
+            os.utime(p, (old, old))
+        os.utime(self.home / "cache" / ("a" * 64 + ".bin"), (old, old))
+
+    def qdir(self, qid):
+        return self.home / "quarantine" / qid
+
+    def q(self, qid, body, verdict):
+        make_tree(self.qdir(qid), {
+            "files/SKILL.md": body,
+            "meta.json": json.dumps({"id": qid, "source": "https://github.com/acme/" + qid,
+                                     "scan": {"verdict": verdict, "tree_hash": "h", "at": "t"}})})
+
+    def run_clean(self, *args):
+        return run_cli("clean", *args, env={"UAS_HOME": str(self.home)})
+
+    def assert_untouched(self, before, *prefixes):
+        after = snapshot(self.home)
+        for rel, data in before.items():
+            if rel.startswith(prefixes):
+                self.assertEqual(after.get(rel), data, rel)
+
+    def test_nothing_selected_is_a_usage_error(self):
+        before = snapshot(self.home)
+        code, out = self.run_clean()
+        self.assertEqual((code, out["ok"], out["error"]["code"]), (1, False, "usage"))
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_dry_run_lists_and_removes_nothing(self):
+        before = snapshot(self.home)
+        code, out = self.run_clean("--quarantine", "--cache", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out["dry_run"])
+        self.assertEqual({i["id"] for i in out["removed"] if i["kind"] == "quarantine"}, {"old-aaaa1111", "new-bbbb2222"})
+        self.assertEqual(out["bytes_freed"], sum(i["bytes"] for i in out["removed"]))
+        self.assertGreater(out["bytes_freed"], 1800)
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_all_quarantines_and_nothing_else(self):
+        before = snapshot(self.home)
+        code, out = self.run_clean("--quarantine")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(out["dry_run"])
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(os.listdir(self.home / "quarantine"), [])
+        self.assert_untouched(before, "installed.json", "marketplace/", "cache/")
+        by_id = {i["id"]: i for i in out["removed"]}
+        self.assertEqual(by_id["old-aaaa1111"]["verdict"], "red")
+        self.assertEqual(by_id["old-aaaa1111"]["source"], "https://github.com/acme/old-aaaa1111")
+        self.assertGreaterEqual(by_id["new-bbbb2222"]["bytes"], 500)
+
+    def test_one_quarantine(self):
+        code, out = self.run_clean("--quarantine", "old-aaaa1111")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([i["id"] for i in out["removed"]], ["old-aaaa1111"])
+        self.assertFalse(self.qdir("old-aaaa1111").exists())
+        self.assertTrue((self.qdir("new-bbbb2222") / "files" / "SKILL.md").exists())
+
+    def test_bad_and_missing_ids(self):
+        for qid, want in (("../marketplace", "bad_id"), ("UPPER", "bad_id"), ("gone-00000000", "not_found")):
+            with self.subTest(qid=qid):
+                before = snapshot(self.home)
+                code, out = self.run_clean("--quarantine", qid)
+                self.assertEqual((code, out["error"]["code"]), (1, want))
+                self.assertEqual(snapshot(self.home), before)
+
+    def test_older_than_keeps_recent_ones(self):
+        code, out = self.run_clean("--older-than", "7")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([i["id"] for i in out["removed"]], ["old-aaaa1111"])
+        self.assertEqual([i["id"] for i in out["kept"]], ["new-bbbb2222"])
+        self.assertTrue(self.qdir("new-bbbb2222").exists())
+        self.assertFalse(self.qdir("old-aaaa1111").exists())
+        code, out = self.run_clean("--older-than", "-1")
+        self.assertEqual(out["error"]["code"], "usage")
+
+    def test_cache_keeps_the_daily_budget_and_the_rest_of_the_home(self):
+        before = snapshot(self.home)
+        code, out = self.run_clean("--cache")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.listdir(self.home / "cache"), ["skillsmp_budget.json"])
+        self.assertEqual(out["removed"], [{"kind": "cache", "files": 3, "bytes": out["bytes_freed"]}])
+        self.assertGreater(out["bytes_freed"], 1000)
+        self.assert_untouched(before, "installed.json", "marketplace/", "quarantine/")
+
+    def test_cache_with_older_than(self):
+        code, out = self.run_clean("--cache", "--older-than", "7")
+        self.assertEqual(code, 0, out)
+        left = sorted(os.listdir(self.home / "cache"))
+        self.assertEqual(left, sorted(["a" * 64 + ".json", "skills_sh_descriptions.json", "skillsmp_budget.json"]))
+
+    def test_a_link_inside_a_quarantine_is_removed_as_a_link(self):
+        outside = make_tree(self.tmp / "outside", {"precious.txt": "keep me"})
+        link = self.qdir("new-bbbb2222") / "files" / "lnk"
+        make_dir_link(link, outside)
+        self.addCleanup(lambda: remove_dir_link(link) if os.path.lexists(link) else None)
+        code, out = self.run_clean("--quarantine")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["errors"], [])
+        self.assertFalse(self.qdir("new-bbbb2222").exists())
+        self.assertEqual((outside / "precious.txt").read_text(), "keep me")
+        self.assertLess(out["bytes_freed"], 5000)  # the target of the link is not counted
+
+    def test_a_quarantine_folder_that_is_a_link_is_not_entered(self):
+        outside = make_tree(self.tmp / "elsewhere", {"sub-12345678/files/a.txt": "keep me"})
+        import shutil
+        shutil.rmtree(self.home / "quarantine")
+        make_dir_link(self.home / "quarantine", outside)
+        self.addCleanup(remove_dir_link, self.home / "quarantine")
+        code, out = self.run_clean("--quarantine")
+        self.assertEqual((code, out["error"]["code"]), (1, "unsafe_folder"))
+        self.assertEqual((outside / "sub-12345678" / "files" / "a.txt").read_text(), "keep me")
+
+    def test_an_unreadable_journal_keeps_every_quarantine(self):
+        (self.home / "installed.json").write_text("{broken", encoding="utf-8")
+        before = snapshot(self.home)
+        code, out = self.run_clean("--quarantine")
+        self.assertEqual((code, out["error"]["code"]), (1, "ledger_unreadable"))
+        self.assertEqual(snapshot(self.home), before)
+        code, out = self.run_clean("--cache")  # the cache needs no journal
+        self.assertEqual(code, 0, out)
+
+    def test_an_empty_home_is_fine(self):
+        code, out = run_cli("clean", "--quarantine", "--cache", env={"UAS_HOME": str(self.tmp / "nothing")})
+        self.assertEqual((code, out["removed"], out["bytes_freed"]), (0, [], 0))
+
+
+class CleanDocsTest(unittest.TestCase):
+    def test_skill_md_describes_clean_but_does_not_pre_approve_it(self):
+        text = SKILL_MD.read_text("utf-8")
+        head, body = text.split("\n---\n", 1)
+        self.assertNotIn("clean", head)
+        self.assertRegex(body, r"`clean\b")
+        self.assertIn("--dry-run", body)
+        self.assertRegex(body, r"(?s)`install`, `uninstall`, `pin` and `clean`.{0,80}not pre-approved")
+
+    def test_readmes_describe_clean(self):
+        for name in ("README.md", "README.en.md"):
+            text = (ROOT / name).read_text("utf-8")
+            self.assertTrue(re.search(r"uas\.py clean\b", text), name)
+            self.assertIn("--older-than", text, name)
+
+
+if __name__ == "__main__":
+    unittest.main()

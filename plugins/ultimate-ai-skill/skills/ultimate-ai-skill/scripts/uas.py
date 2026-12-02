@@ -15,7 +15,7 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-from uaslib import categories, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
+from uaslib import categories, cleanup, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
 from uaslib import search as finder  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
@@ -521,6 +521,24 @@ def cmd_uninstall(args) -> None:
     jsonout.emit(result)
 
 
+def cmd_clean(args) -> None:
+    """Free disk space: quarantined downloads and the request cache. Installed copies, the journal of
+    installs and pinned versions are never touched."""
+    if args.older_than is not None and args.older_than < 0:
+        jsonout.fail("usage", "--older-than takes a number of days, 0 or more")
+    which = args.quarantine if args.quarantine is not None else ("all" if args.older_than is not None
+                                                                  and not args.cache else None)
+    if which is None and not args.cache:
+        jsonout.fail("usage", "Say what to remove: --quarantine [QID], --older-than DAYS and/or --cache "
+                              "(add --dry-run to only list it)")
+    try:
+        result = cleanup.clean(quarantines=which, older_than=args.older_than, cache=args.cache,
+                               dry_run=args.dry_run, ledger_entries=lambda: _ledger().entries())
+    except cleanup.CleanError as e:
+        jsonout.fail(e.code, e.message)
+    jsonout.emit(result)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="uas", description="UltimateAISkill helper")
     sub = parser.add_subparsers(dest="command", parser_class=_Parser)
@@ -579,6 +597,14 @@ def build_parser() -> argparse.ArgumentParser:
     uninstall = sub.add_parser("uninstall", help="remove a skill or plugin UltimateAISkill installed")
     uninstall.add_argument("name")
     uninstall.set_defaults(func=cmd_uninstall)
+    clean = sub.add_parser("clean", help="free disk space: remove quarantined downloads and the request cache")
+    clean.add_argument("--quarantine", nargs="?", const="all", default=None, metavar="QID",
+                       help="every quarantined download, or the one with this id")
+    clean.add_argument("--older-than", type=float, default=None, metavar="DAYS",
+                       help="only what was last used at least this many days ago")
+    clean.add_argument("--cache", action="store_true", help="the cache of answers from the catalogs and GitHub")
+    clean.add_argument("--dry-run", action="store_true", help="list what would be removed, remove nothing")
+    clean.set_defaults(func=cmd_clean)
     return parser
 
 

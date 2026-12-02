@@ -40,7 +40,7 @@ Without authentication the GitHub API allows 60 requests per hour, and a search 
 
 ## How it works
 
-1. **Search.** The agent queries the sources (listed below), drops obvious junk and keeps a few candidates. The order in the list follows reputation: installs, stars, freshness, reviews.
+1. **Search.** The agent queries the sources (listed below), drops obvious junk and keeps a few candidates. The order in the list follows meaning first: candidates whose name or description matches the request come before the rest; among equal matches official sources come first, and then reputation decides: installs, stars, freshness, reviews.
 2. **Quick check.** For each candidate, without downloading all of its code: what is inside (scripts, hooks, MCP servers), whose repository it is, whether it imitates a well-known name. This is a preliminary mark.
 3. **Quarantine.** The candidate you pick is downloaded into a separate folder. Its code is never run or imported.
 4. **Scan.** A built-in static scanner looks for dangerous commands, data theft, autorun, hidden and encoded text, downloading and running someone else's code, and instructions addressed to the agent. It is plain code with no language model inside, so text cannot talk it round.
@@ -69,12 +69,12 @@ This list reflects what is enabled in `data/sources.json` in this version.
 - **Reviews and mentions:** Habr, Hacker News, dev.to, GitHub issues.
 - **Security audits:** skills.sh.
 
-Source policy: only sites whose robots.txt and terms allow it are used. Some catalogs are switched off until their owners allow access. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
+Source policy: only sites whose robots.txt and terms allow it are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand on 2026-12-01 and 2026-12-02, as recorded in `data/sources.json`. Some catalogs are switched off until their owners allow access. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
 
 ## Privacy
 
 - There is no telemetry. Nothing is sent to the project's authors, and nothing about your machine (its name, paths, what is installed) leaves it.
-- Your search queries are seen by the external catalogs and sites listed above: they do the searching. Do not put secrets or personal data in a query.
+- Your search queries are seen by the external catalogs and sites listed above: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to the services that rate or review them: GitHub, the skills.sh audit, Habr, Hacker News and dev.to.
 - The GitHub token goes only to `api.github.com`, never to catalogs or file download servers.
 - `registry.npmjs.org` and `pypi.org` are asked only for the current version of a package.
 - The ledger and the quarantine are kept locally in `~/.ultimateaiskill/` (override the folder with `UAS_HOME`).
@@ -130,6 +130,7 @@ You can ask for the rest in plain words: "what did UltimateAISkill install?", "r
 - **Claude Code:** `claude plugin marketplace update ultimateaiskill`, then `claude plugin update ultimate-ai-skill@ultimateaiskill`. Uninstall: `claude plugin uninstall ultimate-ai-skill@ultimateaiskill`.
 - **Codex:** `codex plugin marketplace upgrade ultimateaiskill`, then `codex plugin add ultimate-ai-skill@ultimateaiskill` (running `add` again reinstalls the plugin). Uninstall: `codex plugin remove ultimate-ai-skill@ultimateaiskill`. If you added the marketplace from a local folder, skip `upgrade`: Codex answers that it is not a Git marketplace.
 - **Copied folder:** replace or delete the `ultimate-ai-skill` folder in `~/.agents/skills/` or `~/.claude/skills/`.
+- **Disk space.** Every downloaded candidate stays in the quarantine `~/.ultimateaiskill/quarantine/` (up to 100 MB each), also the ones rejected as 🔴, and answers from the sources are cached. Ask the agent to "free the space", or run `python <skill folder>/scripts/uas.py clean --quarantine --dry-run` to see what would go and the same without `--dry-run` to remove it. `--older-than 30` removes only what was not used for 30 days, `--quarantine <id>` one download, `--cache` the cached answers. Installed skills and plugins and the ledger are never touched.
 - Skills and plugins that UltimateAISkill installed do not update on their own: this protects against a swap after the check. To update one, ask the agent and it will scan the new version again. Say "show what is installed" or "remove X": the agent does it and, if the app will not run a command from inside a session, gives you ready-made commands.
 
 ## Security
