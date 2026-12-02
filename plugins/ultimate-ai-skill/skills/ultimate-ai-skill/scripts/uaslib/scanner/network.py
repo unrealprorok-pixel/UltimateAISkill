@@ -37,7 +37,8 @@ Findings:
   (002); in a config file a plain-text address is medium (003).
 
 Loopback (localhost, 127.0.0.0/8, ::1, 0.0.0.0) is never a finding (ruling R5), nor are names
-under the reserved example/test/invalid top-level domains, a "known" domain (data/domains.json)
+under the reserved example/test/invalid top-level domains and the example.com, example.org and
+example.net names, media file names such as clip1.mp4 (not hosts), a "known" domain (data/domains.json)
 over an encrypted connection and an XML namespace or schema identifier.
 
 "In code": a code file (and decoded data), or, in an instructions file, a fenced code block (the
@@ -96,9 +97,16 @@ _IDENT_HOSTS = frozenset((
     "relaxng.org"))
 _PRIVATE_SUFFIXES = frozenset(("local", "internal", "lan", "home.arpa", "intranet", "corp", "localdomain"))
 # Top-level names reserved for examples and tests (RFC 2606): they never resolve.
-_RESERVED_SUFFIXES = frozenset(("example", "test", "invalid"))
+# The example domains of RFC 2606 / 6761 as whole names: matched by labels, so a name that only starts with
+# them (example.com.attacker.io) is still an ordinary host.
+_RESERVED_SUFFIXES = frozenset(("example", "test", "invalid", "example.com", "example.org", "example.net"))
+# File name extensions of media that are NOT delegated top-level domains (checked against the IANA root zone
+# list, 2026-12): "https://clip1.mp4" names a file, not a host.  zip, mov, md, py, sh, rs, ai and app ARE
+# delegated and stay hosts.  This is an explicit list, never "the last label is unknown".
+_MEDIA_LABELS = frozenset(("mp3", "mp4", "wav", "jpg", "jpeg", "png", "gif", "webp", "svg", "webm", "ogg", "flac",
+                           "m4a"))
 _RANK = {"exfil": 0, "ip_public": 1, "ordinary": 2, "private": 3, "known": 4, "loopback": 5, "reserved": 6,
-         "ident": 7, "invalid": 8}
+         "ident": 7, "invalid": 8, "media": 9}
 
 
 @lru_cache(maxsize=1)
@@ -203,6 +211,8 @@ def _host_class(host):
         return "invalid", host  # a name ending in a number must be an IPv4 address
     if host == "localhost" or host.endswith(".localhost"):
         return "loopback", host
+    if host.rsplit(".", 1)[-1] in _MEDIA_LABELS:
+        return "media", host  # a media file name, not a host
     sufs = _suffixes(host)
     if not _RESERVED_SUFFIXES.isdisjoint(sufs):
         return "reserved", host
@@ -845,7 +855,7 @@ class _Context:
 def _rule_for(c, cls, ctx):
     """(rule or None, list the host) for an address that is not on an exfiltration list and no
     public IP address."""
-    if cls in ("ident", "invalid", "reserved"):
+    if cls in ("ident", "invalid", "reserved", "media"):
         return None, False
     sem, lo = ctx.where(c[0])
     if sem is None:
@@ -884,7 +894,7 @@ def _maybe(text):
 # ---- public API ----------------------------------------------------------------------
 def host_class(host):
     """The class of a host as ``extract_hosts`` returns it: "ip_public", "ordinary", "known",
-    "private", "loopback", "reserved", "ident" or "invalid" (the exfiltration lists also need the
+    "private", "loopback", "reserved", "media", "ident" or "invalid" (the exfiltration lists also need the
     path, so network_findings checks them)."""
     return _host_class(host)[0]
 

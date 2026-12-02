@@ -203,6 +203,16 @@ class TestReport(ScannerTestCase):
         self.assertEqual([p for p in r.capabilities.reads_outside_project if not p.isprintable()], [])
         self.assertEqual([p for p in r.capabilities.reads_outside_project if "�" in p], [])
 
+    def test_deceptive_outside_paths_are_escaped_not_dropped(self):
+        """A zero-width or replacement character in a path is shown as a code, so the path stays visible."""
+        text = 'p = open("~/notes/a\u200bb.txt").read()\nq = open("~/x\ufffdy").read()\n'
+        files = {"SKILL.md": "hi", "scripts/a.py": text}
+        r = scan(make_tree(self.tmp, files), kind="skill")
+        shown = r.capabilities.reads_outside_project
+        self.assertTrue(any("\\u{200B}" in p for p in shown), shown)
+        self.assertTrue(any("\\u{FFFD}" in p for p in shown), shown)
+        self.assertEqual([p for p in shown if not p.isprintable() or "\ufffd" in p], [])
+
     def test_runs_programs_variants(self):
         files = {"a.py": "os.system('ffmpeg -i a b')\nsubprocess.run(['git', 'status'])\n",
                  "b.js": "execSync('pandoc x.md')\nspawn('node', ['y.js'])\n",

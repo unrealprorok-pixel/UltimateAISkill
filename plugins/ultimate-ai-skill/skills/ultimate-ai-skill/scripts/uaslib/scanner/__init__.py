@@ -327,10 +327,18 @@ def _scan_file(full, rel, ftype, size, state, hosts=None):
     return findings + found, progs, outs, False
 
 
+_PATH_SHOWN = 200  # characters of a path shown in the capabilities
+
+
 def _printable_paths(paths):
-    """Paths for display: media bytes read as text give "paths" with control or replacement characters
-    (a real path in a file has none); they are left out of the capabilities list only, never of the scan."""
-    return {p for p in paths if p.isprintable() and "�" not in p}
+    """Paths for display. Media bytes read as text give "paths" with control or replacement characters, and a
+    deceptive path may hide a zero-width or bidi character: every character that is not printable, and the
+    replacement character U+FFFD, is shown as \\u{XXXX} so the path stays visible instead of being dropped.
+    The length is capped. Display only: findings and the verdict are not touched."""
+    def shown(p):
+        text = "".join("\\u{%04X}" % ord(ch) if ch == "\ufffd" or not ch.isprintable() else ch for ch in p)
+        return text if len(text) <= _PATH_SHOWN else text[:_PATH_SHOWN - 3] + "..."
+    return {shown(p) for p in paths}
 
 
 def _scan(root, *, kind, rejected=(), extra_findings=()):
@@ -386,8 +394,9 @@ def _scan(root, *, kind, rejected=(), extra_findings=()):
     findings.extend(f for f in found if (f.rule, f.file, f.line) not in seen)
     hosts.update(caps.network)
     runs.update(caps.runs_programs)
+    pre_approved = list(caps.pre_approved_tools)
 
-    exec_hit = any(f.category == "remote_exec" for f in findings)
+    exec_hit = any(f.category in ("remote_exec", "permissions") for f in findings)
     # Every file must be plain instructions, config or inert media; "other" (unknown) files,
     # code, binaries and archives all disqualify, and so does anything that starts automatically.
     text_only = (not exec_hit and not caps.autorun
@@ -396,7 +405,8 @@ def _scan(root, *, kind, rejected=(), extra_findings=()):
         verdict=compute_verdict(findings, official=False, text_only=text_only),
         findings=findings,
         capabilities=Capabilities(network=sorted(hosts), runs_programs=sorted(runs),
-                                  reads_outside_project=sorted(_printable_paths(outside)), autorun=caps.autorun),
+                                  reads_outside_project=sorted(_printable_paths(outside)), autorun=caps.autorun,
+                                  pre_approved_tools=pre_approved),
         text_only=text_only,
         stats={"files": n_files, "bytes": n_bytes},
     )

@@ -606,10 +606,6 @@ class TestRound4(Base):
         self.assertEqual({r: got.get(r) for r in want}, want)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestMediaFileNamedLikeAKey(Base):
     """Live acceptance (popular 20): a test file listing ``"id_rsa.wav"`` among names was a critical hit."""
 
@@ -626,3 +622,7 @@ class TestMediaFileNamedLikeAKey(Base):
                      'open("id_ed25519")', "cat ~/.ssh/id_rsa.png", "read id_rsa.\n", "id_rsa.wav id_rsa"):
             with self.subTest(text=text):
                 self.assertTrue(self.secret(text, "a.sh"), text)
+
+
+if __name__ == "__main__":
+    unittest.main()

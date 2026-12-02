@@ -258,11 +258,13 @@ class SkillMdTest(unittest.TestCase):
                 if (REF_DIR / name).is_file():
                     shutil.copyfile(REF_DIR / name, root / "references" / name)
             report = scan(root, kind="skill")
+        # R35: our own allowed-tools grants run fixed scripts of this package: UAS-PERM-004, medium, and nothing else
         serious = [f for f in report.findings if f.severity.value in ("medium", "high", "critical")]
-        self.assertEqual(serious, [])
+        self.assertEqual([(f.rule, f.severity.value) for f in serious], [("UAS-PERM-004", "medium")])
         self.assertTrue(set(report.capabilities.network) <= ALLOWED_HOSTS, report.capabilities.network)
         self.assertEqual(report.capabilities.autorun, [])
-        self.assertTrue(report.text_only)
+        self.assertFalse(report.text_only)  # R35: a shell grant is never "text only"
+        self.assertEqual(report.verdict.value, "yellow")
 
 
 if __name__ == "__main__":

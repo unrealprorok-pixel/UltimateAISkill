@@ -37,7 +37,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..models import Capabilities, Finding, Severity
-from . import network
+from . import network, permissions
 from .evasion import EVIDENCE_MAX, MAX_PER_RULE, make_evidence, reveal
 from .files import decode_bytes
 from .rules import scan_text
@@ -685,6 +685,7 @@ class _Inventory:
         self.findings, self.autorun, self.entries, self.counts, self.more = [], [], set(), {}, 0
         self.hosts, self.progs, self.commands, self.done, self.md_refs = {}, set(), {}, set(), set()
         self.shell_left = _SHELL_BUDGET
+        self.preapproved, self.shell_grant = set(), False  # allowed-tools (R35)
 
     def find(self, rel):
         return self.lower.get(rel.lower())
@@ -798,7 +799,8 @@ class _Inventory:
         autorun = list(self.autorun)
         if self.more:
             autorun.append({"type": "more", "name": "(not listed)", "command": "%d more" % self.more})
-        return out, Capabilities(network=list(self.hosts), runs_programs=sorted(self.progs), autorun=autorun)
+        return out, Capabilities(network=list(self.hosts), runs_programs=sorted(self.progs), autorun=autorun,
+                                 pre_approved_tools=sorted(self.preapproved))
 
     def load(self, rel):
         """(object, locator) of a JSON manifest not inspected yet, or (None, None)."""
@@ -1321,10 +1323,12 @@ def _injected(text):
     return sorted(out)
 
 
-def _markdown(inv, rel, text, at_line=None):
+def _markdown(inv, rel, text, at_line=None, perms=True):
     """Front matter hooks and injected commands of one Markdown text (``at_line``: the text is a
-    value in a JSON manifest at that line)."""
+    value in a JSON manifest at that line).  ``perms``: also read ``allowed-tools`` (not for agents)."""
     lines = _Lines(text)
+    if perms:
+        permissions.check(inv, rel, text, at_line)
     found, items, odd = _front_matter_hooks(text)
     if odd:
         rid, msg = _BAD["frontmatter"]
@@ -1358,7 +1362,8 @@ def _markdown_file(inv, rel):
     if inv.once(rel):
         text, problem = _read(inv.root / rel, MAX_TEXT)
         if text is not None:  # an unreadable or oversized file is reported by the file pass
-            _markdown(inv, rel, text)
+            parts = rel.lower().split("/")  # an agent's tools only limit it; a SKILL.md is always read
+            _markdown(inv, rel, text, perms=parts[-1] == "skill.md" or "agents" not in parts[:-1])
 
 
 # ---- agents/openai.yaml (Codex) ----------------------------------------------------------------
