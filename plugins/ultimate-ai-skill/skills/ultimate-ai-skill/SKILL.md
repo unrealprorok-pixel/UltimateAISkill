@@ -171,7 +171,7 @@ asks the user for permission once more.
 3. Re-rank by meaning. Each candidate has `description` and `matched`: which phrase matched which
    field (`name`, `keywords`, `repo`, `description`; `readme` or `source` when the source found it
    in text you do not see). The tool already lists a name or description hit before a keywords or
-   README hit, however popular; you still judge the fit. Keep the ones whose name and description fit the task; drop the rest
+   README hit, however popular or official (official ones come first only among equal matches); you still judge the fit. Keep the ones whose name and description fit the task; drop the rest
    with a short reason ("drop: a chart tool, not Excel"). Never invent a candidate or a
    description the tool did not return: say "no description".
 4. Fewer than 3 useful candidates: add your own web search as

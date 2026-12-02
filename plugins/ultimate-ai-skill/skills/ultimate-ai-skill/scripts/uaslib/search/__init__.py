@@ -195,10 +195,10 @@ def score(c: Candidate, now: datetime) -> float:
 
 
 def rank(cands: list[Candidate], now: datetime) -> list[Candidate]:
-    """Official first, then by relevance tier (R36), then by descending score inside the tier; ties by
-    repository, subpath and name."""
+    """By relevance tier first (R36: meaning before popularity, and before "official"), then official ones
+    first inside a tier (R36b), then by descending score; ties by repository, subpath and name."""
     scored = [(c, score(c, now)) for c in cands]
-    scored.sort(key=lambda p: (not p[0].official, tier(p[0]), -p[1], p[0].repo.lower(), p[0].subpath.lower(),
+    scored.sort(key=lambda p: (tier(p[0]), not p[0].official, -p[1], p[0].repo.lower(), p[0].subpath.lower(),
                                p[0].name.lower()))
     return [c for c, _s in scored]
 

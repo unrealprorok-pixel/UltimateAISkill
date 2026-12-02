@@ -484,9 +484,15 @@ class TierTest(unittest.TestCase):
         c = cand("c/x", installs=9000, matched=hit("name"))
         self.assertEqual([x.repo for x in rank([a, b, c], NOW)], ["c/x", "b/x", "a/x"])
 
-    def test_official_stays_outermost(self):
+    def test_official_tier_three_ranks_below_a_community_tier_one(self):
+        # R36b: meaning beats "official first"
         official = cand("anthropics/skills", official=True, matched=hit("readme"))
         strong = cand("big/one", stars=9999, matched=hit("name"))
+        self.assertEqual([c.repo for c in rank([official, strong], NOW)], ["big/one", "anthropics/skills"])
+
+    def test_official_first_inside_a_tier(self):
+        official = cand("anthropics/skills", official=True, matched=hit("name"))
+        strong = cand("big/one", stars=99999, installs=99999, matched=hit("name"))
         self.assertEqual([c.repo for c in rank([strong, official], NOW)], ["anthropics/skills", "big/one"])
 
     def test_ties_in_a_tier_stay_deterministic(self):
