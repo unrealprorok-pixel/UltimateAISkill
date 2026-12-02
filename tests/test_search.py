@@ -220,7 +220,9 @@ class RunSearchTest(unittest.TestCase):
         res = run(["x"], provs, quick_check=3, quick_check_fn=fn)
         by = {c.repo: c for c in res.candidates}
         self.assertIsNone(by["a/0"].quick_check)
-        self.assertEqual(by["a/1"].quick_check, {"mark": "yellow", "reason": "scripts"})
+        self.assertEqual({k: by["a/1"].quick_check[k] for k in ("mark", "reason")},
+                         {"mark": "yellow", "reason": "scripts"})
+        self.assertEqual(by["a/1"].quick_check["explanation"]["why"], ["scripts"])  # R39
         self.assertEqual([w["code"] for w in res.warnings], ["quick_check_failed"])
         self.assertEqual(res.warnings[0]["repo"], "a/0")
 
@@ -822,7 +824,10 @@ class CliSearchTest(unittest.TestCase):
             self.assertEqual(t.repo.full, t.raw)
         checked = [c for c in out["candidates"] if c["quick_check"]]
         self.assertEqual(len(checked), 2)
-        self.assertEqual(checked[0]["quick_check"], {"mark": "yellow", "reason": "has scripts"})
+        # R39: a yellow or red mark always carries an explanation (the reason, when no reasons came)
+        self.assertEqual(checked[0]["quick_check"], {"mark": "yellow", "reason": "has scripts", "explanation": {
+            "why": ["has scripts"],
+            "warning": "Caution: install only if you trust the author and you really need what is listed above."}})
 
     def test_quick_check_budget_without_a_token_is_capped(self):
         calls = []

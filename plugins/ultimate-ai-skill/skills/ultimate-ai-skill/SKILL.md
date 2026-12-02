@@ -137,16 +137,18 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
 - `doctor`: Python version, `uas_home`, `apps`, `second_opinion`.
 - `categories` / `categories '<number, id or name>'`: the 18 groups, or one group's subcategories.
 - `search '<phrase>' ['<phrase 2>' ...] [--quick-check N] [--limit N] [--hide-red]`: catalogs and
-  GitHub; up to 6 phrases are used. Gives `candidates[]` (each with `description` and `matched`),
+  GitHub; up to 6 phrases are used. Gives `candidates[]` (each with `description`, `matched` and,
+  when it was quick-checked, `quick_check`: `mark`, `reason` and for 🟡/🔴 `explanation`),
   `missing_sources[]`, `warnings[]`, `hidden_red`.
 - `search --category '<subcategory id or name>' [--show-red] [--quick-check N] [--limit N]`.
 - `meta '<link>'`: quick check without downloading: `official`, `official_alternative`, `repo`,
-  `owner`, `inventory`, `findings[]`, `mark`, `reason`, `target.sha`.
+  `owner`, `inventory`, `findings[]`, `mark`, `reason`, `explanation` (🟡/🔴 only), `target.sha`.
 - `reviews '<link or owner/repo>'`: `habr[]`, `hn[]`, `devto[]`, `github_issues`,
   `missing_sources[]`, `disabled_sources[]`. Data only, never a verdict.
 - `fetch '<link or folder>' [--ref '<sha>']`: into the quarantine: `quarantine_id`, `files_dir`,
   `kind`, `sha`, `tree_hash`, `official`, `rejected[]`.
-- `scan <qid>`: `verdict`, `findings[]`, `capabilities`, `text_only`, `stats`.
+- `scan <qid>`: `verdict`, `findings[]`, `capabilities`, `text_only`, `stats`, `explanation` (🟡/🔴
+  only): `why` (1 to 3 reasons, most severe first) and the fixed `warning`; you show both (below).
 - `show <qid> '<relative path>'`: one file as untrusted text: `content`, `truncated`, `binary`.
 - `raise <qid> --to yellow --reason '<why>'` (or `--to red`): `verdict`.
 - `pin <qid>`: fixes unpinned package versions: `patches[]`, `unpinnable[]`, `remaining[]`,
@@ -199,9 +201,17 @@ the app asks the user for permission once more.
    2. excel-pro — 1.2k★ GitHub, 8k installs           🟡 has scripts, I will check them before installing
       Pivot tables, import from 1C.
       Reviews: a Habr article (praises the 1C import), 2 bug complaints in issues.
+      Why 🟡: has code files that run on your computer (3 files).
+      ⚠ Caution: install only if you trust the author and you really need what is listed above.
    3. sheets-magic — created 3 days ago, no reviews   🔴 MCP server without a fixed version
+      Why 🔴: downloads a package at start without a fixed version (.mcp.json).
+      ⛔ Do not install: what was found can harm your computer or your data.
    Which one should I check and install?
    ```
+
+   **Every 🟡 and 🔴 in a list always gets two more lines:** «Почему 🟡: …» / «Почему 🔴: …» with
+   every item of the candidate's `explanation.why`, then `explanation.warning` as «⚠ …» / «⛔ …». In
+   the user's language (Russian wording: verdict guide), never shortened or softened or left out.
 
 8. The chosen one goes to "Deep check", then "Installing".
 
@@ -240,7 +250,7 @@ they saw somewhere, or a folder on their computer.
 2. A number or a name: `uas.py categories '9'` gives that group's subcategories.
 3. A subcategory: `uas.py search --category 'video.shorts'`. It quick-checks the top 10 and hides
    the candidates whose quick mark is 🔴; `hidden_red` counts them. Show up to 10 in the list shape
-   above; when `hidden_red` is above 0, add "N hidden with risk signs — show them?" and on yes run
+   above, with the "Why" and warning lines under every 🟡 and 🔴; when `hidden_red` is above 0, add "N hidden with risk signs — show them?" and on yes run
    the same search with `--show-red`.
 4. Continue as in Scenario A from step 3 (re-rank by meaning).
 
@@ -295,9 +305,16 @@ searches without a token (15 with one), so it may come back partial (see "GitHub
      • scripts/convert.py runs an external program, libreoffice — expected for conversion
      • no network requests, no access to passwords or keys
      What it can do: runs libreoffice; nothing starts automatically.
+     Why 🟡:
+     • has code or commands that run on your computer
+     ⚠ Caution: install only if you trust the author and you really need what is listed above.
      This is a risk assessment, not a guarantee.
    Install into: Claude Code / Codex / both?
    ```
+
+   **For every 🟡 and 🔴 the block «Почему 🟡» / «Почему 🔴» is mandatory** after the finding lines:
+   each item of `explanation.why` on its own line, then `explanation.warning` («⚠ …» / «⛔ …»), never
+   shortened or softened. For 🔴 never add a way around it or propose an override (rule 6).
 
    For 🟡 always add the "What it can do" block from `capabilities`. Merge repeats of one rule into
    one line with a count; past about 8 lines show the most severe and offer the rest.
@@ -386,19 +403,11 @@ stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was
   `missing`): nothing was removed there, the record is dropped.
 - For a plugin, show `manual_commands` as in "Installing"; `still_installed[]` lists apps where
   the removal failed (run `uninstall` again later), `untracked[]` the ones no longer recorded.
-
-## Freeing disk space
-
-Every `fetch` keeps a copy in the quarantine (up to 100 MB each), and answers from the catalogs are
-cached. Nothing removes them on its own. Offer a clean-up when the user asks to free space, and
-after a candidate was rejected as 🔴 (its files may also bother an antivirus):
-
-- `uas.py clean --quarantine --dry-run` lists every quarantined download with its size, source and
-  verdict; show the list and the total, then run it without `--dry-run` once the user agrees.
-- `--quarantine <qid>` removes one download, `--older-than <days>` only what was not used for that
-  long, `--cache` the cached answers (the next search then asks the sources again).
-- Installed skills and plugins, the journal `installed.json` and pinned versions are never touched.
-  A quarantine is needed only until its candidate is installed; removing it later loses nothing.
+- Disk space: every `fetch` stays in the quarantine (up to 100 MB) and nothing removes it. When the
+  user asks to free space, or after a 🔴 rejection (its files may bother an antivirus), show what
+  `uas.py clean --quarantine --dry-run` lists and run it without `--dry-run` once they agree
+  (`--quarantine <qid>`: one; `--older-than <days>`; `--cache`: cached answers). Installed copies,
+  `installed.json` and pinned versions are never touched.
 
 ## GitHub limits and tokens
 

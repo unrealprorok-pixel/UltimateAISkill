@@ -38,6 +38,7 @@ from .official import is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
 from .scanner import instruction_findings, manifests, name_findings, rejected_finding, typosquat
 from .scanner.evasion import reveal
+from .explain import explanation
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
 from .verdict import corroborating_findings, is_rating, rating_services, red_findings
@@ -831,4 +832,8 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
     alternative = (index.get("%s/%s" % (ref.full.lower(), sub.lower())) if sub else None) or index.get(ref.full.lower())
     out.update(official_alternative=alternative, findings=findings)
     out["mark"], out["reason"] = _mark(findings, out["inventory"], age, alternative)
+    inv = out["inventory"]
+    why = explanation(out["mark"], findings, inventory=inv, unread=inv is not None and not inv["components_read"])
+    if why:  # yellow and red only (R39)
+        out["explanation"] = why
     return out

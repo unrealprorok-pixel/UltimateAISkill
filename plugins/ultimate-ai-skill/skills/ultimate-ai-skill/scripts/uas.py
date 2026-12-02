@@ -15,7 +15,7 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-from uaslib import categories, cleanup, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
+from uaslib import categories, cleanup, explain, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
 from uaslib import search as finder  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
@@ -338,9 +338,14 @@ def _run_scan(qid, meta):
 def cmd_scan(args) -> None:
     meta = _load(args.qid)
     report, verdict = _run_scan(args.qid, meta)
+    raised = Verdict(meta.agent_raise["to"]) if meta.agent_raise else None
     if report is None:
-        jsonout.emit({"verdict": verdict, "findings": [], "capabilities": Capabilities(),
-                      "text_only": None, "stats": {}, "skipped": "official"})
+        out = {"verdict": verdict, "findings": [], "capabilities": Capabilities(),
+               "text_only": None, "stats": {}, "skipped": "official"}
+        why = explain.explanation(verdict, [], agent_raise=raised)  # only when the agent raised it
+        if why:
+            out["explanation"] = why
+        jsonout.emit(out)
         return
     out = {"verdict": verdict, "findings": report.findings,
            "capabilities": report.capabilities, "text_only": report.text_only,
@@ -349,6 +354,9 @@ def cmd_scan(args) -> None:
                           report.text_only)
     if basis:  # which findings (own and third-party) the verdict rests on
         out["verdict_basis"] = basis
+    why = explain.explanation(verdict, report.findings, text_only=report.text_only, agent_raise=raised)
+    if why:  # yellow and red only (R39): why, and the fixed warning for the user
+        out["explanation"] = why
     jsonout.emit(out)
 
 

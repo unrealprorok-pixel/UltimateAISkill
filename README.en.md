@@ -57,6 +57,8 @@ Verdicts:
 
 A skill that lets the agent run commands without asking you (`allowed-tools`) never gets 🟢. An unrestricted grant, or one for a shell, an interpreter, a downloader or a package runner (`sh`, `python -c`, `npx`, `curl`), gives 🔴.
 
+Nothing is left as a bare colour: for every 🟡 and 🔴 the plugin explains why and warns you, in fixed words that the agent may not shorten or soften.
+
 The agent can only raise the risk, never lower it: if the scanner says 🔴, no reasoning by the agent overrides it. A 🔴 can be overridden only by an explicit phrase from the user ("install anyway") after the reasons are shown again, and the override is recorded in the ledger. If a 🔴 is caused only by packages without a pinned version, the agent offers to pin the version.
 
 **Disclaimer.** A verdict is a risk assessment, not a guarantee. No scanner catches everything, as the 2026 research shows. Static analysis cannot see bad behavior that appears only while a skill is working, so read the reasons, not just the color of the mark.

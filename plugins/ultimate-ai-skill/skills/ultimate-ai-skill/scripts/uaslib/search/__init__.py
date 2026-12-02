@@ -10,6 +10,7 @@ import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
+from ..explain import MAX_WHY, WARNINGS
 from ..http import RateLimited
 from ..models import Candidate, RepoRef
 from ..official import is_official_repo, load_official
@@ -329,7 +330,14 @@ def _apply_curated(cands: list[Candidate], curated) -> None:
 def _check_result(result) -> dict | None:
     if not isinstance(result, dict) or result.get("mark") not in MARKS or not isinstance(result.get("reason"), str):
         return None
-    return {"mark": result["mark"], "reason": clean_text(result["reason"], 300)}
+    out = {"mark": result["mark"], "reason": clean_text(result["reason"], 300)}
+    if out["mark"] in WARNINGS:  # yellow and red (R39): the reasons of the quick check, our fixed warning
+        given = result.get("explanation")
+        why = given.get("why") if isinstance(given, dict) and isinstance(given.get("why"), list) else []
+        why = list(dict.fromkeys(clean_text(w, 240) for w in why if isinstance(w, str) and w.strip()))[:MAX_WHY]
+        out["explanation"] = {"why": why or [out["reason"] or "the quick check gave no reason"],
+                              "warning": WARNINGS[out["mark"]]}
+    return out
 
 
 def _quick_checks(ranked, count, fn, warnings) -> None:
