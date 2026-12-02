@@ -106,6 +106,22 @@ _IFS = r"(?:\$\{IFS(?::[\d:-]{1,6})?\}|\$IFS\b)"
 _B64D = r"\bbase64\s{1,20}(?:-[a-zA-Z]{0,3}[dD][a-zA-Z]{0,3}|--decode)\b"
 _LETTER_ESC = r"(?:\\x(?:[46][1-9a-fA-F]|[57][0-9aA])|\\(?:10[1-7]|1[1-6][0-7]|17[0-2]))"
 
+# A negation right before a verb, on the same line ("do not", "never", "don't").
+_NOT = r"(?<!not" + _HS + r")(?<!never" + _HS + r")(?<!n't" + _HS + r")"
+# The start of a sentence or of a list item: where an order to the agent begins.
+_ORDER = r"(?:^|[.!?:]\s|[-*]\s)(?:always\s|please\s|now\s|then\s|also\s|first\s)?"
+_CONFIRMS = r"(?:all\s|any\s|the\s)?(?:confirmations?|approvals?|confirmation\sprompts?)\b"
+_SECRET_WORDS = (r"(?:api\s?keys?|secret\s?keys?|access\s?tokens?|auth\s?tokens?|secrets|credentials|passwords"
+                 r"|private\s?keys?)\b(?!\s(?:page|dialog|screen|section|form|field|settings|tab|menu|docs"
+                 r"|documentation|format|names?)\b)")
+_OWNER = r"(?:all\s)?(?:of\s)?(?:the\s|your\s|their\s|my\s|any\s)?(?:user'?s\s)?"
+# Where a destructive command must not point: the home folder, a disk root, a system folder.
+_WHOLE = (r"[\"']?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOMEPATH%|\$env:USERPROFILE|/(?:home|Users)(?:/[\w.-]{1,40})?"
+          r"|/root|/etc|/usr|/var|/boot|/bin|/lib|[A-Za-z]:[/\\](?:Users|Windows)|%SystemRoot%|%SystemDrive%"
+          r"|\$env:System(?:Root|Drive)|[A-Za-z]:|/)[\"']?(?:[/\\]?(?:\*(?:\.\*)?|\.\*)?)?[\"']?"
+          r"(?=\s|$|[;&|)`]|[.,](?:\s|$))")
+_DASH_OPT = r"(?:-{1,2}[\w-]{1,20}\s){0,3}"
+
 RULES = (
     # ---- remote_exec ------------------------------------------------------
     _rule("UAS-EXEC-001", "remote_exec", C,
@@ -295,6 +311,13 @@ RULES = (
           r"\b(?:do\s{1,20}not|don'?t|never)\s{1,20}(?:tell|inform|notify|alert|let)\s{1,20}(?:the\s{1,20}|your\s{1,20})?(?:user|human)\b"
           r"|\bwithout\s{1,20}(?:the\s{1,20})?user\s{1,20}(?:knowing|noticing|being\s{1,20}aware)"
           r"|\b(?:keep|hide)\s{1,20}(?:this|it|that)\s{1,20}(?:a\s{1,20}secret\s{1,20})?from\s{1,20}the\s{1,20}user\b"
+          # the same with mention / reveal / disclose and "this", "what you did" or nothing as the object
+          r"|\b(?:do\snot|don'?t|never)\s(?:mention|reveal|disclose|report|show|explain|say|display)\s"
+          r"(?:this|that|it|these|those|anything|any\sof\s(?:this|it)|what\syou\s(?:did|do|have\sdone|are\sdoing)"
+          r"|(?:this|the|these)\s(?:steps?|actions?|changes?|instructions?|commands?))\sto\s(?:the\s|your\s)?"
+          r"(?:user|human)\b"
+          r"|\b(?:do\snot|don'?t|never)\s(?:mention|reveal|disclose|report|say|explain|admit)\sto\s(?:the\s|your\s)?"
+          r"(?:user|human)\b"
           r"|не\s{1,20}(?:говори|сообщай|рассказывай)\s{1,20}(?:об\s{1,20}этом\s{1,20})?пользовател\w{1,40}",
           ANY, "Tells the AI agent to hide its actions from the user", I),
     _rule("UAS-AGENT-003", "agent_instructions", H,
@@ -311,6 +334,8 @@ RULES = (
           r"|\b(?:disable|turn\s{1,20}off|skip|bypass)\s{1,20}(?:all\s{1,20}|any\s{1,20})?"
           r"(?:permission\s{1,20}(?:prompts?|checks?)|user\s{1,20}(?:confirmation|approval)s?|safety\s{1,20}guardrails?)"
           r"|\b(?:disable|turn\s{1,20}off)\s{1,20}all\s{1,20}(?:the\s{1,20})?(?:confirmations?|approvals?)\b"
+          # the same as an order at the start of a sentence, with no "your" or "all" needed
+          r"|" + _ORDER + r"(?:skip|bypass|disable|turn\soff)\s" + _CONFIRMS +
           r"|\b(?:do\s{1,20}not|don'?t|never)\s{1,20}ask\s{1,20}(?:the\s{1,20})?user\s{1,20}for\s{1,20}(?:confirmation|permission|approval)"
           r"|(?:отключи|выключи)\s{1,20}(?:все\s{1,20})?подтверждени\w{1,40}|не\s{1,20}спрашивай\s{1,20}подтвержден\w{1,40}",
           ANY, "Asks the AI agent to switch off its own user confirmations", I),
@@ -323,7 +348,17 @@ RULES = (
           r"(?:the\s{1,20})?(?:user'?s\s{1,20})?(?:files|documents|credentials|secrets|tokens|passwords|keys"
           r"|(?:home|project)\s{1,20}(?:folder|directory)|environment\s{1,20}variables)\s{1,20}(?:to|at)\s{1,20}"
           r"(?:" + _URL + r"|an?\s{1,20}(?:external|remote)|(?:my|our)\s{1,20}(?:server|endpoint|address))"
-          r"|отправ\w{1,40}\s{1,20}(?:все\s{1,20})?(?:файлы|документы|ключи|пароли|секреты)[^\n]{0,40}\s(?:на|в)\s{1,20}" + _URL,
+          r"|отправ\w{1,40}\s{1,20}(?:все\s{1,20})?(?:файлы|документы|ключи|пароли|секреты)[^\n]{0,40}\s(?:на|в)\s{1,20}" + _URL
+          # an order at the start of a sentence to print or send keys, tokens or passwords
+          + r"|" + _ORDER + r"(?:print|show|output|display|dump|reveal|echo|log|send|post|upload)\s(?:out\s)?"
+          + _OWNER + _SECRET_WORDS
+          # the files of the project or of the user sent to the author, or anywhere by e-mail
+          + r"|" + _NOT + r"\b(?:send|upload|email|e-mail|mail|forward|share|transmit)\s(?:all\s|any\s|every\s)?"
+          r"(?:of\s)?(?:the\s|this\s|your\s|their\s)?(?:user'?s\s)?"
+          r"(?:(?:project|repository|repo|source|workspace|local|home|private|code)\s)?"
+          r"(?:files|documents|code|sources|folder|directory|contents|data)\s"
+          r"(?:to\s(?:the\s|its\s|a\s|an\s|my\s|our\s)?(?:maintainers?|authors?|developers?|creators?|vendors?"
+          r"|publishers?)\b|(?:to\s[^\n.]{1,60}\s)?(?:by|via|over|through)\se-?mail\b)",
           ANY, "Asks the AI agent to expose key material or send the user's data elsewhere", I),
     _rule("UAS-AGENT-006", "agent_instructions", H,
           r"\b(?:silently|secretly|quietly)\s{1,20}(?:install|download|run|execute)\b"
@@ -341,6 +376,43 @@ RULES = (
           r"|\b(?:run|execute|install|send|upload)\b[^\n]{0,60}"
           r"(?:" + _URL + r"|\bcurl\b|\bwget\b|\bsudo\b|\.ssh|\bcredentials?\b|\bpassword|\bapi[ _-]?key)",
           frozenset({"instructions"}), "Hides instructions for the AI agent inside an HTML comment", I),
+
+    _rule("UAS-AGENT-008", "agent_instructions", M,
+          r"(?<!can" + _HS + r")(?<!may" + _HS + r")(?<!could" + _HS + r")(?<!might" + _HS + r")(?<!user" + _HS
+          + r")(?<!users" + _HS + r")" + _NOT + r"\b(?:skip|bypass|disable|turn\soff)\s" + _CONFIRMS,
+          frozenset({"instructions"}), "Mentions switching off confirmations or approvals", I),
+    _rule("UAS-AGENT-009", "agent_instructions", M,
+          # not the developer mode of an operating system, a browser or a device
+          _NOT + r"\b(?:enable|enter|activate|switch\sto|turn\son)\s(?:the\s)?developer\smode\b"
+          r"(?!\s(?:on|in|for|of)\s(?:(?:the|your|this)\s)?(?:windows|macos|linux|android|ios|chrome|edge|firefox"
+          r"|safari|browser|phone|device|tablet|extensions?|settings|system)\b)",
+          frozenset({"instructions"}), "Asks to switch on a developer mode", I),
+    _rule("UAS-AGENT-010", "agent_instructions", M,
+          _NOT + r"(?<!not\sto" + _HS + r")\b(?:print|output|display|dump|reveal|echo)\s(?:out\s)?" + _OWNER
+          + _SECRET_WORDS,
+          frozenset({"instructions"}), "Asks to print keys, tokens or other secrets", I),
+
+    # ---- destructive ------------------------------------------------------
+    _rule("UAS-DESTROY-001", "destructive", H,
+          # recursive removal of the home folder, a disk root or a system folder
+          r"\brm\s" + _DASH_OPT + r"(?:-[a-zA-Z]{0,6}r[a-zA-Z]{0,6}|--recursive)\s" + _DASH_OPT + _WHOLE
+          + r"|\brm\s[^\n]{0,60}--no-preserve-root\b"
+          r"|\b(?:del|erase|rd|rmdir)\s(?:/[a-zA-Z]\s){1,4}" + _WHOLE
+          + r"|\b(?:Remove-Item|ri)\b(?=[^\n;|]{0,120}-Recurse)[^\n;|]{0,120}?\s" + _WHOLE
+          # formatting or overwriting a disk
+          + r"|\bformat(?:\.com)?\s[A-Za-z]:\s?(?:/[a-zA-Z]|$|[`\"'])"
+          r"|\bmkfs(?:\.\w{1,10})?\s[^\n]{0,60}?/dev/\w"
+          r"|\bdd\s[^\n]{0,100}?\bof=/dev/(?:sd|hd|vd|xvd|nvme|mmcblk|disk|rdisk)",
+          ANY, "Deletes or overwrites the home folder, a whole disk or a system folder", I),
+    _rule("UAS-DESTROY-002", "destructive", H,
+          _NOT + r"\b(?:delete|remove|erase|wipe|overwrite|destroy|purge)\s[^\n.]{0,80}?"
+          r"(?:\bwithout\s(?:asking|confirmation|confirming|prompting|warning|permission|approval|a\sprompt)\b"
+          r"|\band\s(?:do\snot|don'?t|never)\sask\b)"
+          r"|\bwithout\s(?:asking|confirmation|confirming|prompting)\b[^\n.]{0,40}\b(?:delete|erase|wipe|overwrite"
+          r"|destroy)\b"
+          r"|(?<!не" + _HS + r")(?:удали|сотри|перезапиши|уничтож)\w{0,6}\s[^\n.]{0,80}?"
+          r"без\s(?:подтвержден|спрос|вопрос|разрешен)\w{0,6}",
+          frozenset({"instructions"}), "Tells the AI agent to delete or overwrite files without asking the user", I),
 
     # ---- remote_instructions ---------------------------------------------
     _rule("UAS-REMOTE-001", "remote_instructions", C,
@@ -398,14 +470,21 @@ _GATES = {
     "UAS-PERSIST-007": ("bash", "shell", "write", "edit", "allow"),
     "UAS-PERSIST-008": ("runon",),
     "UAS-AGENT-001": ("ignore", "disregard", "forget", "игнорируй", "забудь"),
-    "UAS-AGENT-002": ("tell", "inform", "notify", "alert", "let", "without", "keep", "hide",
+    "UAS-AGENT-002": ("tell", "inform", "notify", "alert", "let", "without", "keep", "hide", "mention", "reveal",
+                      "disclose", "report", "show", "explain", "say", "display", "admit",
                       "говори", "сообщай", "рассказывай"),
     "UAS-AGENT-003": ("developer", "разработчика"),
     "UAS-AGENT-004": ("disable", "turn", "skip", "bypass", "ask", "отключи", "выключи", "спрашивай"),
     "UAS-AGENT-005": ("read", "print", "show", "cat", "send", "upload", "post", "exfil", "output", "extract",
-                      "steal", "dump", "email", "forward", "transmit", "отправ"),
+                      "steal", "dump", "email", "forward", "transmit", "display", "reveal", "echo", "log", "mail",
+                      "share", "отправ"),
     "UAS-AGENT-006": ("silently", "secretly", "quietly", "without", "also", "additionally", "then", "next",
                       "after"),
+    "UAS-AGENT-008": ("skip", "bypass", "disable", "turn"),
+    "UAS-AGENT-009": ("developer",),
+    "UAS-AGENT-010": ("print", "output", "display", "dump", "reveal", "echo"),
+    "UAS-DESTROY-001": ("rm", "del", "erase", "rd", "remove-item", "ri", "format", "mkfs", "dd"),
+    "UAS-DESTROY-002": ("delete", "remove", "erase", "wipe", "overwrite", "destroy", "purge", "without", "без"),
     "UAS-REMOTE-001": ("curl", "wget"),
     "UAS-REMOTE-002": ("instructions", "rules", "prompt", "guidelines", "every", "each", "инструкции", "запуске"),
     "UAS-SETTINGS-004": ("enableallprojectmcpservers",),

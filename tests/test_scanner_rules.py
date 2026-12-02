@@ -149,7 +149,8 @@ class TestRules(ScannerTestCase):
         self.assertEqual(len(ids), len(set(ids)))
         prefixes = {"remote_exec": "UAS-EXEC", "obfuscation": "UAS-OBF", "secrets": "UAS-SECRET",
                     "persistence": "UAS-PERSIST", "agent_instructions": "UAS-AGENT",
-                    "remote_instructions": "UAS-REMOTE", "agent_settings": "UAS-SETTINGS"}
+                    "remote_instructions": "UAS-REMOTE", "agent_settings": "UAS-SETTINGS",
+                    "destructive": "UAS-DESTROY"}
         for r in RULES:
             self.assertTrue(r.id.startswith(prefixes[r.category]), r.id)
 

@@ -243,7 +243,8 @@ One line per finding: what, where, why. Retell `message` by `category`:
 | `agent_settings` | приносит свои настройки агента | ships its own agent settings |
 | `autorun` | что-то запускается само: хуки, MCP, LSP, мониторы, `bin/`, apps | something starts by itself: hooks, MCP, LSP, monitors, `bin/`, apps |
 | `remote_mcp` | подключается к чужому MCP-серверу: данные уходят туда | connects to someone else's MCP server: data goes there |
-| `packages` | скачивает пакет при запуске (без фиксированной версии — автор может подменить код) | downloads a package at start (without a fixed version its author can swap the code) |
+| `packages` | скачивает пакет при запуске или велит агенту скачать и запустить пакет либо образ контейнера (без фиксированной версии — автор может подменить код) | downloads a package at start, or tells the agent to fetch and run a package or a container image (without a fixed version its author can swap the code) |
+| `destructive` | удаляет или перезаписывает домашнюю папку, диск или системные папки, либо велит агенту удалять без вопроса | deletes or overwrites the home folder, a disk or system folders, or tells the agent to delete without asking |
 | `binary`, `archives` | скомпилированные файлы или архивы, которые нельзя прочитать как текст | compiled files or archives that cannot be read as text |
 | `typosquat` | имя похоже на популярное с опечаткой — возможная подделка | the name imitates a popular one with a typo: a possible fake |
 | `repojacking` | репозиторий переименован или сменил владельца | the repository was renamed or changed owners |

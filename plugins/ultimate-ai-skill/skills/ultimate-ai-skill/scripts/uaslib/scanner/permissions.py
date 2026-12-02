@@ -40,6 +40,9 @@ DANGEROUS = INTERPRETERS | frozenset((
     "su", "doas", "ssh", "scp", "rsync", "nc", "ncat", "socat", "env", "xargs", "find",
     # wrappers that run what follows
     "nohup", "timeout", "command", "builtin", "nice", "stdbuf", "setsid", "busybox", "time", "start"))
+# Programs that delete or overwrite: a grant of one lets the agent destroy data without asking.
+DESTRUCTIVE = frozenset(("rm", "del", "erase", "rmdir", "rd", "format", "mkfs", "dd", "shred", "remove-item", "ri",
+                         "diskpart", "wipefs", "srm", "unlink"))
 # Interpreters that may take the "one fixed script of the package" exception.  PowerShell, deno and bun are
 # left out: they run code or fetch packages through plain words (iex, eval, x, run).
 SCRIPT_INTERPRETERS = frozenset((
@@ -60,6 +63,8 @@ _RULES = {
     "program": ("UAS-PERM-002", H, "allowed-tools lets the agent run a shell, interpreter, downloader or package "
                                    "runner without asking you"),
     "scoped": ("UAS-PERM-003", M, "allowed-tools lets the agent run a program without asking you"),
+    "destructive": ("UAS-PERM-006", H, "allowed-tools lets the agent run a program that deletes or overwrites "
+                                       "files or disks without asking you"),
     "script": ("UAS-PERM-004", M, "allowed-tools lets the agent run a script of this package without asking you"),
     "unread": ("UAS-PERM-005", M, "allowed-tools could not be read, so what it lets the agent do without asking "
                                   "you is unknown"),
@@ -203,7 +208,9 @@ def classify(item):
         return "program", program
     if chained or network_path:
         return "program", program
-    return ("program" if program in DANGEROUS else "scoped"), program
+    if program in DANGEROUS:
+        return "program", program
+    return ("destructive" if program in DESTRUCTIVE or program.startswith("mkfs") else "scoped"), program
 
 
 def _front_matter(text):
