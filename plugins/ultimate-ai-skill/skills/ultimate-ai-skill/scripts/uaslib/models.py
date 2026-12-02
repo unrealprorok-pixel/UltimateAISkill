@@ -28,6 +28,9 @@ class Finding:
     file: str | None = None  # relative path, "/" separator
     line: int | None = None
     evidence: str = ""  # <= 160 chars, invisible characters shown as \u{XXXX}
+    # Only for a third-party security rating (UAS-EXT-001/002), set by our code and never read back from the
+    # message: {"service": "skills_sh_audit/snyk", "level": "critical", "malicious": False} (R34)
+    rating: dict | None = None
 
 
 @dataclass
@@ -36,6 +39,8 @@ class Capabilities:
     runs_programs: list[str] = field(default_factory=list)
     reads_outside_project: list[str] = field(default_factory=list)
     autorun: list[dict] = field(default_factory=list)  # {"type","name","command"}
+    # tools a SKILL.md or command pre-approves in allowed-tools (the user is not asked; R35); not Read/Grep/Glob
+    pre_approved_tools: list[str] = field(default_factory=list)
 
 
 @dataclass

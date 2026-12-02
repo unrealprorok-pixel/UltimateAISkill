@@ -517,22 +517,27 @@ def parse_risk_flags(flags) -> list[tuple[str, str]]:
     out = []
     for item in items if isinstance(items, list) else []:
         source, _sep, level = item.partition(":") if isinstance(item, str) else ("", "", "")
-        if _SOURCE_ID.match(source) and level in ("low", "medium", "high", "critical"):
+        if _SOURCE_ID.match(source) and level in ("low", "medium", "high", "critical", "malicious"):
             out.append((source, level))
     return out
 
 
-_SEVERITY = {"high": Severity.HIGH, "critical": Severity.CRITICAL}
-_RULE = {"high": "UAS-EXT-001", "critical": "UAS-EXT-002"}
+_SEVERITY = {"high": Severity.HIGH, "critical": Severity.CRITICAL, "malicious": Severity.CRITICAL}
+_RULE = {"high": "UAS-EXT-001", "critical": "UAS-EXT-002", "malicious": "UAS-EXT-002"}
 
 
-def _rating_finding(source: str, level: str, subject: str = "") -> Finding | None:
-    """A finding for a ``high`` or ``critical`` rating; None for everything else (ruling R28)."""
+def _rating_finding(source: str, level: str, subject: str = "", service: str | None = None) -> Finding | None:
+    """A finding for a ``high`` or ``critical`` rating; None for everything else (ruling R28). ``service`` is
+    the structured identity of who said it (R34); the verdict counts distinct services, never message text."""
     if level not in _SEVERITY:
         return None
     return Finding(_RULE[level], _SEVERITY[level], "third_party",
-                   "%s rates this %s as %s risk" % (source, "skill" if source != "claudepluginhub" else "plugin", level),
-                   evidence=clean_text(subject, 120))
+                   "%s rates this %s as %s risk" % (source, "skill" if source != "claudepluginhub" else "plugin",
+                                                    "critical" if level == "malicious" else level)
+                   + (" and calls it malicious" if level == "malicious" else ""),
+                   evidence=clean_text(subject, 120),
+                   rating={"service": service or source, "level": "critical" if level == "malicious" else level,
+                           "malicious": level == "malicious"})
 
 
 def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: list | None = None) -> list[Finding]:
@@ -577,7 +582,8 @@ def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: 
                 if level not in _SEVERITY or key in seen or len(seen) >= AUDIT_MAX_FINDINGS:
                     continue
                 seen.add(key)
-                f = _rating_finding("skills.sh audit (%s)" % auditor, level, skill if skill in names else "")
+                f = _rating_finding("skills.sh audit (%s)" % auditor, level, skill if skill in names else "",
+                                    service="skills_sh_audit/%s" % auditor)
                 if f is not None:
                     findings.append(f)
         except Exception as e:

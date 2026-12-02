@@ -184,7 +184,9 @@ MAX_CATALOG_ITEMS = 20_000  # items read from the aitmpl catalog (2,100 today)
 ENVELOPE_KEYS = ("results", "data", "items", "listings", "components")
 RISK_LEVELS = {"low": "low", "info": "low", "informational": "low", "medium": "medium", "moderate": "medium",
                "high": "high", "danger": "high", "dangerous": "high", "unsafe": "high", "fail": "high",
-               "failed": "high", "critical": "critical", "severe": "critical", "malicious": "critical"}
+               "failed": "high", "critical": "critical", "severe": "critical",
+               # an explicit malware label (R34): the one rating word that gives red on its own
+               "malicious": "malicious", "malware": "malicious"}
 
 
 def _items(data, depth: int = 0):

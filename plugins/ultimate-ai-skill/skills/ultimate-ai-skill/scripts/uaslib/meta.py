@@ -37,6 +37,7 @@ from .scanner import manifests, name_findings, rejected_finding, typosquat
 from .scanner.evasion import reveal
 from .scanner.files import INERT_MEDIA_EXT, kind_by_name
 from .targets import _OWNER, _REPO
+from .verdict import is_rating, red_findings
 
 OFFICIAL_MARKETPLACE = "claude-plugins-official"
 INDEX_URL = RAW + "/anthropics/claude-plugins-official/HEAD/.claude-plugin/marketplace.json"
@@ -656,7 +657,7 @@ def _mark(findings, inv, age, alternative) -> tuple[str, str]:
         notes.append("author account is %d days old" % age)
     if alternative:
         notes.append("also in the official marketplace as %s" % alternative)
-    severe = [f for f in findings if _RANK.get(f.severity, 3) >= 2]
+    severe = red_findings(findings)  # the one rule for red (R34): a single service's rating is not enough
     if severe:
         top = max(severe, key=lambda f: _RANK.get(f.severity, 3))
         where = top.file or top.evidence
@@ -679,6 +680,9 @@ def _mark(findings, inv, age, alternative) -> tuple[str, str]:
     mediums = [f for f in findings if f.severity == Severity.MEDIUM]
     if mediums:
         parts.append("medium risk: " + mediums[0].message)
+    rated = [f for f in findings if is_rating(f)]
+    if rated:  # one service only (more would be red): yellow, and say who
+        parts.append("rated risky by one service, not confirmed: " + rated[0].message)
     if parts or unread:  # the unread-components note is a clause of its own, never part of "Has ..."
         clauses = ["Has " + ", ".join(parts)] if parts else []
         clauses.append(PRELIMINARY)

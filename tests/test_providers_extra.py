@@ -559,7 +559,7 @@ class MetaWiringTest(_Wiring):
         base = self.check("https://github.com/acme/xl", routes)
         self.assertEqual(base["mark"], "green")  # without the lookup: only text
         res = self.check("https://github.com/acme/xl", routes, third_party_http=True)
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "yellow")  # R34: one service is not enough for red
         self.assertIn("skills.sh", res["reason"])
         self.assertEqual([(f.category, f.severity) for f in res["findings"] if f.category == "third_party"],
                          [("third_party", Severity.CRITICAL)])
@@ -577,6 +577,9 @@ class MetaWiringTest(_Wiring):
         res = self.check("https://github.com/acme/xl", routes, third_party_http=True)
         self.assertEqual(res["mark"], "yellow")
         routes = self.routes(files=files, audit=audit_body("high", skill="xl"), hub={"items": []})
+        self.assertEqual(self.check("https://github.com/acme/xl", routes, third_party_http=True)["mark"], "yellow")
+        two = {"xl": {"snyk": {"risk": "high"}, "socket": {"risk": "high"}}}  # two services: red (R34)
+        routes = self.routes(files=files, audit=two, hub={"items": []})
         self.assertEqual(self.check("https://github.com/acme/xl", routes, third_party_http=True)["mark"], "red")
 
     def test_meta_lookup_failure_is_a_warning_and_the_check_still_works(self):
@@ -616,7 +619,7 @@ class FetchWiringTest(_Wiring):
         self.assertEqual(loaded.meta_findings, meta.meta_findings)
         report = scanner.scan(quarantine.files_dir(qid), kind=loaded.kind, rejected=loaded.rejected,
                               extra_findings=loaded.meta_findings)
-        self.assertEqual(report.verdict.value, "red")
+        self.assertEqual(report.verdict.value, "yellow")  # R34: one service's rating
         plain = scanner.scan(quarantine.files_dir(qid), kind=loaded.kind, rejected=loaded.rejected)
         self.assertEqual(plain.verdict.value, "green")  # our own scan alone finds nothing
 
@@ -684,8 +687,10 @@ class CliWiringTest(_Wiring):
         self.assertEqual(code, 0, out)
         self.assertNotIn("warnings", out)
         code, scan = self.run_cli(routes, "scan", out["quarantine_id"])
-        self.assertEqual(scan["verdict"], "red")
-        self.assertTrue([f for f in scan["findings"] if f["category"] == "third_party"])
+        self.assertEqual(scan["verdict"], "yellow")  # R34: one service's rating
+        rated = [f for f in scan["findings"] if f["category"] == "third_party"]
+        self.assertEqual([(f["rating"]["service"], f["rating"]["level"]) for f in rated],
+                         [("skills_sh_audit/snyk", "critical")])
 
     def test_fetch_reports_lookup_warnings(self):
         routes = self.routes(extra={audit_url("acme/xl", ["xl"]): HttpError("down", 503, "u")})
@@ -699,7 +704,7 @@ class CliWiringTest(_Wiring):
         routes = self.routes(audit=audit_body("high", skill="xl"), hub={"items": []})
         code, out = self.run_cli(routes, "meta", "https://github.com/acme/xl")
         self.assertEqual(code, 0, out)
-        self.assertEqual(out["mark"], "red")
+        self.assertEqual(out["mark"], "yellow")
 
 
 if __name__ == "__main__":
