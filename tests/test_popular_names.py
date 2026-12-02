@@ -8,16 +8,106 @@ from tests.helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import typosquat  # noqa: E402
 
-OLD_NAMES = ("algorithmic-art", "brand-guidelines", "canvas-design", "doc-coauthoring", "docx", "frontend-design",
-             "internal-comms", "mcp-builder", "pdf", "pptx", "skill-creator", "slack-gif-creator", "theme-factory",
-             "web-artifacts-builder", "webapp-testing", "xlsx", "claude-api", "find-skills", "agent-browser",
-             "vercel-react-best-practices", "web-design-guidelines", "hyperframes", "remotion-best-practices",
-             "superpowers", "brainstorming", "systematic-debugging", "test-driven-development", "writing-plans")
+OLD_NAMES = {
+    "algorithmic-art": "anthropics",
+    "brand-guidelines": "anthropics",
+    "canvas-design": "anthropics",
+    "doc-coauthoring": "anthropics",
+    "docx": "anthropics",
+    "frontend-design": "anthropics",
+    "internal-comms": "anthropics",
+    "mcp-builder": "anthropics",
+    "pdf": "anthropics",
+    "pptx": "anthropics",
+    "skill-creator": "anthropics",
+    "slack-gif-creator": "anthropics",
+    "theme-factory": "anthropics",
+    "web-artifacts-builder": "anthropics",
+    "webapp-testing": "anthropics",
+    "xlsx": "anthropics",
+    "claude-api": "anthropics",
+    "claude-md-management": "anthropics",
+    "claude-code-setup": "anthropics",
+    "code-review": "anthropics",
+    "code-simplifier": "anthropics",
+    "commit-commands": "anthropics",
+    "feature-dev": "anthropics",
+    "hookify": "anthropics",
+    "plugin-dev": "anthropics",
+    "pr-review-toolkit": "anthropics",
+    "security-guidance": "anthropics",
+    "ralph-loop": "anthropics",
+    "skill-development": "anthropics",
+    "agent-sdk-dev": "anthropics",
+    "explanatory-output-style": "anthropics",
+    "learning-output-style": "anthropics",
+    "mcp-server-dev": "anthropics",
+    "session-report": "anthropics",
+    "find-skills": "vercel-labs",
+    "agent-browser": "vercel-labs",
+    "vercel-react-best-practices": "vercel-labs",
+    "web-design-guidelines": "vercel-labs",
+    "hyperframes": "heygen-com",
+    "remotion-best-practices": "remotion-dev",
+    "superpowers": "obra",
+    "brainstorming": "obra",
+    "systematic-debugging": "obra",
+    "test-driven-development": "obra",
+    "writing-plans": "obra",
+    "skill-vetter": "openclaw",
+    "self-improving-agent": "openclaw",
+    "gog": "openclaw",
+    "wacli": "openclaw"
+}
+
+OLD_BRANDS = {
+    "clawhub": {
+        "owner": [
+            "openclaw"
+        ],
+        "exact": True
+    },
+    "polymarket": {
+        "owner": [
+            "polymarket"
+        ],
+        "exact": True
+    },
+    "claude": {
+        "owner": [
+            "anthropics",
+            "anthropic"
+        ],
+        "exact": False
+    },
+    "codex": {
+        "owner": [
+            "openai"
+        ],
+        "exact": False
+    },
+    "anthropic": {
+        "owner": [
+            "anthropics",
+            "anthropic"
+        ],
+        "exact": False
+    },
+    "openai": {
+        "owner": [
+            "openai"
+        ],
+        "exact": False
+    }
+}
 
 # ordinary names that sat next to a generated popular name and were flagged high (reviewer probes)
 ORDINARY = ["cloud-security", "sample-plugin", "example_plugin", "ruff-lsp", "rust-lsp", "fsharp-lsp", "clang-lsp",
             "lua-ls", "ai-image-generator", "ai-video-generator", "nlp-analysis", "gis-analysis", "media-ui",
-            "grill-it", "skill-me", "enterprise-research", "example-plugin", "theme-examples", "project-artifact"]
+            "grill-it", "skill-me", "enterprise-research", "project-management", "products-management",
+            "project-design", "outlook-mail", "pdf-reviewer", "reddit-automator", "twitter-automator",
+            "credit-automation", "academic-guide", "math-pro", "build-web-api", "build-tvos-apps",
+            "customers-support"]
 
 
 class ShippedPopularNames(unittest.TestCase):
@@ -32,13 +122,13 @@ class ShippedPopularNames(unittest.TestCase):
                 self.assertTrue(f is None or f.severity.value != "high", f and f.message)
 
     def test_old_names_and_brands_are_kept(self):
-        for n in OLD_NAMES:
-            self.assertIn(n, self.names)
-        self.assertEqual(self.brands["clawhub"], {"owner": ["openclaw"], "exact": True})
-        self.assertEqual(len(self.brands), 6)
+        for n, owner in OLD_NAMES.items():
+            self.assertEqual(self.names.get(n), owner, n)
+        self.assertEqual(len(OLD_NAMES), 49)
+        self.assertEqual(dict(self.brands), OLD_BRANDS)
 
     def test_true_positives_still_fire(self):
-        for name in ("superpowrs", "skill-creatr", "clawhub-tools", "frontend-desgin"):
+        for name in ("superpowrs", "skill-creatr", "clawhub-tools", "frontend-desgin", "hyperframes-cl1", "hyperframes-regisrty", "setup-matt-pocock-skils"):
             with self.subTest(name=name):
                 f = typosquat.check(name, "someone", self.names, self.brands)
                 self.assertIsNotNone(f)

@@ -204,49 +204,22 @@ def corpus_names(http, gh):
     return corpus, notes
 
 
-# Distinctiveness (see the module notes): a name is worth protecting only when ordinary neighbours of it are not
-# real names. An exact copy is never flagged, so a generic name adds almost no protection and many false findings.
-GENERIC_PARTS = {"example", "examples", "sample", "samples", "template", "templates", "project", "theme", "themes"}
-INFLECTIONS = [("generation", "generator", "generate"), ("analysis", "analyzer", "analytics"),
-               ("search", "research", "searcher"), ("security", "secure", "secured"), ("review", "reviewer"),
-               ("management", "manager", "manage"), ("design", "designer"), ("research", "search")]
-FAMILIES = [("claude", "cloud", "clause"), ("example", "sample", "template"), ("codex", "code", "codec")]
-LSP_FAMILY = ("-lsp", "-ls")
-ACRONYMS = {"cli", "pdf", "ios", "web", "mcp", "api", "sdk", "css", "sql", "aws", "gcp", "php", "ide", "gpu"}
+# Ruling R37: an ADDED name is kept only when it identifies one product, i.e. one of its parts is a coined or brand
+# word (not an ordinary English word and not a generic platform/tool name). Purely descriptive names
+# (product-management, pdf-viewer, build-web-apps) and <platform>-<generic> names (outlook-email, twitter-automation)
+# are dropped: an exact copy is never flagged, so they protect almost nothing and turn ordinary neighbours red
+# (project-management, outlook-mail, reddit-automator ...). The list is reviewed by hand; add a part only for a
+# real, distinctive product or author name.
+BRAND_PARTS = {"hyperframes", "heygen", "remotion", "superpowers", "clawhub", "openclaw", "pocock", "cowork",
+               "wacli", "vercel"}
 
 
-def variants(name):
-    """Ordinary neighbours of ``name``: common inflections of a part, sibling-family words, and a language-server
-    spelling of any ``<x>-lsp`` name."""
-    parts = name.split("-")
-    out = set()
-    for i, part in enumerate(parts):
-        for group in INFLECTIONS + FAMILIES:
-            if part in group:
-                for other in group:
-                    if other != part:
-                        out.add("-".join(parts[:i] + [other] + parts[i + 1:]))
-    return out
-
-
-def distinctive(name, names, brands):
-    """(ok, why): False for generic parts, very short parts, the lsp family, or a name with an ordinary neighbour
-    that the detector would flag as a typo of it."""
-    from uaslib.scanner import typosquat
-    parts = name.split("-")
-    if name.endswith(LSP_FAMILY):
-        return False, "language-server family (<lang>-lsp neighbours are real names)"
-    if any(p in GENERIC_PARTS for p in parts):
-        return False, "generic part"
-    if any(len(p) <= 3 and p not in ACRONYMS for p in parts):
-        return False, "a part of 3 letters or fewer that is not a known acronym (neighbours at distance 1 are common)"
-    probe = dict(names)
-    probe[name] = "someone-else"
-    for v in sorted(variants(name)):
-        f = typosquat.check(v, "unrelated", probe, brands)
-        if f is not None and f.severity.value == "high" and ("'%s' by" % name) in f.message:
-            return False, "neighbour %s would be flagged" % v
-    return True, ""
+def distinctive(name):
+    """(ok, why): True only when a part of ``name`` is in BRAND_PARTS."""
+    hit = sorted(set(name.split("-")) & BRAND_PARTS)
+    if hit:
+        return True, "coined/brand part: " + ", ".join(hit)
+    return False, "no coined/brand part (purely descriptive or platform + generic word)"
 
 
 def count_high(names, brands, corpus):
@@ -311,8 +284,10 @@ def main(argv) -> int:
                 added[n] = o
     skipped = []
     for n in list(added):
-        ok, why = distinctive(n, data["names"], data["brands"])
-        if not ok:
+        ok, why = distinctive(n)
+        if ok:
+            print("kept %s (%s)" % (n, why))
+        else:
             skipped.append((n, why))
             names.pop(n, None)
             added.pop(n)
@@ -352,6 +327,9 @@ def main(argv) -> int:
     print("owners without a verification hint:", unverified_owners)
     (scratch / "owners.json").write_text(json.dumps({"results": results, "added": added, "conflicts": conflicts,
                                                      "notes": notes + notes2}, indent=1), encoding="utf-8")
+    if a.write and not corpus:
+        print("refusing --write: the noise gate had no corpus (fail closed)", file=sys.stderr)
+        return 2
     if a.write:
         data["names"] = names  # existing order kept, new names appended; brands and the comment stay as they are
         with open(DATA, "w", encoding="utf-8", newline="\n") as fh:
