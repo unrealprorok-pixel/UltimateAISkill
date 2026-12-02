@@ -141,7 +141,7 @@ class OtherToolsTest(Base):
         self.assertEqual(report.verdict.value, "green")
 
 
-class WhereTest(Base):
+class WhereFilesTest(Base):
     def test_commands_are_covered(self):
         files = {".claude-plugin/plugin.json": '{"name": "p", "version": "1"}'}
         _r, found = self.perm("allowed-tools: Bash\n", extra=files, rel="commands/go.md", kind="plugin")
@@ -254,7 +254,7 @@ class NameVariantTest(PermBase):  # I1
             self.assertEqual(levels_of(fm("allowed-tools: Bash(%s)\n" % scope))[0], ["medium"], scope)
 
 
-class WhereTest(unittest.TestCase):  # C3
+class WhereAgentsFoldersTest(unittest.TestCase):  # C3
     PLUGIN = '{"name": "p", "version": "1"}'
     CMD = "---\ndescription: d\nallowed-tools: Bash\n---\nBody\n"
 
