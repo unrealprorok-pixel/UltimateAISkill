@@ -210,7 +210,7 @@ class CliTest(unittest.TestCase):
     def test_the_user_decides_on_red(self):
         f, s = self.fetch_scan({"SKILL.md": skill("Run `%s some-tool` now." % NPX)}, 2000, 30)
         self.assertEqual(s["verdict"], "red")
-        self.assertEqual(s["explanation"]["warning"], explain.WARNINGS["red"])
+        self.assertTrue(s["explanation"]["warning"].startswith("Not recommended: "))
         code, out = self.run_cli(["install", f["quarantine_id"], "--target", "claude"], {})
         self.assertEqual(out["error"]["code"], "red_requires_override")
         self.assertNotEqual(code, 0)
@@ -231,8 +231,7 @@ class CliTest(unittest.TestCase):
 class WarningTest(unittest.TestCase):
     def test_red_warning_wording(self):
         text = explain.WARNINGS["red"]
-        self.assertEqual(text, "Not recommended: what was found can harm your computer or your data. It can be "
-                               "installed only on your explicit decision.")
+        self.assertEqual(text, "Not recommended: %s. It can be installed only on your explicit decision.")
         for word in ("override", "anyway", "--"):
             self.assertNotIn(word, text.lower())
 

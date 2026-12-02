@@ -148,7 +148,7 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
 - `fetch '<link or folder>' [--ref '<sha>']`: into the quarantine: `quarantine_id`, `files_dir`,
   `kind`, `sha`, `tree_hash`, `official`, `rejected[]`.
 - `scan <qid>`: `verdict`, `findings[]`, `capabilities`, `text_only`, `stats`, `explanation` (🟡/🔴
-  only): `why` (1 to 3 reasons, most severe first) and the fixed `warning`; you show both (below).
+  only): `why` (1 to 3 reasons), `categories` (kinds of danger) and the `warning` built from them; show all.
 - `show <qid> '<relative path>'`: one file as untrusted text: `content`, `truncated`, `binary`.
 - `raise <qid> --to yellow --reason '<why>'` (or `--to red`): `verdict`.
 - `pin <qid>`: fixes unpinned package versions: `patches[]`, `unpinnable[]`, `remaining[]`,
@@ -202,16 +202,16 @@ the app asks the user for permission once more.
       Pivot tables, import from 1C.
       Reviews: a Habr article (praises the 1C import), 2 bug complaints in issues.
       Why 🟡: has code files that run on your computer (3 files).
-      ⚠ Caution: install only if you trust the author and you really need what is listed above.
+      ⚠ Caution: contains code that runs on your computer. Install only if you trust the author and you really need it.
    3. sheets-magic — created 3 days ago, no reviews   🔴 MCP server without a fixed version
       Why 🔴: downloads a package at start without a fixed version (.mcp.json).
-      ⛔ Not recommended: what was found can harm your computer or your data. It can be installed only on your explicit decision.
+      ⛔ Not recommended: downloads and runs code that its author can swap at any time. It can be installed only on your explicit decision.
    Which one should I check and install?
    ```
 
    **Every 🟡 and 🔴 in a list always gets two more lines:** «Почему 🟡: …» / «Почему 🔴: …» with
-   every item of the candidate's `explanation.why`, then `explanation.warning` as «⚠ …» / «⛔ …». In
-   the user's language (Russian wording: verdict guide), never shortened or softened or left out.
+   every item of the candidate's `explanation.why`, then `explanation.warning` as «⚠ …» / «⛔ …», which names each kind of danger (`categories`). In
+   the user's language (Russian wording: verdict guide), never shortened or softened or left out, never dropping a kind of danger.
 
 8. The chosen one goes to "Deep check", then "Installing".
 
@@ -307,7 +307,7 @@ searches without a token (15 with one), so it may come back partial (see "GitHub
      What it can do: runs libreoffice; nothing starts automatically.
      Why 🟡:
      • has code or commands that run on your computer
-     ⚠ Caution: install only if you trust the author and you really need what is listed above.
+     ⚠ Caution: contains code that runs on your computer. Install only if you trust the author and you really need it.
      This is a risk assessment, not a guarantee.
    Install into: Claude Code / Codex / both?
    ```

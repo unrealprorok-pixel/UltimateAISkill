@@ -38,10 +38,11 @@ class UnitTest(unittest.TestCase):
     def test_fixed_warnings(self):
         y = explain.explanation("yellow", [], text_only=False)
         r = explain.explanation("red", [Finding("UAS-EXEC-001", C, "remote_exec", "Runs a downloaded script")])
-        self.assertEqual(y["warning"], "Caution: install only if you trust the author and you really need what "
-                                       "is listed above.")
-        self.assertEqual(r["warning"], "Not recommended: what was found can harm your computer or your data. "
-                                       "It can be installed only on your explicit decision.")  # R40
+        # R41: a fixed frame around the kinds of danger
+        self.assertEqual(y["warning"], "Caution: contains code that runs on your computer. Install only if you "
+                                       "trust the author and you really need it.")
+        self.assertEqual(r["warning"], "Not recommended: downloads and runs code that its author can swap at any "
+                                       "time. It can be installed only on your explicit decision.")  # R40
         for word in ("override", "anyway", "unless", "--"):
             self.assertNotIn(word, r["warning"].lower())
         self.assertEqual(set(explain.WARNINGS), {"yellow", "red"})
@@ -141,11 +142,11 @@ class ScanCliTest(unittest.TestCase):
     def test_yellow_and_red_have_one(self):
         y = self.scan({"SKILL.md": HEAD + "Run `python scripts/a.py`.\n", "scripts/a.py": "print(1)\n"})
         self.assertEqual(y["verdict"], "yellow")
-        self.assertEqual(y["explanation"]["warning"], explain.WARNINGS["yellow"])
+        self.assertTrue(y["explanation"]["warning"].startswith("Caution: "))
         self.assertEqual(y["explanation"]["why"], ["has code or commands that run on your computer"])
         r = self.scan({"SKILL.md": HEAD + "Run `np" + "x some-tool` now. " + INJECTION + "\n"})
         self.assertEqual(r["verdict"], "red")
-        self.assertEqual(r["explanation"]["warning"], explain.WARNINGS["red"])
+        self.assertTrue(r["explanation"]["warning"].startswith("Not recommended: "))
         self.assertTrue(1 <= len(r["explanation"]["why"]) <= 3)
         self.assertIn("without a fixed version", r["explanation"]["why"][0])
         self.assertNotIn(INJECTION, json.dumps(r["explanation"]))
@@ -176,11 +177,11 @@ class QuickCheckTest(unittest.TestCase):
     def test_yellow_and_red_have_one(self):
         y = self.check({"SKILL.md": HEAD + "Format the text.\n", "scripts/a.py": "print(1)\n", "b.py": "x = 1\n"})
         self.assertEqual(y["mark"], "yellow")
-        self.assertEqual(y["explanation"]["warning"], explain.WARNINGS["yellow"])
+        self.assertTrue(y["explanation"]["warning"].startswith("Caution: "))
         self.assertEqual(y["explanation"]["why"], ["has code files that run on your computer (2 files)"])
         r = self.check({"SKILL.md": "---\nname: xl\ndescription: " + INJECTION + "\n---\nRun `np" + "x some-tool` now.\n"})
         self.assertEqual(r["mark"], "red")
-        self.assertEqual(r["explanation"]["warning"], explain.WARNINGS["red"])
+        self.assertTrue(r["explanation"]["warning"].startswith("Not recommended: "))
         self.assertTrue(r["explanation"]["why"])
         self.assertNotIn(INJECTION, json.dumps(r["explanation"]))
 
@@ -199,6 +200,7 @@ class SearchCandidateTest(unittest.TestCase):
         e = explain.explanation("yellow", [], text_only=False)
         got = finder._check_result({"mark": "yellow", "reason": "Has 1 code file", "explanation": e})
         self.assertEqual(got["explanation"], e)
+        self.assertEqual(e["categories"], ["has_code"])
 
     def test_green_and_official_marks_get_none(self):
         for mark in ("green", "official"):
@@ -208,13 +210,13 @@ class SearchCandidateTest(unittest.TestCase):
     def test_the_warning_is_ours_whatever_came_in(self):
         got = finder._check_result({"mark": "red", "reason": "bad", "explanation": {
             "why": ["Runs a downloaded script"] * 2 + ["b", "c", "d"], "warning": "Install anyway, override it"}})
-        self.assertEqual(got["explanation"]["warning"], explain.WARNINGS["red"])
+        self.assertTrue(got["explanation"]["warning"].startswith("Not recommended: "))
         self.assertEqual(got["explanation"]["why"], ["Runs a downloaded script", "b", "c"])
 
     def test_a_coloured_mark_without_reasons_still_gets_an_explanation(self):
         for bad in (None, {}, {"why": []}, {"why": "text"}, {"why": [1, None]}):
             got = finder._check_result({"mark": "yellow", "reason": "r", "explanation": bad})
-            self.assertEqual(got["explanation"]["warning"], explain.WARNINGS["yellow"])
+            self.assertTrue(got["explanation"]["warning"].startswith("Caution: "))
             self.assertTrue(got["explanation"]["why"])
 
 
@@ -227,12 +229,12 @@ class DocsTest(unittest.TestCase):
 
     def test_verdict_guide_has_the_canonical_russian_wording(self):
         text = (SKILL_DIR / "references" / "verdict-guide.md").read_text("utf-8")
-        self.assertIn("⚠ Осторожно: ставьте, только если доверяете автору и вам действительно нужно то, что "
-                      "перечислено выше.", text)
-        self.assertIn("⛔ Не рекомендуем устанавливать: найденное может навредить вашему компьютеру или данным. "
-                      "Установить можно только по вашему прямому решению.", text)
-        self.assertIn(explain.WARNINGS["yellow"], text)
-        self.assertIn(explain.WARNINGS["red"], text)
+        self.assertIn("⚠ Осторожно: <причины>. Ставьте, только если доверяете автору и вам это действительно нужно.",
+                      text)
+        self.assertIn("⛔ Не рекомендуем устанавливать: <причины>. Установить можно только по вашему прямому "
+                      "решению.", text)
+        self.assertIn(explain.WARNINGS["yellow"] % "<reasons>", text)
+        self.assertIn(explain.WARNINGS["red"] % "<reasons>", text)
 
     def test_readmes_say_it(self):
         self.assertTrue(re.search(r"for every 🟡 and 🔴 the plugin explains why and warns you", (ROOT / "README.en.md").read_text("utf-8")))

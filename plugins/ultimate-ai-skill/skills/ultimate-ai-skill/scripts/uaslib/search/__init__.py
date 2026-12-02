@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
-from ..explain import MAX_WHY, WARNINGS
+from ..explain import MAX_WHY, WARNINGS, clean_categories, warning
 from ..http import RateLimited
 from ..models import Candidate, RepoRef
 from ..official import is_official_repo, load_official
@@ -335,8 +335,9 @@ def _check_result(result) -> dict | None:
         given = result.get("explanation")
         why = given.get("why") if isinstance(given, dict) and isinstance(given.get("why"), list) else []
         why = list(dict.fromkeys(clean_text(w, 240) for w in why if isinstance(w, str) and w.strip()))[:MAX_WHY]
+        kinds = clean_categories(given.get("categories") if isinstance(given, dict) else None)
         out["explanation"] = {"why": why or [out["reason"] or "the quick check gave no reason"],
-                              "warning": WARNINGS[out["mark"]]}
+                              "categories": kinds, "warning": warning(out["mark"], kinds)}
     return out
 
 

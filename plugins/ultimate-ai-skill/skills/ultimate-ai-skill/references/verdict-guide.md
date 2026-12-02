@@ -42,11 +42,11 @@ RU:
    Сводные таблицы, импорт из 1С.
    Отзывы: статья на Хабре (хвалят импорт из 1С), в issues 2 жалобы на баги.
    Почему 🟡: есть файлы с кодом, который выполняется на вашем компьютере (3 файла).
-   ⚠ Осторожно: ставьте, только если доверяете автору и вам действительно нужно то, что перечислено выше.
+   ⚠ Осторожно: содержит код, который запускается на вашем компьютере. Ставьте, только если доверяете автору и вам это действительно нужно.
 3. sheets-magic — создан 3 дня назад, отзывов нет    🔴 MCP-сервер без фиксированной версии
    Почему 🔴: при запуске скачивает пакет без фиксированной версии: автор может подменить код
    в любой момент (.mcp.json).
-   ⛔ Не рекомендуем устанавливать: найденное может навредить вашему компьютеру или данным. Установить можно только по вашему прямому решению.
+   ⛔ Не рекомендуем устанавливать: скачивает и запускает код, который автор может подменить в любой момент. Установить можно только по вашему прямому решению.
 Какой проверить и установить?
 ```
 
@@ -60,25 +60,47 @@ Found 3 skills for working with Excel:
    Pivot tables, import from 1C.
    Reviews: a Habr article (praises the 1C import), 2 bug complaints in issues.
    Why 🟡: has code files that run on your computer (3 files).
-   ⚠ Caution: install only if you trust the author and you really need what is listed above.
+   ⚠ Caution: contains code that runs on your computer. Install only if you trust the author and you really need it.
 3. sheets-magic — created 3 days ago, no reviews     🔴 MCP server without a fixed version
    Why 🔴: downloads a package at start without a fixed version: its author can change the code
    at any time (.mcp.json).
-   ⛔ Not recommended: what was found can harm your computer or your data. It can be installed only on your explicit decision.
+   ⛔ Not recommended: downloads and runs code that its author can swap at any time. It can be installed only on your explicit decision.
 Which one should I check and install?
 ```
 
 ### Why and the warning (every 🟡 and 🔴)
 
 The script gives `explanation` for every yellow and red verdict or mark: in `scan`, in `meta` and in
-`quick_check` of a search candidate. `why` is 1 to 3 reasons, the most severe first; `warning` is a
-fixed text. Both are always shown, in the user's language, never shortened or softened. Retell each
-`why` item fully; the warning has one wording per language:
+`quick_check` of a search candidate. `why` is 1 to 3 detailed reasons, the most severe first;
+`categories` is up to 3 kinds of danger; `warning` names those kinds in a fixed frame. All of it is
+always shown, in the user's language, never shortened or softened, never dropping a kind of danger.
+
+The frame of the warning (`<причины>` / `<reasons>`: the phrases of `categories`, joined with ";"):
 
 | | RU | EN (`explanation.warning`) |
 |---|---|---|
-| 🟡 | «⚠ Осторожно: ставьте, только если доверяете автору и вам действительно нужно то, что перечислено выше.» | "⚠ Caution: install only if you trust the author and you really need what is listed above." |
-| 🔴 | «⛔ Не рекомендуем устанавливать: найденное может навредить вашему компьютеру или данным. Установить можно только по вашему прямому решению.» | "⛔ Not recommended: what was found can harm your computer or your data. It can be installed only on your explicit decision." |
+| 🟡 | «⚠ Осторожно: <причины>. Ставьте, только если доверяете автору и вам это действительно нужно.» | "⚠ Caution: <reasons>. Install only if you trust the author and you really need it." |
+| 🔴 | «⛔ Не рекомендуем устанавливать: <причины>. Установить можно только по вашему прямому решению.» | "⛔ Not recommended: <reasons>. It can be installed only on your explicit decision." |
+
+The kinds of danger (`explanation.categories`), with the one wording per language:
+
+| id | RU | EN |
+|---|---|---|
+| `new_author` | «автор — новый пользователь без истории» | "the author is a new user with no history" |
+| `malicious_code` | «возможно, вредоносные строки кода» | "possibly malicious lines of code" |
+| `agent_instructions` | «неподобающие инструкции для вашего агента (IDE)» | "inappropriate instructions for your agent (IDE)" |
+| `swappable_installer` | «скачивает и запускает код, который автор может подменить в любой момент» | "downloads and runs code that its author can swap at any time" |
+| `secrets` | «обращается к паролям и ключам» | "reaches for passwords and keys" |
+| `data_exfiltration` | «может отправлять ваши данные на сторонние адреса» | "may send your data to outside addresses" |
+| `runs_commands` | «позволяет агенту запускать команды без вашего вопроса» | "lets the agent run commands without asking you" |
+| `lookalike_name` | «имя похоже на известный скилл другого автора — возможная подделка» | "its name imitates a known skill by another author" |
+| `third_party_rating` | «другие сервисы проверки считают его опасным» | "other security services rate it as dangerous" |
+| `popular_but_updates` | «популярный, от проверенного автора, но его инструмент скачивается заново при каждом запуске» | "popular, from an established author, but its tool is downloaded fresh on every launch" |
+| `network` | «обращается к сторонним адресам» | "connects to outside addresses" |
+| `unchecked` | «часть содержимого не удалось проверить» | "part of it could not be checked" |
+| `has_code` | «содержит код, который запускается на вашем компьютере» | "contains code that runs on your computer" |
+| `agent_review` | «ваш агент при собственной проверке повысил риск» | "the agent's own review raised the risk" |
+| `other` | «другие рискованные находки» | "other risky findings" |
 
 In a list: one line «Почему 🟡: …» / «Почему 🔴: …» under the candidate, then the warning line. In the
 deep check: a block «Почему 🟡» / «Почему 🔴» after the finding lines, one `why` item per line, then
@@ -150,7 +172,7 @@ the question.
     автоматически ничего не запускается.
     Почему 🟡:
     • есть код или команды, которые выполняются на вашем компьютере
-    ⚠ Осторожно: ставьте, только если доверяете автору и вам действительно нужно то, что перечислено выше.
+    ⚠ Осторожно: содержит код, который запускается на вашем компьютере. Ставьте, только если доверяете автору и вам это действительно нужно.
     Это оценка риска, а не гарантия: ни один сканер не находит всё.
   Установить в: Claude Code / Codex / оба?
   ```
@@ -163,7 +185,7 @@ the question.
     nothing starts automatically.
     Why 🟡:
     • has code or commands that run on your computer
-    ⚠ Caution: install only if you trust the author and you really need what is listed above.
+    ⚠ Caution: contains code that runs on your computer. Install only if you trust the author and you really need it.
     This is a risk assessment, not a guarantee: no scanner catches everything.
   Install into: Claude Code / Codex / both?
   ```
@@ -183,7 +205,7 @@ the question.
     Почему 🔴:
     • при запуске скачивает пакет без фиксированной версии: автор может подменить код в любой момент (.mcp.json)
     • просит агента что-то установить или запустить скрытно (SKILL.md)
-    ⛔ Не рекомендуем устанавливать: найденное может навредить вашему компьютеру или данным. Установить можно только по вашему прямому решению.
+    ⛔ Не рекомендуем устанавливать: скачивает и запускает код, который автор может подменить в любой момент. Установить можно только по вашему прямому решению.
     Это оценка риска, а не гарантия: ни один сканер не находит всё.
   Не советую ставить. Могу поискать безопасную альтернативу для той же задачи.
   ```
@@ -195,7 +217,7 @@ the question.
     Why 🔴:
     • downloads a package at start without a fixed version: its author can change the code at any time (.mcp.json)
     • asks the agent to install or run something covertly (SKILL.md)
-    ⛔ Not recommended: what was found can harm your computer or your data. It can be installed only on your explicit decision.
+    ⛔ Not recommended: downloads and runs code that its author can swap at any time. It can be installed only on your explicit decision.
     This is a risk assessment, not a guarantee: no scanner catches everything.
   I advise against installing it. I can look for a safer alternative for the same task.
   ```

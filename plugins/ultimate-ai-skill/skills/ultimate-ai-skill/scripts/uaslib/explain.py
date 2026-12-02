@@ -1,6 +1,6 @@
 """Why a verdict or a quick mark is yellow or red, and the warning that goes with it (ruling R39).
 
-``explanation()`` gives ``{"why": [...], "warning": "..."}`` for yellow and red, None for anything
+``explanation()`` gives ``{"why": [...], "categories": [...], "warning": "..."}`` for yellow and red, None for anything
 else.  It is built by this code from what the verdict rests on (``verdict.red_findings``, the rating
 rules of R34, the medium findings, the file inventory), so the agent cannot forget or soften it.
 
@@ -9,8 +9,9 @@ messages, counts and cleaned file names go in: never the evidence of a finding, 
 other text of the candidate.  A message or a name that does not look like ours is replaced by the
 rule id or left out.
 
-``warning`` is a fixed text per colour.  The red one says the decision is the user's and offers no
-way around it.
+``categories`` holds up to three kinds of danger (ids of ``REASONS``), the most severe first, and
+``warning`` is built from them: a fixed frame per colour around the phrases of that one table (R41).
+The red one says the decision is the user's and offers no way around it.
 """
 import re
 
@@ -18,12 +19,75 @@ from .models import Severity
 from .verdict import (corroborating_findings, is_rating, rating_services, ratings_make_red, red_findings,
                       severity_of)
 
-WARNINGS = {
-    "yellow": "Caution: install only if you trust the author and you really need what is listed above.",
-    # R40: the decision is the user's; the text says so without inviting it
-    "red": "Not recommended: what was found can harm your computer or your data. It can be installed only on "
-           "your explicit decision.",
+# ---- the kinds of danger a warning names (R41) -------------------------------------------------------
+# One table: the phrases of every warning come from here and from nowhere else.
+REASONS = {
+    "new_author": "the author is a new user with no history",
+    "malicious_code": "possibly malicious lines of code",
+    "agent_instructions": "inappropriate instructions for your agent (IDE)",
+    "swappable_installer": "downloads and runs code that its author can swap at any time",
+    "secrets": "reaches for passwords and keys",
+    "data_exfiltration": "may send your data to outside addresses",
+    "runs_commands": "lets the agent run commands without asking you",
+    "lookalike_name": "its name imitates a known skill by another author",
+    "third_party_rating": "other security services rate it as dangerous",
+    "popular_but_updates": "popular, from an established author, but its tool is downloaded fresh on every launch",
+    "network": "connects to outside addresses",
+    "unchecked": "part of it could not be checked",
+    "has_code": "contains code that runs on your computer",
+    "agent_review": "the agent's own review raised the risk",
+    "other": "other risky findings",
 }
+# The family of a finding is its ``category``; this maps each family to a kind of danger.  A family that
+# is not here is "other": it is never dropped.
+_BY_CATEGORY = {
+    "author": "new_author",
+    "remote_exec": "swappable_installer", "packages": "swappable_installer", "remote_mcp": "swappable_installer",
+    "remote_instructions": "swappable_installer",
+    "obfuscation": "malicious_code", "evasion": "malicious_code", "persistence": "malicious_code",
+    "binary": "malicious_code", "agent_settings": "malicious_code",
+    "hidden_text": "malicious_code", "destructive": "malicious_code",  # in an instruction file: see below
+    "agent_instructions": "agent_instructions",
+    "secrets": "secrets", "exfiltration": "data_exfiltration", "network": "network",
+    "permissions": "runs_commands", "autorun": "has_code",
+    "typosquat": "lookalike_name", "third_party": "third_party_rating", "unscannable": "unchecked",
+}
+# Rules whose kind differs from their family's.
+_BY_RULE = {"UAS-PKG-018": "popular_but_updates", "UAS-DESTROY-002": "agent_instructions"}
+_TEXT_FOR_AGENT = (".md", ".mdx", ".txt", ".rst", ".adoc")
+_TEMPLATES = {
+    "yellow": "Caution: %s. Install only if you trust the author and you really need it.",
+    # R40: the decision is the user's; the text says so without inviting it
+    "red": "Not recommended: %s. It can be installed only on your explicit decision.",
+}
+WARNINGS = _TEMPLATES  # the colours that carry an explanation
+MAX_CATEGORIES = 3
+
+
+def category_of(finding) -> str:
+    """The kind of danger of one finding, from its rule and family (and, for hidden text and destructive
+    commands, whether the file is one the agent reads as instructions)."""
+    if finding.rule in _BY_RULE:
+        return _BY_RULE[finding.rule]
+    kind = _BY_CATEGORY.get(finding.category, "other")
+    if finding.category in ("hidden_text", "destructive") and isinstance(finding.file, str) \
+            and finding.file.lower().endswith(_TEXT_FOR_AGENT):
+        return "agent_instructions"
+    return kind
+
+
+def warning(colour, categories) -> str:
+    """The warning of a colour that names each kind of danger; unknown ids are read as "other"."""
+    ids = list(dict.fromkeys(c if c in REASONS else "other" for c in categories or ()))[:MAX_CATEGORIES] or ["other"]
+    return _TEMPLATES[colour] % "; ".join(REASONS[c] for c in ids)
+
+
+def clean_categories(categories) -> list:
+    """Known category ids only, in order, without repeats, at most MAX_CATEGORIES (never empty)."""
+    ids = [c if isinstance(c, str) and c in REASONS else "other" for c in (categories if isinstance(categories, list) else ())]
+    return list(dict.fromkeys(ids))[:MAX_CATEGORIES] or ["other"]
+
+
 MAX_WHY = 3
 _MAX_ITEM = 240
 _ORDER = {Severity.LOW: 0, Severity.MEDIUM: 1, Severity.HIGH: 2, Severity.CRITICAL: 3}
@@ -157,4 +221,15 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         why.append("the agent's own review raised the verdict to %s" % colour if raised == colour
                    else "the check could not confirm that it is only text")
     why = list(dict.fromkeys(w[:_MAX_ITEM] for w in why))[:MAX_WHY]
-    return {"why": why, "warning": WARNINGS[colour]}
+    # the kinds of danger: what makes it red first, then the rest of medium and above, most severe first
+    severe = red_findings(findings) if colour == "red" else []
+    rest = [f for f in findings if f not in severe and _ORDER[severity_of(f)] >= 1]
+    ranked = sorted(severe, key=lambda f: -_ORDER[severity_of(f)]) + sorted(rest, key=lambda f: (
+        -_ORDER[severity_of(f)], f.rule in _LEAST))
+    kinds = [category_of(f) for f in ranked]
+    if text_only is False or inventory_runs(inventory):
+        kinds.append("has_code")
+    if raised == colour and not kinds:
+        kinds.append("agent_review")
+    kinds = clean_categories(kinds)
+    return {"why": why, "categories": kinds, "warning": warning(colour, kinds)}
