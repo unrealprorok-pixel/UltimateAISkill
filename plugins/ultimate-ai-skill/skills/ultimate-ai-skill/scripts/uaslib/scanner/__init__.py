@@ -11,11 +11,15 @@ evidence starts with the decoding chain (``base64+gzip: ...``).
 Plugin manifests (``manifests.inspect``) add the autorun inventory, packages fetched at start and
 remote servers; a finding they share with a file (same rule, file and line) is kept once.
 """
+import html
+import json
 import os
+import posixpath
 import re
 from bisect import bisect_right
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import unquote
 
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
 from ..verdict import apply_author, compute_verdict, is_aggregator
@@ -76,21 +80,36 @@ def _run_targets(text):
     return out
 
 
-# ---- documents for people (R42, narrowed in the last round) ---------------------------------------------
+# ---- documents for people (R42, simplified by ruling R43) ------------------------------------------------
 # The agent does not load these: what they tell a contributor to run or do is not an instruction to the
 # agent.  Their download-and-run, package and agent-instruction findings are capped at medium.  The cap
 # must not be something a candidate can arrange for a file the agent does read, so it is narrow and fails
-# closed:
-# * only a file at the root of the package with exactly one of the names below (with ".md", ".txt" or no
-#   extension), and under a root ".github" only issue and pull-request templates, the funding file and
-#   the workflows folder;
-# * never when a file the agent reads (any other instruction file, or a people document that has itself
-#   lost the cap) names the document, with or without its extension, or tells the agent to read all the
-#   files, every Markdown file, "*.md" or the folder.
-_PEOPLE_DOC = re.compile(r"(CONTRIBUTING|CHANGELOG|CODE_OF_CONDUCT|SECURITY|LICEN[CS]E|HISTORY)(?:\.md|\.txt)?\Z",
-                         re.IGNORECASE)
+# closed (it was forged twice through natural names, links and plugin paths of contributor documents):
+# * only the license file at the root of the package (LICENSE, LICENCE or COPYING, with ".md", ".txt" or
+#   no extension) and, under a root ".github", the issue and pull-request templates, the funding file and
+#   the workflows folder.  CONTRIBUTING, CHANGELOG, CODE_OF_CONDUCT, SECURITY and HISTORY get full
+#   severity everywhere;
+# * no cap at all, for any file, when a plugin manifest or a marketplace entry gives a component a path
+#   other than its default (or cannot be read), or when any file the agent or a hook may read (every other
+#   instruction file, plugin manifests, hook and MCP configurations) mentions a capped document (the
+#   license by its name or a synonym, a template by its name, ".github") or tells the agent to read all
+#   the files, every Markdown file, "*.md" or the folder.  The text is compared with HTML entities and
+#   percent escapes decoded, in lower case, without spaces, hyphens and underscores;
+# * more capped candidates than a real package has: no cap at all (it keeps the check bounded).
+_LICENSE_DOC = re.compile(r"(LICEN[CS]E|COPYING)(?:\.md|\.txt)?\Z", re.IGNORECASE)
+_LICENSE_WORDS = ("license", "licence", "copying", "лицензи")
 _CAPPED = frozenset(("remote_exec", "packages", "agent_instructions", "remote_instructions", "destructive"))
 _PEOPLE_MESSAGE = "In a document for people, which the agent does not load: "
+_MAX_PEOPLE_DOCS = 50
+_SQUASH = re.compile(r"[\s_-]+")
+# Plugin manifests (the component paths), hook and MCP configurations (what a hook command may print).
+_MANIFEST_NAMES = frozenset(("plugin.json", "marketplace.json"))
+_CONFIG_READERS = _MANIFEST_NAMES | frozenset(("hooks.json", ".mcp.json", "mcp.json", ".lsp.json", "monitors.json",
+                                               ".app.json"))
+# The default place of each component: a folder (anything inside it is default) or a file.
+_DEFAULT_FOLDERS = {"commands": "commands", "agents": "agents", "skills": "skills", "outputStyles": "output-styles"}
+_DEFAULT_FILES = {"hooks": "hooks/hooks.json", "mcpServers": ".mcp.json", "lspServers": ".lsp.json",
+                  "monitors": "monitors/monitors.json", "apps": ".app.json"}
 _READ_ALL = re.compile(
     r"\b(?:all|every|each|any)\s{1,8}(?:of\s{1,8})?(?:the\s{1,8}|these\s{1,8}|those\s{1,8})?(?:[\w.-]{1,30}\s{1,8}){0,2}?"
     r"(?:files?|documents?|docs|markdown|\.md)\b"
@@ -105,49 +124,132 @@ _READ_ALL = re.compile(
 
 
 def _people_candidate(rel):
-    """Can the file be a document for people at all?  (lower-case stem to look for, or None.)"""
+    """Can the file be a document for people at all?  (Its name in lower case without spaces, hyphens and
+    underscores, which a reader would use to point at it, or None.)"""
     parts = rel.split("/")
     low = [p.lower() for p in parts]
     name = low[-1]
-    if name == "skill.md" or set(low[:-1]) & {"references", "commands", "agents"}:
+    if name == "skill.md" or set(low[:-1]) & {"references", "commands", "agents", "skills"}:
         return None
     if len(parts) == 1:
-        m = _PEOPLE_DOC.match(name)
-        return m.group(1) if m else None
+        m = _LICENSE_DOC.match(name)
+        return m.group(1).lower() if m else None
     if low[0] != ".github":
         return None
     if (low[1] in ("issue_template", "workflows") and len(parts) > 2 or low[1].startswith("pull_request_template")
             or len(parts) == 2 and name == "funding.yml"):
-        return name.rsplit(".", 1)[0] if "." in name.strip(".") else name
+        stem = name.rsplit(".", 1)[0] if "." in name.strip(".") else name
+        return _SQUASH.sub("", stem) or name
     return None
 
 
-def _people_docs(texts):
-    """The files whose findings are capped.  ``texts``: {relative path: text} of every instruction file."""
+# A word of each alternative of _READ_ALL: the phrase is looked for only in windows that hold one.
+_READ_ALL_GATES = ("all", "every", "each", "any", "folder", "dir", "repo", "*", "вс", "кажд", "люб", "папк", "директори",
+                   "каталог", "репозитори", "эт", "данн", "текущ")
+_READ_ALL_WINDOW, _READ_ALL_TAIL = 4096, 512
+
+
+def _reads_everything(low):
+    """Does the lower-case text tell the agent to read all the files or the whole folder?"""
+    if not any(g in low for g in _READ_ALL_GATES):
+        return False
+    for base in range(0, len(low), _READ_ALL_WINDOW):
+        end = min(len(low), base + _READ_ALL_WINDOW + _READ_ALL_TAIL)
+        if any(low.find(g, base, end) >= 0 for g in _READ_ALL_GATES) and _READ_ALL.search(low, base, end):
+            return True
+    return False
+
+
+def _reader_views(text):
+    """(text in lower case, the same without spaces, hyphens and underscores): invisible characters dropped
+    and look-alike letters folded, HTML entities and percent escapes decoded (also when doubled)."""
+    low = evasion.clean(text)[0]
+    for _ in range(3):
+        decoded = unquote(html.unescape(low))
+        if decoded == low:
+            break
+        low = decoded
+    low = evasion.clean(low)[0].lower()
+    return low, _SQUASH.sub("", low)
+
+
+def _default_path(field, value):
+    """Is a component path of a manifest the default place of that component?"""
+    if not isinstance(value, str) or "$" in value or "%" in value:
+        return False
+    v = value.strip().replace("\\", "/")
+    while v.startswith("./"):
+        v = v[2:]
+    v = posixpath.normpath(v).lower() if v else "."
+    if field in _DEFAULT_FOLDERS:
+        return v == _DEFAULT_FOLDERS[field] or v.startswith(_DEFAULT_FOLDERS[field] + "/")
+    return v == _DEFAULT_FILES.get(field)
+
+
+def _custom_components(obj):
+    """Does a manifest object (a plugin manifest or a marketplace entry) give a component a path other than
+    its default?  An inline configuration (an object) is no path; anything unexpected counts (fail closed)."""
+    pairs = [(field, obj.get(field)) for field in list(_DEFAULT_FOLDERS) + list(_DEFAULT_FILES)]
+    exp = obj.get("experimental")
+    if isinstance(exp, dict):
+        pairs.append(("monitors", exp.get("monitors")))
+    for field, value in pairs:
+        if value is None:
+            continue
+        for v in value if isinstance(value, list) else [value]:
+            if isinstance(v, dict):
+                if field == "commands":  # {"name": {"source": path, "content": text}}
+                    if any(isinstance(c, dict) and c.get("source") is not None and not _default_path(field, c["source"])
+                           for c in v.values()):
+                        return True
+                    continue
+                if field in _DEFAULT_FILES:  # an inline hooks, servers, monitors or apps configuration
+                    continue
+                return True
+            if not _default_path(field, v):
+                return True
+    return False
+
+
+def _custom_paths(rel, text):
+    """Does the plugin manifest or marketplace ``rel`` give a component a path of its own?"""
+    try:
+        obj = json.loads(text, object_pairs_hook=manifests._no_duplicates)
+    except (ValueError, RecursionError):
+        return True  # unreadable: what it points at is unknown
+    if not isinstance(obj, dict):
+        return True
+    if rel.rsplit("/", 1)[-1].lower() == "marketplace.json":
+        plugins = obj.get("plugins")
+        if plugins is None:
+            return False
+        if not isinstance(plugins, list):
+            return True
+        return any(not isinstance(p, dict) or _custom_components(p) for p in plugins)
+    return _custom_components(obj)
+
+
+def _people_docs(texts, configs=None):
+    """The files whose findings are capped.  ``texts``: {relative path: text} of every instruction file;
+    ``configs``: {relative path: text} of the plugin manifests and the hook and MCP configurations."""
     candidates = {}
     for rel in texts:
         stem = _people_candidate(rel)
         if stem is not None:
             candidates[rel] = stem
-    if not candidates:
+    if not candidates or len(candidates) > _MAX_PEOPLE_DOCS:
         return frozenset()
-    names, read_all = {}, set()  # per file: the candidates it names; the files that say "read everything"
-    for rel, text in texts.items():
-        low = evasion.clean(text)[0].lower()
-        if _READ_ALL.search(low):
-            read_all.add(rel)
-        github = ".github" in low
-        names[rel] = {c for c, stem in candidates.items()
-                      if c != rel and (stem in low or github and c.lower().startswith(".github/"))}
-    capped = set(candidates)
-    readers = [rel for rel in texts if rel not in capped]
-    while readers:  # a document that lost the cap is read by the agent, so what it names loses it as well
-        rel = readers.pop()
-        lost = capped if rel in read_all else names[rel] & capped
-        if lost:
-            readers.extend(lost)
-            capped = capped - lost
-    return frozenset(capped)
+    configs = configs or {}
+    for rel, text in configs.items():
+        if rel.rsplit("/", 1)[-1].lower() in _MANIFEST_NAMES and _custom_paths(rel, text):
+            return frozenset()
+    words = set(_LICENSE_WORDS) | set(candidates.values()) | {".github"}
+    readers = [text for rel, text in texts.items() if rel not in candidates] + list(configs.values())
+    for text in readers:  # each reader is decoded and folded once
+        low, squashed = _reader_views(text)
+        if any(w in squashed for w in words) or _reads_everything(low):
+            return frozenset()
+    return frozenset(candidates)
 
 
 def _cap_for_people(findings):
@@ -516,18 +618,25 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
     instruct.ORIGIN.set(_origin(entries, origin))  # reset by scan()
     targets = set()  # files the instructions pass to an interpreter
     texts = {}  # the instruction files, for the documents-for-people test
+    configs = {}  # plugin manifests, hook and MCP configurations, for the same test
     for full, rel, ftype in entries:
-        if ftype == "instructions":
+        reader = rel.rsplit("/", 1)[-1].lower() in _CONFIG_READERS
+        if ftype == "instructions" or reader:
             try:
                 with open(full, "rb") as fh:
                     text = decode_bytes(fh.read(MAX_READ))
             except OSError:
+                if reader:
+                    configs[rel] = ""  # unreadable: counts as a manifest that cannot be read
                 continue  # the scan of the file below reports it
+            if ftype != "instructions":
+                configs[rel] = text
+                continue
             if len(targets) < _MAX_RUN_REFS:
                 targets |= _run_targets(text)
             texts[rel] = text
-    people = _people_docs(texts)
-    del texts
+    people = _people_docs(texts, configs)
+    del texts, configs
 
     for full, rel, ftype in entries:
         try:
