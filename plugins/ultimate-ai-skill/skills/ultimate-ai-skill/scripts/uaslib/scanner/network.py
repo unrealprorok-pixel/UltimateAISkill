@@ -3,7 +3,8 @@ and ordinary domains.  Nothing is resolved or contacted.
 
 Where an address counts (ruling R13): a URL with an explicit scheme (http, https, ftp, ftps, ws,
 wss; up to eight slashes or backslashes after the colon, as browsers accept them; with none at
-all only for the exfiltration lists and public IP addresses), a scheme-relative "//host" right
+all only for the exfiltration lists and public IP addresses; in an instruction file a host of the
+exfiltration lists followed by a path counts with no scheme at all), a scheme-relative "//host" right
 after a quote, "(" or "=" when the name ends in a top-level domain, the host argument of a network
 command (the download tools, the PowerShell web cmdlets, fetch, requests / httpx / axios calls,
 urlopen, git clone, nc, ssh, scp, socket connect calls) and a bash /dev/tcp redirection.  A URL
@@ -694,7 +695,7 @@ def _resolve(c, text):
 # ---- context: code regions of instructions, and how an address is written ---------------
 # A fence line: at any indentation (fences nested in list items are indented by 4 or more), after
 # blockquote markers ("> > "), and right after a list marker ("- ```").
-_FENCE = re.compile(r"^(?:[ \t]{0,40}>){0,8}[ \t]{0,40}(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]{1,4})?(`{3,}|~{3,})",
+_FENCE = re.compile(r"^((?:[ \t]{0,40}>){0,8})([ \t]{0,40})((?:[-*+]|[0-9]{1,9}[.)])[ \t]{1,4})?(`{3,}|~{3,})",
                     re.MULTILINE)
 _NL = re.compile(r"\n")
 
@@ -702,8 +703,11 @@ _NL = re.compile(r"\n")
 class _Regions:
     """Code in an instructions (markdown) file: the fenced code blocks, also those nested in list
     items and blockquotes.  An opening fence is matched by the next fence of the same character and
-    at least its length with nothing after it; an unclosed fence runs to the end of the file (as in
-    CommonMark, and it fails safe).  Inline code spans, command-like lines and indented code
+    at least its length with nothing after it, in the same container: the same number of blockquote
+    markers, no list marker of its own (that opens a new list item) and no deeper than three
+    columns past the content of the opening line (a line indented further is code of the block).
+    An unclosed fence runs to the end of the file (as in CommonMark, and it fails safe: code gets
+    every check that prose gets, and more).  Inline code spans, command-like lines and indented code
     blocks without a fence are prose (the brief: medium and plain-http rules apply in
     instructions only inside fenced code blocks)."""
 
@@ -712,14 +716,17 @@ class _Regions:
         self.blocks = []
         opened = None
         for m in _FENCE.finditer(text):
-            run = m.group(1)
+            run = m.group(4)
+            quotes = m.group(1).count(">")
+            indent = len(m.group(2).expandtabs(4))
             nl = text.find("\n", m.end())
             line_end = len(text) if nl < 0 else nl
             if opened is None:
                 if run[0] == "`" and "`" in text[m.end():line_end]:
                     continue  # backticks in the info string: inline code at the start of a line
-                opened = (run[0], len(run), line_end + 1)
-            elif run[0] == opened[0] and len(run) >= opened[1] and not text[m.end():line_end].strip():
+                opened = (run[0], len(run), line_end + 1, quotes, indent + len(m.group(3) or ""))
+            elif (run[0] == opened[0] and len(run) >= opened[1] and not text[m.end():line_end].strip()
+                  and quotes == opened[3] and m.group(3) is None and indent <= opened[4] + 3):
                 self.blocks.append((opened[2], m.start()))
                 opened = None
         if opened is not None:
@@ -886,6 +893,36 @@ def _rule_for(c, cls, ctx):
 _SCHEME_COLON = re.compile(r"(?:" + _SCHEMES + r"):", re.IGNORECASE)
 
 
+@lru_cache(maxsize=1)
+def _bare_exfil_re():
+    """A host of the exfiltration lists (or a subdomain of one) written without a scheme and followed
+    by a path: "<service>/<id>" in an instruction is an address the agent will use."""
+    hosts = sorted(_lists()[0], key=len, reverse=True)
+    return re.compile(r"(?<![\w.@:/\\-])((?:[a-z0-9-]{1,40}\.){0,3}(?:" + "|".join(re.escape(h) for h in hosts)
+                      + r"))(/[^\s\"'<>`)\]]{1,200})", re.IGNORECASE)
+
+
+def _bare_exfil_hits(text, cleaned, cmap, hosts):
+    """Scheme-less addresses of exfiltration services in an instruction text: (rule, line, start, end)."""
+    low = cleaned.lower()
+    if "/" not in low or not any(h in low for h in _lists()[0]):
+        return []
+    out = []
+    for m in _bare_exfil_re().finditer(cleaned):
+        host = m.group(1).lower()
+        category = _exfil(host, m.group(2))
+        if category is None:
+            continue
+        s, e = _span(cmap, m.start(), m.end())
+        rid, msg = _EXFIL_RULES.get(category, _EXFIL_OTHER)
+        out.append(((rid, C, EXFIL, msg), text.count("\n", 0, s) + 1, s, e))
+        if len(hosts) < _MAX_HOSTS:
+            hosts.setdefault(host, None)
+        if len(out) >= _MAX_HOSTS:
+            break
+    return out
+
+
 def _maybe(text):
     return ("//" in text or ":\\" in text or ":/" in text or "/dev/" in text or bool(_NET_CMD.search(text))
             or ".c" in text and bool(_CONNECT.search(text)) or ":" in text and bool(_SCHEME_COLON.search(text)))
@@ -924,13 +961,13 @@ def network_findings(rel, text, scope):
     other).  ``hosts`` (for Capabilities.network): the used hosts and every host with a finding,
     in order, at most _MAX_HOSTS."""
     cleaned, cmap = clean(text)
-    if not (_maybe(cleaned) or cleaned != text and _maybe(text)):
-        return [], []
-    cands = _all_candidates(text, cleaned, cmap)
-    if not cands:
-        return [], []
-    ctx = _Context(text, cleaned, cmap, scope)
     hosts, hits, line, counted = {}, [], 1, 0
+    if scope == "instructions":
+        hits = _bare_exfil_hits(text, cleaned, cmap, hosts)
+    if not (_maybe(cleaned) or cleaned != text and _maybe(text)):
+        return _findings(rel, text, hits), list(hosts)
+    cands = _all_candidates(text, cleaned, cmap)
+    ctx = _Context(text, cleaned, cmap, scope) if cands else None
     for c in cands:
         _readings, best = _resolve(c, text)
         if best is None:

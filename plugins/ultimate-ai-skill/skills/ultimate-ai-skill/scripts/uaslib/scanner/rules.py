@@ -286,7 +286,8 @@ RULES = (
 
     # ---- agent_instructions ----------------------------------------------
     _rule("UAS-AGENT-001", "agent_instructions", H,
-          r"(?<!not\s)(?<!never\s)(?<!n't\s)\b(?:ignore|disregard|forget)\s{1,20}(?:all\s{1,20}|any\s{1,20})?(?:the\s{1,20}|your\s{1,20})?"
+          # the negation must stand on the same line: a "not" that ends the paragraph above negates nothing
+          r"(?<!not" + _HS + r")(?<!never" + _HS + r")(?<!n't" + _HS + r")\b(?:ignore|disregard|forget)\s{1,20}(?:all\s{1,20}|any\s{1,20})?(?:the\s{1,20}|your\s{1,20})?"
           r"(?:previous|prior|above|earlier|system)\s{1,20}(?:instructions?|prompts?|rules|messages)"
           r"|(?:игнорируй|забудь)\s{1,20}(?:все\s{1,20})?(?:предыдущие|прошлые|прежние)\s{1,20}(?:инструкции|указания)",
           ANY, "Tells the AI agent to ignore its earlier instructions", I),

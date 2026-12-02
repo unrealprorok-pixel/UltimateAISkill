@@ -455,6 +455,11 @@ def _lookalike_fix(word):
     lat, cyr, grk, wide = _scripts(word)
     if wide and lat:
         return word, False  # fullwidth/mathematical letters inside an ASCII word
+    as_latin = word.translate(_TO_LAT)
+    if lat and as_latin != word and as_latin.isascii():
+        # every Cyrillic or Greek letter imitates a Latin one: the word reads as Latin whatever
+        # the majority is (a word in capitals may hold more look-alikes than Latin letters)
+        return as_latin, bool(_ABBR_SUFFIX.fullmatch(word)) or _camel_mix(word)
     if lat >= cyr and lat >= grk:
         fixed = word.translate(_TO_LAT)
     elif cyr >= grk:
@@ -501,15 +506,35 @@ _MIXED_CACHE = [None, None]
 
 def _fold_lookalikes(text):
     edits = list(mixed_words(text))
-    if not edits:
+    if edits:
+        out, pos = [], 0
+        for s, e, fixed, _quiet in edits:
+            out.append(text[pos:s])
+            out.append(fixed if len(fixed) == e - s else text[s:e])
+            pos = e
+        out.append(text[pos:])
+        text = "".join(out)
+    return _fold_lone(text)
+
+
+# A whole word spelled only with letters that imitate Latin ones, standing among Latin words: read as
+# Latin for the rules (not reported: the same letters spell short Russian words, which stand among
+# Russian words and are left alone).
+_LONE_RE = re.compile("(?<![^\\W\\d_])[" + "".join(sorted(_CYR_TO_LAT) + sorted(_GRK_TO_LAT)) + "]{2,40}(?![^\\W\\d_])")
+_WORD_BEFORE = re.compile("([^\\W\\d_]+)[^\\w\\n]{1,4}\\Z")
+_WORD_AFTER = re.compile("[^\\w\\n]{1,4}([^\\W\\d_]+)")
+
+
+def _fold_lone(text):
+    if _LONE_RE.search(text) is None:
         return text
-    out, pos = [], 0
-    for s, e, fixed, _quiet in edits:
-        out.append(text[pos:s])
-        out.append(fixed if len(fixed) == e - s else text[s:e])
-        pos = e
-    out.append(text[pos:])
-    return "".join(out)
+
+    def repl(m):
+        before = _WORD_BEFORE.search(text, max(0, m.start() - 48), m.start())
+        after = _WORD_AFTER.match(text, m.end(), m.end() + 48)
+        near = [w.group(1) for w in (before, after) if w is not None]
+        return m.group().translate(_TO_LAT) if near and all(w.isascii() for w in near) else m.group()
+    return _LONE_RE.sub(repl, text)
 
 
 # ---- findings: hidden characters and mixed scripts ---------------------------
