@@ -36,7 +36,7 @@ from .http import HttpError, RateLimited
 from .models import Finding, Severity
 from .official import is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
-from .scanner import instruction_findings, manifests, name_findings, rejected_finding, typosquat
+from .scanner import instruct, instruction_findings, manifests, name_findings, rejected_finding, typosquat
 from .scanner.evasion import reveal
 from .explain import explanation
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
@@ -545,7 +545,7 @@ def _named_files(rel: str, data: bytes, listing) -> tuple:
     return configs, mds, None
 
 
-def _components(gh, owner: str, repo: str, sha: str, files, root: Path) -> tuple:
+def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str = "") -> tuple:
     """Mirror into ``root`` the files manifests.inspect reads, with their relative paths, and run it
     there: (findings, kind as scan() detects it, automatic entries, every component read).
 
@@ -605,11 +605,15 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path) -> tuple
     except Exception as exc:  # fail closed: what starts automatically is unknown
         return findings + [_unread("", type(exc).__name__)], kind, 1, complete
     seen = {(f.rule, f.file, f.line) for f in found}
+    # whose packages are the candidate's own (R38b): the repository we asked about and the folder of the
+    # skill, plus the names of the SKILL.md files read here -- the same Origin scan() builds
+    origin = instruct.origin(owner, repo, [sub.rsplit("/", 1)[-1]] if sub else (), (
+        (rel, decode_bytes(data)) for rel, data in copied.items() if rel.rsplit("/", 1)[-1].lower() == "skill.md"))
     for rel in mds:  # the text of the components read: the scan's own instruction checks
         if rel not in copied or not rel.lower().endswith((".md", ".mdx")):
             continue
         try:
-            more = instruction_findings(rel, decode_bytes(copied[rel]))
+            more = instruction_findings(rel, decode_bytes(copied[rel]), origin)
         except Exception as exc:  # fail closed, as scan() does for a file it fails on
             more = [_unread(rel, type(exc).__name__)]
         for f in more:
@@ -813,7 +817,7 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         files = [(e.path[len(prefix):], e) for e in entries
                  if e.type == "blob" and e.path.startswith(prefix) and len(e.path) > len(prefix)]
         with tempfile.TemporaryDirectory(prefix="uas-meta-") as tmp:
-            found, kind, autorun, complete = _components(gh, ref.owner, ref.repo, sha, files, Path(tmp))
+            found, kind, autorun, complete = _components(gh, ref.owner, ref.repo, sha, files, Path(tmp), sub)
             found += fetched_name_findings(tmp, owner=ref.owner, repo=ref.repo, subpath=sub, official_list=lst,
                                            popular=popular, extra_names=[asked])
         out["inventory"] = inventory(files, kind)

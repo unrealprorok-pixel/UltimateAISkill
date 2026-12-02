@@ -4,7 +4,8 @@ An instruction file is text, but the agent does what it says.  Three linear pass
 text of an instruction file (evasion.clean: invisible characters dropped, look-alike letters folded):
 
 * packages, split by how the code arrives (ruling R38): a package RUNNER without an exact version
-  fetches fresh code and runs it every time (high; medium with an exact version); a one-time INSTALL
+  fetches fresh code and runs it every time (high; medium with an exact version, and medium when the
+  package is the author's own tool, ruling R38b: see Origin below); a one-time INSTALL
   of a named package from the official registry of its ecosystem is medium, pinned or not, and the
   finding names the package and the registry; an install from a web address, from git or from
   another index is high; a container image is medium, high when it is handed the home folder, the
@@ -21,13 +22,16 @@ SELF-SCAN SAFETY: no command line or web address is spelled out in this file; pr
 patterns are written with character classes.
 """
 import re
+from contextvars import ContextVar
+from dataclasses import dataclass
 
+from .. import frontmatter
 from ..models import Finding, Severity
 from . import manifests
 from .evasion import MAX_PER_RULE, clean, line_of, make_evidence
 from .network import _Regions
 
-__all__ = ["instruction_findings"]
+__all__ = ["instruction_findings", "Origin", "ORIGIN", "origin"]
 
 C, H, M = Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM
 
@@ -43,6 +47,9 @@ _RULES = {
     "install_url": ("UAS-PKG-017", H, "packages",
                     "Tells the agent to install a package from a web address, from git or from another index "
                     "instead of the official registry: what is there can change at any time"),
+    "own_runner": ("UAS-PKG-018", M, "packages",
+                   "Runs the author's own tool, downloaded fresh on every launch: the author can change it at any "
+                   "time"),
     "unknown": ("UAS-PKG-013", M, "packages",
                 "Tells the agent to install packages that this scan could not determine"),
     "image": ("UAS-PKG-014", M, "packages",
@@ -55,6 +62,67 @@ _RULES = {
     "clone_build": ("UAS-EXEC-009", H, "remote_exec",
                     "Clones a repository and then builds or installs it, which runs its code"),
 }
+
+# ---- whose package a runner starts (ruling R38b) ----------------------------------------------------
+# An unpinned runner is medium when the package is the author's own tool and high when it is anyone
+# else's.  "Own" is decided from our own context, fail closed: the repository the candidate was fetched
+# from and the folder of the skill (never read from the candidate's text), plus the names the candidate
+# gives its own skills (the front-matter name of a SKILL.md and the folder that holds it).  A package is
+# own when it has no scope and is named exactly as the repository or as one of those skills, or when its
+# scope is exactly the owner of the repository.  Nothing is stripped or guessed: a look-alike name, the
+# same name under another scope, a copy in someone else's repository are not own.
+_PLAIN_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,99}\Z")
+_MAX_SKILL_FILES = 50
+
+
+@dataclass(frozen=True)
+class Origin:
+    owner: str = ""
+    repo: str = ""
+    names: frozenset = frozenset()  # the repository name and the names of the candidate's skills
+
+
+ORIGIN = ContextVar("uas_origin", default=None)  # the Origin of the candidate being checked, or None
+
+
+def _name(value):
+    value = value.strip().lower() if isinstance(value, str) else ""
+    return value if _PLAIN_NAME.match(value) else None
+
+
+def origin(owner="", repo="", folders=(), skill_files=()):
+    """The Origin of a candidate.  ``owner`` / ``repo``: where it was fetched from (ours, verified; empty
+    for a local folder).  ``folders``: the folder names of the skill as we fetched it.  ``skill_files``:
+    (relative path, text) of the candidate's SKILL.md files: each adds its front-matter name and the
+    folder that holds it."""
+    names = {_name(repo)} | {_name(x) for x in folders}
+    for k, (rel, text) in enumerate(skill_files):
+        if k >= _MAX_SKILL_FILES:
+            break
+        parts = rel.replace("\\", "/").split("/")
+        if len(parts) >= 2:
+            names.add(_name(parts[-2]))
+        try:
+            names.add(_name(frontmatter.parse(text)[0].get("name")))
+        except Exception:  # an unreadable front matter names nothing
+            pass
+    return Origin(_name(owner) or "", _name(repo) or "", frozenset(n for n in names if n))
+
+
+def _own(spec) -> bool:
+    """Is the package of a runner the author's own tool?  Registry packages only."""
+    org = ORIGIN.get()
+    package = spec.get("package")
+    if org is None or spec.get("ecosystem") not in ("npm", "pypi") or not isinstance(package, str):
+        return False
+    package = package.lower()
+    if "://" in package or ":" in package:
+        return False
+    if package.startswith("@"):
+        scope, slash, rest = package[1:].partition("/")
+        return bool(slash and rest and org.owner and scope == org.owner and _PLAIN_NAME.match(rest))
+    return package in org.names
+
 
 _MAX_COMMANDS = 2000  # runner words and download commands looked at per text
 _SEGMENT = 400  # characters of one command line that are read
@@ -301,8 +369,10 @@ def _package_hits(t, regions):
                 else:
                     name = s["package"] if _SAFE_NAME.match(s["package"]) else "named in the evidence"
                     key = ("install", name, _REGISTRY.get(s["ecosystem"], "its registry"))
+            elif s["pinned"]:
+                key = "pinned"
             else:
-                key = "pinned" if s["pinned"] else "unpinned"
+                key = "own_runner" if _own(s) and not _from_elsewhere(s, words) else "unpinned"
             yield key, m.start(), m.start() + len(text)
 
 

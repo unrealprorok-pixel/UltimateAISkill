@@ -272,11 +272,32 @@ def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=Fa
     return findings
 
 
-def instruction_findings(rel, text):
+def instruction_findings(rel, text, origin=None):
     """Every check scan() runs on the text of one instruction file (rules, hidden characters, addresses,
     encoded blocks, commands the text tells the agent to run).  The quick check uses it on the Markdown
-    components it reads, so both go through one implementation."""
-    return _analyze(rel, text, "instructions", len(text))
+    components it reads, so both go through one implementation.  ``origin``: the ``instruct.Origin`` of
+    the candidate (whose packages are its own), as scan() builds it."""
+    token = instruct.ORIGIN.set(origin)
+    try:
+        return _analyze(rel, text, "instructions", len(text))
+    finally:
+        instruct.ORIGIN.reset(token)
+
+
+def _origin(entries, given):
+    """The Origin of the candidate: ``given`` is (owner, repo, folder names) from the caller's own
+    context, or None; the names of the candidate's own skills are read from its SKILL.md files."""
+    owner, repo, folders = given if given else ("", "", ())
+
+    def skill_files():
+        for full, rel, _ftype in entries:
+            if rel.rsplit("/", 1)[-1].lower() == "skill.md":
+                try:
+                    with open(full, "rb") as fh:
+                        yield rel, decode_bytes(fh.read(256_000))
+                except OSError:
+                    continue
+    return instruct.origin(owner, repo, folders or (), skill_files())
 
 
 def _binary_finding(rel):
@@ -392,7 +413,7 @@ def _printable_paths(paths):
     return {shown(p) for p in paths}
 
 
-def _scan(root, *, kind, rejected=(), extra_findings=()):
+def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None):
     root = Path(root)
     if not root.is_dir():  # os.walk would yield nothing silently; that must not look like a clean scan
         raise NotADirectoryError("the scan root is not a folder")
@@ -408,6 +429,7 @@ def _scan(root, *, kind, rejected=(), extra_findings=()):
         for fname in sorted(filenames):
             full = Path(dirpath) / fname
             entries.append((full, full.relative_to(root).as_posix(), classify(full)))
+    instruct.ORIGIN.set(_origin(entries, origin))  # reset by scan()
     targets = set()  # files the instructions pass to an interpreter
     for full, _rel, ftype in entries:
         if ftype == "instructions" and len(targets) < _MAX_RUN_REFS:
@@ -482,10 +504,15 @@ def _scan(root, *, kind, rejected=(), extra_findings=()):
     )
 
 
-def scan(root, *, kind, rejected=(), extra_findings=()):
-    """Scan a candidate folder. Fails closed: any error becomes a high finding and a red verdict."""
+def scan(root, *, kind, rejected=(), extra_findings=(), origin=None):
+    """Scan a candidate folder. Fails closed: any error becomes a high finding and a red verdict.
+
+    ``origin``: (owner, repository, folder names of the skill) from the caller's own verified context
+    (the quarantine record), or None for a folder of unknown origin.  It only decides whether a package
+    a runner starts is the author's own tool (R38b); it is never read from the candidate."""
+    token = instruct.ORIGIN.set(None)
     try:
-        return _scan(root, kind=kind, rejected=rejected, extra_findings=extra_findings)
+        return _scan(root, kind=kind, rejected=rejected, extra_findings=extra_findings, origin=origin)
     except Exception as exc:  # includes MemoryError; never a crash or a silent pass
         finding = Finding("UAS-SCAN-006", Severity.HIGH, "unscannable",
                           "The scan failed part-way, so the candidate was not fully inspected",
@@ -498,3 +525,5 @@ def scan(root, *, kind, rejected=(), extra_findings=()):
             text_only=False,
             stats={"files": 0, "bytes": 0},
         )
+    finally:
+        instruct.ORIGIN.reset(token)

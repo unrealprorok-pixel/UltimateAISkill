@@ -327,7 +327,12 @@ def _run_scan(qid, meta):
     if current != meta.tree_hash:
         extra.append(Finding("UAS-SCAN-009", Severity.HIGH, "unscannable",
                              "The files differ from the fetched copy, so this is not the checked one"))
-    report = scanner.scan(fdir, kind=meta.kind, rejected=meta.rejected, extra_findings=extra)
+    # where the candidate came from, from our own record (R38b: whose packages are its own)
+    if meta.repo is not None:
+        origin = (meta.repo.owner, meta.repo.repo, [meta.subpath.rsplit("/", 1)[-1]] if meta.subpath else [])
+    else:  # a local folder: its own name only
+        origin = ("", "", [Path(meta.source).name] if meta.source else [])
+    report = scanner.scan(fdir, kind=meta.kind, rejected=meta.rejected, extra_findings=extra, origin=origin)
     verdict = compute_verdict(report.findings, official=False, text_only=report.text_only,
                               agent_raise=raise_to)
     meta.scan = {"verdict": verdict.value, "tree_hash": current, "at": _now()}
