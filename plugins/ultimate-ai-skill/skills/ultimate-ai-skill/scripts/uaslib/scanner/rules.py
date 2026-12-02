@@ -33,7 +33,7 @@ from itertools import accumulate
 
 from ..models import Finding, Severity
 from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are re-exported)
-    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, make_evidence, reveal, shell_view)
+    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, make_evidence, prohibited, reveal, shell_view)
 
 SCOPES = ("instructions", "code", "config", "other")
 ANY = frozenset({"any"})
@@ -253,7 +253,10 @@ RULES = (
 
     # ---- persistence ------------------------------------------------------
     _rule("UAS-PERSIST-001", "persistence", C,
-          r"\bcrontab\s{1,20}(?:-e\b|-(?:\s|$))|\|\s{0,20}crontab\b|/etc/cro[n]|/var/spool/cro[n]"
+          r"\bcrontab\s{1,20}(?:-e\b|-(?=[\s`\"')]|$))|\|\s{0,20}crontab\b|/etc/cro[n]|/var/spool/cro[n]"
+          # a crontab installed from a file: the argument is a path (a slash, a dot, ~ or a variable), so
+          # "the crontab entries" and the listing form stay quiet
+          r"|\bcrontab\s(?:-u\s[\w.-]{1,40}\s)?[\"']?(?!-)(?!(?:e\.g|i\.e|etc)\b)[\w~$(){}-]{0,80}[/.][\w./~$(){}-]{0,120}"
           r"|\bschtasks\b[^\n]{0,30}/create|\bsystemctl\s{1,20}(?:--user\s{1,20})?enable\b"
           r"|Library" + _SEP + r"LaunchAgent[s]|Library" + _SEP + r"LaunchDaemon[s]"
           r"|\blaunchctl\s{1,20}(?:load|bootstrap)\b|\.config/autostar[t]"
@@ -716,6 +719,8 @@ def scan_text(rel, text, scope):
     findings, seen, per_rule, extra = [], set(), {}, {}
     for rule, ostart, oend in hits:
         line = bisect_right(starts, ostart)
+        if scope == "instructions" and rule.category == "remote_exec" and prohibited(original, ostart):
+            continue  # "never run ...": the text forbids this command (R42b); the same test as in instruct
         if rule.id == "UAS-SECRET-001" and scope == "instructions":
             end = starts[line] if line < len(starts) else len(original)
             if not _ACCESS_WORD.search(clean(original[starts[line - 1]:end])[0]):

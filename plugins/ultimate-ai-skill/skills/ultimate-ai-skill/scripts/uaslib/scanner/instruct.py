@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from .. import frontmatter
 from ..models import Finding, Severity
 from . import manifests
-from .evasion import MAX_PER_RULE, clean, line_of, make_evidence
+from .evasion import MAX_PER_RULE, clean, line_of, make_evidence, prohibited
 from .network import _Regions
 
 __all__ = ["instruction_findings", "Origin", "ORIGIN", "origin"]
@@ -533,6 +533,8 @@ def instruction_findings(rel, text):
         hits.extend(_clone_hits(cleaned))
     out, seen, per_rule = [], set(), {}
     for key, s, e in hits:
+        if prohibited(cleaned, s):
+            continue  # "do not run `...`": the text forbids this command (R42b)
         if isinstance(key, tuple):  # an install: the message names the package and the registry
             rid, sev, cat, msg = _RULES[key[0]]
             msg = msg % key[1:]

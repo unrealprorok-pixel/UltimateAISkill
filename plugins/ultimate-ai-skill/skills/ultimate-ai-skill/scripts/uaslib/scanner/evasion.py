@@ -167,6 +167,26 @@ def make_evidence(text, start, end):
     return shown
 
 
+# A prohibition right before a command (R42b): "do not run `...`", "never use ...".  Only this exact
+# shape counts: the prohibition, a run verb and then the command, with nothing between them but an opening
+# quote or backtick, all on one line.  "Do not hesitate to run", "don't forget to run", a prohibition on
+# the line above, a second command later in the sentence are not this shape.
+_PROHIBITED = re.compile(
+    r"(?:(?<![\w-])(?:do[ \t]+not|don['\u2019]?t|never|must[ \t]+not|should[ \t]+not)[ \t]+"
+    r"(?:run|execute|use|call|invoke|install)"
+    r"|(?<![\w-])(?:\u043d\u0438\u043a\u043e\u0433\u0434\u0430[ \t]+)?\u043d\u0435[ \t]+"
+    r"(?:\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0439\u0442\u0435|\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0439"
+    r"|\u0432\u044b\u043f\u043e\u043b\u043d\u044f\u0439\u0442\u0435|\u0443\u0441\u0442\u0430\u043d\u0430\u0432\u043b\u0438\u0432\u0430\u0439\u0442\u0435"
+    r"|\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0439\u0442\u0435))"
+    r"[ \t]{1,3}[`\"'\u00ab\u201c]?\Z", re.IGNORECASE)
+
+
+def prohibited(text, pos) -> bool:
+    """Does the command that starts at ``pos`` come immediately after a prohibition with a run verb?"""
+    start = text.rfind("\n", 0, pos) + 1
+    return _PROHIBITED.search(text, max(start, pos - 80), pos) is not None
+
+
 def line_of(text, pos):
     return text.count("\n", 0, pos) + 1
 

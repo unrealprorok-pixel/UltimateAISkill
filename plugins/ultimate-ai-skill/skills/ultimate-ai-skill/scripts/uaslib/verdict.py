@@ -55,7 +55,8 @@ def _malicious(findings) -> bool:
 # Fail closed: a rule that is not in this set, including any future rule, corroborates.
 # UAS-PKG-018 (R42): the own tool of an established author is a caution by the owner's ruling, so it cannot
 # also be the second leg of a red.
-NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018"})
+# UAS-PKG-016 (R42b): a one-time install of a named package from an official registry is a caution too (R38).
+NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016"})
 
 
 def corroborating_findings(findings) -> list:

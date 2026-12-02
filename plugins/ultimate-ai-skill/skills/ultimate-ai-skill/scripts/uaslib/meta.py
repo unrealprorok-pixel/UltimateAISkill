@@ -853,7 +853,10 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
                             installs)
     out["author"] = author
     # R40: no inventory means the files could not be listed, which is not "only text"
-    findings = apply_author(findings, text_only=inv is not None and not inventory_runs(inv), author=author)
+    # ... and a finding of the families that make scan() say "not only text" does too
+    told_to_run = any(f.category in ("remote_exec", "permissions", "packages") for f in findings)
+    findings = apply_author(findings, text_only=inv is not None and not inventory_runs(inv) and not told_to_run,
+                            author=author)
     out["findings"] = findings
     out["mark"], out["reason"] = _mark(findings, inv, age, alternative)
     why = explanation(out["mark"], findings, inventory=inv, unread=inv is not None and not inv["components_read"])
