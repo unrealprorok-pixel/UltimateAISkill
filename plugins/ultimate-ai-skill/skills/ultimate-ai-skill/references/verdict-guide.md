@@ -193,6 +193,34 @@ says") does not count either: show the verdict first. Check the reply as SKILL.m
 (every quote mark and line break removed) and pass it with `--override-red`; it is recorded as the
 reason. Never offer a ready phrase to copy.
 
+### 🟡 or 🔴 from other services' ratings (R34)
+
+A finding with `category` `third_party` and a `rating` object (`service`, `level`, `malicious`) is one
+service's security rating. `rating.service` says who: `skills_sh_audit/snyk`, `skills_sh_audit/socket`,
+`skillselion`, `skillsllm`. One service alone gives 🟡, never 🔴: one service can be wrong. Several
+findings from the same service count once. 🔴 comes when two or more different services rate it high or
+critical, when one service agrees with a finding of ours (medium or above), or when a service calls it
+malicious (`rating.malicious`). The mismatch finding (`UAS-EXT-003`, claudepluginhub says the
+repository does not match) is a fact about identity, not a rating: it stays 🔴. Never lower a verdict
+because other services say "safe".
+
+When the verdict is 🟡 only because of one service, say so plainly and name it:
+
+- RU: «Snyk считает это опасным (критично); наша проверка ничего не нашла. Одна оценка не доказывает
+  вред, но осторожность не повредит: посмотрите, что скилл делает, прежде чем ставить.»
+- EN: "Snyk rates this critical; our own check found nothing. One rating is not proof of harm, but be
+  careful: look at what the skill does before you install it."
+
+### Shell grants in `allowed-tools` (R35)
+
+`UAS-PERM-001`..`005` (`category` `permissions`): the SKILL.md or a command lets the agent use tools
+without asking you. High: any shell (`Bash`, `PowerShell`) with no limit, or a shell, interpreter,
+downloader or package runner (`UAS-PERM-001`, `UAS-PERM-002`). Medium: an interpreter running one fixed
+script of the package (`UAS-PERM-004`), any other limited program (`UAS-PERM-003`), or a value we cannot
+read (`UAS-PERM-005`). Tell the user in plain words: "The skill can run commands without asking you."
+`capabilities.pre_approved_tools` lists other pre-approved tools (Write, Edit, WebFetch, MCP): mention
+them under "what it can do". Nothing in `agents/*.md` `tools:` counts.
+
 ## Retelling findings
 
 One line per finding: what, where, why. Retell `message` by `category`:
@@ -216,6 +244,7 @@ One line per finding: what, where, why. Retell `message` by `category`:
 | `typosquat` | имя похоже на популярное с опечаткой — возможная подделка | the name imitates a popular one with a typo: a possible fake |
 | `repojacking` | репозиторий переименован или сменил владельца | the repository was renamed or changed owners |
 | `third_party` | чужой аудит безопасности отметил риск | another service's security audit flagged it |
+| `permissions` | разрешает агенту запускать программы без вопроса к вам | lets the agent run programs without asking you |
 | `unscannable` | что-то не удалось проверить (отброшенный, слишком большой файл и т. п.) | something could not be checked (a rejected or oversized file and so on) |
 
 ## After installing
