@@ -96,6 +96,11 @@ _BAD = {
     "frontmatter": ("UAS-MANIFEST-005", "The front matter uses a form the scanner does not read, so hooks it may "
                                         "declare are unknown"),
 }
+_SETTINGS_AGENT = ("UAS-MANIFEST-006", "The settings file of the plugin makes one of its agents the main agent "
+                                        "of the session: your requests then go to that agent's instructions")
+_DEPENDENCIES = ("UAS-MANIFEST-007", "The plugin depends on other plugins, which are installed together with it "
+                                     "and are not covered by this check; install them separately through "
+                                     "UltimateAISkill to check them")
 _PLUGIN_MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
 _MARKETPLACES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
 
@@ -1029,11 +1034,56 @@ def _component(inv, rel, loc, base, value, field, nested=False):
     inv.bad(rel, "malformed", None, field)
 
 
+def _folders(inv, rel, loc, base, value, field):
+    """A manifest field that names folders of the plugin (skills, output styles): a path or an array of
+    paths.  The files in them are read wherever they are; a path that leaves the scanned folder names
+    files this scan never saw."""
+    values = value if isinstance(value, list) else [value]
+    for v in values:
+        if not isinstance(v, str):
+            inv.bad(rel, "malformed", None, field)
+        elif _resolve(base, v) is None:
+            inv.bad(rel, "outside", loc.line(v), v)
+
+
+def _names(value):
+    """Short names of a dependencies value (a name, a list of names or objects, a mapping)."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [str(k) for k in value]
+    out = []
+    for v in value if isinstance(value, list) else ():
+        if isinstance(v, str):
+            out.append(v)
+        elif isinstance(v, dict):
+            out.append(str(v.get("name") or v.get("plugin") or v.get("source") or "(unnamed)"))
+        else:
+            out.append("(unnamed)")
+    return out
+
+
+def _dependencies(inv, rel, loc, value):
+    if not value:
+        return
+    names = _names(value) or ["(unreadable)"]
+    rid, msg = _DEPENDENCIES
+    shown = ", ".join(names[:8]) + (" [+%d more]" % (len(names) - 8) if len(names) > 8 else "")
+    first = names[0] if isinstance(names[0], str) else ""
+    inv.add(Finding(rid, H, "packages", msg, file=rel, line=loc.line(first) if first else None,
+                    evidence=reveal(shown)[:EVIDENCE_MAX]))
+
+
 def _fields(inv, rel, loc, obj, base):
     for key, field in (("hooks", "hooks"), ("mcpServers", "mcp"), ("lspServers", "lsp"), ("monitors", "monitors"),
                        ("apps", "apps"), ("commands", "commands"), ("agents", "agents")):
         if key in obj:
             _component(inv, rel, loc, base, obj[key], field)
+    for key in ("skills", "outputStyles"):
+        if obj.get(key) is not None:
+            _folders(inv, rel, loc, base, obj[key], key)
+    if "dependencies" in obj:
+        _dependencies(inv, rel, loc, obj["dependencies"])
     exp = obj.get("experimental")
     if isinstance(exp, dict) and "monitors" in exp:
         _component(inv, rel, loc, base, exp["monitors"], "monitors")
@@ -1080,6 +1130,21 @@ def _marketplace(inv, rel, suffix, roots):
         _fields(inv, rel, loc, entry, base)
 
 
+def _plugin_settings(inv, rel):
+    """settings.json at a plugin root: its ``agent`` key makes a plugin agent the main agent of the session
+    (it changes how the whole session behaves, not one component)."""
+    obj, loc = inv.load(rel)
+    if loc is None or not isinstance(obj, dict):
+        return
+    agent = obj.get("agent")
+    if agent:
+        rid, msg = _SETTINGS_AGENT
+        shown = agent if isinstance(agent, str) else json.dumps(agent, ensure_ascii=False)
+        inv.add(Finding(rid, M, "agent_settings", msg, file=rel,
+                        line=loc.line(agent) if isinstance(agent, str) else loc.line("agent"),
+                        evidence=reveal(shown)[:EVIDENCE_MAX]))
+
+
 def _plugin_root(inv, base):
     has_manifest = False
     for name in _PLUGIN_MANIFESTS:
@@ -1094,6 +1159,9 @@ def _plugin_root(inv, base):
         rel = inv.find(_join(base, name))
         if rel and (name != "hooks.json" or has_manifest):  # hooks.json at the root: Codex plugins
             _component_file(inv, rel, field)
+    rel = inv.find(_join(base, "settings.json"))
+    if rel:
+        _plugin_settings(inv, rel)
     for rel, name in inv.bins.get(base.lower(), ()):
         inv.entry(rel, None, "bin", name, rel)
 
