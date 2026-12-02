@@ -688,19 +688,30 @@ _RUNTIME_END = re.compile(r"&&|\|\||[;|`()]|(?<![\\^])\n")
 _LINE_GOES_ON = re.compile(r"\\(?:n|r\\n)?|\^")
 _REMOTE_WORD = re.compile(r"(?!file:)[a-z][a-z0-9+.-]{1,15}:/", re.IGNORECASE)
 _REACHABLE = re.compile(r":/|npm:|jsr:", re.IGNORECASE)
-_SCHEME = re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,15}:/", re.IGNORECASE)
-_TOKEN_EDGE = re.compile(r"[\s`\"'(<\[]")
+# A word is part of a web address only when "/" stands right before it and its token starts with a real
+# scheme, "://" (one slash after the normalizer) and a host.  Shell operators, braces, commas and brackets
+# start a new token: "echo https://ok.dev/;deno run …" is a command (fail closed).
+_ADDRESS_START = re.compile(r"(?:https?|ftps?|sftp|wss?|ssh|git|svn|hg|git\+(?:https?|ssh|git|file)|svn\+(?:https?|ssh))"
+                            r":/{1,2}[^/\s]+/", re.IGNORECASE)
+_TOKEN_EDGE = re.compile(r"[\s`\"'()<>\[\]{};&|,]")
 _RUNTIME_SPAN, _RUNTIME_LINES, _RUNTIME_WORDS, _RUNTIME_MAX = 400, 8, 64, 5000
 
 
 def in_address(text, start, reach=300):
-    """Does the word at ``start`` stand inside a web address ("https://host/x/deno")?  Looked up to ``reach``
-    characters back, to the start of the token."""
+    """Does the word at ``start`` stand inside a web address ("https://host/x/deno")?  Only when "/" is right
+    before it and its token, found up to ``reach`` characters back, starts with scheme://host/.  A token
+    longer than that is not looked at: the word counts as a command (fail closed)."""
+    if start == 0 or text[start - 1] != "/":
+        return False
     lo = max(0, start - reach)
     edge = None
     for m in _TOKEN_EDGE.finditer(text, lo, start):
         edge = m.end()
-    return _SCHEME.search(text, lo if edge is None else edge, start) is not None
+    if edge is None:
+        if lo > 0:
+            return False  # the start of the token is out of reach
+        edge = 0
+    return _ADDRESS_START.match(text, edge, start) is not None
 _DENO_SUBCOMMANDS = frozenset((
     "add", "approve-scripts", "audit", "bench", "bundle", "cache", "check", "clean", "compile", "completions",
     "coverage", "deploy", "doc", "eval", "fmt", "help", "i", "info", "init", "install", "jupyter", "lint", "lsp",
