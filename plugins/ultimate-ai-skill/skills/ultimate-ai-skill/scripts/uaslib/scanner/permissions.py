@@ -18,6 +18,7 @@ Simple path or fail closed (R35c): a grant is classified in detail only when the
 fully understands (a one-line plain scalar, a one-line flow list, or a block list of one-line plain items, each
 item its own entry).  Anything else (quotes, continuation lines, comments, block scalars, braces, aliases,
 escapes, odd keys) is checked as raw text: a shell tool word makes it high, the rest is unreadable (medium).
+A YAML tag other than ``!!str`` is high: the value is then not the text that is written there.
 A consistency net (R35d) makes it high when the raw value names a shell that the detailed path did not find.
 """
 import re
@@ -286,9 +287,18 @@ def _simple_value(region_lines):
     return items or None
 
 
-_ALIAS = re.compile(r"(?:^|[\s\[,])\*[A-Za-z_]")
+# Where a YAML node can start: a line (after block indicators), after a mapping colon, after a flow indicator.
+# A star or a bang anywhere else (``Bash(git status:*)``, ``Read(*.md)``, ``Bash(belt *)``) is plain text.
+_NODE = r"(?:^[ \t]*(?:[-?][ \t]+)*|:[ \t]+|[\[,{][ \t]*)"
+_NAME = r"[^\s,\[\]{}]"  # an anchor or alias name: anything but white space and the flow indicators
+_ALIAS = re.compile(_NODE + r"\*" + _NAME, re.M)
+# any tag but ``!!str`` can turn the text into another value (``!!binary QmFzaA==`` is ``Bash``)
+_TAG = re.compile(_NODE + r"(?:&" + _NAME + r"+[ \t]+)?!(?!!str(?:[ \t]|$))", re.M)
 _MERGE = re.compile(r"^[ \t]*<<[ \t]*:", re.M)
 _NET_MSG = "allowed-tools mentions a shell that could not be read as a normal entry"
+_TAG_MSG = "allowed-tools uses a YAML tag, so what it lets the agent do without asking you cannot be read safely"
+_MERGE_MSG = ("the front matter uses a YAML merge key and mentions a shell, so the tools the agent may use without "
+              "asking you cannot be read safely")
 
 
 def _emit(inv, rel, line, key, shown, msg=None):
@@ -322,13 +332,15 @@ def check(inv, rel, text, at_line=None):
     merge = _MERGE.search(head) is not None
     if not regions:
         if merge and _SHELL_WORD.search(head):  # a merge key could bring allowed-tools in from an anchor
-            _emit(inv, rel, at_line or 1, "any", "<<", _NET_MSG)
+            _emit(inv, rel, at_line or 1, "any", "<<", _MERGE_MSG)
         return
     meta, _body = frontmatter.parse(head)
     keys = [k for k in meta if k.lower().replace("_", "-") == "allowed-tools"]
     line = at_line or regions[0][0]
     first = lines[regions[0][0] - 1]
     region_text = "\n".join(t for _n, t in regions)
+    if _TAG.search(region_text):  # fail closed: the value is not the text that is written there
+        return _emit(inv, rel, line, "any", regions[0][1].replace("\n", " "), _TAG_MSG)
     whole = head if merge or _ALIAS.search(region_text) else None  # the value may come from elsewhere
     items = None
     if whole is None and len(regions) == 1 and len(keys) == 1 and _KEY_LINE.match(first) \

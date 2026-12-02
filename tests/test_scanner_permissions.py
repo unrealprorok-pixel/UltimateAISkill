@@ -186,6 +186,12 @@ def levels_of(files, kind="skill"):
     return sorted({f.severity.value for f in report.findings if f.rule.startswith("UAS-PERM-")}), report
 
 
+def perm_of(files, kind="skill"):
+    with tempfile.TemporaryDirectory() as td:
+        report = scan(make_tree(td, files), kind=kind)
+    return report, [f for f in report.findings if f.rule.startswith("UAS-PERM-")]
+
+
 def fm(fragment):
     return {"SKILL.md": "---\nname: s\ndescription: Does a thing.\n%s---\n\n# T\n\nPlain.\n" % fragment}
 
@@ -328,6 +334,51 @@ class SequenceItemsTest(PermBase):  # R35c round 3: every list item is its own e
                 self.high(frag)
         self.high("base: &b\n  allowed-tools: Bash\n<<: *b\n")
         self.assertEqual(levels_of(fm("allowed-tools: Bash(belt *)\n"))[0], ["medium"])
+
+    def test_alias_names_may_start_with_any_non_indicator_character(self):  # round 4, I1
+        for frag in ("x: &1 Bash\nallowed-tools: *1\n", "x: &1 Bash\nallowed-tools: [Read, *1]\n",
+                     "x: &1 Bash\nallowed-tools:\n  - *1\n", "x: &-a Bash\nallowed-tools: *-a\n",
+                     "x: &.a Bash\nallowed-tools: [Read, *.a]\n", "x: &é Bash\nallowed-tools: *é\n",
+                     "x: &1 Bash\nallowed-tools:\n  *1\n", "x: &1 Bash\nallowed-tools: [Read,*1]\n",
+                     "x: &1 Bash\nallowed-tools:\n  - - *1\n", "x: &1 Bash\nallowed-tools: {*1 : y}\n"):
+            with self.subTest(frag):
+                self.high(frag)
+
+    def test_a_star_inside_a_scope_is_not_an_alias(self):  # round 4, I1
+        from uaslib.scanner.permissions import _ALIAS
+        for frag in ("allowed-tools: Bash(git status:*)\n", "allowed-tools: Bash(belt *)\n",
+                     "allowed-tools: [Read(*.md), Bash(git status:*)]\n",
+                     "allowed-tools:\n  - Read(*.md)\n  - Bash(belt *.txt)\n"):
+            with self.subTest(frag):
+                self.assertIsNone(_ALIAS.search(frag.rstrip("\n")))
+                # a shell word elsewhere in the front matter would make it high if the star were an alias
+                _report, found = perm_of(fm("description2: likes bash\n" + frag))
+                self.assertEqual([(f.rule, f.severity.value) for f in found], [("UAS-PERM-003", "medium")])
+        report = scan(SKILL_DIR, kind="skill")
+        own = {(f.rule, f.severity.value) for f in report.findings if f.rule.startswith("UAS-PERM-")}
+        self.assertEqual(own, {("UAS-PERM-004", "medium")})
+
+    def test_a_yaml_tag_is_high_except_str(self):  # round 4, m1
+        for frag in ("allowed-tools: !!binary QmFzaA==\n", "allowed-tools:\n  - Read\n  - !!binary QmFzaA==\n",
+                     "allowed-tools: [Read, !!binary QmFzaA==]\n", "allowed-tools: !custom Read\n",
+                     "allowed-tools: &t !!binary QmFzaA==\n", "allowed-tools:\n  !!binary QmFzaA==\n",
+                     "allowed-tools: !<tag:yaml.org,2002:binary> QmFzaA==\n"):
+            with self.subTest(frag):
+                self.high(frag)
+                _report, found = perm_of(fm(frag))
+                self.assertIn("YAML tag", found[0].message)
+        self.assertEqual(levels_of(fm("allowed-tools: !!str Read\n"))[0], ["medium"])
+        self.assertEqual(levels_of(fm("allowed-tools:\n  - !!str Read\n"))[0], ["medium"])
+        self.high("allowed-tools: !!str Bash\n")
+        self.assertEqual(levels_of(fm("allowed-tools: Bash(echo hi!)\n"))[0], ["medium"])
+
+    def test_a_merge_key_without_the_key_says_so(self):  # round 4, m3
+        report, found = perm_of(fm("base: &b\n  tools: Bash\n<<: *b\n"))
+        self.assertEqual([(f.rule, f.severity.value) for f in found], [("UAS-PERM-001", "high")])
+        self.assertIn("merge key", found[0].message)
+        self.assertNotIn("allowed-tools", found[0].message)
+        self.assertEqual(report.verdict.value, "red")
+        self.assertEqual(perm_of(fm("base: &b\n  tools: Read\n<<: *b\n"))[1], [])
 
     def test_dedent_slices_only_whitespace(self):
         from uaslib.scanner.permissions import _dedent
