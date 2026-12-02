@@ -40,7 +40,8 @@ class UnitTest(unittest.TestCase):
         r = explain.explanation("red", [Finding("UAS-EXEC-001", C, "remote_exec", "Runs a downloaded script")])
         self.assertEqual(y["warning"], "Caution: install only if you trust the author and you really need what "
                                        "is listed above.")
-        self.assertEqual(r["warning"], "Do not install: what was found can harm your computer or your data.")
+        self.assertEqual(r["warning"], "Not recommended: what was found can harm your computer or your data. "
+                                       "It can be installed only on your explicit decision.")  # R40
         for word in ("override", "anyway", "unless", "--"):
             self.assertNotIn(word, r["warning"].lower())
         self.assertEqual(set(explain.WARNINGS), {"yellow", "red"})
@@ -228,7 +229,8 @@ class DocsTest(unittest.TestCase):
         text = (SKILL_DIR / "references" / "verdict-guide.md").read_text("utf-8")
         self.assertIn("⚠ Осторожно: ставьте, только если доверяете автору и вам действительно нужно то, что "
                       "перечислено выше.", text)
-        self.assertIn("⛔ Не устанавливайте: найденное может навредить вашему компьютеру или данным.", text)
+        self.assertIn("⛔ Не рекомендуем устанавливать: найденное может навредить вашему компьютеру или данным. "
+                      "Установить можно только по вашему прямому решению.", text)
         self.assertIn(explain.WARNINGS["yellow"], text)
         self.assertIn(explain.WARNINGS["red"], text)
 

@@ -9,7 +9,8 @@ messages, counts and cleaned file names go in: never the evidence of a finding, 
 other text of the candidate.  A message or a name that does not look like ours is replaced by the
 rule id or left out.
 
-``warning`` is a fixed text per colour.  The red one never mentions a way around it.
+``warning`` is a fixed text per colour.  The red one says the decision is the user's and offers no
+way around it.
 """
 import re
 
@@ -19,7 +20,9 @@ from .verdict import (corroborating_findings, is_rating, rating_services, rating
 
 WARNINGS = {
     "yellow": "Caution: install only if you trust the author and you really need what is listed above.",
-    "red": "Do not install: what was found can harm your computer or your data.",
+    # R40: the decision is the user's; the text says so without inviting it
+    "red": "Not recommended: what was found can harm your computer or your data. It can be installed only on "
+           "your explicit decision.",
 }
 MAX_WHY = 3
 _MAX_ITEM = 240
@@ -113,6 +116,12 @@ def _inventory_lines(inventory) -> list:
     if inventory.get("files") == 0:
         out.append("has no files")
     return out
+
+
+def inventory_runs(inventory) -> bool:
+    """Does the quick-check inventory show anything besides plain text (code, automatic components,
+    archives, a plugin)?"""
+    return bool(_inventory_lines(inventory))
 
 
 def explanation(colour, findings, *, text_only=None, inventory=None, unread=False, agent_raise=None):

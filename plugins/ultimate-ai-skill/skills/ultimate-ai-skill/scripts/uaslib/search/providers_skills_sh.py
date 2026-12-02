@@ -168,6 +168,19 @@ def site_allows(rules, path) -> bool:
     return not denied(path) and robots_allows(rules, path)
 
 
+def skill_installs(http, owner: str, repo: str, skill: str) -> "int | None":
+    """The install count on the public page of one skill, or None (not listed, not allowed by robots.txt,
+    any failure). One page request after the live robots.txt check; never raises."""
+    try:
+        url = page_url(owner, repo, skill)
+        if not site_allows(robots_rules(http), _site_path(url)):
+            return None
+        text = skills_sh_get(http, url, max_bytes=PAGE_MAX_BYTES).decode("utf-8", errors="replace")
+        return parse_skill_page(text, url)[0]
+    except Exception:
+        return None
+
+
 def skills_sh_get(http, url: str, *, allow_query: bool = False, **kw) -> bytes:
     """Every request to www.skills.sh (the catalog and the audit lookup): never a denied path, never a
     redirect (a 30x is an ``HttpError`` with its status)."""

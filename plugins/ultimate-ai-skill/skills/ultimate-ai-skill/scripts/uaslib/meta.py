@@ -38,10 +38,11 @@ from .official import is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
 from .scanner import instruct, instruction_findings, manifests, name_findings, rejected_finding, typosquat
 from .scanner.evasion import reveal
-from .explain import explanation
+from .explain import explanation, inventory_runs
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
-from .verdict import corroborating_findings, is_rating, rating_services, red_findings
+from .verdict import (ESTABLISHED_DAYS, ESTABLISHED_STARS, NEW_DAYS, NEW_STARS, apply_author, author_record,
+                      corroborating_findings, is_rating, rating_services, red_findings)
 
 OFFICIAL_MARKETPLACE = "claude-plugins-official"
 INDEX_URL = RAW + "/anthropics/claude-plugins-official/HEAD/.claude-plugin/marketplace.json"
@@ -667,6 +668,18 @@ def _file_findings(entries, sub, files, kind) -> list:
     return out
 
 
+def author_history(http, owner: str, repo: str, skill: str, login, age_days, stars, installs=None) -> dict:
+    """The author's measured history (``verdict.author_record``). ``installs``: the skills.sh count when
+    the caller already has it; otherwise the skill's page is asked once, and only when the answer could
+    change the state (an old account without the stars, or a young one with few)."""
+    could_matter = isinstance(age_days, int) and isinstance(stars, int) and (
+        age_days > ESTABLISHED_DAYS and stars <= ESTABLISHED_STARS or age_days < NEW_DAYS and stars < NEW_STARS)
+    if installs is None and http is not None and could_matter:
+        from .search.providers_skills_sh import skill_installs
+        installs = skill_installs(http, owner, repo, skill or repo)
+    return author_record(login, age_days, stars, installs)
+
+
 def _mark(findings, inv, age, alternative) -> tuple[str, str]:
     notes = []
     if age is not None and age < YOUNG_DAYS:
@@ -757,7 +770,7 @@ def _plugin_ref(target, official_list) -> dict:
 
 
 def quick_check(target, gh, *, official_list=None, popular=None, official_marketplace_index=None,
-                now: datetime | None = None, third_party_http=None) -> dict:
+                now: datetime | None = None, third_party_http=None, installs=None) -> dict:
     """The quick check of a GitHub target or a plugin reference, with the fields of the CLI table.
 
     ``popular``: None (the data file), ``typosquat.load_popular()``'s (names, brands), or names only.
@@ -835,8 +848,14 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
     index = official_marketplace_index or {}
     alternative = (index.get("%s/%s" % (ref.full.lower(), sub.lower())) if sub else None) or index.get(ref.full.lower())
     out.update(official_alternative=alternative, findings=findings)
-    out["mark"], out["reason"] = _mark(findings, out["inventory"], age, alternative)
     inv = out["inventory"]
+    author = author_history(third_party_http, ref.owner, ref.repo, sub or asked, info.owner_login, age, info.stars,
+                            installs)
+    out["author"] = author
+    # R40: no inventory means the files could not be listed, which is not "only text"
+    findings = apply_author(findings, text_only=inv is not None and not inventory_runs(inv), author=author)
+    out["findings"] = findings
+    out["mark"], out["reason"] = _mark(findings, inv, age, alternative)
     why = explanation(out["mark"], findings, inventory=inv, unread=inv is not None and not inv["components_read"])
     if why:  # yellow and red only (R39)
         out["explanation"] = why

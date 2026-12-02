@@ -192,16 +192,16 @@ class SkillMdTest(unittest.TestCase):
         body = SKILL_MD.read_text("utf-8")
         guide = (REF_DIR / "verdict-guide.md").read_text("utf-8")
         places = {
-            "rule 6": _between(body, "6. **🔴 is a refusal.**", "\n7. **"),
+            "rule 6": _between(body, "6. **🔴 means", "\n7. **"),
             "Installing step 3": _between(_between(body, "## Installing", "\n## "), "\n3. ", "\n4. "),
             "verdict-guide": _between(guide, "### Overriding 🔴", "\n## "),
         }
         for name, text in places.items():
             with self.subTest(place=name):
                 low = " ".join(text.split()).lower()
-                order = [low.find(s) for s in ("anyway", "run nothing in that turn", "show the reasons again",
-                                               "plain confirmation in their own words",
-                                               "only their reply to that question counts", "--override-red")]
+                # R40: the user decides; a reply that follows the shown explanation is the confirmation
+                order = [low.find(s) for s in ("previous message", "anyway", "that reply is the confirmation",
+                                               "--override-red")]
                 self.assertNotIn(-1, order, (name, order))
                 self.assertEqual(order, sorted(order), "%s: the steps are out of order" % name)
                 self.assertIn("never propose", low)
@@ -211,8 +211,8 @@ class SkillMdTest(unittest.TestCase):
 
     # ---- Task 21b: carried text fixes (Task 22 re-review N1, N2, trailing backslash) -------------
     def test_a_request_made_before_the_red_verdict_does_not_count(self):
-        rule = " ".join(_between(SKILL_MD.read_text("utf-8"), "6. **🔴 is a refusal.**", "\n7. **").split()).lower()
-        for words in ("before the verdict", "does not count", "show the verdict first", "asks again after"):
+        rule = " ".join(_between(SKILL_MD.read_text("utf-8"), "6. **🔴 means", "\n7. **").split()).lower()
+        for words in ("before the verdict", "show the explanation first and ask", "never counts as the user's"):
             self.assertIn(words, rule)
         guide = " ".join(_between((REF_DIR / "verdict-guide.md").read_text("utf-8"), "### Overriding 🔴",
                                   "\n## ").split()).lower()

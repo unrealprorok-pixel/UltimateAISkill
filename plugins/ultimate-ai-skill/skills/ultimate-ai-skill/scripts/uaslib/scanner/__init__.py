@@ -18,7 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
-from ..verdict import compute_verdict
+from ..verdict import apply_author, compute_verdict
 from . import archives, evasion, instruct, manifests, network
 from .files import BINARY_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
@@ -413,7 +413,7 @@ def _printable_paths(paths):
     return {shown(p) for p in paths}
 
 
-def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None):
+def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=None):
     root = Path(root)
     if not root.is_dir():  # os.walk would yield nothing silently; that must not look like a clean scan
         raise NotADirectoryError("the scan root is not a folder")
@@ -493,6 +493,7 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None):
     # code, binaries and archives all disqualify, and so does anything that starts automatically.
     text_only = (not exec_hit and not caps.autorun
                  and all(k in ("instructions", "config", "media") for k in file_kinds))
+    findings = apply_author(findings, text_only=text_only, author=author)  # R40; always, also with no author
     return ScanReport(
         verdict=compute_verdict(findings, official=False, text_only=text_only),
         findings=findings,
@@ -504,15 +505,17 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None):
     )
 
 
-def scan(root, *, kind, rejected=(), extra_findings=(), origin=None):
+def scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=None):
     """Scan a candidate folder. Fails closed: any error becomes a high finding and a red verdict.
 
     ``origin``: (owner, repository, folder names of the skill) from the caller's own verified context
     (the quarantine record), or None for a folder of unknown origin.  It only decides whether a package
-    a runner starts is the author's own tool (R38b); it is never read from the candidate."""
+    a runner starts is the author's own tool (R38b); it is never read from the candidate.
+    ``author``: the measured history of the author (``verdict.author_record``), or None (R40)."""
     token = instruct.ORIGIN.set(None)
     try:
-        return _scan(root, kind=kind, rejected=rejected, extra_findings=extra_findings, origin=origin)
+        return _scan(root, kind=kind, rejected=rejected, extra_findings=extra_findings, origin=origin,
+                     author=author)
     except Exception as exc:  # includes MemoryError; never a crash or a silent pass
         finding = Finding("UAS-SCAN-006", Severity.HIGH, "unscannable",
                           "The scan failed part-way, so the candidate was not fully inspected",

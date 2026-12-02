@@ -343,6 +343,8 @@ class QuarantineMeta:
     meta_findings: list
     agent_raise: "dict | None"
     scan: "dict | None" = None  # {"verdict", "tree_hash", "at"} of the last scan
+    # the author's measured history at fetch time (verdict.author_record), None for a local folder (R40)
+    author: "dict | None" = None
 
 
 def _qroot() -> Path:
@@ -547,11 +549,20 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
                 from .search.providers_extra import clean_skill_names
                 findings += quick.third_party_lookup(third_party_http, "%s/%s" % (owner, name),
                                                      clean_skill_names(quick.local_skill_names(dest, sub, name)), warnings)
+        author = None
+        if not official:  # R40: one account lookup (the quick check asks the same address, so it is cached)
+            try:
+                created = gh.user_created_at(info.owner_login)
+            except Exception:  # not known: the author is then neither new nor established
+                created = None
+            author = quick.author_history(third_party_http, owner, name, sub.rsplit("/", 1)[-1] if sub else name,
+                                          info.owner_login, quick._age_days(created, datetime.now(timezone.utc)),
+                                          info.stars)
         source = "https://github.com/%s/%s/tree/%s%s" % (owner, name, sha, "/" + sub if sub else "")
         meta = QuarantineMeta(
             id=qid, source=source, kind=detect_kind(dest), repo=RepoRef(owner, name, ref.ref, sub),
             sha=sha, subpath=sub, official=official, tree_hash=tree_hash(dest), fetched_at=_now(),
-            rejected=rejected, patches=[], meta_findings=findings, agent_raise=None)
+            rejected=rejected, patches=[], meta_findings=findings, agent_raise=None, author=author)
         save_meta(qid, meta)
     except BaseException:
         discard(qid)

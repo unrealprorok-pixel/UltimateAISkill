@@ -508,7 +508,7 @@ class CliFetchTest(_Base):
         self.assertEqual(code, 0, out)
         # "warnings" appears only when a rating lookup failed (these routes have no rating services)
         self.assertEqual(set(out) - {"warnings"}, {"ok", "quarantine_id", "files_dir", "kind", "sha", "tree_hash",
-                                                   "official", "rejected"})
+                                                   "official", "rejected", "author"})
         self.assertEqual((out["kind"], out["sha"], out["official"], out["rejected"]),
                          ("skill", GH_SHA, False, []))
         self.assertEqual(Path(out["files_dir"]), files_dir(out["quarantine_id"]))

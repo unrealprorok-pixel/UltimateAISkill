@@ -20,6 +20,8 @@ from uaslib.targets import parse_target  # noqa: E402
 NOW = datetime(2026, 11, 30, tzinfo=timezone.utc)
 NPX = "np" + "x"
 OWN, OTHER = "UAS-PKG-018", "UAS-PKG-011"
+# R40: the own tool is medium only for an established author; these tests are about whose package it is
+ESTABLISHED = {"login": "x", "age_days": 2000, "stars": 4000, "installs": None}
 
 
 def skill(body, name="helper"):
@@ -35,7 +37,7 @@ class Base(unittest.TestCase):
 
     def scan(self, files, origin=None, kind="skill"):
         self.n += 1
-        return scanner.scan(make_tree(self.tmp / str(self.n), files), kind=kind, origin=origin)
+        return scanner.scan(make_tree(self.tmp / str(self.n), files), kind=kind, origin=origin, author=ESTABLISHED)
 
     def rule(self, report):
         got = {f.rule for f in report.findings if f.rule in (OWN, OTHER)}
@@ -65,7 +67,7 @@ class TestOwn(Base):
                 self.assertFalse(r.text_only)
                 f = next(f for f in r.findings if f.rule == OWN)
                 self.assertEqual(f.severity.value, "medium")
-                self.assertIn("runs the author's own tool, downloaded fresh on every launch", f.message.lower())
+                self.assertIn("its tool is downloaded again on every launch", f.message)
 
     def test_rule_2_the_package_is_named_as_the_skill(self):
         # the front-matter name
@@ -132,7 +134,9 @@ class TestNotOwn(Base):
 
 class TestMetaAndScanAgree(Base):
     def both(self, owner, repo, files, url=None):
-        http = FakeHttp(github_routes(owner, repo, files))
+        routes = github_routes(owner, repo, files)  # an old account (the default) with many stars: established
+        routes["https://api.github.com/repos/%s/%s" % (owner, repo)]["stargazers_count"] = 4000
+        http = FakeHttp(routes)
         res = quick_check(parse_target(url or "https://github.com/%s/%s" % (owner, repo)), GitHub(http),
                           official_list=load_official(), popular=None, official_marketplace_index={}, now=NOW)
         sub = res["target"]["subpath"]
@@ -161,22 +165,22 @@ class TestMetaAndScanAgree(Base):
 
     def test_the_explanation_says_it(self):
         res, _ = self.both("acme-tools", "runner", {"SKILL.md": skill("Run `%s runner check`." % NPX)})
-        self.assertIn("runs the author's own tool, downloaded fresh on every launch",
-                      " ".join(res["explanation"]["why"]).lower())
+        self.assertIn("its tool is downloaded again on every launch", " ".join(res["explanation"]["why"]))
 
 
 class TestCli(unittest.TestCase):
     def test_a_local_folder_named_as_the_tool(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = {"UAS_HOME": str(Path(tmp) / "home")}
-            for folder, body, want, rule in (("mytool", NPX + " mytool run", "yellow", OWN),
+            # a local folder has no author, so nobody is established (R40): its own tool is red too, by its own rule
+            for folder, body, want, rule in (("mytool", NPX + " mytool run", "red", "UAS-PKG-019"),
                                              ("mytool2", NPX + " skills add x", "red", OTHER)):
                 src = make_tree(Path(tmp) / "src" / folder, {"SKILL.md": skill("Run `%s`." % body, "x-" + folder)})
                 _, f = run_cli("fetch", str(src), env=env)
                 _, out = run_cli("scan", f["quarantine_id"], env=env)
                 self.assertEqual(out["verdict"], want, json.dumps(out["findings"])[:300])
                 self.assertIn(rule, {x["rule"] for x in out["findings"]})
-                if want == "yellow":
+                if rule != OTHER:
                     self.assertIn("author's own tool", " ".join(out["explanation"]["why"]))
 
 

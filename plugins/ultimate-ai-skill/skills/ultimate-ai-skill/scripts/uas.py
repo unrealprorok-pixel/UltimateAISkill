@@ -140,6 +140,8 @@ def cmd_fetch(args) -> None:
     out = {"quarantine_id": qid, "files_dir": quarantine.files_dir(qid), "kind": meta.kind,
            "sha": meta.sha, "tree_hash": meta.tree_hash, "official": meta.official,
            "rejected": meta.rejected}
+    if meta.author:
+        out["author"] = meta.author
     if warnings:
         out["warnings"] = warnings
     jsonout.emit(out)
@@ -261,7 +263,8 @@ def cmd_search(args) -> None:
         state["rated"] = state.get("rated", 0) + 1
         rated = http if state["rated"] <= MAX_SEARCH_RATINGS else None
         return quick.quick_check(target, gh, official_list=lst, popular=popular,
-                                 official_marketplace_index=state.get("index", {}), third_party_http=rated)
+                                 official_marketplace_index=state.get("index", {}), third_party_http=rated,
+                                 installs=c.installs)  # the count the catalog already gave (R40)
 
     # Main sources and the eight community marketplaces are asked together (one answer, ranked together).
     # The six curated READMEs only add a flag. Marketplace files and READMEs come from the raw host through
@@ -332,7 +335,8 @@ def _run_scan(qid, meta):
         origin = (meta.repo.owner, meta.repo.repo, [meta.subpath.rsplit("/", 1)[-1]] if meta.subpath else [])
     else:  # a local folder: its own name only
         origin = ("", "", [Path(meta.source).name] if meta.source else [])
-    report = scanner.scan(fdir, kind=meta.kind, rejected=meta.rejected, extra_findings=extra, origin=origin)
+    report = scanner.scan(fdir, kind=meta.kind, rejected=meta.rejected, extra_findings=extra, origin=origin,
+                          author=meta.author)
     verdict = compute_verdict(report.findings, official=False, text_only=report.text_only,
                               agent_raise=raise_to)
     meta.scan = {"verdict": verdict.value, "tree_hash": current, "at": _now()}
@@ -355,6 +359,8 @@ def cmd_scan(args) -> None:
     out = {"verdict": verdict, "findings": report.findings,
            "capabilities": report.capabilities, "text_only": report.text_only,
            "stats": report.stats}
+    if meta.author:  # the author's measured history (R40)
+        out["author"] = meta.author
     basis = verdict_basis(report.findings, Verdict(meta.agent_raise["to"]) if meta.agent_raise else None,
                           report.text_only)
     if basis:  # which findings (own and third-party) the verdict rests on

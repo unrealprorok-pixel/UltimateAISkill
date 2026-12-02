@@ -272,10 +272,12 @@ class MetaInventoryTest(_Base):
     def test_meta_young_account_in_reason_not_findings(self):
         res = self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL,
                                                              user_created="2026-11-20T00:00:00Z"))
-        self.assertEqual(res["mark"], "green")
+        # R40: a new author (a young account, few stars, no installs) alone is a medium finding and yellow
+        self.assertEqual(res["mark"], "yellow")
         self.assertIn("10 days old", res["reason"])
-        self.assertEqual(res["findings"], [])
+        self.assertEqual([(f.rule, f.severity.value) for f in res["findings"]], [("UAS-AUTHOR-001", "medium")])
         self.assertEqual(res["owner"]["age_days"], 10)
+        self.assertEqual(res["author"]["state"], "new")
 
     def test_meta_old_account_not_mentioned(self):
         res = self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL))
@@ -776,7 +778,7 @@ class CliMetaTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         # "warnings" appears only when a rating lookup failed (these routes have no rating services)
         self.assertEqual(set(out) - {"warnings"}, {"ok", "target", "official", "official_alternative", "repo",
-                                                    "owner", "inventory", "findings", "mark", "reason"})
+                                                    "owner", "inventory", "findings", "mark", "reason", "author"})
         self.assertEqual(out["official_alternative"], "xl@claude-plugins-official")
         self.assertEqual(out["mark"], "green")
 

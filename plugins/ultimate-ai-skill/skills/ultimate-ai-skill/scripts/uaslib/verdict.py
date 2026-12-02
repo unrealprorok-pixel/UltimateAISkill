@@ -62,6 +62,70 @@ def corroborating_findings(findings) -> list:
             if f.category != "third_party" and f.rule not in NON_CORROBORATING and _ORDER[severity_of(f)] >= 1]
 
 
+# ---- author history (R40) ------------------------------------------------------------------------------
+# Two measured states, never read from the candidate's text. Unknown data is neither: "new" is not said
+# without data, and neither is "established". A local folder has no author.
+NEW_DAYS, NEW_STARS = 90, 10
+ESTABLISHED_DAYS, ESTABLISHED_STARS, ESTABLISHED_INSTALLS = 365, 500, 10_000
+OWN_RUNNER = "UAS-PKG-018"  # an unpinned runner of the author's own tool, as the scanner marks it (R38b)
+_ESTABLISHED_RUNNER = ("A popular skill from an established author, but technically it can be unsafe: its tool is "
+                       "downloaded again on every launch, and the author can change the code at any time")
+_UNKNOWN_RUNNER = ("Runs the author's own tool, downloaded fresh on every launch, and the author has no long public "
+                   "record: the code can change at any time")
+
+
+def _count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def author_state(age_days, stars, installs) -> str:
+    """"new", "established" or "neither" from the account age in days, the repository's stars and the
+    skill's install count on skills.sh (each may be None: not known)."""
+    age, stars, installs = _count(age_days), _count(stars), _count(installs)
+    if age is None:
+        return "neither"
+    if age < NEW_DAYS and stars is not None and stars < NEW_STARS and not installs:
+        return "new"
+    if age > ESTABLISHED_DAYS and ((stars or 0) > ESTABLISHED_STARS or (installs or 0) > ESTABLISHED_INSTALLS):
+        return "established"
+    return "neither"
+
+
+def author_record(login, age_days, stars, installs) -> dict:
+    """What is stored and shown about the author; ``state`` is always computed here."""
+    return {"login": login if isinstance(login, str) else None, "age_days": _count(age_days), "stars": _count(stars),
+            "installs": _count(installs), "state": author_state(age_days, stars, installs)}
+
+
+def apply_author(findings, *, text_only, author=None) -> list:
+    """The findings with the author's history applied (R40); every path that gives a verdict or a mark
+    calls it once, also without an author (then nobody is established).
+
+    * An unpinned runner of the author's own tool stays medium only for an established author, with the
+      wording that says so; for anyone else it is high.
+    * A new author alone is a medium finding. A new author with anything that runs (not text only, or a
+      finding of ours of medium or above about behaviour) is a high finding."""
+    from dataclasses import replace
+    author = author if isinstance(author, dict) else {}
+    state = author_state(author.get("age_days"), author.get("stars"), author.get("installs"))
+    out = []
+    for f in findings:
+        if f.rule == OWN_RUNNER:
+            f = (replace(f, message=_ESTABLISHED_RUNNER) if state == "established"
+                 else replace(f, rule="UAS-PKG-019", severity=Severity.HIGH, message=_UNKNOWN_RUNNER))
+        out.append(f)
+    if state == "new":
+        days = author["age_days"]
+        if not text_only or corroborating_findings(out):
+            out.append(Finding("UAS-AUTHOR-002", Severity.HIGH, "author",
+                               "A new author with no history (the account is %d days old) ships something that "
+                               "runs on your computer" % days))
+        else:
+            out.append(Finding("UAS-AUTHOR-001", Severity.MEDIUM, "author",
+                               "The author's account is new (%d days) and has no history" % days))
+    return out
+
+
 def _own_medium_or_above(findings) -> bool:
     return bool(corroborating_findings(findings))
 
