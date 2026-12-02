@@ -24,7 +24,7 @@ NPX, CURL, SH, CRON = "np" + "x", "cu" + "rl", "s" + "h", "cron" + "tab"
 NOW = datetime(2026, 11, 30, tzinfo=timezone.utc)
 RATING = Finding("UAS-EXT-002", C, "third_party", "skills.sh audit (socket) rates this skill as critical risk",
                  rating={"service": "skills_sh_audit/socket", "level": "critical", "malicious": False})
-INSTALL = Finding("UAS-PKG-016", M, "packages", "Tells the agent to install the package x from PyPI", file="SKILL.md")
+INSTALL = Finding("UAS-PKG-016", M, "packages", "Tells the agent to install a package by name from PyPI", file="SKILL.md")
 
 
 class RegistryInstallDoesNotBackARating(unittest.TestCase):
@@ -35,7 +35,7 @@ class RegistryInstallDoesNotBackARating(unittest.TestCase):
         e = explain.explanation("yellow", fs, text_only=False)
         self.assertEqual(e["categories"][:2], ["third_party_rating", "swappable_installer"])
         self.assertIn("only one service (Socket)", e["why"][0])
-        self.assertIn("install the package", " ".join(e["why"]))
+        self.assertIn("install a package by name", " ".join(e["why"]))
 
     def test_other_findings_still_back_it(self):
         for f in (Finding("UAS-PERM-003", M, "permissions", "x"), Finding("UAS-PKG-012", M, "packages", "x")):

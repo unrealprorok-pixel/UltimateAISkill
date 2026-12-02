@@ -206,6 +206,28 @@ class SkillMdTest(unittest.TestCase):
                 self.assertEqual(order, sorted(order), "%s: the steps are out of order" % name)
                 self.assertIn("never propose", low)
 
+    def test_a_quick_mark_in_a_list_is_not_the_shown_explanation(self):
+        # the confirmation counts only after the explanation of the scan verdict (the deep check) for this qid
+        body = SKILL_MD.read_text("utf-8")
+        guide = (REF_DIR / "verdict-guide.md").read_text("utf-8")
+        places = {
+            "rule 6": _between(body, "6. **🔴 means", "\n7. **"),
+            "Installing step 3": _between(_between(body, "## Installing", "\n## "), "\n3. ", "\n4. "),
+            "verdict-guide": _between(guide, "### Overriding 🔴", "\n## "),
+        }
+        for name, text in places.items():
+            with self.subTest(place=name):
+                low = " ".join(text.split()).lower()
+                for words in ("`scan` verdict", "quick mark", "this qid"):
+                    self.assertIn(words, low, (name, words))
+        for name in ("rule 6", "verdict-guide"):
+            low = " ".join(places[name].split()).lower()
+            self.assertIn("only a quick mark", low, name)
+            self.assertIn("deep check", low, name)
+        row = next(line for line in guide.splitlines() if line.startswith("| `red_requires_override`"))
+        self.assertNotIn("nothing runs in that turn", row)
+        self.assertIn("quick mark", row)
+
     def test_skill_md_is_concise(self):
         self.assertLessEqual(len(SKILL_MD.read_text("utf-8").splitlines()), 450)
 

@@ -93,7 +93,8 @@ class TestPackageRunners(Base):
                 r = self.expect(body, "medium", "UAS-PKG-016")
                 self.assertEqual(r.verdict.value, "yellow")
                 f = next(f for f in r.findings if f.rule == "UAS-PKG-016")
-                self.assertIn(package, f.message)
+                self.assertIn(package, f.evidence)  # the name is the candidate's: evidence only (last round N7)
+                self.assertNotIn(package, f.message)
                 self.assertIn(registry, f.message)
 
     def test_install_from_an_address_or_git_is_high(self):
@@ -119,7 +120,8 @@ class TestPackageRunners(Base):
         from tests.helpers import BENIGN_SKILL
         r = scan(make_tree(self.tmp / "benign", {"SKILL.md": BENIGN_SKILL["SKILL.md"]}), kind="skill")
         self.assertEqual([(f.rule, f.severity.value) for f in r.findings], [("UAS-PKG-016", "medium")])
-        self.assertIn("openpyxl", r.findings[0].message)
+        self.assertIn("openpyxl", r.findings[0].evidence)
+        self.assertIn("PyPI", r.findings[0].message)
         self.assertEqual(r.verdict.value, "yellow")
         self.assertFalse(r.text_only)
 

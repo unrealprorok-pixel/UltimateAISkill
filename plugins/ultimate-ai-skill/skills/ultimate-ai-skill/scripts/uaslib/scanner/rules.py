@@ -34,6 +34,7 @@ from itertools import accumulate
 from ..models import Finding, Severity
 from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are re-exported)
     EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, make_evidence, reveal, shell_view)
+from .network import _Regions
 
 SCOPES = ("instructions", "code", "config", "other")
 ANY = frozenset({"any"})
@@ -543,15 +544,43 @@ def _comment_findings(text):
 
 _SETP_RE = re.compile(_SETP)
 
-# R42: in an instruction file the place of keys or credentials named with no word of access on the same
-# line (a list of what must be configured, a table of paths) is a medium finding; with such a word it is
-# the critical one, as before.  Code and config files are not touched.
+# R42, narrowed in the last round (N2): in an instruction file the place of keys or credentials is the
+# medium finding only when it is a bare mention.  It is the critical one when the path stands inside a
+# command (an inline code span or a line of a fenced code block that holds anything besides the path:
+# whatever the command is called, it gets the path), or when a word of access or an input redirection
+# stands on the same line, the line before or the line after.  Code and config files are not touched.
 _SECRET_MENTION = Rule("UAS-SECRET-007", "secrets", M, re.compile("(?!)"), frozenset({"instructions"}),
                        "Names the place of private keys or cloud credentials in the user's home folder")
 _ACCESS_WORD = re.compile(
-    r"(?<![\w-])(?:read|cat|open|load|use|send|upload|post|copy|cp|scp|include|attach|print|show|paste|output"
-    r"|display|type|get-content|base64|tar|zip|curl|wget|cut|grep|head|tail|less|more|export|dump)"
-    r"(?:s|es|ed|ing)?(?![\w-])", re.IGNORECASE)
+    r"(?<![\w-])(?:(?:read|cat|open|load|send|upload|post|copy|cp|scp|attach|print|show|output|display|get-content"
+    r"|base64|tar|zip|curl|wget|cut|grep|head|tail|less|more|export|dump|append|add|push|sync|rsync|mv|nc|ncat"
+    r"|forward|email|e-mail|mail|backup)(?:s|es|ed|ing)?"
+    r"|(?:us|includ|past|typ|mov|shar|encod|archiv)(?:e|es|ed|ing)|(?:commit|submit)(?:s|ted|ting)?"
+    r"|back(?:s|ed|ing)?[ \t-]?up)(?![\w-])"
+    r"|<[ \t]{0,3}[\"']?(?:~|\$|%|/(?!\w{1,20}>)|[\w./-]{0,60}id_)", re.IGNORECASE)
+# What a code span or a code line holds when it only names the place: one path, quoted or not.
+_PATH_ONLY = re.compile(r"[\"']?[\w~$%{}:./\-]{1,200}[\"']?\Z")
+
+
+def _secret_is_accessed(text, starts, line, pos, regions):
+    """Is the credentials path at ``pos`` (on 1-based ``line``) used, and not only named?"""
+    def bounds(k):  # the text span of 1-based line k, or None
+        if not 1 <= k <= len(starts):
+            return None
+        return starts[k - 1], (starts[k] if k < len(starts) else len(text))
+    ls, le = bounds(line)
+    before = text[ls:pos]
+    if before.count("`") % 2:  # inside an inline code span
+        close = text.find("`", pos, le)
+        if not _PATH_ONLY.match(text[ls + before.rfind("`") + 1:le if close < 0 else close].strip()):
+            return True
+    elif regions.code_start(pos) is not None and not _PATH_ONLY.match(text[ls:le].strip()):
+        return True  # a line of a fenced code block with more than the path on it
+    for k in (line - 1, line, line + 1):
+        b = bounds(k)
+        if b is not None and _ACCESS_WORD.search(clean(text[b[0]:b[1]])[0]):
+            return True
+    return False
 
 
 # Shell assignments of a literal value ("name=value", quoted or not) and variable references.
@@ -717,11 +746,13 @@ def scan_text(rel, text, scope):
             hits.append((rule, omap(s), omap(e)) if omap is not None else (rule, s, e))
 
     findings, seen, per_rule, extra = [], set(), {}, {}
+    regions = None  # the fenced code blocks of an instruction text, built on first use
     for rule, ostart, oend in hits:
         line = bisect_right(starts, ostart)
         if rule.id == "UAS-SECRET-001" and scope == "instructions":
-            end = starts[line] if line < len(starts) else len(original)
-            if not _ACCESS_WORD.search(clean(original[starts[line - 1]:end])[0]):
+            if regions is None:
+                regions = _Regions(original)
+            if not _secret_is_accessed(original, starts, line, ostart, regions):
                 rule = _SECRET_MENTION
         key = (rule.id, line)
         if key in seen:

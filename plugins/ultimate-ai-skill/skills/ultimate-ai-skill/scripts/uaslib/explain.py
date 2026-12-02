@@ -92,7 +92,11 @@ def clean_categories(categories) -> list:
 MAX_WHY = 3
 _MAX_ITEM = 240
 _ORDER = {Severity.LOW: 0, Severity.MEDIUM: 1, Severity.HIGH: 2, Severity.CRITICAL: 3}
-_SAFE_FILE = re.compile(r"[A-Za-z0-9._@+!/ -]{1,120}\Z")
+# A file is named only when its path is short and plain (letters, digits, ". _ - /", no spaces): a longer or
+# freer name is a place where a candidate can write a sentence of its own into our explanation.
+_SAFE_FILE = re.compile(r"[A-Za-z0-9._/-]{1,40}\Z")
+_SAFE_TOKEN = r"[A-Za-z0-9._/@-]{1,60}"
+_SAFE_EVIDENCE = re.compile(_SAFE_TOKEN + r"(?: -> " + _SAFE_TOKEN + r")?\Z")
 _SAFE_ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,29}\Z")
 _SERVICES = {"snyk": "Snyk", "socket": "Socket", "gen": "Gen", "ath": "ATH", "skillselion": "skillselion",
              "skillsllm": "SkillsLLM", "claudepluginhub": "claudepluginhub"}
@@ -101,7 +105,7 @@ _LEVELS = frozenset(("high", "critical"))
 _LEAST = frozenset(("UAS-NET-001",))
 
 
-def _message(finding) -> str:
+def message(finding) -> str:
     """The rule's own message; anything that does not look like one of ours gives the rule id instead."""
     msg = finding.message if isinstance(finding.message, str) else ""
     if not msg or not msg.isascii() or not msg.isprintable() or len(msg) > 200:
@@ -110,11 +114,21 @@ def _message(finding) -> str:
     return msg.rstrip(". ")
 
 
-def _where(finding) -> str:
+def where(finding) -> str:
+    """" (<file>)" for a short plain path, " (a file)" for any other name, "" when the finding has no file."""
     name = finding.file
-    if not isinstance(name, str) or not _SAFE_FILE.match(name) or ".." in name.split("/"):
+    if not isinstance(name, str) or not name:
         return ""
+    if not _SAFE_FILE.match(name) or ".." in name.split("/"):
+        return " (a file)"
     return " (%s)" % name
+
+
+def plain_evidence(finding) -> str:
+    """" (<evidence>)" only when the evidence is a plain name or "name -> name" (a repository that moved);
+    free text is candidate text and is never repeated."""
+    ev = finding.evidence
+    return " (%s)" % ev if isinstance(ev, str) and _SAFE_EVIDENCE.match(ev) else ""
 
 
 def _grouped(findings) -> list:
@@ -125,10 +139,10 @@ def _grouped(findings) -> list:
     ranked = sorted(groups.values(), key=lambda g: (-_ORDER[severity_of(g[0])], g[0].rule in _LEAST))
     out = []
     for g in ranked:
-        where = _where(g[0])
+        place = where(g[0])
         if len(g) > 1:  # repeats of one rule are one reason
-            where = (where[:-1] + ", %d places in all)" % len(g)) if where else " (%d places)" % len(g)
-        out.append(_message(g[0]) + where)
+            place = (place[:-1] + ", %d places in all)" % len(g)) if place else " (%d places)" % len(g)
+        out.append(message(g[0]) + place)
     return out
 
 

@@ -7,7 +7,7 @@ text of an instruction file (evasion.clean: invisible characters dropped, look-a
   fetches fresh code and runs it every time (high; medium with an exact version, and medium when the
   package is the author's own tool, ruling R38b: see Origin below); a one-time INSTALL
   of a named package from the official registry of its ecosystem is medium, pinned or not, and the
-  finding names the package and the registry; an install from a web address, from git or from
+  finding names the registry (the package is in the evidence); an install from a web address, from git or from
   another index is high; a container image is medium, high when it is handed the home folder, the
   whole disk or the container service;
 * a file fetched by a download tool and then started (the same name on the same line or the lines
@@ -42,8 +42,12 @@ _RULES = {
     "pinned": ("UAS-PKG-012", M, "packages",
                "Tells the agent to download and run a package of a fixed version: its code is not covered by "
                "this scan"),
+    # the package itself is in the evidence: a name chosen by the candidate never goes into our message (N7)
     "install": ("UAS-PKG-016", M, "packages",
-                "Tells the agent to install the package %s from %s: its code is not covered by this scan"),
+                "Tells the agent to install a package by name from %s: its code is not covered by this scan"),
+    "install_go": ("UAS-PKG-016", M, "packages",
+                   "Tells the agent to install a Go module by name: the code comes from the module's own host "
+                   "(through the Go module proxy), not from a registry, and is not covered by this scan"),
     "install_url": ("UAS-PKG-017", H, "packages",
                     "Tells the agent to install a package from a web address, from git or from another index "
                     "instead of the official registry: what is there can change at any time"),
@@ -228,9 +232,7 @@ def _npm_install(a):
     return out
 
 
-_REGISTRY = {"pypi": "PyPI", "npm": "the npm registry", "go": "the Go module proxy", "cargo": "crates.io",
-             "rubygems": "RubyGems"}
-_SAFE_NAME = re.compile(r"[@A-Za-z0-9][A-Za-z0-9._@/+~-]{0,99}\Z")
+_REGISTRY = {"pypi": "PyPI", "npm": "the npm registry", "cargo": "crates.io", "rubygems": "RubyGems"}
 
 
 def _gem_install(a):
@@ -367,8 +369,8 @@ def _package_hits(t, regions):
                 if _from_elsewhere(s, words):
                     key = "install_url"
                 else:
-                    name = s["package"] if _SAFE_NAME.match(s["package"]) else "named in the evidence"
-                    key = ("install", name, _REGISTRY.get(s["ecosystem"], "its registry"))
+                    key = "install_go" if s["ecosystem"] == "go" else (
+                        "install", _REGISTRY.get(s["ecosystem"], "its registry"))
             elif s["pinned"]:
                 key = "pinned"
             else:
@@ -533,7 +535,7 @@ def instruction_findings(rel, text):
         hits.extend(_clone_hits(cleaned))
     out, seen, per_rule = [], set(), {}
     for key, s, e in hits:
-        if isinstance(key, tuple):  # an install: the message names the package and the registry
+        if isinstance(key, tuple):  # an install: the message names the registry (a word of ours)
             rid, sev, cat, msg = _RULES[key[0]]
             msg = msg % key[1:]
         else:

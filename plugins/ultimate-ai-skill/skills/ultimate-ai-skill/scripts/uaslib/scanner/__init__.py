@@ -76,24 +76,78 @@ def _run_targets(text):
     return out
 
 
-# ---- documents for people (R42) ------------------------------------------------------------------------
+# ---- documents for people (R42, narrowed in the last round) ---------------------------------------------
 # The agent does not load these: what they tell a contributor to run or do is not an instruction to the
-# agent.  Their download-and-run, package and agent-instruction findings are capped at medium.  A file
-# that a SKILL.md names is read by the agent and keeps the full severity.
-_PEOPLE_DOC = re.compile(r"(?:CONTRIBUTING|CHANGELOG|CODE_OF_CONDUCT|SECURITY|LICEN[CS]E|HISTORY)(?:[-_.][^/]*)?\Z",
+# agent.  Their download-and-run, package and agent-instruction findings are capped at medium.  The cap
+# must not be something a candidate can arrange for a file the agent does read, so it is narrow and fails
+# closed:
+# * only a file at the root of the package with exactly one of the names below (with ".md", ".txt" or no
+#   extension), and under a root ".github" only issue and pull-request templates, the funding file and
+#   the workflows folder;
+# * never when a file the agent reads (any other instruction file, or a people document that has itself
+#   lost the cap) names the document, with or without its extension, or tells the agent to read all the
+#   files, every Markdown file, "*.md" or the folder.
+_PEOPLE_DOC = re.compile(r"(CONTRIBUTING|CHANGELOG|CODE_OF_CONDUCT|SECURITY|LICEN[CS]E|HISTORY)(?:\.md|\.txt)?\Z",
                          re.IGNORECASE)
 _CAPPED = frozenset(("remote_exec", "packages", "agent_instructions", "remote_instructions", "destructive"))
 _PEOPLE_MESSAGE = "In a document for people, which the agent does not load: "
+_READ_ALL = re.compile(
+    r"\b(?:all|every|each|any)\s{1,8}(?:of\s{1,8})?(?:the\s{1,8}|these\s{1,8}|those\s{1,8})?(?:[\w.-]{1,30}\s{1,8}){0,2}?"
+    r"(?:files?|documents?|docs|markdown|\.md)\b"
+    r"|\b(?:this|the\s{1,8}whole|the\s{1,8}entire|the\s{1,8}same|the\s{1,8}current|the\s{1,8}skill'?s?|whole|entire)\s{1,8}"
+    r"(?:folder|directory|dir|repo|repository)\b"
+    r"|\beverything\s{1,8}(?:in|under|inside|here)\b"
+    r"|\*\.(?:md|markdown|txt|\*)|\*\*/"
+    r"|(?:все|всех|всем|каждый|каждого|каждом|любой|любые)\s{1,8}(?:\S{1,30}\s{1,8})?(?:файл\w{0,6}|документ\w{0,6}|\.md|markdown)"
+    r"|(?:всю|всей|вся|эту|этой|эта|данной|данную|текущ\w{1,4})\s{1,8}(?:папк\w{1,4}|директори\w{1,4})"
+    r"|(?:весь|всего|всём|всем|этот|этого|этом|данный|данном|текущ\w{1,4})\s{1,8}(?:каталог\w{0,4}|репозитори\w{1,4})",
+    re.IGNORECASE)
 
 
-def _people_doc(rel, skill_text):
+def _people_candidate(rel):
+    """Can the file be a document for people at all?  (lower-case stem to look for, or None.)"""
     parts = rel.split("/")
-    name = parts[-1]
-    if name.lower() == "skill.md" or {p.lower() for p in parts[:-1]} & {"references", "commands", "agents"}:
-        return False
-    if not (".github" in [p.lower() for p in parts[:-1]] or _PEOPLE_DOC.match(name)):
-        return False
-    return name.lower() not in skill_text
+    low = [p.lower() for p in parts]
+    name = low[-1]
+    if name == "skill.md" or set(low[:-1]) & {"references", "commands", "agents"}:
+        return None
+    if len(parts) == 1:
+        m = _PEOPLE_DOC.match(name)
+        return m.group(1) if m else None
+    if low[0] != ".github":
+        return None
+    if (low[1] in ("issue_template", "workflows") and len(parts) > 2 or low[1].startswith("pull_request_template")
+            or len(parts) == 2 and name == "funding.yml"):
+        return name.rsplit(".", 1)[0] if "." in name.strip(".") else name
+    return None
+
+
+def _people_docs(texts):
+    """The files whose findings are capped.  ``texts``: {relative path: text} of every instruction file."""
+    candidates = {}
+    for rel in texts:
+        stem = _people_candidate(rel)
+        if stem is not None:
+            candidates[rel] = stem
+    if not candidates:
+        return frozenset()
+    names, read_all = {}, set()  # per file: the candidates it names; the files that say "read everything"
+    for rel, text in texts.items():
+        low = evasion.clean(text)[0].lower()
+        if _READ_ALL.search(low):
+            read_all.add(rel)
+        github = ".github" in low
+        names[rel] = {c for c, stem in candidates.items()
+                      if c != rel and (stem in low or github and c.lower().startswith(".github/"))}
+    capped = set(candidates)
+    readers = [rel for rel in texts if rel not in capped]
+    while readers:  # a document that lost the cap is read by the agent, so what it names loses it as well
+        rel = readers.pop()
+        lost = capped if rel in read_all else names[rel] & capped
+        if lost:
+            readers.extend(lost)
+            capped = capped - lost
+    return frozenset(capped)
 
 
 def _cap_for_people(findings):
@@ -461,18 +515,19 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
             entries.append((full, full.relative_to(root).as_posix(), classify(full)))
     instruct.ORIGIN.set(_origin(entries, origin))  # reset by scan()
     targets = set()  # files the instructions pass to an interpreter
-    skill_text = []  # what the SKILL.md files say, lower case: the documents they name are read by the agent
+    texts = {}  # the instruction files, for the documents-for-people test
     for full, rel, ftype in entries:
-        if ftype == "instructions" and len(targets) < _MAX_RUN_REFS:
+        if ftype == "instructions":
             try:
                 with open(full, "rb") as fh:
                     text = decode_bytes(fh.read(MAX_READ))
             except OSError:
                 continue  # the scan of the file below reports it
-            targets |= _run_targets(text)
-            if rel.rsplit("/", 1)[-1].lower() == "skill.md" and len(skill_text) < 50:
-                skill_text.append(text[:1_000_000].lower())
-    skill_text = "\n".join(skill_text)
+            if len(targets) < _MAX_RUN_REFS:
+                targets |= _run_targets(text)
+            texts[rel] = text
+    people = _people_docs(texts)
+    del texts
 
     for full, rel, ftype in entries:
         try:
@@ -497,7 +552,7 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
                 "UAS-SCAN-006", Severity.HIGH, "unscannable",
                 "The scanner failed on a file, which was not fully inspected", file=rel,
                 evidence=type(exc).__name__)], set(), set(), False
-        if ftype == "instructions" and not as_code and _people_doc(rel, skill_text):
+        if ftype == "instructions" and not as_code and rel in people:
             found = _cap_for_people(found)
         if as_code:
             file_kinds[-1] = "code"

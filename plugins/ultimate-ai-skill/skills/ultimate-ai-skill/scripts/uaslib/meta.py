@@ -38,7 +38,7 @@ from .official import is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
 from .scanner import instruct, instruction_findings, manifests, name_findings, rejected_finding, typosquat
 from .scanner.evasion import reveal
-from .explain import explanation, inventory_runs
+from .explain import explanation, inventory_runs, message, plain_evidence, where
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
 from .verdict import (ESTABLISHED_DAYS, ESTABLISHED_STARS, NEW_DAYS, NEW_STARS, apply_author, author_record,
@@ -689,12 +689,11 @@ def _mark(findings, inv, age, alternative) -> tuple[str, str]:
     severe = red_findings(findings)  # the one rule for red (R34): a single service's rating is not enough
     if severe:
         top = max(severe, key=lambda f: _RANK.get(f.severity, 3))
-        where = top.file or top.evidence
+        # our rule messages, a short plain file name or a plain repository name: never free candidate text
         backing = corroborating_findings(findings) if is_rating(top) and len(rating_services(findings)) < 2 else []
         if backing and not (top.rating or {}).get("malicious"):  # one service plus a finding of ours: name both
-            notes.insert(0, "backed by our own finding: " + backing[0].message
-                         + (" (%s)" % backing[0].file if backing[0].file else ""))
-        return "red", _one_line("; ".join([top.message + (" (%s)" % where if where else "")] + notes))
+            notes.insert(0, "backed by our own finding: " + message(backing[0]) + where(backing[0]))
+        return "red", _one_line("; ".join([message(top) + (where(top) or plain_evidence(top))] + notes))
     parts = []
     if inv is not None:
         if inv["files"] == 0:
@@ -712,10 +711,10 @@ def _mark(findings, inv, age, alternative) -> tuple[str, str]:
     unread = inv is not None and not inv["components_read"]
     mediums = [f for f in findings if f.severity == Severity.MEDIUM]
     if mediums:
-        parts.append("medium risk: " + mediums[0].message)
+        parts.append("medium risk: " + message(mediums[0]))
     rated = [f for f in findings if is_rating(f)]
     if rated:  # one service only (more would be red): yellow, and say who
-        parts.append("rated risky by one service, not confirmed: " + rated[0].message)
+        parts.append("rated risky by one service, not confirmed: " + message(rated[0]))
     if parts or unread:  # the unread-components note is a clause of its own, never part of "Has ..."
         clauses = ["Has " + ", ".join(parts)] if parts else []
         clauses.append(PRELIMINARY)
