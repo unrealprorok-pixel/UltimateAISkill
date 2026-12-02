@@ -423,6 +423,26 @@ def _deno(a):
     return None, False
 
 
+# uv add (final mini-fix, item 3): adds packages to the project and installs them, as an install by name.
+_UV_ADD_VALUE = manifests._UV_VALUE | frozenset(("--optional", "--requirements", "-r", "--branch", "--tag", "--rev",
+                                                 "--script", "--bounds", "--marker", "-m"))
+
+
+def _uv_add(a):
+    out = [s for s in (manifests._py_one(tok, None) for tok in _positional(a, _UV_ADD_VALUE)) if s is not None]
+    if not out and any(x.partition("=")[0] in ("-r", "--requirements") for x in a):
+        out.append(manifests._unknown("pypi", None))  # a requirements list: what it holds is unknown
+    return out
+
+
+def _uv_sync(a):
+    """uv sync installs the project's own locked packages: a finding only when it takes them from an index
+    other than PyPI."""
+    words = ["uv", "sync"] + list(a)
+    s = manifests._unknown("pypi", None)
+    return [s] if _another_index(s, words) else None
+
+
 def _gem_install(a):
     custom = any(x.partition("=")[0] in ("--source", "-s", "--clear-sources") for x in a)
     out = []
@@ -470,6 +490,10 @@ def _specs(words):
         return _npm_install(a[1:]), True
     if prog == "yarn" and low[:2] == ["global", "add"]:
         return _npm_install(a[2:]), True
+    if prog == "uv" and head == "add":
+        return _uv_add(a[1:]), True
+    if prog == "uv" and head == "sync":
+        return _uv_sync(a[1:]), True
     if prog == "pipx" and head == "install":
         return manifests._pipx_runner(a[1:], 1), True
     if prog == "uv" and low[:2] == ["tool", "install"]:
@@ -481,7 +505,13 @@ def _specs(words):
 
 def _from_elsewhere(s, words):
     """Is the package taken from a web address, from git or from an index other than the official one?"""
-    if s.get("custom") or s["ecosystem"] == "git" or "://" in (s["package"] or ""):
+    return s["ecosystem"] == "git" or "://" in (s["package"] or "") or _another_index(s, words)
+
+
+def _another_index(s, words):
+    """Is the package taken from an index other than the official one (an option, a variable, a tap or a
+    channel)?"""
+    if s.get("custom"):
         return True
     pip = manifests._program(words[0]) in ("pip", "pip3", "python", "python3", "py", "uv", "uvx", "pipx")
     for i, w in enumerate(words[1:], 1):
@@ -612,6 +642,8 @@ def _package_hits(t, regions):
         for s in specs:
             if s["ecosystem"] == "docker":
                 key = "image_host" if _hands_over_the_host(words[1:]) else "image"
+            elif install and s["package"] is None and _from_elsewhere(s, words):
+                key = "install_url"  # unknown packages, but from another index
             elif s["package"] is None:
                 if not options and not any("$" in w or "%" in w for w in words[1:]):
                     continue  # the bare name of a runner
@@ -624,6 +656,8 @@ def _package_hits(t, regions):
                 else:
                     key = "install_go" if s["ecosystem"] == "go" else (
                         "install", _REGISTRY.get(s["ecosystem"], "its registry"))
+            elif _another_index(s, words):
+                key = "install_url"  # a runner whose package comes from another index (final mini-fix, item 3)
             elif s["pinned"]:
                 key = "pinned"
             else:

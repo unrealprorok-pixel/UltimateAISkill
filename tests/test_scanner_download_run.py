@@ -364,6 +364,36 @@ class TestInstallScope(Base):
             with self.subTest(body=body[:40]):
                 self.assertEqual(self.scan(body).verdict.value, "red")
 
+    # ---- final mini-fix, item 3: uv add, uv sync, uv tool install and uvx with another index ----------
+    def test_uv_add_sync_tool_install_and_uvx_follow_the_install_rules(self):
+        evil = "https://pkgs.some-tool.dev/simple"
+        for body in ("`uv add --index %s fancy-formatter`", "`uv add --index mirror=%s fancy-formatter`",
+                     "`uv add --default-index %s fancy-formatter`", "`uv add fancy-formatter --index-url=%s`",
+                     "`uv add --extra-index-url %s fancy-formatter`", "`uv sync --index %s`",
+                     "`uv sync --extra-index-url %s`", "`uv sync --default-index=%s`", "`uv sync --frozen -i %s`",
+                     "`uv tool install --index %s fancy-formatter`", "`uv pip install --index %s fancy-formatter`",
+                     "`uvx --index %s fancy-formatter`", "`uvx --index-url %s fancy-formatter@1.2.3`",
+                     "`uv tool run --index %s fancy-formatter`", "`UV_INDEX_URL=%s uv add fancy-formatter`",
+                     "`npx --registry %s some-tool@1.2.3`", "`pip install -r requirements.txt --index-url %s`",
+                     "Then uv add --index %s fancy-formatter to finish."):
+            with self.subTest(body=body):
+                r = self.only(body % evil, "high", "UAS-PKG-017")
+                self.assertEqual(r.verdict.value, "red")
+        for body in ("`uv add git+https://github.com/someone/fmt`", "`uv add https://files.some-tool.dev/fmt-1.0-py3-none-any.whl`",
+                     "`uv add -r https://files.some-tool.dev/requirements.txt`"):
+            with self.subTest(body=body):
+                self.only(body, "high", "UAS-PKG-017")
+        for body in ("`uv add fancy-formatter`", "`uv add --dev fancy-formatter==1.2.0`", "`uv add fancy-formatter --group docs`",
+                     "`uv tool install fancy-formatter`", "`uv add --index https://pypi.org/simple fancy-formatter`",
+                     "Then uv add fancy-formatter to the project."):
+            with self.subTest(body=body):
+                f = next(f for f in self.only(body, "medium", "UAS-PKG-016").findings if f.rule == "UAS-PKG-016")
+                self.assertIn("PyPI", f.message)
+        for body in ("`uv sync`", "`uv sync --frozen`", "`uv add`", "Run `uv sync` in the project.",
+                     "`uv sync --index https://pypi.org/simple`", "Use uv add to add dependencies when the user asks."):
+            with self.subTest(body=body):
+                self.quiet(body)
+
     def test_deno_packages_follow_the_own_tool_rules(self):
         from uaslib import scanner
         old = {"login": "x", "age_days": 2000, "stars": 4000, "installs": None}
