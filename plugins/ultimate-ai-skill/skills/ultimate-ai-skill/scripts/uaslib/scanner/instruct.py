@@ -1,0 +1,435 @@
+"""Instructions that make the agent download and run code (spec 7.2, final review C3).
+
+An instruction file is text, but the agent does what it says.  Three linear passes over the cleaned
+text of an instruction file (evasion.clean: invisible characters dropped, look-alike letters folded):
+
+* package runners and installers (the runner words of manifests.package_spec, plus global installs
+  and the Go and Rust installers): high without a fixed version or from an address, medium with one;
+  a container image is medium, high when it is handed the home folder, the whole disk or the
+  container service;
+* a file fetched by a download tool and then started (the same name on the same line or the lines
+  right after it): critical;
+* a repository cloned and then a script of it started (critical) or built and installed (high).
+
+Where a command counts: an inline code span, a fenced or indented code block, a line that starts
+with the command, and a sentence in which the word after the runner is a package name and not an
+ordinary word ("npm is a package manager" names no package).
+
+SELF-SCAN SAFETY: no command line or web address is spelled out in this file; program names in
+patterns are written with character classes.
+"""
+import re
+
+from ..models import Finding, Severity
+from . import manifests
+from .evasion import MAX_PER_RULE, clean, line_of, make_evidence
+from .network import _Regions
+
+__all__ = ["instruction_findings"]
+
+C, H, M = Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM
+
+_RULES = {
+    "unpinned": ("UAS-PKG-011", H, "packages",
+                 "Tells the agent to download and run a package without a fixed version: its author can change "
+                 "the code at any time"),
+    "pinned": ("UAS-PKG-012", M, "packages",
+               "Tells the agent to download and run a package of a fixed version: its code is not covered by "
+               "this scan"),
+    "unknown": ("UAS-PKG-013", M, "packages",
+                "Tells the agent to install packages that this scan could not determine"),
+    "image": ("UAS-PKG-014", M, "packages",
+              "Tells the agent to run a container image: its contents are not covered by this scan"),
+    "image_host": ("UAS-PKG-015", H, "packages",
+                   "Tells the agent to run a container image that is handed the home folder, the whole disk or "
+                   "the container service"),
+    "fetch_run": ("UAS-EXEC-007", C, "remote_exec", "Downloads a file and then runs it"),
+    "clone_run": ("UAS-EXEC-008", C, "remote_exec", "Clones a repository and then runs a script from it"),
+    "clone_build": ("UAS-EXEC-009", H, "remote_exec",
+                    "Clones a repository and then builds or installs it, which runs its code"),
+}
+
+_MAX_COMMANDS = 2000  # runner words and download commands looked at per text
+_SEGMENT = 400  # characters of one command line that are read
+_WINDOW = 600  # characters after a download in which its file may be started
+_WINDOW_LINES = 8
+
+# ---- package runners ---------------------------------------------------------------------------
+_RUNNER = re.compile(r"(?<![\w./\\$-])(?:np[x]|pnp[x]|bun[x]|bu[n]|pnp[m]|yar[n]|np[m]|uv[x]|u[v]|pip[x]|pip3?"
+                     r"|python[23]?|p[y]|docke[r]|podma[n]|g[o]|carg[o])(?![\w-])", re.IGNORECASE)
+# What may stand before a command at the start of a line: quote and list markers, a prompt, sudo.
+_LINE_LEAD = re.compile(r"(?:(?:[ ]{4,}|[ ]{0,3}\t)[ \t]*(?:(?:\$|PS>)[ \t]+)?|[ \t]*(?:\$|PS>)[ \t]+)(?:sudo[ \t]+)?\Z")
+_OPERATOR = frozenset("();<>|&")
+_NAME = re.compile(r"[@A-Za-z0-9][\w.@/+:=~\[\]-]*\Z")
+# Ordinary words that follow a runner word in a sentence: they name no package.
+_STOP = frozenset((
+    "a", "an", "the", "is", "are", "was", "were", "be", "been", "to", "of", "and", "or", "for", "in", "on", "at",
+    "with", "it", "its", "this", "that", "these", "those", "if", "when", "then", "as", "by", "from", "not", "no",
+    "can", "will", "would", "should", "must", "may", "might", "could", "you", "your", "we", "our", "they", "their",
+    "command", "commands", "package", "packages", "dependency", "dependencies", "requirements", "module",
+    "modules", "tool", "tools", "script", "scripts", "instead", "first", "before", "after", "again", "here",
+    "there", "something", "anything", "everything", "them", "whatever", "any", "all", "each", "every", "new",
+    "latest", "version", "versions", "step", "steps", "works", "fails", "failed", "error", "errors", "cache",
+    "without", "also", "but", "so", "does", "do", "did", "has", "have", "had", "itself", "runs", "run", "uses",
+    "use", "using", "installs", "install", "installed", "downloads", "executes", "lets", "allows", "comes",
+    "needs", "requires", "instructions", "documentation", "docs", "only", "which", "what", "how", "into", "than",
+    "such", "because", "since", "while", "until", "unless", "via", "per", "like", "just", "now", "already",
+    "automatically", "manually", "directly", "locally", "globally", "anywhere", "everywhere", "image", "images",
+    "container", "containers", "server", "servers"))
+_GO_VERSION = re.compile(r"v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?\Z")
+_CRATE_VERSION = re.compile(r"=?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?\Z")
+_NPM_ADD = frozenset(("install", "i", "add"))
+_INSTALL_NEXT = re.compile(r"[ \t]+install(?![\w-])", re.IGNORECASE)
+# What a container must not be handed: the home folder, a disk root, the container service socket.
+_HOST_MOUNT = re.compile(
+    r"(?:~|\$\{?HOME\}?|%USERPROFILE%|\$env:USERPROFILE|/|[A-Za-z]:[\\/]?|/(?:home|Users)(?:/[\w.-]+)?"
+    r"|[A-Za-z]:[\\/]Users(?:[\\/][\w.-]+)?|/root|/etc|/var/run/docker\.sock|/run/docker\.sock)[\\/]?\Z",
+    re.IGNORECASE)
+
+
+def _strip_words(words):
+    return [w.strip("\"'").rstrip(".,;:!?)") for w in words]
+
+
+def _positional(args, value_opts=()):
+    out, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+        elif a.startswith("-"):
+            skip = "=" not in a and a in value_opts
+        else:
+            out.append(a)
+    return out
+
+
+def _go_install(a):
+    out = []
+    for tok in _positional(a):
+        if manifests._local(tok) or "/" not in tok:
+            continue
+        pkg, _at, version = tok.partition("@")
+        out.append(manifests._spec("go", pkg, _GO_VERSION.match(version), version or None, None, tok))
+    return out
+
+
+def _cargo_install(a):
+    low = [x.lower() for x in a]
+    if "--path" in low or any(x.startswith("--path=") for x in low):
+        return []
+    version, git = None, None
+    for i, x in enumerate(a):
+        name, eq, val = x.partition("=")
+        if name in ("--version", "--vers", "--rev", "--git", "--tag", "--branch"):
+            val = val if eq else (a[i + 1] if i + 1 < len(a) else "")
+            if name in ("--version", "--vers"):
+                version = val
+            elif name == "--git":
+                git = val
+            elif name == "--rev" and manifests._COMMIT.fullmatch(val):
+                version = val
+    if git is not None:
+        return [manifests._spec("git", git, version is not None and manifests._COMMIT.fullmatch(version), version,
+                                None, git)]
+    out = []
+    for tok in _positional(a, ("--version", "--vers", "--rev", "--tag", "--branch", "--root", "--registry",
+                               "--index", "--features", "--profile", "--target", "--target-dir", "--bin",
+                               "--example", "-j", "--jobs", "-F", "--config", "-Z", "--color")):
+        crate, _at, ver = tok.partition("@")
+        ver = ver or version
+        out.append(manifests._spec("cargo", crate, ver and _CRATE_VERSION.match(ver), ver, None, tok))
+    return out
+
+
+def _npm_install(a):
+    custom = any(x.partition("=")[0] in manifests._CUSTOM_INDEX for x in a)
+    out = []
+    for tok in _positional(a, manifests._NPM_VALUE):
+        s = manifests._npm_one(tok, None)
+        if s is not None:
+            if custom:
+                s["pinned"] = False
+            out.append(s)
+    return out
+
+
+def _specs(words):
+    """Package dicts for one command line (program first), or None / [] when it fetches nothing."""
+    prog, a = manifests._program(words[0]), words[1:]
+    head = a[0].lower() if a else ""
+    if prog == "go":
+        return _go_install(a[1:]) if head == "install" else None
+    if prog == "cargo":
+        return _cargo_install(a[1:]) if head == "install" else None
+    if prog in ("npm", "pnpm", "bun") and head in _NPM_ADD:
+        return _npm_install(a[1:])
+    if prog == "yarn" and [x.lower() for x in a[:2]] == ["global", "add"]:
+        return _npm_install(a[2:])
+    if prog == "pipx" and head == "install":
+        return manifests._pipx_runner(a[1:], 1)
+    if prog == "uv" and [x.lower() for x in a[:2]] == ["tool", "install"]:
+        return manifests._uv_runner(a[2:], 2)
+    return manifests._specs(words[0], a)
+
+
+def _mount_sources(args):
+    i = 0
+    while i < len(args):
+        name, eq, val = args[i].partition("=")
+        if name in ("-v", "--volume", "--mount"):
+            if not eq:
+                i += 1
+                val = args[i] if i < len(args) else ""
+            if name == "--mount":
+                for part in val.split(","):
+                    k, _eq, v = part.partition("=")
+                    if k.strip().lower() in ("source", "src"):
+                        yield v
+            else:
+                m = re.match(r"([A-Za-z]:[\\/][^:]*|[^:]*)", val)
+                yield m.group(1) if m else val
+        elif name.startswith("-v") and len(name) > 2 and not name.startswith("--"):
+            yield name[2:].split(":")[0]
+        i += 1
+
+
+def _hands_over_the_host(args):
+    low = [a.lower() for a in args]
+    if "--privileged" in low or any(a.startswith(("--pid=host", "--privileged=true")) for a in low):
+        return True
+    return any(_HOST_MOUNT.match(src.strip("\"'")) for src in _mount_sources(args))
+
+
+def _segment(t, regions, m):
+    """(command text, is it written as a command) for the runner word at ``m``."""
+    ls = t.rfind("\n", 0, m.start()) + 1
+    le = t.find("\n", m.start())
+    le = len(t) if le < 0 else le
+    le = min(le, m.start() + _SEGMENT)
+    before = t[ls:m.start()]
+    if before.count("`") % 2:  # inside an inline code span
+        close = t.find("`", m.start(), le)
+        return t[m.start():le if close < 0 else close], True
+    if regions.code_start(m.start()) is not None or _LINE_LEAD.match(before):
+        return t[m.start():le], True  # a fenced or indented code block, or a line with a prompt
+    return t[m.start():le], False
+
+
+def _package_hits(t, regions):
+    count = 0
+    for m in _RUNNER.finditer(t):
+        if m.group(0).lower() in ("go", "cargo") and not _INSTALL_NEXT.match(t, m.end()):
+            continue  # ordinary words far more often than commands
+        count += 1
+        if count > _MAX_COMMANDS:
+            return
+        text, command = _segment(t, regions, m)
+        words = []
+        for tok in manifests._split_shell(text, len(text) > 300):
+            if tok and set(tok) <= _OPERATOR:
+                break
+            words.append(tok)
+        if not command:
+            words = [w for w in _strip_words(words) if w]
+        if len(words) < 2:
+            continue
+        try:
+            specs = _specs(words)
+        except (IndexError, ValueError):
+            specs = None
+        if not specs:
+            continue
+        options = any(w.startswith("-") for w in words[1:])
+        if not command:
+            # a sentence: the first word after the runner must be a package name, not an ordinary word
+            specs = specs[:1]
+            pkg = specs[0]["package"]
+            if pkg is None:
+                if not options:
+                    continue
+            elif pkg.lower() in _STOP or not _NAME.match(specs[0].get("token") or pkg):
+                continue
+        for s in specs:
+            if s["ecosystem"] == "docker":
+                key = "image_host" if _hands_over_the_host(words[1:]) else "image"
+            elif s["package"] is None:
+                if not options and not any("$" in w or "%" in w for w in words[1:]):
+                    continue  # the bare name of a runner
+                if any(w in ("-e", "--editable") for w in words[1:]):
+                    continue  # the project folder itself
+                key = "unknown"
+            else:
+                key = "pinned" if s["pinned"] else "unpinned"
+            yield key, m.start(), m.start() + len(text)
+
+
+# ---- a downloaded file that is then started -------------------------------------------------------
+_FETCH = re.compile(r"(?<![\w./\\-])(cur[l]|wge[t]|iw[r]|ir[m]|invoke-webreques[t]|invoke-restmetho[d]"
+                    r"|start-bitstransfe[r])(?:\.exe)?(?![\w-])", re.IGNORECASE)
+_CUT = re.compile(r"&&|\|\||[;|\n`]")
+_URL_NAME = re.compile(r"[a-z][a-z0-9+.-]{1,10}://[^\s\"'<>]*/([^\s\"'<>/?#]+)\Z", re.IGNORECASE)
+_STARTERS = (r"(?:(?:ba|z|da|k|fi)?sh|source|python[\d.]{0,4}|perl|ruby|node|php|pwsh|powershell(?:\.exe)?"
+             r"|start-process|chmod|exec|ie[x]|invoke-expressio[n]|msiexec|installer|dpkg|rpm|sudo|doas)")
+# Words that open a document as readily as they start a program: they count for program files only.
+_OPENERS = r"(?:start|open|invoke-item|call|cmd(?:\.exe)?(?:[ \t]+/c)?)"
+_PROGRAM_EXT = (".exe", ".msi", ".bat", ".cmd", ".ps1", ".sh", ".dmg", ".pkg", ".app", ".command", ".scr", ".vbs",
+                ".js", ".hta", ".jar", ".py", ".appimage", ".run", ".bin")
+_AT_COMMAND = r"(?:^|&&|\|\||[;|(`\n]|\bthen[ \t]|\bdo[ \t])[ \t]*(?:sudo[ \t]+)?[\"']?"
+_NAME_END = r"(?=[\"'\s;&|)`]|$)"
+
+
+def _saved_names(tool, words):
+    """File names a download command writes to (empty when it writes to the terminal)."""
+    tool = tool.lower()
+    out, urls, remote, named = [], [], tool == "wget", False
+    i = 0
+    while i < len(words):
+        w = words[i]
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        name, eq, val = w.partition("=")
+        if w in (">", ">>"):
+            out.append(nxt)
+            i += 1
+        elif w.startswith(">") and len(w) > 1:
+            out.append(w.lstrip(">"))
+        elif tool == "curl" and (name == "--output" or re.fullmatch(r"-[a-zA-Z]*o", w)):
+            out.append(val if eq else nxt)
+            i += 0 if eq else 1
+        elif tool == "curl" and (w == "--remote-name" or re.fullmatch(r"-[a-zA-Z]*O[a-zA-Z]*", w)):
+            remote = True
+        elif tool == "wget" and re.fullmatch(r"-[a-zA-Z]*O-", w):
+            named = True  # to the terminal
+        elif tool == "wget" and (name == "--output-document" or re.fullmatch(r"-[a-zA-Z]*O", w)):
+            out.append(val if eq else nxt)
+            named = True
+            i += 0 if eq else 1
+        elif tool not in ("curl", "wget") and name.lower() in ("-outfile", "-o", "-destination", "-out"):
+            out.append(val if eq else nxt)
+            i += 0 if eq else 1
+        elif "://" in w:
+            urls.append(w.strip("\"'"))
+        i += 1
+    if remote and not named:
+        for u in urls:
+            m = _URL_NAME.match(u)
+            if m:
+                out.append(m.group(1))
+    return [n.strip("\"'") for n in out if n.strip("\"'") not in ("", "-", "/dev/null", "$null", "nul")]
+
+
+def _window(t, start):
+    end = min(len(t), start + _WINDOW)
+    pos = start
+    for _ in range(_WINDOW_LINES):
+        nl = t.find("\n", pos, end)
+        if nl < 0:
+            return t[start:end]
+        pos = nl + 1
+    return t[start:pos]
+
+
+def _started(name, window):
+    base = re.split(r"[\\/]", name)[-1]
+    if not base:
+        return False
+    absolute = name.startswith(("/", "~", "$", "%")) or re.match(r"[A-Za-z]:", name) is not None
+    forms = [re.escape(name), r"(?:\.[\\/])?" + re.escape(base)] if absolute or "/" in name or "\\" in name \
+        else [r"(?:\.[\\/])?" + re.escape(base)]
+    any_form = "(?:" + "|".join(forms) + ")"
+    at_command = [r"\.[\\/]" + re.escape(base)] + ([re.escape(name)] if absolute else [])
+    starters = _STARTERS + ("|" + _OPENERS if base.lower().endswith(_PROGRAM_EXT) else "")
+    pattern = (r"(?:(?<![\w.-])(?:" + starters + r")(?![\w-])|(?<![\w.])[.&])(?:[ \t]+[-+/][^\s]{0,40}){0,4}[ \t]+[\"']?"
+               + any_form + _NAME_END + "|" + _AT_COMMAND + "(?:" + "|".join(at_command) + ")" + _NAME_END)
+    return re.search(pattern, window, re.IGNORECASE | re.MULTILINE) is not None
+
+
+def _fetch_hits(t):
+    count = 0
+    for m in _FETCH.finditer(t):
+        count += 1
+        if count > _MAX_COMMANDS:
+            return
+        cut = _CUT.search(t, m.end(), m.end() + _SEGMENT)
+        end = cut.start() if cut else min(len(t), m.end() + _SEGMENT)
+        names = _saved_names(m.group(1), t[m.end():end].split())
+        if not names:
+            continue
+        window = _window(t, end)
+        if any(_started(n, window) for n in names[:4]):
+            yield "fetch_run", m.start(), end
+
+
+# ---- a cloned repository that is then started -----------------------------------------------------
+_CLONE = re.compile(r"(?<![\w.-])gi[t][ \t]+(?:-[\w-]+(?:[ \t]+[^\s-]\S*)?[ \t]+){0,3}clon[e](?![\w-])", re.IGNORECASE)
+_RUN_SCRIPT = (_AT_COMMAND + r"(?:(?:\.[\\/])?%(dir)s[\w./\\-]+|(?:(?:ba|z|da|k)?sh|python[\d.]{0,4}|node|ruby|perl"
+               r"|pwsh|powershell|source|\.)[ \t]+(?:-[\w-]+[ \t]+){0,3}[\"']?%(path)s[\w./\\-]*[\w-])")
+_BUILD = (_AT_COMMAND + r"(?:make(?![\w-])|(?:npm|pnpm|yarn|bun)[ \t]+(?:install|i|ci|run|start|test|build)(?![\w-])"
+          r"|pip3?[ \t]+install[ \t]+(?:-e[ \t]+)?\.(?![\w/])|python[\d.]{0,4}[ \t]+setup\.py"
+          r"|cargo[ \t]+(?:run|build|install)(?![\w-])|go[ \t]+(?:run|build|install)(?![\w-]))")
+_CD = r"(?:^|&&|[;|(`\n])[ \t]*(?:cd|pushd|Set-Location)[ \t]+[\"']?(?:\.[\\/])?%s[\\/]?[\"']?" + _NAME_END
+
+
+def _clone_target(words):
+    """(has an address, the folder the clone lands in)."""
+    args = _positional(words, ("-b", "--branch", "--depth", "-o", "--origin", "-c", "--config", "--reference",
+                               "-j", "--jobs", "--filter", "--shallow-since", "--template", "-u", "--upload-pack"))
+    if not args or not ("://" in args[0] or re.match(r"[\w.-]+@[\w.-]+:", args[0])):
+        return False, ""
+    if len(args) > 1:
+        return True, args[1].strip("\"'").rstrip("/\\")
+    name = re.split(r"[/:]", args[0].strip("\"'").rstrip("/"))[-1]
+    return True, name[:-4] if name.lower().endswith(".git") else name
+
+
+def _clone_hits(t):
+    count = 0
+    for m in _CLONE.finditer(t):
+        count += 1
+        if count > _MAX_COMMANDS:
+            return
+        cut = _CUT.search(t, m.end(), m.end() + _SEGMENT)
+        end = cut.start() if cut else min(len(t), m.end() + _SEGMENT)
+        ok, folder = _clone_target(t[m.end():end].split())
+        if not ok or not folder or not re.fullmatch(r"[\w.-]{1,100}", folder):
+            continue
+        window = _window(t, end)
+        flags = re.IGNORECASE | re.MULTILINE
+        d = re.escape(folder)
+        entered = re.search(_CD % d, window, flags)
+        # in the clone: a path under its folder anywhere in the window, or any script once the folder is entered
+        inside = re.search(_RUN_SCRIPT % {"dir": d + r"[\\/]", "path": r"(?:\.[\\/])?" + d + r"[\\/]"}, window, flags)
+        after = entered and re.search(_RUN_SCRIPT % {"dir": r"\.[\\/]", "path": ""}, window[entered.end():], flags)
+        if inside or after:
+            yield "clone_run", m.start(), end
+        elif entered and re.search(_BUILD, window[entered.end():], flags):
+            yield "clone_build", m.start(), end
+
+
+# ---- public API -------------------------------------------------------------------------------------
+def instruction_findings(rel, text):
+    """Findings for one instruction text: one per (rule, line), at most MAX_PER_RULE per rule."""
+    low = text.lower() if text.isascii() else None
+    cleaned, cmap = clean(text)
+    hay = low if low is not None else cleaned.lower()
+    hits = []
+    if _RUNNER.search(cleaned):
+        hits.extend(_package_hits(cleaned, _Regions(cleaned)))
+    if any(w in hay for w in ("curl", "wget", "iwr", "irm", "invoke-", "bitstransfer")):
+        hits.extend(_fetch_hits(cleaned))
+    if "clone" in hay:
+        hits.extend(_clone_hits(cleaned))
+    out, seen, per_rule = [], set(), {}
+    for key, s, e in hits:
+        rid, sev, cat, msg = _RULES[key]
+        if cmap is not None:
+            s, e = cmap(s), cmap(e)
+        line = line_of(text, s)
+        if (rid, line) in seen:
+            continue
+        seen.add((rid, line))
+        n = per_rule[rid] = per_rule.get(rid, 0) + 1
+        if n > MAX_PER_RULE:
+            continue
+        out.append(Finding(rid, sev, cat, msg, file=rel, line=line, evidence=make_evidence(text, s, e)))
+    out.sort(key=lambda f: (f.line or 0, f.rule))
+    return out

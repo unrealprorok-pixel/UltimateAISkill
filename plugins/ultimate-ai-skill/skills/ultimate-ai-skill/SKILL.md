@@ -364,7 +364,7 @@ stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was
 7. `exists_use_replace`: it was installed before. Ask whether to replace it (check for local changes
    first, as below), then add `--replace`.
 8. skills.sh's own installer: install the checked copy with `uas.py install` only. Show the
-   skills.sh command (`npx skills add <owner/repo> --skill <name>`) only if the user asks for it,
+   skills.sh command (the `skills add` line shown on the page of that skill) only if the user asks for it,
    and always with two warnings: it installs the latest version from GitHub, not the one we
    scanned; and that installer sends install telemetry by default (`DISABLE_TELEMETRY=1` in its
    environment turns it off). Never run it yourself.

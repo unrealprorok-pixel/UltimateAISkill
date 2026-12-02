@@ -19,7 +19,7 @@ from pathlib import Path
 
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
 from ..verdict import compute_verdict
-from . import archives, evasion, manifests, network
+from . import archives, evasion, instruct, manifests, network
 from .files import BINARY_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
 
@@ -236,6 +236,8 @@ def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=Fa
     findings += found
     if hosts is not None:
         hosts.update(net)
+    if scope == "instructions" and not decoded:
+        findings += instruct.instruction_findings(rel, text)  # commands the text tells the agent to run
     if budget is None:
         budget = evasion.Budget.for_text(text)
     blobs = evasion.iter_blobs(text, depth, budget)
@@ -456,7 +458,8 @@ def _scan(root, *, kind, rejected=(), extra_findings=()):
     runs.update(caps.runs_programs)
     pre_approved = list(caps.pre_approved_tools)
 
-    exec_hit = any(f.category in ("remote_exec", "permissions") for f in findings)
+    # "packages": a package or image the agent is told to fetch and run is third-party code
+    exec_hit = any(f.category in ("remote_exec", "permissions", "packages") for f in findings)
     # Every file must be plain instructions, config or inert media; "other" (unknown) files,
     # code, binaries and archives all disqualify, and so does anything that starts automatically.
     text_only = (not exec_hit and not caps.autorun

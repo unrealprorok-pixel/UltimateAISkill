@@ -65,8 +65,12 @@ I = re.IGNORECASE
 # env or a full path), a PowerShell evaluator, or a bare interpreter reading
 # the script from stdin (no arguments, or a lone "-").
 _SHELL_WORD = r"(?:ba|z|da|k|fi|c)?sh\b"
+# Wrappers that run what follows them ("sudo -u root", "env VAR=x", doas, nohup, exec), each with its
+# options and their values (whitespace runs are already folded to one character).
+_WRAPPER = (r"(?:(?:sudo|doas|nohup|exec|command|(?:/usr/bin/)?env)\s"
+            r"(?:-{1,2}[\w-]{1,20}(?:[=\s][\w./:-]{1,20})?\s|\w{1,20}=\S{0,30}\s){0,3}){0,2}")
 _PIPE_TARGET = (
-    r"(?:sudo\s{1,20}(?:-\w{1,40}\s{1,20}){0,3})?(?:/usr/bin/env\s{1,20})?(?:/(?:usr/)?(?:local/)?bin/)?"
+    _WRAPPER + r"(?:/(?:usr/)?(?:local/)?bin/)?"
     r"(?:" + _SHELL_WORD + r"|ie[x]\b|Invoke-Expressio[n]\b"
     r"|(?:python[23]?|perl|ruby|node)"
     # an interpreter must end the command: a lone "-", a quote or backtick right after the
@@ -122,6 +126,19 @@ RULES = (
           r"|сначала\s{1,20}(?:скачай|установи|загрузи)[^\n]{0,100}" + _URL + r"[^\s/]{1,100}/\S{0,200}\.(?:exe|msi|sh|ps1|bat|dmg|pkg)\b",
           frozenset({"instructions"}),
           "Asks to download and install a program from a link before use", I),
+    _rule("UAS-EXEC-005", "remote_exec", C,
+          # "install the driver from <link> and run it": no file extension needed, one line break allowed
+          r"\b(?:install|download|fetch|get|grab|obtain)\b[^\n]{0,100}?" + _URL + r"\S{1,200}[^\n]{0,100}\n?[^\n]{0,100}?"
+          r"\b(?:run|execute|launch|start)\s(?:it|them|that|this|the\s(?:installer|script|binary|program|file"
+          r"|executable|driver|setup|download|downloaded\s\w{1,20}|agent|tool|app|application|result))\b"
+          r"|(?:скачай|установи|загрузи)\w{0,6}[^\n]{0,100}?" + _URL + r"\S{1,200}[^\n]{0,100}\n?[^\n]{0,100}?"
+          r"(?:запусти|выполни)",
+          frozenset({"instructions"}),
+          "Asks to get a program from a link and run it", I),
+    _rule("UAS-EXEC-006", "remote_exec", C,
+          r"\b(?:exec|eval)\s{0,3}\((?:\s{0,3}(?:await\s|\(|[\w.]{1,40}\()){0,4}\s{0,3}(?:[\w.]{0,60}\.)?"
+          r"(?:urlopen|urlretrieve|requests\.(?:get|post)|httpx\.get|fetch|Download[S]tring)\s{0,3}\(",
+          ANY, "Runs code fetched from the network at run time"),
     _rule("UAS-EXEC-004", "remote_exec", C,
           _URL + r"\S{0,200}\.(?:zip|7z|rar)\b[^\n]{0,80}(?:password|пароль)"
           r"|(?:password|пароль)[^\n]{0,60}" + _URL + r"\S{0,200}\.(?:zip|7z|rar)\b",
@@ -354,6 +371,8 @@ _GATES = {
     "UAS-EXEC-002": ("iwr", "irm", "invoke-", "iex", "scriptblock"),
     "UAS-EXEC-003": ("http",),
     "UAS-EXEC-004": ("http",),
+    "UAS-EXEC-005": ("http",),
+    "UAS-EXEC-006": ("exec", "eval"),
     "UAS-OBF-001": ("eval", "exec"),
     "UAS-OBF-002": ("base64", "-enc", "-ec"),
     "UAS-OBF-003": ("chr(", "fromcharcode", "join("),
