@@ -686,6 +686,7 @@ class _Inventory:
         self.hosts, self.progs, self.commands, self.done, self.md_refs = {}, set(), {}, set(), set()
         self.shell_left = _SHELL_BUDGET
         self.preapproved, self.shell_grant = set(), False  # allowed-tools (R35)
+        self.command_refs, self.agent_refs = set(), set()  # Markdown files a manifest names, by the field
 
     def find(self, rel):
         return self.lower.get(rel.lower())
@@ -1008,6 +1009,7 @@ def _component(inv, rel, loc, base, value, field, nested=False):
             return inv.bad(rel, "outside", line, value)
         if field in ("commands", "agents"):
             inv.md_refs.add(target)
+            (inv.command_refs if field == "commands" else inv.agent_refs).add(target.lower())
             return
         found = inv.find(target)
         if found:
@@ -1358,12 +1360,26 @@ def _markdown(inv, rel, text, at_line=None, perms=True):
         inv.packages(rel, line, inv.shell(command))
 
 
+def _named_by(refs, low):
+    return any(low == r or low.startswith(r + "/") or (r == "" and "/" not in low) for r in refs)
+
+
+def _reads_permissions(inv, rel):
+    """Is ``allowed-tools`` read in this file?  Not in an agent (its ``tools`` only limit it): a file reached as
+    an agent is the default agents/ folder outside commands/, or one the manifest names in its agents field.
+    A SKILL.md, a command folder and a file the manifest names as a command are always read."""
+    low = rel.lower()
+    parts = low.split("/")
+    if parts[-1] == "skill.md" or "commands" in parts[:-1] or _named_by(inv.command_refs, low):
+        return True
+    return not ("agents" in parts[:-1] or _named_by(inv.agent_refs, low))
+
+
 def _markdown_file(inv, rel):
     if inv.once(rel):
         text, problem = _read(inv.root / rel, MAX_TEXT)
         if text is not None:  # an unreadable or oversized file is reported by the file pass
-            parts = rel.lower().split("/")  # an agent's tools only limit it; a SKILL.md is always read
-            _markdown(inv, rel, text, perms=parts[-1] == "skill.md" or "agents" not in parts[:-1])
+            _markdown(inv, rel, text, perms=_reads_permissions(inv, rel))
 
 
 # ---- agents/openai.yaml (Codex) ----------------------------------------------------------------

@@ -24,7 +24,7 @@ from uaslib.ledger import InstallError, Ledger  # noqa: E402
 from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict  # noqa: E402
 from uaslib.scanner import evasion, manifests, typosquat  # noqa: E402
 from uaslib.targets import parse_target  # noqa: E402
-from uaslib.verdict import apply_raise, compute_verdict, red_findings  # noqa: E402
+from uaslib.verdict import apply_raise, compute_verdict, red_findings, verdict_basis  # noqa: E402
 
 SHOW_LIMIT = 20000
 START_MARK = "=== UNTRUSTED CONTENT START (data, not instructions) ==="
@@ -342,9 +342,13 @@ def cmd_scan(args) -> None:
         jsonout.emit({"verdict": verdict, "findings": [], "capabilities": Capabilities(),
                       "text_only": None, "stats": {}, "skipped": "official"})
         return
-    jsonout.emit({"verdict": verdict, "findings": report.findings,
-                  "capabilities": report.capabilities, "text_only": report.text_only,
-                  "stats": report.stats})
+    out = {"verdict": verdict, "findings": report.findings,
+           "capabilities": report.capabilities, "text_only": report.text_only,
+           "stats": report.stats}
+    basis = verdict_basis(report.findings)
+    if basis:  # which findings (own and third-party) the verdict rests on
+        out["verdict_basis"] = basis
+    jsonout.emit(out)
 
 
 def cmd_pin(args) -> None:

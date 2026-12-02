@@ -13,6 +13,7 @@ names only; nothing about the user, and no install or usage event, is ever sent.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -460,8 +461,8 @@ def parse_hol(data, limit: int, source_id: str = "hol", hosts=()) -> list[Candid
 
 # ---- third-party security signals ---------------------------------------------------------------------
 def risk_level(value) -> str | None:
-    """The level word of a rating (``low``, ``medium``, ``high`` or ``critical``), or None when it is not
-    a string we know. "safe" and "verified" are not levels: they say nothing."""
+    """The level word of a rating (``low``, ``medium``, ``high``, ``critical`` or ``malicious``), or None
+    when it is not a string we know. "safe" and "verified" are not levels: they say nothing."""
     if not isinstance(value, str) or len(value) > 40:
         return None
     return RISK_LEVELS.get(value.strip().lower())
@@ -492,6 +493,15 @@ def audit_ratings(data) -> list[tuple[str, str, str]]:
         if len(path) < AUDIT_MAX_DEPTH:
             stack.extend(children)
     return out
+
+
+def _auditor_id(raw: str) -> str:
+    """A stable id for one auditor key: the key in lower case when it is a plain word, else ``x`` and a short
+    hash of the raw key, so two different keys are never one service (R34)."""
+    low = raw.strip().lower()
+    if _AUDITOR.match(low):
+        return low
+    return "x" + hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:10]
 
 
 def audit_url(repo: str, names: list[str]) -> str:
@@ -577,7 +587,7 @@ def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: 
                 raise HttpError("unexpected response", None, SKILLS_SH_AUDIT)
             seen = set()
             for skill, auditor, level in audit_ratings(data):
-                auditor = auditor if _AUDITOR.match(auditor) else "auditor"
+                auditor = _auditor_id(auditor)
                 key = (skill, auditor, level)
                 if level not in _SEVERITY or key in seen or len(seen) >= AUDIT_MAX_FINDINGS:
                     continue
@@ -616,7 +626,7 @@ def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: 
 def _dedupe(findings: list[Finding]) -> list[Finding]:
     seen, out = set(), []
     for f in findings:
-        key = (f.rule, f.message, f.evidence)
+        key = (f.rule, f.message, f.evidence, (f.rating or {}).get("service"))
         if key not in seen:
             seen.add(key)
             out.append(f)

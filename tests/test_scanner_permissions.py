@@ -101,14 +101,17 @@ class ShellGrantTest(Base):
         self.assertIn("belt", report.capabilities.runs_programs)
         self.assertFalse(report.text_only)
 
-    def test_unparseable_is_medium(self):
-        lv, report = self.levels("allowed-tools: Bash(git status\n")
+    def test_unparseable_is_medium_and_high_when_it_names_a_shell(self):
+        lv, report = self.levels("allowed-tools: Read(git status\n")
         self.assertEqual(lv, ["medium"])
         self.assertEqual(report.verdict.value, "yellow")
+        self.assertEqual(self.levels("allowed-tools: Bash(git status\n")[0], ["high"])
 
-    def test_a_key_the_reader_cannot_see_is_medium(self):
-        self.assertEqual(self.levels('"allowed-tools": Bash\n')[0], ["medium"])
-        self.assertEqual(self.levels("{allowed-tools: Bash}\n")[0], ["medium"])
+    def test_a_key_the_reader_cannot_see(self):
+        self.assertEqual(self.levels('"allowed-tools": Read\n')[0], ["medium"])
+        self.assertEqual(self.levels("{allowed-tools: Read}\n")[0], ["medium"])
+        self.assertEqual(self.levels('"allowed-tools": Bash\n')[0], ["high"])
+        self.assertEqual(self.levels("{allowed-tools: Bash}\n")[0], ["high"])
 
     def test_findings_have_rule_ids_in_the_perm_family(self):
         _report, found = self.perm("allowed-tools: Bash\n")

@@ -336,8 +336,16 @@ def _printable_paths(paths):
     replacement character U+FFFD, is shown as \\u{XXXX} so the path stays visible instead of being dropped.
     The length is capped. Display only: findings and the verdict are not touched."""
     def shown(p):
-        text = "".join("\\u{%04X}" % ord(ch) if ch == "\ufffd" or not ch.isprintable() else ch for ch in p)
-        return text if len(text) <= _PATH_SHOWN else text[:_PATH_SHOWN - 3] + "..."
+        pieces = ["\\u{%04X}" % ord(ch) if ch == "\ufffd" or not ch.isprintable() else ch for ch in p]
+        if sum(map(len, pieces)) <= _PATH_SHOWN:
+            return "".join(pieces)
+        out, size = [], 0
+        for piece in pieces:  # whole pieces only: an escape is never cut in the middle
+            if size + len(piece) > _PATH_SHOWN - 3:
+                break
+            out.append(piece)
+            size += len(piece)
+        return "".join(out) + "..."
     return {shown(p) for p in paths}
 
 

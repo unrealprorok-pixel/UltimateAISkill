@@ -51,8 +51,19 @@ def _malicious(findings) -> bool:
                for f in findings)
 
 
+# Rules that only mention an ordinary site: not a behaviour, so they never corroborate a rating (R34b).
+# Fail closed: a rule that is not in this set, including any future rule, corroborates.
+NON_CORROBORATING = frozenset({"UAS-NET-001"})
+
+
+def corroborating_findings(findings) -> list:
+    """Our own findings (category not ``third_party``) of severity medium or above that back up a rating."""
+    return [f for f in findings
+            if f.category != "third_party" and f.rule not in NON_CORROBORATING and _ORDER[severity_of(f)] >= 1]
+
+
 def _own_medium_or_above(findings) -> bool:
-    return any(f.category != "third_party" and _ORDER[severity_of(f)] >= 1 for f in findings)
+    return bool(corroborating_findings(findings))
 
 
 def ratings_make_red(findings) -> bool:
@@ -70,6 +81,20 @@ def red_findings(findings) -> list:
     if ratings_make_red(findings):
         red += [f for f in findings if is_rating(f)]
     return red
+
+
+def verdict_basis(findings) -> list:
+    """Rule ids behind a red verdict, or behind a yellow one that comes from a third-party rating. When one
+    service's rating is red because of a finding of ours, that finding is listed as well."""
+    findings = list(findings)
+    red = red_findings(findings)
+    ratings = [f for f in findings if is_rating(f)]
+    if not red and not ratings:
+        return []
+    out = [f.rule for f in (red or ratings)]
+    if ratings_make_red(findings) and len(rating_services(findings)) < 2:
+        out += [f.rule for f in corroborating_findings(findings)]
+    return sorted(set(out))
 
 
 def compute_verdict(findings: list, *, official: bool, text_only: bool,

@@ -37,7 +37,7 @@ from .scanner import manifests, name_findings, rejected_finding, typosquat
 from .scanner.evasion import reveal
 from .scanner.files import INERT_MEDIA_EXT, kind_by_name
 from .targets import _OWNER, _REPO
-from .verdict import is_rating, red_findings
+from .verdict import corroborating_findings, is_rating, rating_services, red_findings
 
 OFFICIAL_MARKETPLACE = "claude-plugins-official"
 INDEX_URL = RAW + "/anthropics/claude-plugins-official/HEAD/.claude-plugin/marketplace.json"
@@ -661,6 +661,10 @@ def _mark(findings, inv, age, alternative) -> tuple[str, str]:
     if severe:
         top = max(severe, key=lambda f: _RANK.get(f.severity, 3))
         where = top.file or top.evidence
+        backing = corroborating_findings(findings) if is_rating(top) and len(rating_services(findings)) < 2 else []
+        if backing and not (top.rating or {}).get("malicious"):  # one service plus a finding of ours: name both
+            notes.insert(0, "backed by our own finding: " + backing[0].message
+                         + (" (%s)" % backing[0].file if backing[0].file else ""))
         return "red", _one_line("; ".join([top.message + (" (%s)" % where if where else "")] + notes))
     parts = []
     if inv is not None:
