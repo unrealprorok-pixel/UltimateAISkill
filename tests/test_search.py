@@ -21,7 +21,7 @@ from uaslib.models import Candidate  # noqa: E402
 from uaslib.official import OfficialList  # noqa: E402
 from uaslib.scanner import scan  # noqa: E402
 from uaslib.search import (  # noqa: E402
-    SearchResult, merge, per_source, rank, run_search, score,
+    SearchResult, merge, per_source, rank, run_search, score, tier,
 )
 from uaslib.search.providers_main import AITMPL_API, SkillsSh, skills_sh_url  # noqa: E402
 from uaslib.search.registry import (  # noqa: E402
@@ -442,6 +442,62 @@ class MeaningTest(unittest.TestCase):
     def test_relevance_is_capped(self):
         many = [{"query": "q%d" % i, "field": "name"} for i in range(6)]
         self.assertAlmostEqual(score(cand(matched=many), NOW), 2.0)
+
+
+def hit(*fields, query="q"):
+    return [{"query": query, "field": f} for f in fields]
+
+
+class TierTest(unittest.TestCase):
+    """R36: meaning before popularity. Tier 1 name or description, tier 2 keywords or repo, tier 3 the rest."""
+
+    def test_tiers_by_best_matched_field(self):
+        self.assertEqual(tier(cand(matched=hit("name"))), 1)
+        self.assertEqual(tier(cand(matched=hit("readme", "description"))), 1)
+        self.assertEqual(tier(cand(matched=hit("keywords"))), 2)
+        self.assertEqual(tier(cand(matched=hit("repo", "readme"))), 2)
+        self.assertEqual(tier(cand(matched=hit("readme"))), 3)
+        self.assertEqual(tier(cand(matched=hit("source"))), 3)
+
+    def test_no_matched_information_is_tier_three(self):
+        self.assertEqual(tier(cand()), 3)
+        self.assertEqual(tier(cand(matched=["junk", {"field": 5}, {"query": "q", "field": "bogus"}])), 3)
+        self.assertEqual(tier(cand(matched="oops")), 3)
+
+    def test_any_phrase_may_lift_a_candidate(self):
+        both = [{"query": "a", "field": "readme"}, {"query": "b", "field": "name"}]
+        self.assertEqual(tier(cand(matched=both)), 1)
+
+    def test_a_500k_star_topic_hit_ranks_below_a_10_star_name_hit(self):
+        huge = cand("big/rea", stars=500000, matched=hit("keywords"))
+        small = cand("tiny/rust-engineer", stars=10, matched=hit("name"))
+        self.assertEqual([c.repo for c in rank([huge, small], NOW)], ["tiny/rust-engineer", "big/rea"])
+
+    def test_a_description_match_ranks_above_a_keywords_only_match(self):
+        by_desc = cand("a/d", stars=3, matched=hit("description"))
+        by_keys = cand("b/k", stars=90000, installs=50000, matched=hit("keywords"))
+        self.assertEqual([c.repo for c in rank([by_keys, by_desc], NOW)], ["a/d", "b/k"])
+
+    def test_inside_a_tier_popularity_orders(self):
+        a = cand("a/x", stars=5, matched=hit("name"))
+        b = cand("b/x", stars=500, matched=hit("description"))
+        c = cand("c/x", installs=9000, matched=hit("name"))
+        self.assertEqual([x.repo for x in rank([a, b, c], NOW)], ["c/x", "b/x", "a/x"])
+
+    def test_official_stays_outermost(self):
+        official = cand("anthropics/skills", official=True, matched=hit("readme"))
+        strong = cand("big/one", stars=9999, matched=hit("name"))
+        self.assertEqual([c.repo for c in rank([strong, official], NOW)], ["anthropics/skills", "big/one"])
+
+    def test_ties_in_a_tier_stay_deterministic(self):
+        src = [cand("b/z", matched=hit("name")), cand("a/z", matched=hit("name")), cand("c/z", matched=hit("name"))]
+        self.assertEqual([c.repo for c in rank(src, NOW)], ["a/z", "b/z", "c/z"])
+        self.assertEqual([c.repo for c in rank(list(reversed(src)), NOW)], ["a/z", "b/z", "c/z"])
+
+    def test_candidates_without_matched_follow_the_tiers_above(self):
+        plain = cand("big/plain", stars=100000)
+        weak = cand("w/weak", matched=hit("keywords"))
+        self.assertEqual([c.repo for c in rank([plain, weak], NOW)], ["w/weak", "big/plain"])
 
 
 class RegistryTest(unittest.TestCase):

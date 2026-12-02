@@ -28,6 +28,11 @@ says how it was found: `matched` lists `{"query", "field"}`, where `field` is `n
 (tags, topics, categories), `repo`, `description`, or `readme` and `source` when the source found
 the phrase in text you do not see. A hit in the name is strong; `readme` or `source` alone is weak.
 
+The list is already ordered by meaning first (R36): official ones, then candidates with a hit in the
+`name` or `description`, then those with a hit only in `keywords` or `repo`, then the rest (`readme`,
+`source`, or nothing known). Inside each group the more installed, starred, fresh or curated come
+first. Popularity never lifts a candidate over a better match, and nothing is removed.
+
 Then re-rank by meaning:
 
 - read each candidate's `name` and `description` against the user's task, not against the phrase;

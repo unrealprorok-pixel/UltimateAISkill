@@ -34,6 +34,9 @@ DESCRIPTION_ORDER = ("aitmpl", "skillselion", "claudeskills_info", "skillsmp", "
 # R32: how much one phrase's best matched field adds to the score (at most RELEVANCE_CAP for all phrases)
 RELEVANCE = {"name": 1.0, "keywords": 0.6, "repo": 0.5, "description": 0.4, "readme": 0.2, "source": 0.2}
 RELEVANCE_CAP = 2.0
+# R36: meaning before popularity. The tier of the best matched field of any phrase; a lower tier always ranks first.
+TIERS = {"name": 1, "description": 1, "keywords": 2, "repo": 2, "readme": 3, "source": 3}
+LAST_TIER = 3  # also for a candidate with no usable matched information
 # Sources that name a skill by its skills.sh slug (subpath "xlsx") where others give its folder ("skills/xlsx").
 BARE_SLUG_SOURCES = ("skills_sh_sitemap", "skills_sh")
 
@@ -154,6 +157,17 @@ def relevance(c: Candidate) -> float:
     return min(RELEVANCE_CAP, sum(best.values()))
 
 
+def tier(c: Candidate) -> int:
+    """R36: 1 when some phrase matched in the name or description, 2 when only in keywords (tags, topics,
+    categories) or the repository name, 3 when only in the README or elsewhere in the source's own text, or
+    when nothing is known. Popularity never moves a candidate across tiers."""
+    best = LAST_TIER
+    for m in c.matched if isinstance(c.matched, list) else []:
+        if isinstance(m, dict) and isinstance(m.get("query"), str) and m.get("field") in TIERS:
+            best = min(best, TIERS[m["field"]])
+    return best
+
+
 def score(c: Candidate, now: datetime) -> float:
     """Starting weights (spec 6.3 leaves them to the implementation): 1.0*log10(1+installs) +
     0.8*log10(1+stars) + 0.5 for a commit in the last 180 days + 0.5 per curated list (at most 2) +
@@ -181,9 +195,10 @@ def score(c: Candidate, now: datetime) -> float:
 
 
 def rank(cands: list[Candidate], now: datetime) -> list[Candidate]:
-    """Official first, then by descending score; ties by repository, subpath and name."""
+    """Official first, then by relevance tier (R36), then by descending score inside the tier; ties by
+    repository, subpath and name."""
     scored = [(c, score(c, now)) for c in cands]
-    scored.sort(key=lambda p: (not p[0].official, -p[1], p[0].repo.lower(), p[0].subpath.lower(),
+    scored.sort(key=lambda p: (not p[0].official, tier(p[0]), -p[1], p[0].repo.lower(), p[0].subpath.lower(),
                                p[0].name.lower()))
     return [c for c, _s in scored]
 
