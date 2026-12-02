@@ -74,10 +74,11 @@ class TestOwn(Base):
         self.assertEqual(self.rule(self.one(NPX + " agent-browser open", ("someone", "tools", []), name="agent-browser")), OWN)
         # the folder the skill was fetched from
         self.assertEqual(self.rule(self.one(NPX + " agent-browser open", ("someone", "tools", ["agent-browser"]))), OWN)
-        # a skill folder inside the candidate
-        r = self.scan({"skills/agent-browser/SKILL.md": skill("Run `%s agent-browser open`." % NPX, "browser")},
-                      ("someone", "tools", []), kind="plugin")
-        self.assertEqual(self.rule(r), OWN)
+        # a skill folder elsewhere inside the candidate is not the fetched skill (last round N4): not own
+        for name in ("browser", "agent-browser"):
+            r = self.scan({"skills/agent-browser/SKILL.md": skill("Run `%s agent-browser open`." % NPX, name)},
+                          ("someone", "tools", []), kind="plugin")
+            self.assertEqual(self.rule(r), OTHER)
 
     def test_rule_3_a_scope_that_is_the_owner(self):
         self.assertEqual(self.rule(self.one(NPX + " @acme/cli run", ("acme", "tools", []))), OWN)
@@ -153,6 +154,12 @@ class TestMetaAndScanAgree(Base):
             ("acme", "tools", {"skills/lint-kit/SKILL.md": skill("Run `%s lint-kit check`." % NPX, "linter")},
              "https://github.com/acme/tools/tree/main/skills/lint-kit", "yellow", OWN),
             ("acme", "tools", {"skills/lint-kit/SKILL.md": skill("Run `%s other-kit check`." % NPX, "linter")},
+             "https://github.com/acme/tools/tree/main/skills/lint-kit", "red", OTHER),
+            # the front-matter name of the fetched skill, and of no other SKILL.md in the tree
+            ("acme", "tools", {"skills/lint-kit/SKILL.md": skill("Run `%s linter check`." % NPX, "linter")},
+             "https://github.com/acme/tools/tree/main/skills/lint-kit", "yellow", OWN),
+            ("acme", "tools", {"skills/lint-kit/SKILL.md": skill("Run `%s other-kit check`." % NPX, "linter"),
+                               "skills/lint-kit/vendor/other-kit/SKILL.md": skill("Format the text.", "other-kit")},
              "https://github.com/acme/tools/tree/main/skills/lint-kit", "red", OTHER),
         )
         for owner, repo, files, url, colour, rule in cases:

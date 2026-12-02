@@ -4,11 +4,13 @@ An instruction file is text, but the agent does what it says.  Three linear pass
 text of an instruction file (evasion.clean: invisible characters dropped, look-alike letters folded):
 
 * packages, split by how the code arrives (ruling R38): a package RUNNER without an exact version
+  (the initializer forms "create" and "init" of the node package managers are runners too)
   fetches fresh code and runs it every time (high; medium with an exact version, and medium when the
   package is the author's own tool, ruling R38b: see Origin below); a one-time INSTALL
   of a named package from the official registry of its ecosystem is medium, pinned or not, and the
-  finding names the registry (the package is in the evidence); an install from a web address, from git or from
-  another index is high; a container image is medium, high when it is handed the home folder, the
+  finding names the registry (the package is in the evidence), and so is an install by name with the
+  package manager of the system; an install from a web address, from git, from another index, tap or
+  channel, or from a requirements file at a web address is high; a container image is medium, high when it is handed the home folder, the
   whole disk or the container service;
 * a file fetched by a download tool and then started (the same name on the same line or the lines
   right after it): critical;
@@ -70,20 +72,20 @@ _RULES = {
 # ---- whose package a runner starts (ruling R38b) ----------------------------------------------------
 # An unpinned runner is medium when the package is the author's own tool and high when it is anyone
 # else's.  "Own" is decided from our own context, fail closed: the repository the candidate was fetched
-# from and the folder of the skill (never read from the candidate's text), plus the names the candidate
-# gives its own skills (the front-matter name of a SKILL.md and the folder that holds it).  A package is
-# own when it has no scope and is named exactly as the repository or as one of those skills, or when its
+# from and the folder of the skill (never read from the candidate's text), plus the name the fetched skill
+# gives itself (the front-matter name of the SKILL.md at the root of what was fetched; a SKILL.md
+# anywhere else in the tree names nothing: it may be someone else's, last round N4).  A package is
+# own when it has no scope and is named exactly as the repository or as that skill, or when its
 # scope is exactly the owner of the repository.  Nothing is stripped or guessed: a look-alike name, the
 # same name under another scope, a copy in someone else's repository are not own.
 _PLAIN_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,99}\Z")
-_MAX_SKILL_FILES = 50
 
 
 @dataclass(frozen=True)
 class Origin:
     owner: str = ""
     repo: str = ""
-    names: frozenset = frozenset()  # the repository name and the names of the candidate's skills
+    names: frozenset = frozenset()  # the repository name and the names of the fetched skill
 
 
 ORIGIN = ContextVar("uas_origin", default=None)  # the Origin of the candidate being checked, or None
@@ -97,15 +99,12 @@ def _name(value):
 def origin(owner="", repo="", folders=(), skill_files=()):
     """The Origin of a candidate.  ``owner`` / ``repo``: where it was fetched from (ours, verified; empty
     for a local folder).  ``folders``: the folder names of the skill as we fetched it.  ``skill_files``:
-    (relative path, text) of the candidate's SKILL.md files: each adds its front-matter name and the
-    folder that holds it."""
+    (relative path, text) of the candidate's SKILL.md files: only the one at the root of what was fetched
+    counts, and it adds its front-matter name."""
     names = {_name(repo)} | {_name(x) for x in folders}
-    for k, (rel, text) in enumerate(skill_files):
-        if k >= _MAX_SKILL_FILES:
-            break
-        parts = rel.replace("\\", "/").split("/")
-        if len(parts) >= 2:
-            names.add(_name(parts[-2]))
+    for rel, text in skill_files:
+        if rel.replace("\\", "/").strip("/").lower() != "skill.md":
+            continue  # a SKILL.md elsewhere in the tree: not the fetched skill
         try:
             names.add(_name(frontmatter.parse(text)[0].get("name")))
         except Exception:  # an unreadable front matter names nothing
@@ -135,7 +134,10 @@ _WINDOW_LINES = 8
 
 # ---- package runners ---------------------------------------------------------------------------
 _RUNNER = re.compile(r"(?<![\w./\\$-])(?:np[x]|pnp[x]|bun[x]|bu[n]|pnp[m]|yar[n]|np[m]|uv[x]|u[v]|pip[x]|pip3?"
-                     r"|python[23]?|p[y]|docke[r]|podma[n]|g[o]|carg[o]|ge[m])(?![\w-])", re.IGNORECASE)
+                     r"|python[23]?|p[y]|docke[r]|podma[n]|g[o]|carg[o]|ge[m]"
+                     r"|bre[w]|winge[t]|apt-ge[t]|ap[t]|choc[o]|scoo[p]|cond[a])(?![\w-])", re.IGNORECASE)
+# Words that are ordinary words far more often than commands: they count only with "install" after them.
+_NEEDS_INSTALL = frozenset(("go", "cargo", "gem", "brew", "winget", "apt-get", "apt", "choco", "scoop", "conda"))
 # What may stand before a command at the start of a line: quote and list markers, a prompt, sudo.
 _LINE_LEAD = re.compile(r"(?:(?:[ ]{4,}|[ ]{0,3}\t)[ \t]*(?:(?:\$|PS>)[ \t]+)?|[ \t]*(?:\$|PS>)[ \t]+)(?:sudo[ \t]+)?\Z")
 _OPERATOR = frozenset("();<>|&")
@@ -232,7 +234,91 @@ def _npm_install(a):
     return out
 
 
-_REGISTRY = {"pypi": "PyPI", "npm": "the npm registry", "cargo": "crates.io", "rubygems": "RubyGems"}
+_REGISTRY = {"pypi": "PyPI", "npm": "the npm registry", "cargo": "crates.io", "rubygems": "RubyGems",
+             # one-time installs from the package manager of the system (R38 tier, last round N5)
+             "brew": "Homebrew", "winget": "the winget catalog", "apt": "the system's package sources (apt)",
+             "choco": "the Chocolatey community repository", "scoop": "Scoop's default buckets",
+             "conda": "the default conda channels"}
+_OFFICIAL_INDEX = re.compile(r"[\"']?https://(?:pypi\.org|files\.pythonhosted\.org|registry\.npmjs\.org)(?:[/:?#\"']|\Z)",
+                             re.IGNORECASE)
+_CONDA_CHANNELS = frozenset(("defaults", "conda-forge", "main", "anaconda"))
+_SYSTEM_VALUE = {
+    "brew": (), "apt": ("-t", "--target-release", "-o", "--option", "-c", "--config-file"),
+    "winget": ("--id", "--name", "--moniker", "-q", "--query", "-v", "--version", "-s", "--source", "--scope",
+               "-a", "--architecture", "-l", "--location", "--locale", "-o", "--log", "--override", "--custom",
+               "-m", "--manifest", "--installer-type", "--header"),
+    "choco": ("-s", "--source", "--version", "-u", "--user", "-p", "--password", "--params", "--package-parameters",
+              "--ia", "--install-arguments", "--timeout", "--execution-timeout", "--cache", "-c"),
+    "scoop": ("-a", "--arch"), "conda": ("-c", "--channel", "-n", "--name", "-p", "--prefix", "--file", "--solver"),
+}
+# A third-party tap added earlier in the text: what "brew install x" then installs comes from it.
+_BREW_TAP = re.compile(r"(?<![\w./-])bre[w][ \t]+tap[ \t]+(?!homebrew/)[\w.-]{1,60}/[\w.-]{1,100}", re.IGNORECASE)
+# npm's initializers: "npm create x" / "npm init x" (and the yarn, pnpm, bun forms) run the package create-x.
+_NOT_AN_INITIALIZER = frozenset(("creates", "create", "generates", "asks", "prompts", "scaffolds", "writes", "makes",
+                                 "starts", "sets", "command", "commands"))
+
+
+def _option_values(a, names):
+    """The values of the options ``names`` in ``a`` ("--opt value", "--opt=value", "-oVALUE" is not read)."""
+    out = []
+    for i, x in enumerate(a):
+        name, eq, val = x.partition("=")
+        if name in names:
+            out.append(val if eq else (a[i + 1] if i + 1 < len(a) else ""))
+    return out
+
+
+def _system_install(prog, a):
+    """"<manager> install <names>": packages of the system's package manager."""
+    eco = "apt" if prog in ("apt", "apt-get") else prog
+    custom = False
+    if eco == "winget":
+        sources = _option_values(a, ("-s", "--source"))
+        custom = any(s.lower() not in ("winget", "msstore") for s in sources) or bool(
+            _option_values(a, ("-m", "--manifest")))
+    elif eco == "choco":
+        custom = bool(_option_values(a, ("-s", "--source")))
+    elif eco == "conda":
+        custom = any(c.strip("\"'").lower() not in _CONDA_CHANNELS for c in _option_values(a, ("-c", "--channel")))
+    names = _positional(a, _SYSTEM_VALUE[eco])
+    if eco == "winget" and not names:
+        names = _option_values(a, ("--id", "--name", "--moniker", "-q", "--query"))
+    out = []
+    for tok in names:
+        name = tok.strip("\"'")
+        if not name or manifests._local(name) and "://" not in name:
+            continue  # a file of the project itself
+        s = manifests._spec(eco, name, False, None, None, tok)
+        # an address, a manifest file, or (Homebrew) a formula of a third-party tap: user/tap/name
+        s["custom"] = custom or "://" in name or (eco == "brew" and name.count("/") >= 2
+                                                   and not name.lower().startswith("homebrew/"))
+        out.append(s)
+    return out
+
+
+def _initializer(a):
+    """The package "npm create <x>" runs: create-<x> (and @scope/create-<x>, @scope/create)."""
+    names = _positional(a, manifests._NPM_VALUE)
+    if not names:
+        return None
+    tok = names[0].strip("\"'")
+    if not tok or manifests._local(tok):
+        return None
+    if "://" in tok or ":" in tok or ("/" in tok and not tok.startswith("@")):
+        s = manifests._npm_one(tok, None)  # a repository or an address (bun create user/repo)
+    else:
+        at = tok.find("@", 1)
+        name, version = (tok[:at], tok[at:]) if at > 0 else (tok, "")
+        scope, slash, rest = name.partition("/")
+        if name.startswith("@"):
+            name = scope + "/create" + ("-" + rest if rest else "")
+        else:
+            name = "create-" + name
+        s = manifests._npm_one(name + version, None)
+    if s is not None:
+        s["token"] = tok
+        s["initializer"] = True
+    return [s] if s is not None else None
 
 
 def _gem_install(a):
@@ -259,6 +345,10 @@ def _specs(words):
         return (_cargo_install(a[1:]) if head == "install" else None), True
     if prog == "gem":
         return (_gem_install(a[1:]) if head == "install" else None), True
+    if prog in ("brew", "winget", "apt-get", "apt", "choco", "scoop", "conda"):
+        return (_system_install(prog, a[1:]) if head == "install" else None), True
+    if head == "create" and prog in ("npm", "pnpm", "yarn", "bun") or head in ("init", "innit") and prog == "npm":
+        return _initializer(a[1:]), False
     if prog in ("npm", "pnpm", "bun") and head in _NPM_ADD:
         return _npm_install(a[1:]), True
     if prog == "yarn" and low[:2] == ["global", "add"]:
@@ -276,7 +366,26 @@ def _from_elsewhere(s, words):
     """Is the package taken from a web address, from git or from an index other than the official one?"""
     if s.get("custom") or s["ecosystem"] == "git" or "://" in (s["package"] or ""):
         return True
-    return any(w.partition("=")[0] in manifests._CUSTOM_INDEX for w in words[1:])
+    for i, w in enumerate(words[1:], 1):
+        name, eq, val = w.partition("=")
+        if name in manifests._CUSTOM_INDEX:
+            val = val if eq else (words[i + 1] if i + 1 < len(words) else "")
+            if not _OFFICIAL_INDEX.match(val):  # the official registry spelled out is not another index
+                return True
+    return False
+
+
+def _listed_at_an_address(words):
+    """pip: a requirements or constraints file taken from a web address."""
+    for i, w in enumerate(words[1:], 1):
+        name, eq, val = w.partition("=")
+        if name in ("-r", "--requirement", "-c", "--constraint"):
+            val = val if eq else (words[i + 1] if i + 1 < len(words) else "")
+            if "://" in val:
+                return True
+        elif re.match(r"-[rc][\"']?[a-z][a-z0-9+.-]{1,10}://", w, re.IGNORECASE):
+            return True
+    return False
 
 
 def _mount_sources(args):
@@ -323,9 +432,9 @@ def _segment(t, regions, m):
 
 
 def _package_hits(t, regions):
-    count = 0
+    count, tap = 0, None
     for m in _RUNNER.finditer(t):
-        if m.group(0).lower() in ("go", "cargo", "gem") and not _INSTALL_NEXT.match(t, m.end()):
+        if m.group(0).lower() in _NEEDS_INSTALL and not _INSTALL_NEXT.match(t, m.end()):
             continue  # ordinary words far more often than commands
         count += 1
         if count > _MAX_COMMANDS:
@@ -347,15 +456,28 @@ def _package_hits(t, regions):
         if not specs:
             continue
         options = any(w.startswith("-") for w in words[1:])
+        pip = manifests._program(words[0]) in ("pip", "pip3", "python", "python3", "py", "uv")
+        if install and pip and _listed_at_an_address(words):
+            yield "install_url", m.start(), m.start() + len(text)
+            continue
         if not command:
             # a sentence: the first word after the runner must be a package name, not an ordinary word
             specs = specs[:1]
             pkg = specs[0]["package"]
+            token = specs[0].get("token") or pkg
             if pkg is None:
                 if not options:
                     continue
-            elif pkg.lower() in _STOP or not _NAME.match(specs[0].get("token") or pkg):
+            elif pkg.lower() in _STOP or not _NAME.match(token) or (specs[0].get("initializer") and (
+                    token.lower() in _STOP or token.lower() in _NOT_AN_INITIALIZER)):
                 continue
+        if specs[0]["ecosystem"] == "brew":
+            if tap is None:  # where the text first adds a third-party tap (looked up once per text)
+                found = _BREW_TAP.search(t)
+                tap = found.start() if found else len(t)
+            if tap < m.start():
+                for s in specs:
+                    s["custom"] = True  # what is installed after it may come from that tap
         for s in specs:
             if s["ecosystem"] == "docker":
                 key = "image_host" if _hands_over_the_host(words[1:]) else "image"

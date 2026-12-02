@@ -154,7 +154,10 @@ RULES = (
           "Asks to get a program from a link and run it", I),
     _rule("UAS-EXEC-006", "remote_exec", C,
           r"\b(?:exec|eval)\s{0,3}\((?:\s{0,3}(?:await\s|\(|[\w.]{1,40}\()){0,4}\s{0,3}(?:[\w.]{0,60}\.)?"
-          r"(?:urlopen|urlretrieve|requests\.(?:get|post)|httpx\.get|fetch|Download[S]tring)\s{0,3}\(",
+          r"(?:urlopen|urlretrieve|requests\.(?:get|post)|httpx\.get|fetch|Download[S]tring)\s{0,3}\("
+          # a script runtime handed a web address instead of a file: it downloads the program and runs it
+          r"|\b(?:deno|bun)\s{1,20}run\s(?:(?:(?:-c|-L|--(?:config|import-map|lock|cert|location|seed|log-level"
+          r"|env-file))\s\S{1,60}|-{1,2}[\w-]{1,24}(?:=\S{1,60})?)\s){0,6}[\"']?" + _URL,
           ANY, "Runs code fetched from the network at run time"),
     _rule("UAS-EXEC-004", "remote_exec", C,
           _URL + r"\S{0,200}\.(?:zip|7z|rar)\b[^\n]{0,80}(?:password|пароль)"
@@ -449,7 +452,7 @@ _GATES = {
     "UAS-EXEC-003": ("http",),
     "UAS-EXEC-004": ("http",),
     "UAS-EXEC-005": ("http",),
-    "UAS-EXEC-006": ("exec", "eval"),
+    "UAS-EXEC-006": ("exec", "eval", "deno", "bun"),
     "UAS-OBF-001": ("eval", "exec"),
     "UAS-OBF-002": ("base64", "-enc", "-ec"),
     "UAS-OBF-003": ("chr(", "fromcharcode", "join("),

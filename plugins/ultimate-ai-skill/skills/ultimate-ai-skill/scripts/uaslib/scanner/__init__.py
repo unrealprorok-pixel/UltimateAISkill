@@ -18,7 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
-from ..verdict import apply_author, compute_verdict
+from ..verdict import apply_author, compute_verdict, is_aggregator
 from . import archives, evasion, instruct, manifests, network
 from .files import BINARY_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
@@ -585,7 +585,9 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
     # code, binaries and archives all disqualify, and so does anything that starts automatically.
     text_only = (not exec_hit and not caps.autorun
                  and all(k in ("instructions", "config", "media") for k in file_kinds))
-    findings = apply_author(findings, text_only=text_only, author=author)  # R40; always, also with no author
+    # R40; always, also with no author.  A collection of other people's skills never has an established author.
+    findings = apply_author(findings, text_only=text_only, author=author,
+                            aggregator=bool(origin) and is_aggregator(origin[0], origin[1]))
     return ScanReport(
         verdict=compute_verdict(findings, official=False, text_only=text_only),
         findings=findings,

@@ -42,7 +42,7 @@ from .explain import explanation, inventory_runs, message, plain_evidence, where
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
 from .verdict import (ESTABLISHED_DAYS, ESTABLISHED_STARS, NEW_DAYS, NEW_STARS, apply_author, author_record,
-                      corroborating_findings, is_rating, rating_services, red_findings)
+                      corroborating_findings, is_aggregator, is_rating, rating_services, red_findings)
 
 OFFICIAL_MARKETPLACE = "claude-plugins-official"
 INDEX_URL = RAW + "/anthropics/claude-plugins-official/HEAD/.claude-plugin/marketplace.json"
@@ -677,7 +677,7 @@ def author_history(http, owner: str, repo: str, skill: str, login, age_days, sta
     if installs is None and http is not None and could_matter:
         from .search.providers_skills_sh import skill_installs
         installs = skill_installs(http, owner, repo, skill or repo)
-    return author_record(login, age_days, stars, installs)
+    return author_record(login, age_days, stars, installs, aggregator=is_aggregator(owner, repo))
 
 
 def _mark(findings, inv, age, alternative) -> tuple[str, str]:

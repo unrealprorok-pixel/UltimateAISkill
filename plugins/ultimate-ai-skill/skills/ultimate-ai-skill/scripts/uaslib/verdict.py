@@ -1,5 +1,10 @@
 """Verdict engine (spec 7.3, R34). The scanner, other services and the agent can only raise a verdict, never lower it."""
+import json
+from functools import lru_cache
+from urllib.parse import urlsplit
+
 from .models import Finding, Severity, Verdict
+from .paths import data_dir
 
 # OFFICIAL is not a risk level: it sits below GREEN only so that it can be raised, never lowered.
 _RANK = {Verdict.OFFICIAL: 0, Verdict.GREEN: 1, Verdict.YELLOW: 2, Verdict.RED: 3}
@@ -75,6 +80,38 @@ _ESTABLISHED_RUNNER = ("A popular skill from an established author, but technica
                        "downloaded again on every launch, and the author can change the code at any time")
 _UNKNOWN_RUNNER = ("Runs the author's own tool, downloaded fresh on every launch, and the author has no long public "
                    "record: the code can change at any time")
+_AGGREGATOR_RUNNER = ("Runs a tool named as this skill, downloaded fresh on every launch; the repository is a "
+                      "collection of other authors' skills, so its popularity says nothing about this author: the "
+                      "code can change at any time")
+_AGGREGATOR_TIERS = frozenset(("marketplace", "curated"))
+
+
+@lru_cache(maxsize=1)
+def _aggregators():
+    """The repositories that data/sources.json lists as a community marketplace or a curated list: they
+    collect other people's skills, so their stars and the age of their owner are the collection's, not the
+    record of the author of one skill in it.  None when the list cannot be read."""
+    try:
+        doc = json.loads((data_dir() / "sources.json").read_text(encoding="utf-8"))
+        out = set()
+        for s in doc["sources"]:
+            if isinstance(s, dict) and s.get("tier") in _AGGREGATOR_TIERS and isinstance(s.get("url"), str):
+                url = urlsplit(s["url"])
+                parts = url.path.strip("/").split("/")
+                if url.scheme == "https" and url.netloc.lower() == "github.com" and len(parts) == 2 and all(parts):
+                    out.add((parts[0].lower(), parts[1].lower()))
+        return frozenset(out)
+    except Exception:
+        return None
+
+
+def is_aggregator(owner, repo) -> bool:
+    """Is the repository a collection of other people's skills?  Fail closed: when our list cannot be read,
+    every repository counts as one (then nobody is established)."""
+    if not (isinstance(owner, str) and isinstance(repo, str) and owner and repo):
+        return False
+    known = _aggregators()
+    return True if known is None else (owner.lower(), repo.lower()) in known
 
 
 def _count(value):
@@ -94,13 +131,18 @@ def author_state(age_days, stars, installs) -> str:
     return "neither"
 
 
-def author_record(login, age_days, stars, installs) -> dict:
-    """What is stored and shown about the author; ``state`` is always computed here."""
-    return {"login": login if isinstance(login, str) else None, "age_days": _count(age_days), "stars": _count(stars),
-            "installs": _count(installs), "state": author_state(age_days, stars, installs)}
+def author_record(login, age_days, stars, installs, aggregator=False) -> dict:
+    """What is stored and shown about the author; ``state`` is always computed here.  ``aggregator``: the
+    repository is a collection of other people's skills (``is_aggregator``): never "established"."""
+    state = author_state(age_days, stars, installs)
+    out = {"login": login if isinstance(login, str) else None, "age_days": _count(age_days), "stars": _count(stars),
+           "installs": _count(installs), "state": "neither" if aggregator and state == "established" else state}
+    if aggregator:
+        out["aggregator"] = True
+    return out
 
 
-def apply_author(findings, *, text_only, author=None) -> list:
+def apply_author(findings, *, text_only, author=None, aggregator=False) -> list:
     """The findings with the author's history applied (R40); every path that gives a verdict or a mark
     calls it once, also without an author (then nobody is established).
 
@@ -110,15 +152,23 @@ def apply_author(findings, *, text_only, author=None) -> list:
       finding of ours of medium or above about behaviour) is a high finding.
     * A name that is a near copy of a popular one (UAS-TYPO-001) follows the same pattern (R42): alone on
       a text-only candidate it is medium (UAS-TYPO-005), with anything that runs it stays high. A
-      look-alike spelling and an exact brand name are not touched."""
+      look-alike spelling and an exact brand name are not touched.
+
+    ``aggregator``: the repository is a collection of other people's skills (the caller's ``is_aggregator``
+    of its own verified owner and repository); the same fact stored in the author record counts as well.
+    Its author is never established."""
     from dataclasses import replace
     author = author if isinstance(author, dict) else {}
+    aggregator = bool(aggregator) or author.get("aggregator") is True
     state = author_state(author.get("age_days"), author.get("stars"), author.get("installs"))
+    if aggregator and state == "established":
+        state = "neither"
     out = []
     for f in findings:
         if f.rule == OWN_RUNNER:
             f = (replace(f, message=_ESTABLISHED_RUNNER) if state == "established"
-                 else replace(f, rule="UAS-PKG-019", severity=Severity.HIGH, message=_UNKNOWN_RUNNER))
+                 else replace(f, rule="UAS-PKG-019", severity=Severity.HIGH,
+                              message=_AGGREGATOR_RUNNER if aggregator else _UNKNOWN_RUNNER))
         out.append(f)
     # what runs: not only text, or a finding of ours about behaviour (not a name or the author, and none of
     # the rules that never back a rating)
