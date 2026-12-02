@@ -553,8 +553,8 @@ class CliFetchTest(_Base):
                                  routes=github_routes("evil", "skill-creatr", files))
         self.assertEqual(code, 0, out)
         code, scan = self.run_cli("scan", out["quarantine_id"])
-        self.assertEqual(scan["verdict"], "red")
-        self.assertIn("UAS-TYPO-001", {f["rule"] for f in scan["findings"]})
+        self.assertEqual(scan["verdict"], "yellow")  # R42: a near copy alone on a text-only skill
+        self.assertIn("UAS-TYPO-005", {f["rule"] for f in scan["findings"]})
 
     def test_cli_errors_are_json(self):
         routes = github_routes("acme", "xl", skill_repo())

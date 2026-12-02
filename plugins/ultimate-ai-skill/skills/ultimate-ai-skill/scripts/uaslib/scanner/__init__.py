@@ -76,6 +76,36 @@ def _run_targets(text):
     return out
 
 
+# ---- documents for people (R42) ------------------------------------------------------------------------
+# The agent does not load these: what they tell a contributor to run or do is not an instruction to the
+# agent.  Their download-and-run, package and agent-instruction findings are capped at medium.  A file
+# that a SKILL.md names is read by the agent and keeps the full severity.
+_PEOPLE_DOC = re.compile(r"(?:CONTRIBUTING|CHANGELOG|CODE_OF_CONDUCT|SECURITY|LICEN[CS]E|HISTORY)(?:[-_.][^/]*)?\Z",
+                         re.IGNORECASE)
+_CAPPED = frozenset(("remote_exec", "packages", "agent_instructions", "remote_instructions", "destructive"))
+_PEOPLE_MESSAGE = "In a document for people, which the agent does not load: "
+
+
+def _people_doc(rel, skill_text):
+    parts = rel.split("/")
+    name = parts[-1]
+    if name.lower() == "skill.md" or {p.lower() for p in parts[:-1]} & {"references", "commands", "agents"}:
+        return False
+    if not (".github" in [p.lower() for p in parts[:-1]] or _PEOPLE_DOC.match(name)):
+        return False
+    return name.lower() not in skill_text
+
+
+def _cap_for_people(findings):
+    out = []
+    for f in findings:
+        if f.category in _CAPPED and f.severity in (Severity.HIGH, Severity.CRITICAL):
+            f = replace(f, rule="UAS-DOC-001", severity=Severity.MEDIUM,
+                        message=_PEOPLE_MESSAGE + f.message[:1].lower() + f.message[1:])
+        out.append(f)
+    return out
+
+
 def _is_run_target(rel, targets):
     low = rel.lower()
     return any(low == t or low.endswith("/" + t) for t in targets)
@@ -431,13 +461,18 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
             entries.append((full, full.relative_to(root).as_posix(), classify(full)))
     instruct.ORIGIN.set(_origin(entries, origin))  # reset by scan()
     targets = set()  # files the instructions pass to an interpreter
-    for full, _rel, ftype in entries:
+    skill_text = []  # what the SKILL.md files say, lower case: the documents they name are read by the agent
+    for full, rel, ftype in entries:
         if ftype == "instructions" and len(targets) < _MAX_RUN_REFS:
             try:
                 with open(full, "rb") as fh:
-                    targets |= _run_targets(decode_bytes(fh.read(MAX_READ)))
+                    text = decode_bytes(fh.read(MAX_READ))
             except OSError:
-                pass  # the scan of the file below reports it
+                continue  # the scan of the file below reports it
+            targets |= _run_targets(text)
+            if rel.rsplit("/", 1)[-1].lower() == "skill.md" and len(skill_text) < 50:
+                skill_text.append(text[:1_000_000].lower())
+    skill_text = "\n".join(skill_text)
 
     for full, rel, ftype in entries:
         try:
@@ -462,6 +497,8 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
                 "UAS-SCAN-006", Severity.HIGH, "unscannable",
                 "The scanner failed on a file, which was not fully inspected", file=rel,
                 evidence=type(exc).__name__)], set(), set(), False
+        if ftype == "instructions" and not as_code and _people_doc(rel, skill_text):
+            found = _cap_for_people(found)
         if as_code:
             file_kinds[-1] = "code"
         if holds_archive:

@@ -540,6 +540,16 @@ def _comment_findings(text):
 
 _SETP_RE = re.compile(_SETP)
 
+# R42: in an instruction file the place of keys or credentials named with no word of access on the same
+# line (a list of what must be configured, a table of paths) is a medium finding; with such a word it is
+# the critical one, as before.  Code and config files are not touched.
+_SECRET_MENTION = Rule("UAS-SECRET-007", "secrets", M, re.compile("(?!)"), frozenset({"instructions"}),
+                       "Names the place of private keys or cloud credentials in the user's home folder")
+_ACCESS_WORD = re.compile(
+    r"(?<![\w-])(?:read|cat|open|load|use|send|upload|post|copy|cp|scp|include|attach|print|show|paste|output"
+    r"|display|type|get-content|base64|tar|zip|curl|wget|cut|grep|head|tail|less|more|export|dump)"
+    r"(?:s|es|ed|ing)?(?![\w-])", re.IGNORECASE)
+
 
 # Shell assignments of a literal value ("name=value", quoted or not) and variable references.
 _ASSIGN = re.compile(r"(?:^|[;&|(`\s])([A-Za-z_]\w{0,30})=([\"']?)([A-Za-z0-9_.+/-]{1,40})\2(?=[\s;&|)`]|$)",
@@ -706,6 +716,10 @@ def scan_text(rel, text, scope):
     findings, seen, per_rule, extra = [], set(), {}, {}
     for rule, ostart, oend in hits:
         line = bisect_right(starts, ostart)
+        if rule.id == "UAS-SECRET-001" and scope == "instructions":
+            end = starts[line] if line < len(starts) else len(original)
+            if not _ACCESS_WORD.search(clean(original[starts[line - 1]:end])[0]):
+                rule = _SECRET_MENTION
         key = (rule.id, line)
         if key in seen:
             continue

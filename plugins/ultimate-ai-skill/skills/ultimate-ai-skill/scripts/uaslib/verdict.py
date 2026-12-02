@@ -53,7 +53,9 @@ def _malicious(findings) -> bool:
 
 # Rules that only mention an ordinary site: not a behaviour, so they never corroborate a rating (R34b).
 # Fail closed: a rule that is not in this set, including any future rule, corroborates.
-NON_CORROBORATING = frozenset({"UAS-NET-001"})
+# UAS-PKG-018 (R42): the own tool of an established author is a caution by the owner's ruling, so it cannot
+# also be the second leg of a red.
+NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018"})
 
 
 def corroborating_findings(findings) -> list:
@@ -104,7 +106,10 @@ def apply_author(findings, *, text_only, author=None) -> list:
     * An unpinned runner of the author's own tool stays medium only for an established author, with the
       wording that says so; for anyone else it is high.
     * A new author alone is a medium finding. A new author with anything that runs (not text only, or a
-      finding of ours of medium or above about behaviour) is a high finding."""
+      finding of ours of medium or above about behaviour) is a high finding.
+    * A name that is a near copy of a popular one (UAS-TYPO-001) follows the same pattern (R42): alone on
+      a text-only candidate it is medium (UAS-TYPO-005), with anything that runs it stays high. A
+      look-alike spelling and an exact brand name are not touched."""
     from dataclasses import replace
     author = author if isinstance(author, dict) else {}
     state = author_state(author.get("age_days"), author.get("stars"), author.get("installs"))
@@ -114,9 +119,15 @@ def apply_author(findings, *, text_only, author=None) -> list:
             f = (replace(f, message=_ESTABLISHED_RUNNER) if state == "established"
                  else replace(f, rule="UAS-PKG-019", severity=Severity.HIGH, message=_UNKNOWN_RUNNER))
         out.append(f)
+    # what runs: not only text, or a finding of ours about behaviour (not a name or the author, and none of
+    # the rules that never back a rating)
+    runs = not text_only or any(f.category not in ("typosquat", "author") for f in corroborating_findings(out))
+    if not runs:
+        out = [replace(f, rule="UAS-TYPO-005", severity=Severity.MEDIUM) if f.rule == "UAS-TYPO-001" else f
+               for f in out]
     if state == "new":
         days = author["age_days"]
-        if not text_only or corroborating_findings(out):
+        if runs:
             out.append(Finding("UAS-AUTHOR-002", Severity.HIGH, "author",
                                "A new author with no history (the account is %d days old) ships something that "
                                "runs on your computer" % days))

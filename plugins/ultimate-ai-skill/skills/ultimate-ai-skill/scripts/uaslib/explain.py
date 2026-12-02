@@ -54,6 +54,7 @@ _BY_CATEGORY = {
 }
 # Rules whose kind differs from their family's.
 _BY_RULE = {"UAS-PKG-018": "popular_but_updates", "UAS-DESTROY-002": "agent_instructions"}
+# UAS-DOC-001 (a document for people, R42) keeps the family of the finding it caps, so it needs no entry.
 _TEXT_FOR_AGENT = (".md", ".mdx", ".txt", ".rst", ".adoc")
 _TEMPLATES = {
     "yellow": "Caution: %s. Install only if you trust the author and you really need it.",

@@ -283,16 +283,16 @@ class MetaInventoryTest(_Base):
         res = self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL))
         self.assertNotIn("days old", res["reason"])
 
-    def test_meta_typosquat_repo_name_is_red(self):
+    def test_meta_typosquat_repo_name_alone_is_yellow(self):
         res = self.check("github.com/evil/skill-creatr", github_routes("evil", "skill-creatr", TEXT_SKILL))
-        self.assertEqual(res["mark"], "red")
-        self.assertIn("UAS-TYPO-001", {f.rule for f in res["findings"]})
+        self.assertEqual(res["mark"], "yellow")  # R42: red only with something that runs
+        self.assertIn("UAS-TYPO-005", {f.rule for f in res["findings"]})
 
     def test_meta_typosquat_skill_name(self):
         files = {"skills/frontend-desing/SKILL.md": SKILL % "frontend-desing"}
         res = self.check("https://skills.sh/evil/toolbox/frontend-desing", github_routes("evil", "toolbox", files))
         self.assertEqual(res["target"]["subpath"], "skills/frontend-desing")
-        self.assertIn("UAS-TYPO-001", {f.rule for f in res["findings"]})
+        self.assertIn("UAS-TYPO-005", {f.rule for f in res["findings"]})
 
     def test_meta_rate_limited_propagates(self):
         routes = github_routes("acme", "xl", TEXT_SKILL)
