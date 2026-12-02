@@ -346,7 +346,9 @@ class TestArchives(Base):
         })
         r = self.scan_files({"SKILL.md": BENIGN_SKILL["SKILL.md"], "templates/report.docx": docx,
                              "templates/table.xlsx": xlsx})
-        self.assertEqual(r.findings, [])
+        # the templates give nothing; the fixture's own "pip install <package>" line is medium (ruling R38)
+        self.assertEqual([(f.rule, f.file, f.severity.value) for f in r.findings],
+                         [("UAS-PKG-016", "SKILL.md", "medium")])
         self.assertFalse(r.text_only)
 
 

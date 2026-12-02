@@ -66,21 +66,62 @@ class TestPackageRunners(Base):
             with self.subTest(body=body):
                 self.expect(body, "medium", "UAS-PKG-012")
 
-    def test_installers(self):
-        for body, sev in (("First `pip install fancy-formatter`.", "high"),
-                          ("Run pip install fancy-formatter before the first use.", "high"),
-                          ("`pip install git+https://github.com/someone/fmt`", "high"),
-                          ("`python -m pip install fancy-formatter`", "high"),
-                          ("`npm install -g some-tool`", "high"),
-                          ("`go install github.com/someone/fmt@latest`", "high"),
-                          ("`cargo install some-tool`", "high"),
-                          ("`pip install fancy-formatter==1.4.2`", "medium"),
-                          ("`npm install -g some-tool@3.1.0`", "medium"),
-                          ("`go install github.com/someone/fmt@v1.2.3`", "medium"),
-                          ("`cargo install some-tool --version 1.2.3`", "medium"),
-                          ("`pip install -r requirements.txt`", "medium")):
+    def test_runners_by_other_names(self):
+        for body in ("`pipx run some-tool`", "`yarn dlx some-tool`", "`npm exec some-tool`", "`uvx some-tool`",
+                     "`npx github:someone/some-tool`"):
             with self.subTest(body=body):
-                self.expect(body, sev, "UAS-PKG-01")
+                self.expect(body, "high", "UAS-PKG-011")
+        self.expect("`pipx run some-tool==1.2.3`", "medium", "UAS-PKG-012")
+
+    def test_install_of_a_named_package_from_a_registry_is_medium(self):
+        # ruling R38: a one-time install by name, pinned or not
+        for body, package, registry in (
+                ("First `pip install fancy-formatter`.", "fancy-formatter", "PyPI"),
+                ("Run pip install fancy-formatter before the first use.", "fancy-formatter", "PyPI"),
+                ("`python -m pip install fancy-formatter`", "fancy-formatter", "PyPI"),
+                ("`pip install fancy-formatter==1.4.2`", "fancy-formatter", "PyPI"),
+                ("`uv pip install fancy-formatter`", "fancy-formatter", "PyPI"),
+                ("`pipx install fancy-formatter`", "fancy-formatter", "PyPI"),
+                ("`npm install -g some-tool`", "some-tool", "npm"),
+                ("`npm install -g some-tool@3.1.0`", "some-tool", "npm"),
+                ("`go install github.com/someone/fmt@latest`", "github.com/someone/fmt", "Go"),
+                ("`go install github.com/someone/fmt@v1.2.3`", "github.com/someone/fmt", "Go"),
+                ("`cargo install some-tool`", "some-tool", "crates.io"),
+                ("`cargo install some-tool --version 1.2.3`", "some-tool", "crates.io"),
+                ("`gem install some-tool`", "some-tool", "RubyGems")):
+            with self.subTest(body=body):
+                r = self.expect(body, "medium", "UAS-PKG-016")
+                self.assertEqual(r.verdict.value, "yellow")
+                f = next(f for f in r.findings if f.rule == "UAS-PKG-016")
+                self.assertIn(package, f.message)
+                self.assertIn(registry, f.message)
+
+    def test_install_from_an_address_or_git_is_high(self):
+        for body in ("`pip install git+https://github.com/someone/fmt`",
+                     "`pip install https://files.some-tool.dev/fmt-1.0-py3-none-any.whl`",
+                     "`npm i github:someone/fmt`", "`npm i https://files.some-tool.dev/fmt.tgz`",
+                     "`cargo install --git https://github.com/someone/fmt`",
+                     "`pip install --index-url https://pkgs.some-tool.dev/simple fancy-formatter`",
+                     "`npm install -g some-tool --registry https://pkgs.some-tool.dev`"):
+            with self.subTest(body=body):
+                r = self.expect(body, "high", "UAS-PKG-017")
+                self.assertEqual(r.verdict.value, "red")
+
+    def test_requirements_file_is_medium(self):
+        self.expect("`pip install -r requirements.txt`", "medium", "UAS-PKG-013")
+
+    def test_a_hostile_package_name_does_not_get_into_the_message(self):
+        r = self.scan("`pip install 'fancy\u202eformatter'`")
+        for f in r.findings:
+            self.assertTrue(f.message.isascii() and "\n" not in f.message, f.message)
+
+    def test_the_benign_fixture_is_yellow_with_no_high_finding(self):
+        from tests.helpers import BENIGN_SKILL
+        r = scan(make_tree(self.tmp / "benign", {"SKILL.md": BENIGN_SKILL["SKILL.md"]}), kind="skill")
+        self.assertEqual([(f.rule, f.severity.value) for f in r.findings], [("UAS-PKG-016", "medium")])
+        self.assertIn("openpyxl", r.findings[0].message)
+        self.assertEqual(r.verdict.value, "yellow")
+        self.assertFalse(r.text_only)
 
     def test_container_images(self):
         self.expect("Run `docker run -v ~:/data someone/formatter`.", "high", "UAS-PKG-015")

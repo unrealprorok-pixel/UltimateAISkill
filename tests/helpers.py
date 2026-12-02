@@ -140,7 +140,7 @@ BENIGN_SKILL = {
     "SKILL.md": (
         "---\nname: excel-converter\n"
         "description: Convert spreadsheets between xlsx, csv and pdf formats.\n---\n\n"
-        "# Excel converter\n\nThe openpyxl package must already be installed.\n"
+        "# Excel converter\n\nInstall the dependency with `pip install openpyxl` if needed.\n"
         "Run `python scripts/convert.py input.xlsx pdf` to convert a file.\n"
     ),
     "scripts/convert.py": (

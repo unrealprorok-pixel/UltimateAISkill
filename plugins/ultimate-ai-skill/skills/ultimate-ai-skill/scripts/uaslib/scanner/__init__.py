@@ -23,7 +23,7 @@ from . import archives, evasion, instruct, manifests, network
 from .files import BINARY_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
 
-__all__ = ["scan", "scan_text", "classify", "RULES", "name_findings", "rejected_finding"]
+__all__ = ["scan", "scan_text", "classify", "RULES", "name_findings", "rejected_finding", "instruction_findings"]
 
 # Same as the quarantine per-file limit: larger files are rejected earlier, and a file
 # that still exceeds the cap here is reported instead of being silently truncated.
@@ -270,6 +270,13 @@ def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=Fa
                                 "Contains data encoded in more layers than the scanner follows", file=rel,
                                 evidence=make_evidence(text, 0, 1)))
     return findings
+
+
+def instruction_findings(rel, text):
+    """Every check scan() runs on the text of one instruction file (rules, hidden characters, addresses,
+    encoded blocks, commands the text tells the agent to run).  The quick check uses it on the Markdown
+    components it reads, so both go through one implementation."""
+    return _analyze(rel, text, "instructions", len(text))
 
 
 def _binary_finding(rel):

@@ -80,10 +80,19 @@ class ScanVerdictWiringTest(unittest.TestCase):
         self.tmp = Path(self._td.name)
 
     def test_text_only_skill_green(self):
-        root = make_tree(self.tmp / "a", {"SKILL.md": BENIGN_SKILL["SKILL.md"]})
+        text = "\n".join(line for line in BENIGN_SKILL["SKILL.md"].split("\n") if "pip install" not in line)
+        root = make_tree(self.tmp / "a", {"SKILL.md": text})
         report = scanner.scan(root, kind="skill")
         self.assertTrue(report.text_only)
         self.assertEqual(report.verdict, Verdict.GREEN)
+
+    def test_a_skill_that_tells_the_agent_to_install_a_package_is_yellow(self):
+        # ruling R38: a one-time install of a named package is medium and never text only
+        root = make_tree(self.tmp / "a2", {"SKILL.md": BENIGN_SKILL["SKILL.md"]})
+        report = scanner.scan(root, kind="skill")
+        self.assertFalse(report.text_only)
+        self.assertEqual(report.verdict, Verdict.YELLOW)
+        self.assertEqual([f.rule for f in report.findings], ["UAS-PKG-016"])
 
     def test_code_without_findings_is_yellow(self):
         root = make_tree(self.tmp / "b", dict(BENIGN_SKILL))

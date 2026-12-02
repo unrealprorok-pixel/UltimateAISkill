@@ -3,10 +3,12 @@
 An instruction file is text, but the agent does what it says.  Three linear passes over the cleaned
 text of an instruction file (evasion.clean: invisible characters dropped, look-alike letters folded):
 
-* package runners and installers (the runner words of manifests.package_spec, plus global installs
-  and the Go and Rust installers): high without a fixed version or from an address, medium with one;
-  a container image is medium, high when it is handed the home folder, the whole disk or the
-  container service;
+* packages, split by how the code arrives (ruling R38): a package RUNNER without an exact version
+  fetches fresh code and runs it every time (high; medium with an exact version); a one-time INSTALL
+  of a named package from the official registry of its ecosystem is medium, pinned or not, and the
+  finding names the package and the registry; an install from a web address, from git or from
+  another index is high; a container image is medium, high when it is handed the home folder, the
+  whole disk or the container service;
 * a file fetched by a download tool and then started (the same name on the same line or the lines
   right after it): critical;
 * a repository cloned and then a script of it started (critical) or built and installed (high).
@@ -36,6 +38,11 @@ _RULES = {
     "pinned": ("UAS-PKG-012", M, "packages",
                "Tells the agent to download and run a package of a fixed version: its code is not covered by "
                "this scan"),
+    "install": ("UAS-PKG-016", M, "packages",
+                "Tells the agent to install the package %s from %s: its code is not covered by this scan"),
+    "install_url": ("UAS-PKG-017", H, "packages",
+                    "Tells the agent to install a package from a web address, from git or from another index "
+                    "instead of the official registry: what is there can change at any time"),
     "unknown": ("UAS-PKG-013", M, "packages",
                 "Tells the agent to install packages that this scan could not determine"),
     "image": ("UAS-PKG-014", M, "packages",
@@ -56,7 +63,7 @@ _WINDOW_LINES = 8
 
 # ---- package runners ---------------------------------------------------------------------------
 _RUNNER = re.compile(r"(?<![\w./\\$-])(?:np[x]|pnp[x]|bun[x]|bu[n]|pnp[m]|yar[n]|np[m]|uv[x]|u[v]|pip[x]|pip3?"
-                     r"|python[23]?|p[y]|docke[r]|podma[n]|g[o]|carg[o])(?![\w-])", re.IGNORECASE)
+                     r"|python[23]?|p[y]|docke[r]|podma[n]|g[o]|carg[o]|ge[m])(?![\w-])", re.IGNORECASE)
 # What may stand before a command at the start of a line: quote and list markers, a prompt, sudo.
 _LINE_LEAD = re.compile(r"(?:(?:[ ]{4,}|[ ]{0,3}\t)[ \t]*(?:(?:\$|PS>)[ \t]+)?|[ \t]*(?:\$|PS>)[ \t]+)(?:sudo[ \t]+)?\Z")
 _OPERATOR = frozenset("();<>|&")
@@ -153,23 +160,53 @@ def _npm_install(a):
     return out
 
 
+_REGISTRY = {"pypi": "PyPI", "npm": "the npm registry", "go": "the Go module proxy", "cargo": "crates.io",
+             "rubygems": "RubyGems"}
+_SAFE_NAME = re.compile(r"[@A-Za-z0-9][A-Za-z0-9._@/+~-]{0,99}\Z")
+
+
+def _gem_install(a):
+    custom = any(x.partition("=")[0] in ("--source", "-s", "--clear-sources") for x in a)
+    out = []
+    for tok in _positional(a, ("-v", "--version", "--source", "-s", "-i", "--install-dir", "-n", "--bindir",
+                               "--platform", "-P", "--trust-policy", "-g", "--file")):
+        s = manifests._spec("rubygems", tok, False, None, None, tok)
+        s["custom"] = custom
+        out.append(s)
+    return out
+
+
 def _specs(words):
-    """Package dicts for one command line (program first), or None / [] when it fetches nothing."""
+    """(package dicts, is it a one-time install) for one command line (program first); the dicts are
+    None / [] when it fetches nothing.  An install puts a package on the machine once; a runner fetches
+    and starts it on every use."""
     prog, a = manifests._program(words[0]), words[1:]
-    head = a[0].lower() if a else ""
+    low = [x.lower() for x in a]
+    head = low[0] if a else ""
     if prog == "go":
-        return _go_install(a[1:]) if head == "install" else None
+        return (_go_install(a[1:]) if head == "install" else None), True
     if prog == "cargo":
-        return _cargo_install(a[1:]) if head == "install" else None
+        return (_cargo_install(a[1:]) if head == "install" else None), True
+    if prog == "gem":
+        return (_gem_install(a[1:]) if head == "install" else None), True
     if prog in ("npm", "pnpm", "bun") and head in _NPM_ADD:
-        return _npm_install(a[1:])
-    if prog == "yarn" and [x.lower() for x in a[:2]] == ["global", "add"]:
-        return _npm_install(a[2:])
+        return _npm_install(a[1:]), True
+    if prog == "yarn" and low[:2] == ["global", "add"]:
+        return _npm_install(a[2:]), True
     if prog == "pipx" and head == "install":
-        return manifests._pipx_runner(a[1:], 1)
-    if prog == "uv" and [x.lower() for x in a[:2]] == ["tool", "install"]:
-        return manifests._uv_runner(a[2:], 2)
-    return manifests._specs(words[0], a)
+        return manifests._pipx_runner(a[1:], 1), True
+    if prog == "uv" and low[:2] == ["tool", "install"]:
+        return manifests._uv_runner(a[2:], 2), True
+    install = (prog in ("pip", "pip3") and head == "install" or prog == "uv" and low[:2] == ["pip", "install"]
+               or prog in ("python", "python3", "py") and low[:3] == ["-m", "pip", "install"])
+    return manifests._specs(words[0], a), install
+
+
+def _from_elsewhere(s, words):
+    """Is the package taken from a web address, from git or from an index other than the official one?"""
+    if s.get("custom") or s["ecosystem"] == "git" or "://" in (s["package"] or ""):
+        return True
+    return any(w.partition("=")[0] in manifests._CUSTOM_INDEX for w in words[1:])
 
 
 def _mount_sources(args):
@@ -218,7 +255,7 @@ def _segment(t, regions, m):
 def _package_hits(t, regions):
     count = 0
     for m in _RUNNER.finditer(t):
-        if m.group(0).lower() in ("go", "cargo") and not _INSTALL_NEXT.match(t, m.end()):
+        if m.group(0).lower() in ("go", "cargo", "gem") and not _INSTALL_NEXT.match(t, m.end()):
             continue  # ordinary words far more often than commands
         count += 1
         if count > _MAX_COMMANDS:
@@ -234,9 +271,9 @@ def _package_hits(t, regions):
         if len(words) < 2:
             continue
         try:
-            specs = _specs(words)
+            specs, install = _specs(words)
         except (IndexError, ValueError):
-            specs = None
+            specs, install = None, False
         if not specs:
             continue
         options = any(w.startswith("-") for w in words[1:])
@@ -258,6 +295,12 @@ def _package_hits(t, regions):
                 if any(w in ("-e", "--editable") for w in words[1:]):
                     continue  # the project folder itself
                 key = "unknown"
+            elif install:
+                if _from_elsewhere(s, words):
+                    key = "install_url"
+                else:
+                    name = s["package"] if _SAFE_NAME.match(s["package"]) else "named in the evidence"
+                    key = ("install", name, _REGISTRY.get(s["ecosystem"], "its registry"))
             else:
                 key = "pinned" if s["pinned"] else "unpinned"
             yield key, m.start(), m.start() + len(text)
@@ -420,7 +463,11 @@ def instruction_findings(rel, text):
         hits.extend(_clone_hits(cleaned))
     out, seen, per_rule = [], set(), {}
     for key, s, e in hits:
-        rid, sev, cat, msg = _RULES[key]
+        if isinstance(key, tuple):  # an install: the message names the package and the registry
+            rid, sev, cat, msg = _RULES[key[0]]
+            msg = msg % key[1:]
+        else:
+            rid, sev, cat, msg = _RULES[key]
         if cmap is not None:
             s, e = cmap(s), cmap(e)
         line = line_of(text, s)
