@@ -55,7 +55,7 @@ Verdicts:
 | 🟡 | has executable code or medium findings, read the reasons. Executable code from an unofficial author never gets 🟢. A "dangerous" rating from one other service (for example Snyk) also gives 🟡 |
 | 🔴 | a critical or high finding, or something could not be checked: do not install. Other services' ratings give 🔴 when two services agree, or one service and a finding of ours about behaviour do (a mention of an ordinary site does not count), or a service plainly calls the skill malicious |
 
-A skill that lets the agent run commands without asking you (`allowed-tools`) never gets 🟢. An unrestricted grant, or one for a shell, an interpreter, a downloader or a package runner (`sh`, `python -c`, `npx`, `curl`), gives 🔴.
+A skill that lets the agent run commands without asking you (`allowed-tools`) never gets 🟢. An unrestricted grant, or one for a shell, an interpreter, a downloader or a package runner (`curl`, `npx`, `sh`, `python -c`), gives 🔴.
 
 Nothing is left as a bare colour: for every 🟡 and 🔴 the plugin explains why and warns you, in fixed words that the agent may not shorten or soften.
 
