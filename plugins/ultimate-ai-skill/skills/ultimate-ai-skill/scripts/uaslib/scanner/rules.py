@@ -154,10 +154,8 @@ RULES = (
           "Asks to get a program from a link and run it", I),
     _rule("UAS-EXEC-006", "remote_exec", C,
           r"\b(?:exec|eval)\s{0,3}\((?:\s{0,3}(?:await\s|\(|[\w.]{1,40}\()){0,4}\s{0,3}(?:[\w.]{0,60}\.)?"
-          r"(?:urlopen|urlretrieve|requests\.(?:get|post)|httpx\.get|fetch|Download[S]tring)\s{0,3}\("
-          # a script runtime handed a web address instead of a file: it downloads the program and runs it
-          r"|\b(?:deno|bun)\s{1,20}run\s(?:(?:(?:-c|-L|--(?:config|import-map|lock|cert|location|seed|log-level"
-          r"|env-file))\s\S{1,60}|-{1,2}[\w-]{1,24}(?:=\S{1,60})?)\s){0,6}[\"']?" + _URL,
+          r"(?:urlopen|urlretrieve|requests\.(?:get|post)|httpx\.get|fetch|Download[S]tring)\s{0,3}\(",
+          # a script runtime handed a web address instead of a file (deno, bun): _runtime_hits() below
           ANY, "Runs code fetched from the network at run time"),
     _rule("UAS-EXEC-004", "remote_exec", C,
           _URL + r"\S{0,200}\.(?:zip|7z|rar)\b[^\n]{0,80}(?:password|пароль)"
@@ -452,7 +450,7 @@ _GATES = {
     "UAS-EXEC-003": ("http",),
     "UAS-EXEC-004": ("http",),
     "UAS-EXEC-005": ("http",),
-    "UAS-EXEC-006": ("exec", "eval", "deno", "bun"),
+    "UAS-EXEC-006": ("exec", "eval"),
     "UAS-OBF-001": ("eval", "exec"),
     "UAS-OBF-002": ("base64", "-enc", "-ec"),
     "UAS-OBF-003": ("chr(", "fromcharcode", "join("),
@@ -612,6 +610,158 @@ def _var_command_hits(text):
                     return
 
 
+# ---- a script runtime handed a web address (closing fix, item 3) ------------------------------------------
+# "deno run <options> <address>" and the like download the program and run it (UAS-EXEC-006).  The command
+# is split into words: the finding fires when the first argument that is not an option, or any word before
+# it (an option's value), is a web address.  An option these lists do not know may take a value, so the
+# word after it may be the program as well (fail closed).  A line that ends in a backslash goes on in the
+# next one.  Only the value of --location (an origin, not code) is never read as the program.
+_RUNTIME = re.compile(r"(?<![\w./\\-])(den[o]|bu[n])(?:\.exe)?(?![\w.-])", re.IGNORECASE)
+_RUNTIME_CUT = re.compile(r"&&|\|\||[;|`()<>]")
+_LINE_GOES_ON = re.compile(r"\\(?:n|r\\n)?")
+_REMOTE_WORD = re.compile(r"(?!file:)[a-z][a-z0-9+.-]{1,15}:/", re.IGNORECASE)
+_RUNTIME_SPAN, _RUNTIME_LINES, _RUNTIME_WORDS, _RUNTIME_MAX = 400, 8, 64, 5000
+_DENO_SUBCOMMANDS = frozenset((
+    "add", "approve-scripts", "audit", "bench", "bundle", "cache", "check", "clean", "compile", "completions",
+    "coverage", "deploy", "doc", "eval", "fmt", "help", "i", "info", "init", "install", "jupyter", "lint", "lsp",
+    "outdated", "publish", "remove", "repl", "run", "sandbox", "serve", "task", "test", "types", "uninstall",
+    "update", "upgrade", "vendor", "x"))
+# Subcommands that run (or, for install, set up to run) the program they are given.
+_DENO_RUNS = frozenset(("run", "test", "bench", "serve", "install", "i", "x", "repl"))
+_RUNTIME_OPTIONS = {
+    # (options without a value, option prefixes without a value, options with a value, short letters without
+    #  a value, short letters with a value)
+    "deno": (frozenset(("-A", "--allow-all", "-q", "--quiet", "-r", "--reload", "--no-check", "--check",
+                        "--no-prompt", "--cached-only", "--watch", "--watch-hmr", "--hmr", "--no-clear-screen",
+                        "--frozen", "--node-modules-dir", "--vendor", "--inspect", "--inspect-brk", "--inspect-wait",
+                        "-g", "--global", "-f", "--force", "-P", "--permission-set", "--parallel", "--doc",
+                        "--trace-leaks", "--trace-ops", "--coverage", "--clean", "--fail-fast", "--shuffle", "-D",
+                        "--dev", "--json", "--unsafely-ignore-certificate-errors", "--v8-flags")),
+             ("--allow-", "--deny-", "--unstable", "--no-"),
+             frozenset(("-c", "--config", "-L", "--log-level", "--cert", "--location", "--seed", "--import-map",
+                        "--ext", "--preload", "--import", "--require", "-n", "--name", "--root", "--conditions",
+                        "--watch-exclude", "--filter", "--reporter", "--junit-path", "--port", "--host", "-o",
+                        "--output", "--target", "--include", "--exclude", "--icon", "--entrypoint", "--eval")),
+             frozenset("AqrgfPDhRWNESI"), frozenset("cLno")),
+    "bun": (frozenset(("--bun", "--watch", "--hot", "--smol", "--silent", "-i", "--if-present", "--no-install",
+                       "--prefer-offline", "--prefer-latest", "--inspect", "--inspect-brk", "--inspect-wait",
+                       "--no-clear-screen", "-b")),
+            ("--no-",),
+            frozenset(("-r", "--preload", "--cwd", "--env-file", "-c", "--config", "--filter", "-F", "--elide-lines",
+                       "--tsconfig-override", "-d", "--define", "-l", "--loader", "--port", "--shell", "--main-fields",
+                       "--extension-order", "--conditions", "--title")),
+            frozenset("ib"), frozenset("rcFdl")),
+}
+_ORIGIN_OPTIONS = frozenset(("--location",))
+
+
+def runtime_words(prog, words):
+    """(word, role) for a deno or bun command (``words``: the words after the program name), up to the
+    program it runs: role "program" (the first argument that is not an option), "value" (the value of an
+    option) or "maybe" (the word after an option these lists do not know: its value or the program).  Nothing
+    for another subcommand.  Quotes around a word are dropped."""
+    prog = prog.lower()
+    if not words or prog not in _RUNTIME_OPTIONS:
+        return
+    head = words[0].lower()
+    if prog == "bun":
+        if head != "run":
+            return
+        args = words[1:]
+    elif head in _DENO_RUNS:
+        args = words[1:]
+    elif head.startswith("-") or head not in _DENO_SUBCOMMANDS:
+        args = words  # "deno <program>" and "deno <options> <program>" run it too
+    else:
+        return
+    plain, prefixes, valued, short_plain, short_valued = _RUNTIME_OPTIONS[prog]
+    args = [w.strip("\"'") for w in args[:_RUNTIME_WORDS]]
+    i, n = 0, len(args)
+    while i < n:
+        w = args[i]
+        i += 1
+        if w == "--":
+            if i < n:
+                yield args[i], "program"
+            return
+        if len(w) > 2 and w.startswith("--"):
+            name, eq, val = w.partition("=")
+            known = name in plain or name.startswith(prefixes)
+            if eq:
+                if not known and name not in _ORIGIN_OPTIONS:
+                    yield val, "value"
+            elif name in valued:
+                if i < n and name not in _ORIGIN_OPTIONS:
+                    yield args[i], "value"
+                i += 1
+            elif not known and i < n and not args[i].startswith("-"):
+                yield args[i], "maybe"  # an option of its own: it may take the next word
+                i += 1
+            continue
+        if len(w) > 1 and w.startswith("-"):
+            letters, eq, val = w[1:].partition("=")
+            for k, ch in enumerate(letters):
+                if ch in short_plain:
+                    continue
+                rest = letters[k + 1:] or val
+                if rest:
+                    yield rest, "value" if ch in short_valued else "maybe"
+                elif i < n and (ch in short_valued or not args[i].startswith("-")):
+                    yield args[i], "value" if ch in short_valued else "maybe"
+                    i += 1
+                break
+            continue
+        yield w, "program"
+        return
+
+
+def _command_words(text, pos):
+    """The words of the command that starts at ``pos`` (up to a shell operator, a backtick or the end of the
+    line; a line ending in a backslash goes on in the next one) and the offset where it ends."""
+    words, end = [], pos
+    for _ in range(_RUNTIME_LINES):
+        stop = min(len(text), pos + _RUNTIME_SPAN)
+        le = text.find("\n", pos, stop)
+        le = stop if le < 0 else le
+        seg = text[pos:le]
+        cut = _RUNTIME_CUT.search(seg)
+        if cut:
+            seg = seg[:cut.start()]
+        body = seg.rstrip()
+        more = cut is None and body.endswith("\\") and le < len(text) and text[le] == "\n"
+        # a backslash standing alone, or a written-out line break ("\n"), is read as the line going on
+        words.extend(w for w in (body[:-1] if more else seg).split() if not _LINE_GOES_ON.fullmatch(w))
+        end = pos + len(seg)
+        if not more or len(words) >= _RUNTIME_WORDS:
+            break
+        pos = le + 1
+    return words, end
+
+
+def _runtime_hits(text):
+    """UAS-EXEC-006: deno or bun started on a web address (see runtime_words)."""
+    rule = _BY_ID["UAS-EXEC-006"]
+    count = found = 0
+    nxt = -1  # the next scheme separator (":/" after the normalizer) at or after the current command
+    for m in _RUNTIME.finditer(text):
+        if nxt < m.end():
+            nxt = text.find(":/", m.end())
+            if nxt < 0:
+                return  # no web address anywhere further on
+        if nxt > m.end() + _RUNTIME_SPAN * _RUNTIME_LINES:
+            continue  # no web address anywhere this command can reach
+        count += 1
+        if count > _RUNTIME_MAX:  # too many commands to read one by one: fail closed
+            yield rule, m.start(), m.end()
+            return
+        if found >= _MAX_HITS_PER_RULE:
+            return
+        words, end = _command_words(text, m.end())
+        if any(_REMOTE_WORD.match(w) for w, _role in runtime_words(m.group(1), words)):
+            yield rule, m.start(), end
+            found += 1
+
+
 def _settings_write_proximity(text):
     """A settings path with a write call within _PROXIMITY characters of it.
 
@@ -717,6 +867,8 @@ def _rule_hits(text, scope):
             hits.append((rule, s, s + 4))
     if "$" in text:
         hits.extend(_var_command_hits(text))
+    if ("deno" in low or "bun" in low) and ":/" in text:
+        hits.extend(_runtime_hits(text))
     if scope in CODE and (".claude" in low or ".codex" in low):
         hits.extend(_settings_write_proximity(text))
     return hits

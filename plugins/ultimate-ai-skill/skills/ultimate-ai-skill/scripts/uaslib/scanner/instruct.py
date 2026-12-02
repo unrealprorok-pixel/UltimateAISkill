@@ -35,6 +35,7 @@ from ..models import Finding, Severity
 from . import manifests
 from .evasion import MAX_PER_RULE, clean, line_of, make_evidence
 from .network import _Regions
+from .rules import runtime_words
 
 __all__ = ["instruction_findings", "Origin", "ORIGIN", "origin"]
 
@@ -119,7 +120,7 @@ def _own(spec) -> bool:
     """Is the package of a runner the author's own tool?  Registry packages only."""
     org = ORIGIN.get()
     package = spec.get("package")
-    if org is None or spec.get("ecosystem") not in ("npm", "pypi") or not isinstance(package, str):
+    if org is None or spec.get("ecosystem") not in ("npm", "pypi", "jsr") or not isinstance(package, str):
         return False
     package = package.lower()
     if "://" in package or ":" in package:
@@ -138,7 +139,7 @@ _WINDOW_LINES = 8
 # ---- package runners ---------------------------------------------------------------------------
 _RUNNER = re.compile(r"(?<![\w./\\$-])(?:np[x]|pnp[x]|bun[x]|bu[n]|pnp[m]|yar[n]|np[m]|uv[x]|u[v]|pip[x]|pip3?"
                      r"|python[23]?|p[y]|docke[r]|podma[n]|g[o]|carg[o]|ge[m]"
-                     r"|bre[w]|winge[t]|apt-ge[t]|ap[t]|choc[o]|scoo[p]|cond[a]|mamb[a]|micromamb[a])(?![\w-])",
+                     r"|bre[w]|winge[t]|apt-ge[t]|ap[t]|choc[o]|scoo[p]|cond[a]|mamb[a]|micromamb[a]|den[o])(?![\w-])",
                      re.IGNORECASE)
 # Words that are ordinary words far more often than commands: they count only with "install" after them
 # (Homebrew also with "reinstall", or "upgrade" and a name).
@@ -245,7 +246,7 @@ _REGISTRY = {"pypi": "PyPI", "npm": "the npm registry", "cargo": "crates.io", "r
              # one-time installs from the package manager of the system (R38 tier, last round N5)
              "brew": "Homebrew", "winget": "the winget catalog", "apt": "the system's package sources (apt)",
              "choco": "the Chocolatey community repository", "scoop": "Scoop's default buckets",
-             "conda": "the default conda channels"}
+             "conda": "the default conda channels", "jsr": "JSR"}
 # The official registries by host name (closing fix, item 1).  An address is official only when it is
 # exactly one of them: an address that merely starts like one ("<host>:443@<other host>") is another index.
 _OFFICIAL_HOSTS = frozenset(("pypi.org", "files.pythonhosted.org", "registry.npmjs.org"))
@@ -381,6 +382,46 @@ def _initializer(a):
     return [s] if s is not None else None
 
 
+# deno runs packages of npm and JSR by specifier: "npm:<name>[@<version>][/<path>]", "jsr:@<scope>/<name>...".
+_DENO_PACKAGE = re.compile(r"(npm|jsr):(@[\w.~-]{1,100}/[\w.~-]{1,100}|[\w.~-]{1,100})(?:@([^/\s]{0,100}))?(?:/\S*)?\Z",
+                           re.IGNORECASE)
+
+
+def _deno_spec(tok):
+    """The package of a deno "npm:" or "jsr:" specifier, or None for any other word."""
+    if not tok.lower().startswith(("npm:", "jsr:")):
+        return None
+    eco = tok[:3].lower()
+    m = _DENO_PACKAGE.match(tok)
+    if not m:  # a specifier this reading does not take apart: someone else's package, no fixed version
+        return manifests._spec(eco, tok, False, None, None, tok)
+    version = m.group(3)
+    pinned = version is not None and manifests._SEMVER.fullmatch(version) is not None
+    return manifests._spec(eco, m.group(2), pinned, version, None, tok)
+
+
+def _deno(a):
+    """deno (closing fix, item 3): "run", "x" and the other running forms of an npm: or jsr: package run it
+    like npx ("x" takes a bare npm name too); "add" and "install" of such packages install them once.  The
+    program is found word by word, as for the download-and-run rule (rules.runtime_words)."""
+    head = a[0].lower() if a else ""
+    if head in ("add", "install", "i"):
+        specs = [s for s in (_deno_spec(w.strip("\"'")) for w in a[1:]) if s is not None]
+        return specs or None, True
+    for w, role in runtime_words("deno", a):
+        if role not in ("maybe", "program"):
+            continue
+        s = _deno_spec(w)
+        if s is not None:
+            return [s], False
+        if role == "program":
+            if head == "x" and w and not w.startswith("-") and ":" not in w and not manifests._local(w):
+                s = manifests._npm_one(w, None)
+                return ([s] if s is not None else None), False
+            break
+    return None, False
+
+
 def _gem_install(a):
     custom = any(x.partition("=")[0] in ("--source", "-s", "--clear-sources") for x in a)
     out = []
@@ -416,6 +457,8 @@ def _specs(words):
         return (_cargo_install(a[1:]) if head == "install" else None), True
     if prog == "gem":
         return (_gem_install(a[1:]) if head == "install" else None), True
+    if prog == "deno":
+        return _deno(a)
     if prog == "brew":  # reinstall and upgrade fetch the formula again, from the same place
         return (_system_install(prog, a[1:]) if head in ("install", "reinstall", "upgrade") else None), True
     if prog in ("winget", "apt-get", "apt", "choco", "scoop") or prog in _CONDA_FAMILY:
