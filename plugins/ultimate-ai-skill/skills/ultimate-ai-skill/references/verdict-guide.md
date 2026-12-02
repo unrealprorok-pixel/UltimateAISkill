@@ -200,7 +200,10 @@ service's security rating. `rating.service` says who: `skills_sh_audit/snyk`, `s
 `skillselion`, `skillsllm`. One service alone gives 🟡, never 🔴: one service can be wrong. Several
 findings from the same service count once. 🔴 comes when two or more different services rate it high or
 critical, when one service agrees with a finding of ours (medium or above), or when a service calls it
-malicious (`rating.malicious`). The mismatch finding (`UAS-EXT-003`, claudepluginhub says the
+malicious (`rating.malicious`). "One of our findings" means a finding about behaviour: running programs
+without asking, secrets, hidden or obfuscated code, suspicious instructions. A mention of an ordinary
+site (`UAS-NET-001`) does not count (RU: «упоминание обычного сайта не считается нашей находкой»).
+The scan answer lists the rules behind the verdict in `verdict_basis`. The mismatch finding (`UAS-EXT-003`, claudepluginhub says the
 repository does not match) is a fact about identity, not a rating: it stays 🔴. Never lower a verdict
 because other services say "safe".
 

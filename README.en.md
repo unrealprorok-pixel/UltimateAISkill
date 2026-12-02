@@ -53,9 +53,9 @@ Verdicts:
 | ✔ | official source, no scan |
 | 🟢 | text instructions only, no findings above low |
 | 🟡 | has executable code or medium findings, read the reasons. Executable code from an unofficial author never gets 🟢. A "dangerous" rating from one other service (for example Snyk) also gives 🟡 |
-| 🔴 | a critical or high finding, or something could not be checked: do not install. Other services' ratings give 🔴 when two services agree, or one service and our own check do |
+| 🔴 | a critical or high finding, or something could not be checked: do not install. Other services' ratings give 🔴 when two services agree, or one service and a finding of ours about behaviour do (a mention of an ordinary site does not count), or a service plainly calls the skill malicious |
 
-A skill that lets the agent run commands without asking you (`allowed-tools`) never gets 🟢, and an unrestricted grant gives 🔴.
+A skill that lets the agent run commands without asking you (`allowed-tools`) never gets 🟢. An unrestricted grant, or one for a shell, an interpreter, a downloader or a package runner (`sh`, `python -c`, `npx`, `curl`), gives 🔴.
 
 The agent can only raise the risk, never lower it: if the scanner says 🔴, no reasoning by the agent overrides it. A 🔴 can be overridden only by an explicit phrase from the user ("install anyway") after the reasons are shown again, and the override is recorded in the ledger. If a 🔴 is caused only by packages without a pinned version, the agent offers to pin the version.
 
