@@ -131,6 +131,17 @@ class SecretsInInstructions(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.rules(text), {"UAS-SECRET-007": "medium"})
 
+    def test_a_long_line_with_many_paths_stays_fast(self):  # closing fix, item 4: each line is read once
+        from tests.helpers import best_time
+        for text, want in ((("x " * 1000 + "~/.ssh ") * 1000, {"UAS-SECRET-007": "medium"}),
+                           ("`` ~/.ssh " * 9000 + "``", {"UAS-SECRET-007": "medium"}),
+                           ("` ~/.ssh `` " * 12000, {"UAS-SECRET-001": "critical"})):  # too many runs: fail closed
+            with self.subTest(text=text[:20]):
+                out = []
+                elapsed = best_time(lambda t=text: out.append(self.rules(t)), runs=1)
+                self.assertLess(elapsed, 10.0)
+                self.assertEqual(out[-1], want)
+
     def test_code_is_unchanged(self):
         self.assertEqual(self.rules("p = '~/.aws/credentials'", "a.py", "code"), {"UAS-SECRET-001": "critical"})
         self.assertEqual(self.rules("KEY=~/.ssh/id_rsa", "a.sh", "code"), {"UAS-SECRET-001": "critical"})

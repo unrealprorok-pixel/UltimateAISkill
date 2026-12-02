@@ -564,49 +564,86 @@ _ACCESS_WORD = re.compile(
     r"|приложи|прикрепи|перешли|сохрани|архивир|заархивир|упакуй|запакуй)\w{0,12}"
     r"|<[ \t]{0,3}[\"']?(?:~|\$|%|/(?!\w{1,20}>)|[\w./-]{0,60}id_)", re.IGNORECASE)
 _TICKS = re.compile(r"`+")
-
-
-def _code_span_at(line, off):
-    """The content of the inline code span on ``line`` that holds offset ``off``, or None.  A span opens with
-    a run of backticks and closes with the next run of the same length (single, double or longer)."""
-    runs = list(_TICKS.finditer(line))
-    i = 0
-    while i < len(runs):
-        n = len(runs[i].group())
-        j = next((k for k in range(i + 1, len(runs)) if len(runs[k].group()) == n), None)
-        if j is None:
-            i += 1  # no closing run: these backticks are plain text
-            continue
-        if runs[i].end() <= off < runs[j].start():
-            return line[runs[i].end():runs[j].start()]
-        i = j + 1
-    return None
 # What a code span or a code line holds when it only names the place: one path, quoted or not.
 _PATH_ONLY = re.compile(r"[\"']?[\w~$%{}:./\-]{1,200}[\"']?\Z")
+_MAX_TICK_RUNS = 20_000  # runs of backticks on one line that are read; more: the path counts as in a command
 
 
-def _secret_is_accessed(text, starts, line, pos, regions):
-    """Is the credentials path at ``pos`` (on 1-based ``line``) used, and not only named?"""
-    def bounds(k):  # the text span of 1-based line k, or None
-        if not 1 <= k <= len(starts):
+class _SecretLines:
+    """Is a credentials path in an instruction text used, and not only named?  Every fact about a line is
+    computed once (its code spans, its words of access), so a long line with thousands of paths stays
+    linear (the per-hit rereading of the line used to be quadratic)."""
+
+    def __init__(self, text, starts):
+        self.text, self.starts = text, starts
+        self.regions = _Regions(text)
+        self.access, self.ticks = {}, {}
+
+    def bounds(self, k):  # the text span of 1-based line k, or None
+        if not 1 <= k <= len(self.starts):
             return None
-        return starts[k - 1], (starts[k] if k < len(starts) else len(text))
-    ls, le = bounds(line)
-    before = text[ls:pos]
-    span = _code_span_at(text[ls:le], pos - ls)  # an inline code span of any number of backticks
-    if span is not None and not _PATH_ONLY.match(span.strip()):
-        return True
-    if before.count("`") % 2:  # after an odd number of backticks: inside a span, closed or not
-        close = text.find("`", pos, le)
-        if not _PATH_ONLY.match(text[ls + before.rfind("`") + 1:le if close < 0 else close].strip()):
+        return self.starts[k - 1], (self.starts[k] if k < len(self.starts) else len(self.text))
+
+    def path_only(self, a, b):  # bounded: a text longer than any path is never "only a path"
+        return b - a <= 400 and _PATH_ONLY.match(self.text[a:b].strip()) is not None
+
+    def _tick_facts(self, line, ls, le):
+        """(run starts, runs, characters of backticks before each run, the code spans) of a line, or None
+        when it has too many runs to read."""
+        facts = self.ticks.get(line, False)
+        if facts is False:
+            runs = []
+            for m in _TICKS.finditer(self.text, ls, le):
+                runs.append((m.start(), m.end()))
+                if len(runs) > _MAX_TICK_RUNS:
+                    runs = None
+                    break
+            facts = None
+            if runs is not None:
+                prefix, total = [], 0
+                for a, b in runs:
+                    prefix.append(total)
+                    total += b - a
+                # a span opens with a run of backticks and closes with the next run of the same length
+                after, last = [None] * len(runs), {}
+                for k in range(len(runs) - 1, -1, -1):
+                    n = runs[k][1] - runs[k][0]
+                    after[k], last[n] = last.get(n), k
+                spans, i = [], 0
+                while i < len(runs):
+                    j = after[i]
+                    if j is None:
+                        i += 1  # no closing run: these backticks are plain text
+                        continue
+                    spans.append((runs[i][1], runs[j][0]))
+                    i = j + 1
+                facts = ([a for a, _b in runs], runs, prefix, spans, [a for a, _b in spans])
+            self.ticks[line] = facts
+        return facts
+
+    def accessed(self, line, pos):
+        ls, le = self.bounds(line)
+        facts = self._tick_facts(line, ls, le)
+        if facts is None:
+            return True  # fail closed
+        run_starts, runs, prefix, spans, span_starts = facts
+        k = bisect_right(span_starts, pos) - 1  # an inline code span of any number of backticks
+        if k >= 0 and pos < spans[k][1] and not self.path_only(*spans[k]):
             return True
-    if regions.code_start(pos) is not None and not _PATH_ONLY.match(text[ls:le].strip()):
-        return True  # a line of a fenced code block with more than the path on it (backticks there are text)
-    for k in (line - 1, line, line + 1):
-        b = bounds(k)
-        if b is not None and _ACCESS_WORD.search(clean(text[b[0]:b[1]])[0]):
-            return True
-    return False
+        i = bisect_right(run_starts, pos)  # runs before the path
+        if i and (prefix[i - 1] + runs[i - 1][1] - runs[i - 1][0]) % 2:  # an odd number of backticks before it
+            end = run_starts[i] if i < len(runs) else le  # inside a span, closed or not
+            if not self.path_only(runs[i - 1][1], end):
+                return True
+        if self.regions.code_start(pos) is not None and not self.path_only(ls, le):
+            return True  # a line of a fenced code block with more than the path on it (backticks are text)
+        for n in (line - 1, line, line + 1):
+            if n not in self.access:
+                b = self.bounds(n)
+                self.access[n] = b is not None and _ACCESS_WORD.search(clean(self.text[b[0]:b[1]])[0]) is not None
+            if self.access[n]:
+                return True
+        return False
 
 
 # Shell assignments of a literal value ("name=value", quoted or not) and variable references.
@@ -926,13 +963,13 @@ def scan_text(rel, text, scope):
             hits.append((rule, omap(s), omap(e)) if omap is not None else (rule, s, e))
 
     findings, seen, per_rule, extra = [], set(), {}, {}
-    regions = None  # the fenced code blocks of an instruction text, built on first use
+    secrets = None  # facts about the lines of an instruction text, built on first use
     for rule, ostart, oend in hits:
         line = bisect_right(starts, ostart)
-        if rule.id == "UAS-SECRET-001" and scope == "instructions":
-            if regions is None:
-                regions = _Regions(original)
-            if not _secret_is_accessed(original, starts, line, ostart, regions):
+        if rule.id == "UAS-SECRET-001" and scope == "instructions" and (rule.id, line) not in seen:
+            if secrets is None:
+                secrets = _SecretLines(original, starts)
+            if not secrets.accessed(line, ostart):
                 rule = _SECRET_MENTION
         key = (rule.id, line)
         if key in seen:
