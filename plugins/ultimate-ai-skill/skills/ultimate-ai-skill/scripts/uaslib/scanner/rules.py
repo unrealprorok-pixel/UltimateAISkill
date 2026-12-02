@@ -33,7 +33,7 @@ from itertools import accumulate
 
 from ..models import Finding, Severity
 from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are re-exported)
-    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, make_evidence, prohibited, reveal, shell_view)
+    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, make_evidence, reveal, shell_view)
 
 SCOPES = ("instructions", "code", "config", "other")
 ANY = frozenset({"any"})
@@ -719,8 +719,6 @@ def scan_text(rel, text, scope):
     findings, seen, per_rule, extra = [], set(), {}, {}
     for rule, ostart, oend in hits:
         line = bisect_right(starts, ostart)
-        if scope == "instructions" and rule.category == "remote_exec" and prohibited(original, ostart):
-            continue  # "never run ...": the text forbids this command (R42b); the same test as in instruct
         if rule.id == "UAS-SECRET-001" and scope == "instructions":
             end = starts[line] if line < len(starts) else len(original)
             if not _ACCESS_WORD.search(clean(original[starts[line - 1]:end])[0]):
