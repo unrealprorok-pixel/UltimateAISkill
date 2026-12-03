@@ -1769,7 +1769,8 @@ _CONTINUED_LINES = 8  # issue #29: lines of one command followed back over conti
 def _downloader_before(text, s):
     """Is there a curl, wget or pandoc earlier in the command of ``s``: on its line (at most 300 characters back)
     or, issue #29, on the lines it goes on from (a line that ends in a backslash, a PowerShell backtick or a cmd
-    caret goes on in the next one), at most _CONTINUED_LINES lines of at most 300 characters each?"""
+    caret goes on in the next one), at most _CONTINUED_LINES lines of at most 300 characters each?  A command that
+    still goes on past them counts (fail closed)."""
     end = s
     for _ in range(_CONTINUED_LINES):
         nl = text.rfind("\n", max(0, end - 300), end)
@@ -1781,7 +1782,7 @@ def _downloader_before(text, s):
         if not text[max(0, nl - 4):nl].rstrip(" \t\r").endswith(("\\", "`", "^")):
             return False  # the line before does not go on into this one
         end = nl
-    return False
+    return True  # the command goes on past the lines followed: it may start with a download tool (A2 review, item 5)
 
 
 def _memory_var_hits(text, report):
