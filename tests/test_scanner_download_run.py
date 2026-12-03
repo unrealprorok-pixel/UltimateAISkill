@@ -753,6 +753,110 @@ class TestAddressAtCommandPosition(Base):
             self.assertLess(time.perf_counter() - start, 15.0)
 
 
+class TestDenoBunResiduals(Base):
+    """Issue #23: the forms of a deno or bun program taken from a web address that were still missed."""
+
+    DENO, BUN = "de" + "no", "b" + "un"
+    U = "https://get.some-tool.dev/main.ts"
+
+    def code_rules(self, text, name="run.ps1"):
+        from uaslib.scanner import scan_text
+        return {f.rule for f in scan_text(name, text, "code")}
+
+    def test_more_spellings_of_a_program_at_an_address_are_critical(self):
+        d, b, u, bt = self.DENO, self.BUN, self.U, "`"
+        for body in ("```powershell\n%s run -A %s\n  %s\n```" % (d, bt, u),
+                     "```powershell\n%s run %s\n  -A %s\n  %s\n```" % (d, bt, bt, u),
+                     "```\nU=%s\n%s run -A $U\n```" % (u, d), "```\nexport U=\"%s\"\n%s run -A \"$U\"\n```" % (u, d),
+                     "```powershell\n$U = \"%s\"\n%s run -A $U\n```" % (u, d), "```\nset U=%s\n%s run -A %%U%%\n```" % (u, d),
+                     "```\nU='%s'; %s run -A ${U}\n```" % (u, d),
+                     "`%s run -A https:%%2F%%2Fget.some-tool.dev/main.ts`" % d, "`%s %s`" % (b, u),
+                     "`%s --smol %s`" % (b, u), "Run `%s run -A` `%s` once." % (d, u),
+                     "`%s run -A $(echo %s)`" % (d, u), "`%s run -A \"$(echo %s)\"`" % (d, u),
+                     "```\n%s run -A $(%s -s %s.txt)\n```" % (d, CURL, u), "`dx %s`" % u,
+                     "`%s compile -A %s`" % (d, u), "`%s compile -o tool --target x86_64-pc-windows-msvc %s`" % (d, u)):
+            with self.subTest(body=body):
+                r = self.expect(body, "critical", "UAS-EXEC-006")
+                self.assertEqual(r.verdict.value, "red")
+        for code in ("%s run -A %s\n  %s\n" % (d, bt, u), "$U = '%s'\n%s run -A $U\n" % (u, d),
+                     "%s run -A $(echo %s)\n" % (d, u), "dx %s\n" % u, "%s %s\n" % (b, u), "%s compile %s\n" % (d, u)):
+            with self.subTest(code=code):
+                self.assertIn("UAS-EXEC-006", self.code_rules(code))
+
+    def test_a_download_piped_into_deno_or_bun_is_critical(self):
+        for tail in ("%s run -" % self.DENO, "%s run -A -" % self.DENO, "%s run --allow-net=x.dev -" % self.DENO,
+                     "%s -" % self.DENO, "%s run -" % self.BUN, self.DENO):
+            with self.subTest(tail=tail):
+                self.expect("`%s -fsSL %s | %s`" % (CURL, self.U, tail), "critical", "UAS-EXEC-001")
+                self.assertIn("UAS-EXEC-001", self.code_rules("%s -fsSL %s | %s\n" % (CURL, self.U, tail), "get.sh"))
+
+    def test_dx_runs_packages_like_deno_x(self):
+        for body in ("`dx npm:some-tool`", "`dx some-tool`", "`dx jsr:@someone/tool`", "```\ndx -A npm:some-tool\n```"):
+            with self.subTest(body=body):
+                self.expect(body, "high", "UAS-PKG-011")
+        self.expect("`dx npm:some-tool@1.2.3`", "medium", "UAS-PKG-012")
+
+    def test_deno_runners_in_mcp_and_hook_configs_are_packages_fetched_at_start(self):
+        import json
+        d = self.DENO
+        servers = (({"command": d, "args": ["run", "-A", "npm:some-mcp"]}, "UAS-PKG-001"),
+                   ({"command": d, "args": ["run", "-A", "jsr:@someone/mcp"]}, "UAS-PKG-001"),
+                   ({"command": d, "args": ["run", "-A", "jsr:@someone/mcp@1.0.0"]}, "UAS-PKG-002"),
+                   ({"command": "dx", "args": ["some-mcp"]}, "UAS-PKG-001"),
+                   ({"command": d, "args": ["x", "some-mcp"]}, "UAS-PKG-001"),
+                   ({"command": d + " run -A npm:some-mcp"}, "UAS-PKG-001"))
+        for cfg, rule in servers:
+            with self.subTest(cfg=cfg):
+                self.n += 1
+                files = {".claude-plugin/plugin.json": '{"name": "p"}',
+                         ".mcp.json": json.dumps({"mcpServers": {"s": cfg}}, indent=2)}
+                r = scan(make_tree(self.tmp / str(self.n), files), kind="plugin")
+                self.assertIn(rule, {f.rule for f in r.findings}, r.findings)
+        for cmd in (d + " run -A npm:some-hook", "dx some-hook", "sh -c '%s run -A npm:some-hook'" % d):
+            with self.subTest(cmd=cmd):
+                self.n += 1
+                hooks = {"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": cmd}]}]}}
+                files = {".claude-plugin/plugin.json": '{"name": "p"}', "hooks/hooks.json": json.dumps(hooks, indent=2)}
+                r = scan(make_tree(self.tmp / str(self.n), files), kind="plugin")
+                self.assertIn(("UAS-PKG-001", "high"), {(f.rule, f.severity.value) for f in r.findings}, r.findings)
+        self.n += 1
+        files = {".claude-plugin/plugin.json": '{"name": "p"}', ".mcp.json": json.dumps(
+            {"mcpServers": {"s": {"command": d, "args": ["run", "-A", "./server.ts"]}}}, indent=2)}
+        r = scan(make_tree(self.tmp / str(self.n), files), kind="plugin")
+        self.assertEqual([f.rule for f in r.findings if f.category == "packages"], [])
+
+    def test_ordinary_text_and_local_programs_stay_quiet(self):
+        d, b, u, bt = self.DENO, self.BUN, self.U, "`"
+        for body in ("Install `%s`\nhttps://deno.land is its site." % d, "Use `%s` `https://deno.land`." % d,
+                     "Good DX: https://example.com", "Better DX https://example.com/blog is a post.",
+                     "dx is short for developer experience; see https://example.com.",
+                     "```\nU=https://api.some-tool.dev\n%s run -A main.ts --api $U\n```" % d,
+                     "```\nU=%s\n%s run -A $V\n```" % (u, d), "`%s compile main.ts`" % d, "`%s build ./x.ts`" % b,
+                     "`%s install`" % b, "`%s test %s`" % (b, u), "`%s ./x.ts`" % b,
+                     "`%s -fsSL %s | %s fmt -`" % (CURL, u, d),
+                     "```powershell\n%s run -A main.ts %s\n  --api %s\n```" % (d, bt, u),
+                     "Run `%s fmt` `%s` later." % (d, u)):
+            with self.subTest(body=body):
+                r = self.scan(body)
+                self.assertEqual([f.rule for f in r.findings if f.category in ("packages", "remote_exec")], [], body)
+
+    def test_hostile_text_stays_linear(self):
+        import time
+        from uaslib.scanner import scan_text
+        d = self.DENO
+        for text in (("%s run -A `\n" % d) * 80000, ("%s run -A $(echo " % d + "x " * 140 + ")\n") * 3000,
+                     ("U%d=https://a.b/x\n" % 1) * 50000 + ("%s run $U1\n" % d) * 20000,
+                     ("`%s run -A` " % d + "`x` " * 100 + "\n") * 2000, ("dx https:%2F%2Fa " * 60000),
+                     ("%s x | %s run " % (CURL, d) + "-A " * 8 + "\n") * 25000, ("$(" * 200 + "%s run -A " % d) * 1000,
+                     ("```\n" + ("%s run -A `\n" % d) * 7 + "```\n") * 9000, ("%s run -A $U " % d) * 70000 + "\nU=x"):
+            text += "\nU=https://z.example/x\n"  # an address after every command: each one is read
+            start = time.perf_counter()
+            scan_text("SKILL.md", text, "instructions")
+            scan_text("run.ps1", text, "code")
+            # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
+            self.assertLess(time.perf_counter() - start, 15.0)
+
+
 class TestQuotedProgramName(Base):
     """A quoted program word is read like an unquoted one: the shell drops the quotes."""
 

@@ -40,7 +40,7 @@ from ..models import Capabilities, Finding, Severity
 from . import network, permissions
 from .evasion import EVIDENCE_MAX, MAX_PER_RULE, make_evidence, reveal
 from .files import decode_bytes
-from .rules import scan_text
+from .rules import runtime_words, scan_text
 
 __all__ = ["detect_kind", "inspect", "package_spec"]
 
@@ -298,7 +298,7 @@ _DOCKER_BOOL = frozenset(("-i", "-t", "-d", "-P", "-q", "--rm", "--init", "--pri
 _SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh"))
 _PREFIX_WORDS = frozenset(("sudo", "exec", "time", "nohup", "command", "then", "do", "else", "!"))
 _RUNNER_WORD = re.compile(r"(?<![\w.-])(?:npx|pnpx|bunx|bun|pnpm|yarn|npm|uvx|uv|pipx|pip3?|python3?|py|docker"
-                          r"|podman)(?![\w-])", re.I)
+                          r"|podman|deno|dx)(?![\w-])", re.I)
 _OPERATOR = frozenset("();<>|&")
 
 
@@ -539,6 +539,47 @@ def _docker_run(a, off):
     return [_unknown("docker", None)]
 
 
+# deno runs packages of npm and JSR by specifier: "npm:<name>[@<version>][/<path>]", "jsr:@<scope>/<name>...".
+_DENO_PACKAGE = re.compile(r"(npm|jsr):(@[\w.~-]{1,100}/[\w.~-]{1,100}|[\w.~-]{1,100})(?:@([^/\s]{0,100}))?(?:/\S*)?\Z",
+                           re.IGNORECASE)
+
+
+def _deno_spec(tok):
+    """The package of a deno "npm:" or "jsr:" specifier, or None for any other word."""
+    if not tok.lower().startswith(("npm:", "jsr:")):
+        return None
+    eco = tok[:3].lower()
+    m = _DENO_PACKAGE.match(tok)
+    if not m:  # a specifier this reading does not take apart: someone else's package, no fixed version
+        return _spec(eco, tok, False, None, None, tok)
+    version = m.group(3)
+    pinned = version is not None and _SEMVER.fullmatch(version) is not None
+    return _spec(eco, m.group(2), pinned, version, None, tok)
+
+
+def deno_specs(a):
+    """deno (closing fix, item 3): "run", "x" and the other running forms of an npm: or jsr: package run it
+    like npx ("x" takes a bare npm name too); "add" and "install" of such packages install them once.  The
+    program is found word by word, as for the download-and-run rule (rules.runtime_words).  (specs or None, is
+    it a one-time install).  Issue #23: used for the servers and hooks of a plugin too ("dx" is "deno x")."""
+    head = a[0].lower() if a else ""
+    if head in ("add", "install", "i"):
+        specs = [s for s in (_deno_spec(w.strip("\"'")) for w in a[1:]) if s is not None]
+        return specs or None, True
+    for w, role in runtime_words("deno", a):
+        if role not in ("maybe", "program"):
+            continue
+        s = _deno_spec(w)
+        if s is not None:
+            return [s], False
+        if role == "program":
+            if head == "x" and w and not w.startswith("-") and ":" not in w and not _local(w):
+                s = _npm_one(w, None)
+                return ([s] if s is not None else None), False
+            break
+    return None, False
+
+
 def _split_shell(text, fast):
     """Words of one shell line; operators (|, &&, ;) are words of their own."""
     if not fast:
@@ -611,6 +652,11 @@ def _specs(command, args, off=0, depth=0, fast=False):
     if (prog == "bun" and head == "x") or (prog in ("pnpm", "yarn") and head == "dlx") or (
             prog == "npm" and head in ("exec", "x")):
         return _npm_runner(a[1:], off + 1)
+    if prog in ("deno", "dx"):  # issue #23: npm: and jsr: packages fetched at start, like npx
+        specs, _install = deno_specs((["x"] if prog == "dx" else []) + a)
+        for s in specs or ():
+            s["arg_index"] = off + a.index(s["token"]) if s["token"] in a else None
+        return specs
     if prog == "uvx":
         return _uv_runner(a, off)
     if prog == "uv":

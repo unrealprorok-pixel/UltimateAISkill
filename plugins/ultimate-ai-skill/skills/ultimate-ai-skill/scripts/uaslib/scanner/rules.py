@@ -73,7 +73,10 @@ _WRAPPER = (r"(?:(?:sudo|doas|nohup|exec|command|(?:/usr/bin/)?env)\s"
 _PIPE_TARGET = (
     _WRAPPER + r"[\"']?(?:/(?:usr/)?(?:local/)?bin/)?"  # a quoted program word is the same program
     r"(?:" + _SHELL_WORD + r"|ie[x]\b|Invoke-Expressio[n]\b"
-    r"|(?:python[23]?|perl|ruby|node)"
+    # deno or bun told to read the program from standard input (a lone "-" after "run" and its options; #23)
+    r"|(?:den[o]|bu[n])(?:\.exe)?(?:\s{1,3}run)?(?:\s{1,3}-{1,2}[\w-]{1,24}(?:=[^\s|;&]{0,24})?){0,4}"
+    r"\s{1,3}-(?=[\s|;&)>#\"'`]|$)"
+    r"|(?:python[23]?|perl|ruby|node|den[o])"
     # an interpreter must end the command: a lone "-", a quote or backtick right after the
     # name, the end of the line or a separator, or a space and then a closing quote
     r"(?:\s{1,20}-(?=[\s|;&)>#\"'`]|$)|(?=[\"'`]|\s{0,3}(?:$|[|;&)>#]|[\"'`](?:\s|$|[|;&)])))))"
@@ -718,13 +721,33 @@ def _var_command_hits(text):
 # Final mini-fix: the program may be given with its path ("/usr/local/bin/deno", "~/.deno/bin/deno",
 # "C:\x\deno.exe"), but not inside a web address; a command the reading limits (words, characters, lines)
 # do not finish counts when an address or an npm:/jsr: package stands in it before its end (fail closed).
-_RUNTIME = re.compile(r"(?<![\w.-])(den[o]|bu[n])(?:\.exe)?(?![\w.-])", re.IGNORECASE)
+# Issue #23: "dx" (lower case only: "DX" is a word of prose) is deno's short name for "deno x"; an address may
+# be written with "%2F" for its slashes; a PowerShell line that ends in a backtick goes on in the next one (in
+# code: a code file or a fenced block); in prose, a code span right after the command's span goes on with it
+# ("`deno run -A` `<address>`") when the first span holds more than the program name; "$( ... )" is a word of
+# the command, and an address in it counts; a variable counts when the text assigns it an address.
+_RUNTIME = re.compile(r"(?<![\w.-])(den[o]|bu[n]|(?-i:d[x]))(?:\.exe)?(?![\w.-])", re.IGNORECASE)
 _RUNTIME_CUT = re.compile(r"&&|\|\||[;|`()]")
-# Where a command ends: a shell operator, a backtick, or a line break that does not continue the line.
-_RUNTIME_END = re.compile(r"&&|\|\||[;|`()]|(?<![\\^])\n")
+# Where a command ends: a shell operator, a backtick, or a line break that does not continue the line ("$(" goes
+# on; so does a backtick that _command_words reads on after: see _command_end).
+_RUNTIME_END = re.compile(r"&&|\|\||[;|`)]|(?<!\$)\(|(?<![\\^])\n")
 _LINE_GOES_ON = re.compile(r"\\(?:n|r\\n)?|\^")
-_REMOTE_WORD = re.compile(r"(?!file:)[a-z][a-z0-9+.-]{1,15}:/", re.IGNORECASE)
-_REACHABLE = re.compile(r":/|npm:|jsr:", re.IGNORECASE)
+_REMOTE_WORD = re.compile(r"(?!file:)[a-z][a-z0-9+.-]{1,15}:(?:/|%2f)", re.IGNORECASE)
+_REACHABLE = re.compile(r":/|:%2f|npm:|jsr:", re.IGNORECASE)
+_REACHABLE_OR_VAR = re.compile(r":/|:%2f|npm:|jsr:|[$%]", re.IGNORECASE)
+# "$( ... )" on one line (no nested parentheses) is one word: its parentheses and blanks are hidden (same length).
+_SUBST = re.compile(r"\$\([^()\n`]{0,300}\)")
+_SUBST_OPEN, _SUBST_BLANK, _SUBST_CLOSE = "\x01", "\x02", "\x03"  # control characters that are no blanks
+_NEXT_SPAN = re.compile(r"[ \t]{1,3}`(?!`)")
+# An assignment of an address to a variable (shell, export, cmd's set, PowerShell, $env:).
+_REMOTE_ASSIGN = re.compile(r"(?:^|[\s;&|(`{])(?:export[ \t]+|set[ \t]+[\"']?|\$env:|\$)?([A-Za-z_]\w{0,40})[ \t]*=[ \t]*"
+                            r"[\"']?(?!file:)[a-z][a-z0-9+.-]{1,15}:(?:/|%2f)", re.IGNORECASE | re.MULTILINE)
+_VAR_WORD = re.compile(r"\$\{?(?:env:)?([A-Za-z_]\w{0,40})\}?(?![\w])|%([A-Za-z_]\w{0,40})%", re.IGNORECASE)
+
+
+def _hide_subst(m):
+    s = m.group(0)
+    return "$" + _SUBST_OPEN + s[2:-1].replace(" ", _SUBST_BLANK).replace("\t", _SUBST_BLANK) + _SUBST_CLOSE
 # A word is part of a web address only when "/" stands right before it and its token starts with a real
 # scheme, "://" (one slash after the normalizer) and a host.  Shell operators, braces, commas and brackets
 # start a new token: "echo https://ok.dev/;deno run …" is a command (fail closed).
@@ -774,8 +797,14 @@ _DENO_SUBCOMMANDS = frozenset((
     "coverage", "deploy", "doc", "eval", "fmt", "help", "i", "info", "init", "install", "jupyter", "lint", "lsp",
     "outdated", "publish", "remove", "repl", "run", "sandbox", "serve", "task", "test", "types", "uninstall",
     "update", "upgrade", "vendor", "x"))
-# Subcommands that run (or, for install, set up to run) the program they are given.
-_DENO_RUNS = frozenset(("run", "test", "bench", "serve", "install", "i", "x", "repl"))
+# Subcommands that run (or, for install, set up to run; for compile, build into a program) the program they are
+# given.
+_DENO_RUNS = frozenset(("run", "test", "bench", "serve", "install", "i", "x", "repl", "compile"))
+# bun's subcommands other than "run": "bun <file>" and "bun <options> <file>" run the file (issue #23).
+_BUN_SUBCOMMANDS = frozenset((
+    "test", "x", "repl", "exec", "install", "i", "add", "a", "remove", "rm", "update", "outdated", "link", "unlink",
+    "publish", "patch", "patch-commit", "pm", "build", "init", "create", "c", "upgrade", "audit", "info", "why",
+    "feedback", "completions", "discord", "help", "getcompletes"))
 _RUNTIME_OPTIONS = {
     # (options without a value, option prefixes without a value, options with a value, short letters without
     #  a value, short letters with a value)
@@ -807,15 +836,20 @@ def runtime_words(prog, words):
     """(word, role) for a deno or bun command (``words``: the words after the program name), up to the
     program it runs: role "program" (the first argument that is not an option), "value" (the value of an
     option) or "maybe" (the word after an option these lists do not know: its value or the program).  Nothing
-    for another subcommand.  Quotes around a word are dropped."""
+    for another subcommand.  Quotes around a word are dropped.  "dx" is "deno x"."""
     prog = prog.lower()
+    if prog == "dx":
+        prog, words = "deno", ["x"] + list(words)
     if not words or prog not in _RUNTIME_OPTIONS:
         return
     head = words[0].lower()
     if prog == "bun":
-        if head != "run":
+        if head == "run":
+            args = words[1:]
+        elif head.startswith("-") or head not in _BUN_SUBCOMMANDS:
+            args = words  # "bun <file>" and "bun <options> <file>" run it too
+        else:
             return
-        args = words[1:]
     elif head in _DENO_RUNS:
         args = words[1:]
     elif head.startswith("-") or head not in _DENO_SUBCOMMANDS:
@@ -864,18 +898,30 @@ def runtime_words(prog, words):
         return
 
 
-def _command_words(text, pos):
+def _command_words(text, pos, in_code=None):
     """(the words of the command that starts at ``pos``, the offset where the reading stopped, did the limits
     stop it before the command ended).  The command goes up to a shell operator, a backtick or the end of the
-    line; a line ending in a backslash (or, for cmd, a caret) goes on in the next one."""
+    line; a line ending in a backslash (or, for cmd, a caret) goes on in the next one.  ``in_code(pos)``: is
+    ``pos`` in code (a code file, a fenced block)?  There a backtick that ends a line goes on in the next one
+    (PowerShell); in prose a code span right after the span of the command goes on with it when the first span
+    holds more than the program name.  "$( ... )" on one line is one word."""
     words, end = [], pos
     for n in range(_RUNTIME_LINES):
         stop = min(len(text), pos + _RUNTIME_SPAN)
         le = text.find("\n", pos, stop)
         cut_short = le < 0 and stop < len(text)  # the line goes on past the characters read
         le = stop if le < 0 else le
-        seg = text[pos:le]
+        seg = _SUBST.sub(_hide_subst, text[pos:le])
         cut = _RUNTIME_CUT.search(seg)
+        goes_on = None  # where the command goes on after a backtick
+        if cut is not None and seg[cut.start()] == "`" and in_code is not None:
+            if in_code(pos):
+                if cut.end() == len(seg) and le < len(text) and text[le] == "\n":
+                    goes_on = le + 1
+            else:
+                span = _NEXT_SPAN.match(text, pos + cut.end(), le)
+                if span is not None and (words or seg[:cut.start()].split()):
+                    goes_on = span.end()
         if cut:
             seg = seg[:cut.start()]
         body = seg.rstrip()
@@ -885,29 +931,77 @@ def _command_words(text, pos):
         end = pos + len(seg)
         if cut is None and cut_short:
             return words, end, True
-        if not more:
+        if not more and goes_on is None:
             return words, end, len(words) > _RUNTIME_WORDS
         if len(words) > _RUNTIME_WORDS or n == _RUNTIME_LINES - 1:
             return words, end, True
-        pos = le + 1
+        pos = le + 1 if goes_on is None else goes_on
     return words, end, True
 
 
-def _runtime_hits(text):
+def _command_end(text, pos, in_code):
+    """Where the command after ``pos`` ends, for the quick check of _runtime_hits: the first end, passing over a
+    backtick that _command_words reads on after (a line end in code, the next code span in prose)."""
+    for _ in range(_RUNTIME_LINES):
+        e = _RUNTIME_END.search(text, pos)
+        if e is None:
+            return len(text)
+        k = e.start()
+        if text[k] != "`":
+            return k
+        if text[k + 1:k + 2] == "\n" and in_code(k):
+            pos = k + 2
+            continue
+        span = None if in_code(k) else _NEXT_SPAN.match(text, k + 1)
+        if span is None:
+            return k
+        pos = span.end()
+    return pos
+
+
+def _remote_word(w, remote_vars):
+    """Is the word an address, a "$( ... )" with an address in it, or a variable the text assigns an address?"""
+    if _REMOTE_WORD.match(w) is not None:
+        return True
+    if _SUBST_OPEN in w and _REMOTE_WORD.search(w) is not None:
+        return True
+    if "$" in w or "%" in w:
+        v = _VAR_WORD.match(w)
+        return v is not None and (v.group(1) or v.group(2)).lower() in remote_vars()
+    return False
+
+
+def _runtime_hits(text, scope=None):
     """UAS-EXEC-006: deno or bun started on a web address (see runtime_words), or a command the reading limits
-    did not finish with an address or an npm:/jsr: package in it (fail closed)."""
+    did not finish with an address or an npm:/jsr: package in it (fail closed).  ``scope``: the scope of the
+    text ("instructions": only a fenced block is code)."""
     rule = _BY_ID["UAS-EXEC-006"]
     count = found = 0
     nxt = term = -1  # the next address or package specifier, and the next end of a command, at or after it
+    facts = {}
+
+    def in_code(pos):
+        if scope != "instructions":
+            return True
+        if "regions" not in facts:
+            facts["regions"] = _Regions(text)
+        return facts["regions"].code_start(pos) is not None
+
+    def remote_vars():
+        if "vars" not in facts:  # the variables the text assigns an address to (one pass, on first use)
+            facts["vars"] = {m.group(1).lower() for m in _REMOTE_ASSIGN.finditer(text)}
+        return facts["vars"]
+    reach = None
     for m in _RUNTIME.finditer(text):
+        if reach is None:  # a variable is something the command can fetch when the text assigns one an address
+            reach = _REACHABLE_OR_VAR if remote_vars() else _REACHABLE
         if nxt < m.end():
-            found_next = _REACHABLE.search(text, m.end())
+            found_next = reach.search(text, m.end())
             if found_next is None:
                 return  # no address or package anywhere further on
             nxt = found_next.start()
         if term < m.end():
-            found_end = _RUNTIME_END.search(text, m.end())
-            term = found_end.start() if found_end else len(text)
+            term = _command_end(text, m.end(), in_code)
         if nxt >= term:
             continue  # nothing this command could fetch before it ends
         count += 1
@@ -921,10 +1015,10 @@ def _runtime_hits(text):
         start = m.end()
         if text[start:start + 1] in ("\"", "'"):
             start += 1  # the closing quote of a quoted program word ("deno", '/usr/bin/bun'): the shell drops it
-        words, end, unfinished = _command_words(text, start)
+        words, end, unfinished = _command_words(text, start, in_code)
         program = remote = False
         for w, role in runtime_words(m.group(1), words):
-            remote = remote or _REMOTE_WORD.match(w) is not None
+            remote = remote or _remote_word(w, remote_vars)
             program = program or role == "program"
         if remote or (unfinished and not program):
             yield rule, m.start(), max(end, m.end())
@@ -1247,8 +1341,9 @@ def _rule_hits(text, scope, markup=False):
             hits.extend(_memory_request_hits(text))
     if "$" in text:
         hits.extend(_var_command_hits(text))
-    if ("deno" in low or "bun" in low) and (":/" in text or "npm:" in low or "jsr:" in low):
-        hits.extend(_runtime_hits(text))
+    if ("deno" in low or "bun" in low or "dx" in text) and (":/" in text or ":%2f" in low or "npm:" in low
+                                                            or "jsr:" in low):
+        hits.extend(_runtime_hits(text, scope))
     if scope in CODE and (".claude" in low or ".codex" in low):
         hits.extend(_settings_write_proximity(text))
     return hits
