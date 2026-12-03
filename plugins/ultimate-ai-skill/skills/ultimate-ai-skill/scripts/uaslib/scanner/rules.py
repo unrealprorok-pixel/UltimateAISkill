@@ -929,8 +929,8 @@ class _SecretLines:
     def in_code(self, line, start, end):
         """Does the command at start..end of line stand in code: a fenced or indented block, a code span, a prompt
         line (A2 review, item 3)?"""
-        word = self.text.lower().find("crontab", start, end)
-        pos = word if word >= 0 else start
+        word = _CRONTAB_FIND.search(self.text, start, end)  # (not text.lower() for each hit: quadratic; A-fix2)
+        pos = word.start() if word is not None else start
         return (self.regions.code_start(pos) is not None or self.indented_code(line)
                 or _command_context(self.text, pos))  # (A-fix2, item 1: an unfenced command line too)
 
@@ -2213,6 +2213,7 @@ _INDEX_WORDS = ("config", "source", "bucket", "tap", "registry", "index-url", "i
 # it stands in code (the same rule) or in prose: there it is the medium UAS-PERSIST-012 (A-fix2: never silent).
 _CRONTAB_IN_TEXT = Rule("UAS-PERSIST-001", "persistence", C, re.compile("(?!)"), ANY,
                         "Schedules the program or registers it to start automatically")
+_CRONTAB_FIND = re.compile("crontab", re.IGNORECASE)
 _CRONTAB_PROSE = Rule("UAS-PERSIST-012", "persistence", M, re.compile("(?!)"), frozenset({"instructions"}),
                       "Names installing a crontab from a file in a sentence: it may tell the agent to schedule a "
                       "program")
@@ -2279,8 +2280,8 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None):
             if scope == "instructions" and rule.id == "UAS-PERSIST-001" and _bare_crontab(text, s, e):
                 tagged += 1  # A-fix2, item 2: counted on their own, so they cannot use up the cap of the rule
                 if tagged <= _MAX_HITS_PER_RULE:
-                    word = text.lower().find("crontab", s, e)  # (reported at the word, as _crontab_word_hits does)
-                    hits.append((_CRONTAB_IN_TEXT, word if word >= 0 else s, e))  # scan_text decides: code or prose
+                    word = _CRONTAB_FIND.search(text, s, e)  # (reported at the word, as _crontab_word_hits does)
+                    hits.append((_CRONTAB_IN_TEXT, word.start() if word is not None else s, e))  # code or prose
                     continue
                 # too many to tell one by one: the hit counts as it is (fail closed)
             hits.append((kept if isinstance(kept, Rule) else report, s, e))

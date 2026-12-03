@@ -141,7 +141,8 @@ class CrontabInstall(unittest.TestCase):
     def test_hostile_text_stays_linear(self):  # issue #6
         import time
         for text in (("; " + CRON + " ") * 120000, (CRON + " " + "x" * 200 + " ") * 4000,
-                     ("`" + CRON + " a" * 40 + "\n") * 10000):
+                     ("`" + CRON + " a" * 40 + "\n") * 10000,
+                     (CRON + " entries\n") * 70000):  # A-fix2: each prose hit lowered the whole text (2 MB: 12 s)
             start = time.perf_counter()
             scan_text("a.sh", text, "code")
             scan_text("a.md", text, "instructions")
