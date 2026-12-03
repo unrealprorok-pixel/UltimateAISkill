@@ -183,8 +183,14 @@ _HOST_MOUNT = re.compile(
     re.IGNORECASE)
 
 
+# Issue #4: quotes (straight, curly, guillemets) and the punctuation of the sentence around a word, in any order
+# ('"npx some-tool".', '(“npx some-tool”).'): a command quoted in a sentence is a command.
+_WORD_EDGE = re.compile("^[\"'“”„‘’«»(]+|[\"'“”„‘’«»"
+                        ".,;:!?)]+$")
+
+
 def _strip_words(words):
-    return [w.strip("\"'").rstrip(".,;:!?)") for w in words]
+    return [_WORD_EDGE.sub("", w) for w in words]
 
 
 def _positional(args, value_opts=()):

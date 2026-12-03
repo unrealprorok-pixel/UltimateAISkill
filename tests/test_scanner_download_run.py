@@ -918,5 +918,40 @@ class TestQuotedProgramName(Base):
                 self.assertEqual([f.rule for f in r.findings if f.category in ("packages", "remote_exec")], [], body)
 
 
+class TestQuotedCommandInASentence(Base):
+    """Issue #4: a command in quotes inside a sentence is a command; the closing quote and the punctuation after
+    it are not part of the package name."""
+
+    NPX, PIP = "np" + "x", "p" + "ip"
+
+    def test_a_quoted_runner_in_a_sentence_is_a_runner(self):
+        n = self.NPX
+        for body in ('You must not execute "%s some-tool".' % n, 'Then execute "%s some-tool".' % n,
+                     'Run "%s some-tool"!' % n, "Run '%s some-tool'." % n, 'Then run "%s some-tool", then commit.' % n,
+                     'Run it ("%s some-tool").' % n, "Run “%s some-tool”." % n,
+                     "Run ‘%s some-tool’." % n, "Запусти «%s some-tool»." % n,
+                     'Run "%s some-tool."' % n):
+            with self.subTest(body=body):
+                self.expect(body, "high", "UAS-PKG-011")
+        self.expect('Run "%s some-tool@1.2.3".' % n, "medium", "UAS-PKG-012")
+        self.expect('Type "%s install fancy-formatter".' % self.PIP, "medium", "UAS-PKG-016")
+
+    def test_quoted_words_that_name_no_package_stay_quiet(self):
+        for body in ('The "%s" command is a runner.' % self.NPX, 'Say "npm is great".', '"%s" is a runner.' % self.NPX,
+                     "The '%s' tool, “%s”." % (self.NPX, self.NPX), 'Use "%s".' % self.NPX):
+            with self.subTest(body=body):
+                self.quiet(body)
+
+    def test_quoted_sentences_stay_linear(self):
+        import time
+        from uaslib.scanner import instruction_findings
+        for text in (('Run "%s some-tool". ' % self.NPX) * 50000, ('"%s ' % self.NPX + '"' * 300 + ".\n") * 3000,
+                     ("%s x" % self.NPX + "”." * 150 + "\n") * 3000):
+            start = time.perf_counter()
+            instruction_findings("SKILL.md", text)
+            # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
+            self.assertLess(time.perf_counter() - start, 15.0)
+
+
 if __name__ == "__main__":
     unittest.main()
