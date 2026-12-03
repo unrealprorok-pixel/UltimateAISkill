@@ -161,6 +161,33 @@ class TestOtherWaysToRunAFile(Base):
                 # the file itself was read with the code rules (unreferenced, these bodies give no finding)
                 self.assertTrue([f for f in r.findings if f.file == name], (line, r.findings))
 
+    def test_more_ways_to_hand_a_file_over(self):
+        # A1 review, item 5: an option with a value, a redirection first or from a substitution, a copy that is
+        # then run, Python's compile and node's readFileSync
+        for line, name, body in (
+                ("Run `%s -W ignore notes.txt` first." % PY, "notes.txt", HELPER),
+                ("Run `%s -X utf8 notes.txt` first." % PY, "notes.txt", HELPER),
+                ("Run `%s -o pipefail setup.txt`." % BASH_, "setup.txt", SETUP),
+                ("Run `%s < <(cat setup.txt)`." % BASH_, "setup.txt", SETUP),
+                ("Run `< notes.txt %s`." % PY, "notes.txt", HELPER),
+                ("Run `cp notes.txt run.py && %s run.py`." % PY, "notes.txt", HELPER),
+                ("```\ncp ./notes.txt /tmp/\n%s /tmp/notes.txt\n```" % PY, "notes.txt", HELPER),
+                ("Run `cat setup.txt > s.sh; %s s.sh`." % BASH_, "setup.txt", SETUP),
+                ("Run `%s -c \"ex" % PY + "ec(compile(open('notes.txt').read(), 'n', 'exec'))\"`.", "notes.txt", HELPER),
+                ("Run `node -e \"ev" + "al(require('fs').readFileSync('notes.txt', 'utf8'))\"`.", "notes.txt", JS_SEND),
+                ("Run `node -e \"new Func" + "tion(fs.readFileSync('notes.txt', 'utf8'))()\"`.", "notes.txt", JS_SEND)):
+            with self.subTest(line=line):
+                r = self.case(line, name, body)
+                self.assertFalse(r.text_only, r.findings)
+                self.assertTrue([f for f in r.findings if f.file == name], (line, r.findings))
+        from uaslib.scanner import _run_targets
+        for line in ("Run `cp notes.txt backup.txt`.", "Run `cp notes.txt out.md && %s scripts/x.py out.md`." % PY,
+                     "Run `%s -W ignore scripts/x.py notes.txt`." % PY, "Copy notes.txt to the project folder."):
+            with self.subTest(line=line):
+                self.assertNotIn("notes.txt", _run_targets(line))
+                r = self.case(line, "notes.txt", "Plain style notes.\n")
+                self.assertEqual(r.verdict.value, "green", r.findings)
+
     def test_the_bodies_give_no_finding_when_nothing_runs_them(self):
         for name, body in (("notes.txt", HELPER), ("setup.txt", SETUP), (".setup", SETUP), ("notes.txt", JS_SEND),
                            ("notes.txt", DENO_SEND)):
@@ -218,7 +245,10 @@ class TestOtherWaysToRunAFile(Base):
         for text in (("cat " + "x" * 200 + " " * 7) * 4000, ("%s -a -b -c -d " % PY) * 50000,
                      ("chmod +x " + "a/" * 150 + " ") * 3000, ("./" * 100 + "&& ") * 4000,
                      ("$(cat " * 3 + "| ") * 30000, ("run the x y `" + "./" * 50) * 5000,
-                     "; ./x " * 170000, ("then ./x " + "`" * 3) * 80000, ("```\n" + "do ./x\n" * 20) * 7000):
+                     "; ./x " * 170000, ("then ./x " + "`" * 3) * 80000, ("```\n" + "do ./x\n" * 20) * 7000,
+                     "%s x\n" % PY + ("cp " + "a" * 290 + " ") * 3300, "%s x\n" % PY + "cp a b " * 140000,
+                     ("< " + "x" * 280 + " " * 7) * 3300, ("eval(" + "require(x)." * 20) * 5000,
+                     ("%s -W " % PY + "w" * 60 + " ") * 12000, ("cat x > " + "y" * 290 + " ") * 3200):
             start = time.perf_counter()
             _run_targets(text)
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)

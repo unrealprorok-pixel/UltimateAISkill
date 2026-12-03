@@ -63,8 +63,11 @@ _STDIN_INTERP = r"(?:" + _INTERP + r"|cmd(?:\.exe)?)"
 # A PowerShell option value that is a word ("-ExecutionPolicy Bypass", "-WindowStyle Hidden").
 _PS_VALUE = (r"(?:[ \t]{1,8}(?:bypass|unrestricted|remotesigned|allsigned|restricted|default|undefined|hidden|normal"
              r"|minimized|maximized)(?![\w-]))?")
+# Options and their values (A1 review, item 5: python's -W and -X and the shells' -o take one).
 _OPTS = (r"(?:[ \t]{1,8}(?:--(?:with|with-requirements|python|project|directory|env-file|index|extra|group|package)"
-         r"(?:=|[ \t]{1,8})[^\s\"'`|;&<>()]{1,100}|-[\w-]{1,20}" + _PS_VALUE + r"|//[\w:]{1,20})){0,6}")
+         r"(?:=|[ \t]{1,8})[^\s\"'`|;&<>()]{1,100}|(?-i:-[WXo])[ \t]{1,8}[^\s\"'`|;&<>()-][^\s\"'`|;&<>()]{0,59}"
+         r"|-[\w-]{1,20}" + _PS_VALUE + r"|//[\w:]{1,20})){0,6}")
+_CODE_END = r"(?:[ \t]{1,8}-(?![cem](?:[ \t]|$))[\w-]{0,20}){0,4}(?=[ \t]{0,8}(?:$|[;&|)`]))"
 _CONTENTS = r"(?:cat|type|gc|get-content|more)(?:\.exe)?(?:[ \t]{1,8}-[\w-]{1,20}){0,3}[ \t]{1,8}"
 _RUN_FILE = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     # an interpreter, a script host or a runner's "run" with the file
@@ -74,17 +77,25 @@ _RUN_FILE = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     # the file on standard input of an interpreter that takes only options ("python - < x", "bash -s -- a < x")
     r"(?<![\w.-])" + _STDIN_INTERP + r"[\"']?(?:[ \t]{1,8}-[\w-]{0,20}){0,4}"
     r"(?:[ \t]{1,8}--(?:[ \t]{1,8}[^\s\"'`|;&<>()]{1,40}){0,4})?[ \t]{0,8}<(?![<(])[ \t]{0,8}" + _FILE,
+    # ... with the redirection written first ("< x python"; item 5)
+    r"(?:^|&&|\|\||[;&|(`])[ \t]{0,8}<(?![<(])[ \t]{0,8}" + _FILE + r"[\"']?[ \t]{1,8}[\"']?" + _STDIN_INTERP
+    + r"[\"']?" + _CODE_END,
     # the file piped into an interpreter that reads its program there (no script, no -c / -e / -m code after it)
     r"(?<![\w.-])" + _CONTENTS + _FILE + r"[\"']?(?:[ \t]{1,8}-[\w-]{1,20}){0,4}[ \t]{0,8}\|[ \t]{0,8}"
     r"(?:sudo[ \t]{1,8})?[\"']?(?:" + _STDIN_INTERP + r"|ie[x]|invoke-expressio[n])[\"']?"
-    r"(?:[ \t]{1,8}-(?![cem](?:[ \t]|$))[\w-]{0,20}){0,4}(?=[ \t]{0,8}(?:$|[;&|)`]))",
+    + _CODE_END,
     # its contents substituted into an interpreter, eval, source, a here-string or PowerShell's evaluator
-    r"(?:(?<![\w.-])(?:eval|source|\.(?=[ \t])|" + _INTERP + r"(?:[ \t]{1,8}-[\w-]{1,20}){0,3})|<<<)[ \t]{0,8}[\"']?"
+    r"(?:(?<![\w.-])(?:eval|source|\.(?=[ \t])|" + _INTERP + r"(?:[ \t]{1,8}-[\w-]{1,20}){0,3})|<<<)[ \t]{0,8}"
+    r"(?:<(?![<(])[ \t]{0,8})?[\"']?"  # "bash < <(cat x)" (item 5)
     r"(?:(?:\$\(|`|<\()[ \t]{0,8}" + _CONTENTS + r"|\$\([ \t]{0,8}<[ \t]{0,8})" + _FILE,
     r"(?:(?<![\w.-])(?:ie[x]|invoke-expressio[n])|\[scriptblock\]::create\()[ \t(]{0,8}(?:\$\([ \t]{0,8})?"
     + _CONTENTS + _FILE,
-    # Python opens it and executes what it read, or runs it by its path
-    r"(?<![\w.])(?:(?:exec|eval)\([ \t]{0,8}open|execfile|(?:runpy\.)?run_path)\([ \t]{0,8}" + _FILE,
+    # Python opens it and executes what it read (compiled first, too: item 5), or runs it by its path; node evaluates
+    # what it read
+    r"(?<![\w.])(?:(?:exec|eval)\([ \t]{0,8}(?:compile\([ \t]{0,8})?open|execfile|(?:runpy\.)?run_path)\([ \t]{0,8}"
+    + _FILE,
+    r"(?<![\w.])(?:eval|Function|runInThisContext|runInNewContext|runInContext|Script)\([ \t]{0,8}"
+    r"(?:(?:require\([^()\n]{0,40}\)|[\w$]{1,30})\.)?readFileSync\([ \t]{0,8}" + _FILE,
     # made executable ...
     r"(?<![\w.-])chmod(?:[ \t]{1,8}-[\w-]{1,20}){0,3}[ \t]{1,8}(?:[ugoa]{0,4}[+=][rwxXst]{0,6}x[rwxXst]{0,6}"
     r"(?:,[ugoa]{0,4}[+=-][rwxXst]{0,6}){0,3}|[0-7]?[1357][0-7]{2})[ \t]{1,8}" + _FILE,
@@ -105,6 +116,15 @@ _RUN_FILE_IN_CODE = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     + _FILE,
 ))
 _CODE_BACK = 2000  # characters looked back for the start of a line; further: code (fail closed)
+# A copy of a package file (cp, copy, mv, ln, Copy-Item, a redirected cat or type) whose copy is then run: the
+# package file is what runs (A1 review, item 5: "cp notes.txt run.py && python run.py").
+_SRC_DST = r"[\"']?(?P<src>[^\s\"'`|;&<>()]{1,300})[\"']?"
+_COPY = tuple(re.compile(p, re.IGNORECASE) for p in (
+    r"(?<![\w.-])(?:cp|copy|copy-item|mv|move|move-item|ln)(?:\.exe)?(?:[ \t]{1,8}-[\w-]{1,20}){0,3}[ \t]{1,8}"
+    + _SRC_DST + r"[ \t]{1,8}[\"']?(?P<dst>[^\s\"'`|;&<>()]{1,300})",
+    r"(?<![\w.-])(?:cat|type|gc|get-content)(?:\.exe)?(?:[ \t]{1,8}-[\w-]{1,20}){0,3}[ \t]{1,8}" + _SRC_DST
+    + r"[ \t]{0,8}>{1,2}[ \t]{0,8}[\"']?(?P<dst>[^\s\"'`|;&<>()]{1,300})",
+))
 
 
 def _in_code(text, pos, regions):
@@ -122,9 +142,26 @@ _RUN_VARS = ("${CLAUDE_SKILL_DIR}/", "${CLAUDE_PLUGIN_ROOT}/", "$CLAUDE_SKILL_DI
 _MAX_RUN_REFS = 500
 
 
+def _token(tok):
+    """A path as the instructions write it, cleaned: backslashes as slashes, the skill folder variables and "./"
+    dropped, trailing punctuation dropped, lower case."""
+    tok = tok.replace("\\", "/")
+    for var in _RUN_VARS:
+        if tok.startswith(var):
+            tok = tok[len(var):]
+            break
+    while tok.startswith("./"):
+        tok = tok[2:]
+    return tok.rstrip(".,:").lower()
+
+
+def _package_path(tok):
+    return bool(tok) and not tok.startswith(("/", "~", "-", "$")) and "://" not in tok and ".." not in tok.split("/")
+
+
 def _run_targets(text):
     """Relative paths (lower case, forward slashes) that the instructions pass to an interpreter."""
-    out = set()
+    out, ran = set(), set()
     built = []
 
     def regions():
@@ -135,18 +172,22 @@ def _run_targets(text):
     in_code = (m for pattern in _RUN_FILE_IN_CODE for m in pattern.finditer(text)
                if _in_code(text, m.start("f"), regions))
     for m in itertools.chain(found, in_code):
-        tok = m.group("f").replace("\\", "/")
-        for var in _RUN_VARS:
-            if tok.startswith(var):
-                tok = tok[len(var):]
-                break
-        while tok.startswith("./"):
-            tok = tok[2:]
-        tok = tok.rstrip(".,:")
-        if tok and not tok.startswith(("/", "~", "-", "$")) and "://" not in tok and ".." not in tok.split("/"):
-            out.add(tok.lower())
+        tok = _token(m.group("f"))
+        if len(ran) < _MAX_RUN_REFS * 4:
+            ran.add(tok)  # every path that runs, also outside the package: a copy may land there
+        if _package_path(tok):
+            out.add(tok)
             if len(out) >= _MAX_RUN_REFS:
-                break
+                return out
+    if ran:
+        for m in (m for pattern in _COPY for m in pattern.finditer(text)):
+            src, dst = _token(m.group("src")), _token(m.group("dst"))
+            if dst.endswith("/"):
+                dst += src.rsplit("/", 1)[-1]  # copied into a folder under its own name
+            if dst in ran and _package_path(src):
+                out.add(src)
+                if len(out) >= _MAX_RUN_REFS:
+                    break
     return out
 
 
