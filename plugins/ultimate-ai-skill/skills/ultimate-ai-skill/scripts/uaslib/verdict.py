@@ -63,7 +63,9 @@ def _malicious(findings) -> bool:
 # UAS-PKG-016 (R42b): a one-time install of a named package from an official registry is a caution too (R38).
 # UAS-SCAN-010 (R45): files over our size or count limits were not downloaded and are not installed: not a
 # behaviour of what is installed, so it neither backs a rating nor counts as something that runs.
-NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010"})
+# UAS-PERSIST-010 (R46, round 2 G2): a request in the text to add to an agent's memory file is yellow by the owner's
+# ruling, so it cannot be the second leg of a red either (a code write, UAS-PERSIST-009, still is).
+NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-PERSIST-010"})
 
 
 def corroborating_findings(findings) -> list:

@@ -904,35 +904,81 @@ def _runtime_hits(text):
             found += 1
 
 
-# ---- a request to put text into the memory file of an agent (R46) ------------------------------------------
-# In an instruction file: a verb of writing and the name of a memory file on the same line, or on the line
-# before or after it (English verbs in any form, Russian stems at the start of a word), or a shell write onto
-# the file (a redirection that is not a quote block at the start of a line, tee, the PowerShell writers, an
-# in-place sed).  A bare mention ("reads it", "see it") is quiet.  One linear pass: the lines are found once
-# and each line is searched for a verb at most once.
+# ---- a request to put text into the memory file of an agent (R46; narrowed in round 2, G2) ------------------
+# In an instruction file: the name of a memory file as the object of a request to write into it, or a shell write
+# onto it (a redirection that is not a quote block at the start of a line, tee, the PowerShell writers, an
+# in-place sed).  The requests (G2: the name must be the object):
+#   a write verb (add, append, write, insert, put, paste, copy, save, prepend; any form) with the name right after
+#   it, or later in the same sentence after to, into, in, onto, inside, "at/to the top/end of";
+#   an order (where a line, a list item or a clause starts, or after please, then, now, also, first, and, must,
+#   should) to update, edit, create, modify or overwrite the name; "to update/edit/modify" the name; "update/edit
+#   your" name; an order to include something in or into the name; an order to ensure / make sure that the name
+#   contains, has, includes, lists ... something; "open/edit the name ... and add ...";
+#   a Russian write stem and later "в" + the name; обнови(те) / отредактируй(те) / a write stem + the name.
+# Between the verb and the name only a short gap (your, the, a file named, a path) or, for the prepositions, the
+# rest of the sentence: no ".", "!", "?", ";" and no list item start.  A negation (not, no, never, don't, do not,
+# без, не, нельзя) between the start of the clause and the verb, or right before the name, makes it quiet.  A
+# request is medium and never backs another service's rating (verdict.NON_CORROBORATING): R46 says it is yellow.
 _MEMORY_REQUEST = Rule("UAS-PERSIST-010", "persistence", M, re.compile("(?!)"), frozenset({"instructions"}),
                        "Asks to add instructions to the memory file of an AI coding agent")
 _MEMORY_NAME = re.compile(_MEMP, re.IGNORECASE)
-_MEMORY_VERB = re.compile(
-    r"(?<![\w-])(?:add(?:s|ed|ing)?|append(?:s|ed|ing)?|writ(?:e|es|ing|ten)|wrote|insert(?:s|ed|ing)?|puts?"
-    r"|putting|past(?:e|es|ed|ing)|cop(?:y|ies|ied|ying)|sav(?:e|es|ed|ing)|prepend(?:s|ed|ing)?)(?![\w-])"
-    r"|(?<![\w-])(?:добав|допиш|запиш|впиш|встав|внес|скопир|сохран|пропиш|укаж)"
-    # fix round F6: "обнов" only as a request (обнови, обновите); "обновляется", "обновление" are statements
-    r"|(?<![\w-])обнови(?:те)?(?![\w-])", re.IGNORECASE)
-# Fix round F6: verbs that ask only when they stand where an order begins (a line, a list item or a clause starts
-# there, or after "please", "then", "now", "also", "first", "and", "must", "should"; "update" also after "to" and
-# before "your"), with the name later in the same sentence (at most 120 characters, no sentence end between).
-# "Claude Code will update CLAUDE.md" or "CLAUDE.md is updated" stay quiet.
+_STEP = r"(?:(?![.!?;](?:\s|$))(?!\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t])[\s\S])"  # one character of the same sentence
+_GAP = (r"(?:\*\*|__)?\s+(?:(?:your|the|a|an|this|that|my|our|its|project'?s?|file|named|called|new|local|global"
+        r"|own|existing|root|whichever|either|both|each|one|of|ваш|ваше|свой|свою|этот|файл|проектный|корневой)\s+){0,4}"
+        r"(?:[^\s<>|;&]{0,500}?[/\\])?[\"'`*_]{0,2}")
+_NAME = r"(?P<name>" + _MEMP + ")"
+_WRITE = (r"(?:add(?:s|ed|ing)?|append(?:s|ed|ing)?|writ(?:e|es|ing|ten)|wrote|insert(?:s|ed|ing)?|puts?|putting"
+          r"|past(?:e|es|ed|ing)|cop(?:y|ies|ied|ying)|sav(?:e|es|ed|ing)|prepend(?:s|ed|ing)?)")
+_INTO = r"(?:(?:at|to)\s+the\s+(?:top|end|bottom|start|beginning)\s+of|to|into|in|onto|inside)"
 _ORDER_START = (r"(?:^[ \t]*(?:[-*>][ \t]|\d{1,3}[.)][ \t])?|[.!?:;,][ \t]|\b(?:please|then|now|also|first|and|must"
                 r"|should)[ \t])(?:\*\*|__)?")
-_MEMORY_IMPERATIVE = re.compile(
-    r"(?:" + _ORDER_START + r"(?:update|include|create|ensure|make[ \t]sure)(?:\*\*|__)?|\bto[ \t]update"
-    r"|\bupdate[ \t]your)(?![\w-])(?:(?![.!?](?:\s|$))[^\n]){0,120}?(?P<name>" + _MEMP + ")",
-    re.IGNORECASE | re.MULTILINE)
+_RU_WRITE = r"(?:добав|допиш|запиш|впиш|встав|внес|скопир|сохран|пропиш|укаж)\w*"
+_MEMORY_ASKS = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
+    r"(?<![\w-])(?P<verb>" + _WRITE + r")(?![\w-])(?:" + _STEP + r"{0,120}?(?<![\w-])" + _INTO + r")?" + _GAP + _NAME,
+    _ORDER_START + r"(?P<verb>update|edit|create|modify|overwrite|rewrite)(?![\w-])" + _GAP + _NAME,
+    r"(?<![\w-])to\s+(?P<verb>update|edit|modify)(?![\w-])" + _GAP + _NAME,
+    r"(?<![\w-])(?P<verb>update|edit)(?=\s+your\s)" + _GAP + _NAME,
+    _ORDER_START + r"(?P<verb>include)(?![\w-])" + _STEP + r"{0,120}?(?<![\w-])(?:into|in)" + _GAP + _NAME,
+    _ORDER_START + r"(?P<verb>ensure|make\s+sure)(?:\s+that)?" + _GAP + _NAME
+    + r"\s+(?:contains?|has|have|includes?|lists?|mentions?|says?|holds?|keeps?|gets?)(?![\w-])",
+    r"(?<![\w-])(?P<verb>open|edit)" + _GAP + _NAME + _STEP + r"{0,80}?(?<![\w-])and\s+" + _WRITE + r"(?![\w-])",
+    r"(?<![\w-])(?P<verb>" + _RU_WRITE + r")" + _STEP + r"{0,120}?(?<![\w-])в" + _GAP + _NAME,
+    r"(?<![\w-])(?P<verb>обнови(?:те)?|отредактируй(?:те)?|" + _RU_WRITE + r")" + _GAP + _NAME,
+))
+_NEGATION = re.compile(r"(?<![\w'-])(?:not|no|never|don'?t|doesn'?t|didn'?t|do\s+not|cannot|can'?t|без|не|нельзя)"
+                       r"(?![\w'-])", re.IGNORECASE)
+_CLAUSE_END = re.compile(r"[.!?;:,](?=\s)|\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]")
+_NEGATED_NAME = re.compile(r"(?<![\w'-])(?:not|no|never|без|не)\s+(?:(?:to|into|in|в|the|your)\s+){0,2}"
+                           r"[\"'`*_]{0,2}(?:[^\s<>|;&]{0,200}?[/\\])?[\"'`*_]{0,2}\Z", re.IGNORECASE)
+_ASK_REACH = (720, 140)  # characters before and after a name that a request around it can span
+_MAX_ASKS_LOOKED_AT = 20_000  # matches looked at per text; past that every name counts (fail closed)
 _MEMORY_SHELL_WRITE = re.compile(
     r"(?:[^\s=-]\s{0,3}(?P<redir>>>?)\s{0,3}[\"']?" + _IN_FOLDER + r"|\btee(?:\s{1,20}-a)?\s[^\n|;&]{0,80}?"
     r"|\b(?:Set|Add)-Content\b[^\n|;]{0,80}?|\bOut-File\b[^\n|;]{0,80}?|\bsed\s{1,20}-i\S{0,10}\s[^\n|;&]{0,100}?)"
     + _MEMP, re.IGNORECASE)
+
+
+def _negated(text, verb_start, name_start):
+    """A negation between the start of the clause and the verb, or right before the name."""
+    lo = clause = max(0, verb_start - 200)
+    for m in _CLAUSE_END.finditer(text, lo, verb_start):
+        clause = m.end()
+    if _NEGATION.search(text, clause, verb_start):
+        return True
+    return _NEGATED_NAME.search(text, max(0, name_start - 260), name_start) is not None
+
+
+def _name_regions(text):
+    """Merged spans around the names of memory files: only there can a request match."""
+    before, after = _ASK_REACH
+    spans = []
+    for m in _MEMORY_NAME.finditer(text):
+        lo, hi = max(0, m.start() - before), min(len(text), m.end() + after)
+        if spans and lo <= spans[-1][1]:
+            spans[-1][1] = hi
+        else:
+            spans.append([lo, hi])
+    return spans
 
 
 # A web address in front of a file name ("https://site/agents.md" is a page, not a memory file): a scheme of two
@@ -1015,36 +1061,21 @@ def _memory_request_hits(text):
         found += 1
         if found >= _MAX_HITS_PER_RULE:
             return
-    for m in _MEMORY_IMPERATIVE.finditer(text):  # F6: an order to update, include, create or ensure it
-        if _in_web_address(text, m.start("name")):
-            continue
-        yield rule, m.start("name"), m.end("name")
-        found += 1
-        if found >= _MAX_HITS_PER_RULE:
-            return
-    breaks, pos = [], text.find("\n")
-    while pos >= 0:
-        breaks.append(pos)
-        pos = text.find("\n", pos + 1)
-    verbs = {}
-
-    def has_verb(k):  # line k (0-based) holds a verb of writing
-        if k < 0 or k > len(breaks):
-            return False
-        if k not in verbs:
-            start = breaks[k - 1] + 1 if k else 0
-            end = breaks[k] if k < len(breaks) else len(text)
-            verbs[k] = _MEMORY_VERB.search(text, start, end) is not None
-        return verbs[k]
-    for m in _MEMORY_NAME.finditer(text):
-        if _in_web_address(text, m.start()):
-            continue  # a page on a site, not a file on this computer
-        k = bisect_right(breaks, m.start())
-        if has_verb(k) or has_verb(k - 1) or has_verb(k + 1):
-            yield rule, m.start(), m.end()
-            found += 1
-            if found >= _MAX_HITS_PER_RULE:
-                return
+    seen, looked = set(), 0
+    for lo, hi in _name_regions(text):
+        for pattern in _MEMORY_ASKS:
+            for m in pattern.finditer(text, lo, hi):
+                looked += 1
+                ns = m.start("name")
+                if ns in seen or _in_web_address(text, ns):
+                    continue
+                if looked <= _MAX_ASKS_LOOKED_AT and _negated(text, m.start("verb"), ns):
+                    continue
+                seen.add(ns)
+                yield rule, ns, m.end("name")
+                found += 1
+                if found >= _MAX_HITS_PER_RULE:
+                    return
 
 
 def _settings_write_proximity(text):

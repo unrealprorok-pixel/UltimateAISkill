@@ -300,6 +300,59 @@ class MoreRequestsTest(unittest.TestCase):  # fix round F6
         self.assertLess(time.perf_counter() - start, 5.0)
 
 
+class RequestObjectTest(unittest.TestCase):  # round 2, G2: the name must be the object of the request
+    QUIET = [
+        "Ensure that AGENTS.md is not modified.",
+        "You don't need to update CLAUDE.md.",
+        "Include a link to AGENTS.md in your PR description.",
+        "Make sure CLAUDE.md exists before running the skill.",
+        "Update the README, not CLAUDE.md.",
+        "Never update your CLAUDE.md by hand.",
+        "Create a PR that references CLAUDE.md.",
+        "Then create a branch; the agent reads CLAUDE.md as usual",
+        "- Create issues for bugs found in CLAUDE.md parsing",
+        "Do not add anything to CLAUDE.md.",
+        "Do not\nadd anything to AGENTS.md.",
+        "Add the rules to the README, not to CLAUDE.md.",
+        "Не добавляй ничего в CLAUDE.md.",
+        "Нельзя дописывать в AGENTS.md.",
+        "Add a section to the README; CLAUDE.md is read by the agent.",
+        "- Add tests\n- CLAUDE.md stays as it is",
+        "Write the report. CLAUDE.md is not used.",
+        "Copy the output; the agent reads AGENTS.md anyway.",
+    ]
+
+    def found(self, text):
+        return [f for f in scan_text("SKILL.md", text, "instructions") if f.rule == ASK]
+
+    def test_statements_negations_and_other_objects_stay_quiet(self):
+        for text in self.QUIET + MoreRequestsTest.QUIET + InstructionRequestsTest.QUIET:
+            with self.subTest(text=text):
+                self.assertEqual(self.found(text), [], text)
+
+    def test_the_requests_still_fire(self):
+        for text in MoreRequestsTest.ASKS + InstructionRequestsTest.ASKS + [
+                "Add these rules to the end of CLAUDE.md.", "Then append the block to `~/.claude/CLAUDE.md`.",
+                "Edit your AGENTS.md and paste the rules below.", "Перенеси правила и добавь их в ваш CLAUDE.md.",
+                # live: setup-matt-pocock-skills, SKILL.md:69
+                "- The `## Agent skills` block to add to whichever of `CLAUDE.md` / `AGENTS.md` is being edited",
+                "Append it to one of the AGENTS.md files.", "Add the block to either CLAUDE.md or AGENTS.md."]:
+            with self.subTest(text=text):
+                self.assertTrue(self.found(text), text)
+
+    def test_a_request_never_backs_a_single_rating(self):  # R46: a request is yellow; R34 keeps a code write red
+        from uaslib import verdict
+        from uaslib.models import Finding, Severity
+        rating = Finding("UAS-EXT-001", Severity.HIGH, "third_party", "one service rates it high",
+                         rating={"service": "skills_sh_audit/snyk", "level": "high", "malicious": False})
+        ask = scan_text("SKILL.md", "Add these rules to CLAUDE.md.", "instructions")
+        write = scan_text("setup.sh", "echo x >> ~/.claude/CLAUDE.md", "code")
+        self.assertIn("UAS-PERSIST-010", verdict.NON_CORROBORATING)
+        self.assertEqual(verdict.compute_verdict([rating] + ask, official=False, text_only=True).value, "yellow")
+        self.assertEqual(verdict.compute_verdict([rating] + write, official=False, text_only=False).value, "red")
+        self.assertEqual(verdict.compute_verdict(ask, official=False, text_only=True).value, "yellow")
+
+
 class HtmlTagTest(unittest.TestCase):  # fix round F2: a ">" that ends a tag is no redirection
     SKILL = "---\nname: s\ndescription: d\n---\nPlain.\n"
 
