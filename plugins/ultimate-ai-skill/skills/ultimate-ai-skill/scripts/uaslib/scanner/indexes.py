@@ -32,8 +32,13 @@ CONDA_CHANNELS = frozenset(("defaults", "conda-forge", "main", "anaconda"))
 # name Scoop does not know or by an address outside the ScoopInstaller organisation, is a third-party one.
 SCOOP_KNOWN = frozenset(("main", "extras", "versions", "nirsoft", "sysinternals", "php", "nerd-fonts", "nonportable",
                          "java", "games"))
-SCOOP_BUCKET = re.compile(r"(?<![\w./-])scoo[p][ \t]+bucket[ \t]+add[ \t]+[\"']?([\w.-]{1,60})[\"']?"
-                          r"(?:[ \t]+[\"']?([^\s\"'`;&|]{1,300}))?", re.IGNORECASE)
+# The bucket name is a whole word; after it stands its source (an address or a path) or the end of the command (a
+# word that goes on the sentence, "then", "and", ... ends it too).  A word of the sentence after "bucket add" is no
+# bucket (A1 review, item 8: "run scoop bucket add with any name").
+SCOOP_BUCKET = re.compile(r"(?<![\w./-])scoo[p][ \t]+bucket[ \t]+add[ \t]+[\"']?([\w.-]{1,60})(?![\w.-])[\"']?"
+                          r"(?:[ \t]+[\"']?((?:[a-z][a-z0-9+.-]{1,15}:/|git@|\.{0,2}[/\\]|~|[a-z]:[/\\])"
+                          r"[^\s\"'`;&|]{0,300})|(?![ \t]{1,3}(?!(?:then|and|or|before|after|first|now|next|so|if"
+                          r"|when)\b)[a-z0-9]))", re.IGNORECASE)
 _SCOOP_OFFICIAL = re.compile(r"https:/{1,2}github[.]com/ScoopInstaller/[\w-]{1,60}(?:[.]git)?/?\Z", re.IGNORECASE)
 _MAX_BUCKETS = 200  # bucket commands looked at; past that the next one counts as a third-party bucket
 # A third-party tap: what "brew install x" installs after it may come from there.
@@ -59,7 +64,7 @@ def official_index(value, ecosystem=None):
 
 
 def _third_party(m):
-    name, url = m.group(1).lower(), m.group(2)
+    name, url = m.group(1).lower().rstrip("."), m.group(2)  # "scoop bucket add extras." ends a sentence
     return (url is None and name not in SCOOP_KNOWN) or (url is not None and not _SCOOP_OFFICIAL.match(url))
 
 

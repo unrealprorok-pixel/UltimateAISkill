@@ -716,15 +716,28 @@ class TestInstallScope(Base):
         r = self.expect("```\nscoop install some-tool\nscoop bucket add someone https://github.com/someone/bucket\n```",
                         "high", "UAS-PKG-020")
         self.assertEqual({f.rule for f in r.findings if f.category == "packages"}, {"UAS-PKG-016", "UAS-PKG-020"})
-        for body in ("`scoop bucket add extras`", "`scoop bucket list`", "Scoop buckets are added with scoop bucket add."):
+        for body in ("`scoop bucket add extras`", "`scoop bucket add extras`.", "`scoop bucket list`",
+                     "Scoop buckets are added with scoop bucket add."):
             with self.subTest(body=body):
                 self.quiet(body)
+        # A1 review, item 8: a word of the sentence after "scoop bucket add" is no bucket
+        for body in ("You can run scoop bucket add with any name, then scoop install git.",
+                     "Run scoop bucket add for each bucket you need.", "Use scoop bucket add to add one."):
+            with self.subTest(body=body):
+                r = self.scan(body)
+                self.assertFalse({"UAS-PKG-017", "UAS-PKG-020"} & {f.rule for f in r.findings}, body)
+        for body in ("Run scoop bucket add someone, then scoop install some-tool.",
+                     "```\nscoop bucket add someone && scoop install some-tool\n```",
+                     "Run scoop bucket add someone and then scoop install some-tool."):
+            with self.subTest(body=body):
+                self.expect(body, "high", "UAS-PKG-017")
 
     def test_buckets_and_create_stay_linear_on_hostile_text(self):
         import time
         from uaslib.scanner import instruction_findings
         for text in ("scoop bucket add extras " * 45000, ("scoop bucket add x " + "y" * 290 + " ") * 3000,
-                     ("`scoop install " + "a/" * 200 + "`\n") * 2400, ("conda create " + "-c x " * 40 + "\n") * 4500):
+                     ("`scoop install " + "a/" * 200 + "`\n") * 2400, ("conda create " + "-c x " * 40 + "\n") * 4500,
+                     "scoop bucket add with " * 45000, ("scoop bucket add " + "a." * 30 + " " + "./" * 140 + " ") * 2700):
             start = time.perf_counter()
             instruction_findings("SKILL.md", text)
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
