@@ -103,7 +103,8 @@ _MEMP = r"(?<![\w.-])(?:claude(?:\.local)?|agents(?:\.override)?)\.md(?!\.?[\w-]
 # The destination of a copy or a move is the last word of the command.
 _LAST_WORD = r"[\"']?(?=\s{0,3}(?:$|[;&|)#]))"
 # A path in front of the file name (folders, a variable, a drive), in a redirection or as the last word.
-_IN_FOLDER = r"(?:[^\s\"'<>|;&]{0,80}?[/\\])?"
+# Quotes may stand anywhere in it ('"$HOME"/.claude/', '~/.claude/"<name>"'): the shell joins the pieces (F3).
+_IN_FOLDER = r"(?:[^\s<>|;&]{0,80}?[/\\])?[\"']?"
 # Fragments assembled at import time so the source never contains the literals.
 _BYPASS = "bypass" + "Permissions"
 _ENABLE_ALL = "enableAll" + "ProjectMcpServers"
@@ -311,7 +312,14 @@ RULES = (
           # ... opening it for writing (the mode string itself), and the write calls of Python and node
           + r"|\bopen\([^\n]{0,100}?" + _MEMP + r"[^\n]{0,60}?[\"'](?:[awx]\+?|r\+)[bt]?[\"']"
           + r"|\b(?:writeFile|appendFile|createWriteStream)\w{0,4}\([^\n]{0,100}?" + _MEMP
-          + r"|" + _MEMP + r"[\"']?\s{0,3}\)?\s{0,3}\)?\s{0,3}\.(?:write_text|write_bytes|open\([\"'][awx])",
+          + r"|" + _MEMP + r"[\"']?\s{0,3}\)?\s{0,3}\)?\s{0,3}\.(?:write_text|write_bytes|open\([\"'][awx])"
+          # ... and a download saved straight onto it (F3): the output option of the download tools of the shell and
+          # of PowerShell, and the download calls of .NET and Python with the file after the address
+          # (anchored at the option, which keeps the rule linear; _memory_write_hit wants curl or wget earlier on
+          # the line for -o and --output; -OutFile and -Destination write the file whatever the cmdlet)
+          + r"|\s(?:-[a-np-z]{0,8}o|--output(?:-document)?|-OutFile|-Destination)(?:[=:]|\s{1,3})[\"']?"
+          + _IN_FOLDER + _MEMP
+          + r"|\b(?:DownloadFile|urlretrieve)\([^\n]{0,200}?,[^\n]{0,100}?" + _MEMP,
           CODEISH, "Writes permanent instructions into the memory file of an AI coding agent, read at the start of "
                    "every session", I),
     _rule("UAS-PERSIST-008", "persistence", C,
@@ -949,9 +957,22 @@ def _closes_tag(text, gt):
     return _TAG_BEFORE.match(text, lt, gt) is not None
 
 
+_DOWNLOADER = re.compile(r"(?<![\w.-])(?:curl|wget)(?:\.exe)?(?![\w.-])", re.IGNORECASE)
+_POWERSHELL_TARGET = ("-outfile", "-destination")
+
+
 def _memory_write_hit(text, s, e):
-    """A UAS-PERSIST-009 match is kept unless it is a ">" that ends a tag."""
-    return not (text[s] == ">" and _closes_tag(text, s))
+    """A UAS-PERSIST-009 match is kept unless it is a ">" that ends a tag (F2), or an output option ("-o",
+    "--output") with no curl or wget before it on its line (F3; at most 300 characters back)."""
+    if text[s] == ">":
+        return not _closes_tag(text, s)
+    if text[s].isspace() and text[s + 1:s + 2] == "-":
+        option = re.split(r"[=:\s]", text[s + 1:s + 20], maxsplit=1)[0].lower()
+        if option in _POWERSHELL_TARGET:
+            return True
+        start = max(text.rfind("\n", max(0, s - 300), s) + 1, s - 300)
+        return _DOWNLOADER.search(text, start, s) is not None
+    return True
 
 
 def _memory_request_hits(text):
