@@ -244,6 +244,16 @@ class HttpTest(unittest.TestCase):
         self.assertNotIn("authorization", [k.lower() for k in new.unredirected_hdrs])
         self.assertIn("user-agent", [k.lower() for k in new.headers])
 
+    def test_redirect_to_an_address_with_userinfo_is_refused(self):
+        # issue #22 (review): a redirect target with a name, a password or an escaped "@" is never followed
+        for newurl in ("https://user:pw@evil.example/", "https://user@evil.example/x", "https://@evil.example/",
+                       "https://user%40evil.example/x", "https://evil.example%2Fx/", "https://a%2540b.example/"):
+            with self.subTest(newurl=newurl):
+                with self.assertRaises(HttpError) as cm:
+                    self._redirect(uhttp._SafeRedirect(), newurl)
+                self.assertEqual(cm.exception.status, 302)
+        self.assertIsNotNone(self._redirect(uhttp._SafeRedirect(), "https://codeload.github.com/a/b?x=a@b%40"))
+
     def test_redirect_to_api_github_keeps_authorization(self):
         new = self._redirect(uhttp._SafeRedirect(), "https://api.github.com/other")
         keys = [k.lower() for k in list(new.headers) + list(new.unredirected_hdrs)]
@@ -493,6 +503,22 @@ class HttpsOnlyTest(unittest.TestCase):
         self.http._cache_write(url, b"poisoned")
         with self.assertRaises(HttpError):
             self.http.get_bytes(url)
+
+    def test_a_percent_sign_in_the_host_part_is_refused(self):
+        # issue #22 (review): "%40" is an escaped "@"; no address of ours has "%" before the path
+        for url in ("https://user%40evil.com/x", "https://evil.com%2F@x/", "https://example.com%3A443/x",
+                    "https://%65xample.com/x"):
+            with self.subTest(url=url), self.assertRaises(HttpError):
+                self.http._require_https(url)
+        self.http._require_https("https://example.com/a%40b?c=%41")  # in the path or query: allowed
+
+    def test_an_address_that_is_not_text_is_an_http_error(self):
+        # review: the base raised HttpError for these, never TypeError
+        for url in (None, b"https://example.com/x", b"https://u@example.com/x", 5, ["https://example.com/"],
+                    bytearray(b"https://example.com/x")):
+            for kw in ({}, {"use_cache": False}):
+                with self.subTest(url=url, kw=kw), self.assertRaises(HttpError):
+                    self.http.get_bytes(url, **kw)
 
     def test_a_plain_address_and_a_port_still_pass(self):
         for url in ("https://example.com/x", "https://example.com:8443/x?a=b@c", "https://example.com/a@b"):

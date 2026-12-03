@@ -74,6 +74,12 @@ def _write_replace(path: Path, data: bytes) -> None:
         raise
 
 
+def _odd_netloc(netloc) -> bool:
+    """True when the host part of an address carries a user name or password ("@") or an escape ("%", so
+    "%40" is no way around it): no address we ask for, or follow a redirect to, has either."""
+    return "@" in netloc or "%" in netloc
+
+
 def _host(url: str) -> str:
     try:
         return (urllib.parse.urlsplit(url).hostname or "").lower()
@@ -105,6 +111,15 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
         self.github_host = github_host
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            odd = _odd_netloc(urllib.parse.urlsplit(newurl).netloc)
+        except (ValueError, TypeError, AttributeError):
+            odd = True
+        if odd:  # issue #22: a redirect may not bring a name, a password or an escape into the host part
+            if fp is not None:
+                fp.close()
+            raise HttpError("refusing a redirect to an address with a user name, password or escape before "
+                            "its path", code, req.full_url)
         if urllib.parse.urlsplit(req.full_url).scheme == "https" \
                 and urllib.parse.urlsplit(newurl).scheme.lower() != "https":
             if fp is not None:
@@ -238,8 +253,8 @@ class Http:
                   follow_redirects: bool = True) -> bytes:
         """The body of ``url`` (from the day cache when ``use_cache``). ``follow_redirects=False``: a 30x
         answer raises ``HttpError`` with its status instead of being followed.  Only https addresses are
-        asked: any other scheme (http, file, ftp, ...), and an address with a user name or password before
-        the host, is refused before anything is read."""
+        asked: any other scheme (http, file, ftp, ...), an address that is not text, and an address with a user
+        name, a password or a "%" escape before its path, is refused before anything is read."""
         self._require_https(url)
         if use_cache:
             cached = self._cache_read(url, max_bytes)
@@ -286,18 +301,22 @@ class Http:
         return data
 
     def _require_https(self, url: str) -> None:
+        if not isinstance(url, str):  # bytes, None, ...: never parsed as an address
+            raise HttpError("not a web address", None, repr(url)[:200])
         try:
             parts = urllib.parse.urlsplit(url)
             scheme, host = parts.scheme.lower(), (parts.hostname or "").lower()
+            odd = _odd_netloc(parts.netloc)
         except (ValueError, AttributeError, TypeError):
-            raise HttpError("not a web address", None, str(url)[:200]) from None
-        if "@" in parts.netloc:  # a name or password before the host: never sent, whatever the scheme
-            raise HttpError("refusing an address with a user name or password", None, str(url)[:200])
+            raise HttpError("not a web address", None, url[:200]) from None
+        if odd:  # a name or password before the host, or an escape ("%40"): never sent, whatever the scheme
+            raise HttpError("refusing an address with a user name, password or escape before its path", None,
+                            url[:200])
         if scheme == "https" and host:
             return
         if scheme == "http" and host in self.plain_http_hosts:
             return
-        raise HttpError("refusing an address that is not https", None, str(url)[:200])
+        raise HttpError("refusing an address that is not https", None, url[:200])
 
     def get_text(self, url: str, **kw) -> str:
         return self.get_bytes(url, **kw).decode("utf-8", errors="replace")
