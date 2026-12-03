@@ -235,6 +235,7 @@ class CategorySearchTest(unittest.TestCase):
 
     def run_cat(self, main, github, mkt, **kw):
         kw.setdefault("now", NOW)
+        kw.setdefault("floor", False)  # R49: the popularity floor has its own tests (test_popularity)
         return category_search(self.sub, main, github_providers=github, marketplace_providers=mkt, **kw)
 
     def test_category_search_uses_queries_and_hides_red(self):
@@ -408,7 +409,8 @@ class CliTest(unittest.TestCase):
         self.assertIn("github", seen["ids"])
         self.assertIn("aitmpl", seen["ids"])
         self.assertTrue(seen["mkt"] and all(i.startswith("mkt_") for i in seen["mkt"]))
-        self.assertEqual(set(out) - {"ok"}, {"candidates", "missing_sources", "warnings", "hidden_red"})
+        self.assertEqual(set(out) - {"ok"}, {"candidates", "missing_sources", "warnings", "hidden_red",
+                                             "hidden_unproven", "unproven"})  # R49/R50
 
     def test_search_category_options(self):
         cli = load_cli()

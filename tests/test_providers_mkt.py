@@ -11,7 +11,12 @@ from tests.helpers import SCRIPTS, FakeHttp
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.http import HttpError  # noqa: E402
 from uaslib.models import Candidate  # noqa: E402
-from uaslib.search import run_search, score  # noqa: E402
+from uaslib.search import run_search as _run_search, score  # noqa: E402
+
+
+def run_search(*args, **kw):  # R49: the popularity floor has its own tests (test_popularity)
+    kw.setdefault("floor", False)
+    return _run_search(*args, **kw)
 from uaslib.search.providers_mkt import (  # noqa: E402
     MARKETPLACE_MAX_BYTES, MarketplaceProvider, Sickn33Provider, curated_readme_url, curated_repos,
     marketplace_url, parse_marketplace, sickn33_index_url,

@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
-from .. import about
+from .. import about, popularity
 from ..explain import MAX_WHY, WARNINGS, clean_categories, plain, warning
 from ..http import RateLimited
 from ..models import Candidate, RepoRef
@@ -30,6 +30,7 @@ MAX_PER_PROVIDER = 200
 RECENT_DAYS, STALE_DAYS = 180, 365
 PARTIAL_CODES = ("github_rate_limited", "source_partial", "source_budget_exhausted", "github_queries_capped")
 MARKS = ("official", "green", "yellow", "red")
+MAX_UNPROVEN = 20  # R50: hidden candidates that are listed in ``unproven`` (all of them are counted)
 # Whose description wins when sources disagree: skill-level catalogs before repository-level text.
 DESCRIPTION_ORDER = ("aitmpl", "skillselion", "claudeskills_info", "skillsmp", "claude_plugins_dev",
                      "claudepluginhub", "skillsllm", "hol", "skills_sh", "skills_sh_sitemap", "github")
@@ -54,6 +55,9 @@ class SearchResult:
     missing_sources: list[str] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
     hidden_red: int = 0
+    # R49/R50: candidates below the popularity floor, counted, and the first MAX_UNPROVEN of them, ranked
+    hidden_unproven: int = 0
+    unproven: list[Candidate] = field(default_factory=list)
 
 
 # ---- merge ----------------------------------------------------------------------------------------
@@ -359,19 +363,23 @@ def _quick_checks(ranked, count, fn, warnings) -> None:
             warnings.append(_warning("quick_check_failed", "The quick check gave no usable result", repo=c.repo))
             continue
         c.about = about.clean(result.get("about"))  # R48: the candidate's own words, cleaned again
+        repo = result.get("repo") if isinstance(result.get("repo"), dict) else {}
+        stars = count_or_none(repo.get("stars"))
+        if c.stars is None and stars is not None:  # R49: the stars of its own repository, read by the quick check
+            c.stars = stars
 
 
 def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_check: int = 0,
                quick_check_fn=None, extra_providers=(), hide_red: bool = False,
                now: datetime | None = None, official_list=None,
-               curated: dict[str, list[str]] | None = None) -> SearchResult:
+               curated: dict[str, list[str]] | None = None, floor: bool = True) -> SearchResult:
     """Ask the providers in order, merge, rank, run the quick check on the top ``quick_check``.
 
     ``extra_providers`` are asked only when the main ones found fewer than 5 distinct candidates.
     ``hide_red`` drops candidates whose quick check is red and counts them in ``hidden_red``.
     ``curated`` maps a lowercase ``owner/repo`` to the ids of the curated lists that name it (from
     ``curated_repos``): it alone sets ``flags["curated"]`` (a list of ids), so a provider's own
-    ``curated`` flag never counts."""
+    ``curated`` flag never counts.  ``floor``: apply the popularity floor (R49; see ``finish``)."""
     now = now or datetime.now(timezone.utc)
     limit = limit if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else 10
     qs = _queries(queries)
@@ -392,21 +400,37 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
     _mark_official(merged, official_list)
     _apply_curated(merged, curated)
     return finish(merged, now=now, limit=limit, quick_check=quick_check, quick_check_fn=quick_check_fn,
-                  hide_red=hide_red, missing=missing, warnings=warnings)
+                  hide_red=hide_red, missing=missing, warnings=warnings, floor=floor)
+
+
+def _red(c: Candidate) -> bool:
+    return bool(c.quick_check and c.quick_check["mark"] == "red")
 
 
 def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: int = 0, quick_check_fn=None,
-           hide_red: bool = False, missing=None, warnings=None) -> SearchResult:
-    """Rank merged candidates, run the quick check on the top ``quick_check``, hide the red ones (when
-    asked) and cut to ``limit``. The tail of ``run_search``; the category search calls it on the
-    merge of several runs."""
+           hide_red: bool = False, missing=None, warnings=None, floor: bool = True) -> SearchResult:
+    """Rank merged candidates, run the quick check on the top ``quick_check``, apply the popularity floor,
+    hide the red ones (when asked) and cut to ``limit``. The tail of ``run_search``; the category search
+    calls it on the merge of several runs (and its single runs with ``floor=False``).
+
+    The floor (R49/R50, ``popularity``): only proven candidates stay in the list.  The quick checks go to
+    the proven and the unknown ones only, in rank order, and settle the unknown ones; the rest (not proven,
+    or still unknown) are counted in ``hidden_unproven`` and the first MAX_UNPROVEN, ranked, are listed in
+    ``unproven``."""
     warnings = warnings if warnings is not None else []
     ranked = rank(merged, now)
     if quick_check_fn is not None and quick_check > 0:
-        _quick_checks(ranked, quick_check, quick_check_fn, warnings)
-    hidden = 0
-    if hide_red:
-        shown = [c for c in ranked if not (c.quick_check and c.quick_check["mark"] == "red")]
-        hidden = len(ranked) - len(shown)
+        eligible = [c for c in ranked if popularity.of_candidate(c) is not False] if floor else ranked
+        _quick_checks(eligible, quick_check, quick_check_fn, warnings)
+    unproven: list[Candidate] = []
+    if floor:
+        shown = []
+        for c in ranked:
+            (shown if popularity.of_candidate(c) is True else unproven).append(c)
         ranked = shown
-    return SearchResult(ranked[:limit], list(missing or []), warnings, hidden)
+    hidden = 0
+    if hide_red:  # a red quick mark is hidden from both lists
+        kept, kept_unproven = [c for c in ranked if not _red(c)], [c for c in unproven if not _red(c)]
+        hidden = len(ranked) - len(kept) + len(unproven) - len(kept_unproven)
+        ranked, unproven = kept, kept_unproven
+    return SearchResult(ranked[:limit], list(missing or []), warnings, hidden, len(unproven), unproven[:MAX_UNPROVEN])

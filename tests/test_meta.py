@@ -786,7 +786,7 @@ class CliMetaTest(unittest.TestCase):
         # "warnings" appears only when a rating lookup failed (these routes have no rating services)
         self.assertEqual(set(out) - {"warnings"}, {"ok", "target", "official", "official_alternative", "repo",
                                                     "owner", "inventory", "findings", "mark", "reason", "author",
-                                                    "about"})  # R48
+                                                    "about", "proven"})  # R48, R49
         self.assertEqual(out["official_alternative"], "xl@claude-plugins-official")
         self.assertEqual(out["mark"], "green")
 

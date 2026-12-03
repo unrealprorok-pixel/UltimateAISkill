@@ -30,7 +30,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import about, frontmatter
+from . import about, frontmatter, popularity
 from .github import LINK_MODE, RAW, TreeTruncated
 from .http import HttpError, RateLimited
 from .models import Finding, Severity
@@ -754,7 +754,7 @@ def _target_info(target) -> dict:
 def _result(target, **fields) -> dict:
     out = {"target": _target_info(target), "official": False, "official_alternative": None, "repo": None,
            "owner": None, "inventory": None, "findings": [], "mark": "red", "reason": "",
-           "about": about.empty()}  # R48: official sources are not read
+           "about": about.empty(), "proven": False}  # R48: official sources are not read
     out.update(fields)
     return out
 
@@ -764,7 +764,7 @@ def _plugin_ref(target, official_list) -> dict:
     if home is None:
         raise TargetError("marketplace_unknown", "Unknown marketplace '%s': give the link to its GitHub "
                                                  "repository" % target.marketplace)
-    out = _result(target, official=True, mark="official",
+    out = _result(target, official=True, mark="official", proven=True,
                   reason="Official marketplace %s: installed with the app's own plugin command, not "
                          "checked by design" % target.marketplace)
     out["target"]["repo"] = home
@@ -807,7 +807,7 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
             official = False
     if official:
         out["target"]["sha"] = sha
-        out.update(official=True, mark="official",
+        out.update(official=True, mark="official", proven=True,
                    reason="Official source %s: not checked by design" % info.full_name)
         return out
     if sha is None:  # resolved once, without reading the repository again
@@ -857,6 +857,10 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
     author = author_history(third_party_http, ref.owner, ref.repo, sub or asked, info.owner_login, age, info.stars,
                             installs)
     out["author"] = author
+    # R49: proven by what meta knows (the installs the caller gave or skills.sh told, the repository's own stars);
+    # a direct link is never hidden, this only says whether it is new or little-known
+    out["proven"] = popularity.proven(installs=author.get("installs"), stars=info.stars, owner=ref.owner,
+                                      repo=ref.repo) is True
     # R40: no inventory means the files could not be listed, which is not "only text"
     # ... and a finding of the families that make scan() say "not only text" does too
     told_to_run = any(f.category in ("remote_exec", "permissions", "packages") for f in findings)

@@ -293,7 +293,8 @@ def cmd_search(args) -> None:
             "The quick check was limited to %d candidates to stay within GitHub's request limit; sign in "
             "with gh auth login or set GITHUB_TOKEN (or GH_TOKEN) to check more" % count)})
     jsonout.emit({"candidates": result.candidates, "missing_sources": result.missing_sources,
-                  "warnings": result.warnings, "hidden_red": result.hidden_red})
+                  "warnings": result.warnings, "hidden_red": result.hidden_red,
+                  "hidden_unproven": result.hidden_unproven, "unproven": result.unproven})  # R49/R50
 
 
 def _fetch_local(src: Path) -> None:

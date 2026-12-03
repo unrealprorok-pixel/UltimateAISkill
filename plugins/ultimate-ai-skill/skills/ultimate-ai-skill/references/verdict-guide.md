@@ -148,10 +148,22 @@ Lines to add under a list when they apply (each at most once):
   GitHub).» EN: "Those without a mark are not checked yet (GitHub request limit)."
 - `hidden_red` above 0 (category lists). RU: «Скрыто N с признаками риска — показать?» EN: "N hidden
   with risk signs — show them?" On yes, run the same category search with `--show-red`.
+- `hidden_unproven` above 0: the list holds proven candidates only (official, or at least 20
+  installs, 5 stars of their own repository or a curated-list entry). RU: «Ещё N новых или
+  малоизвестных скиллов скрыто (мало установок и оценок) — показать?» EN: "N more new or little-known
+  skills are hidden (few installs and ratings): show them?" On yes, run `meta` on each one you show
+  from `unproven[]` and show them in the same shape, each with RU «новый или малоизвестный: мало
+  установок и оценок» / EN "new or little-known: few installs and ratings". When `candidates` is
+  empty, say it first: RU «Скиллов с заметной популярностью не нашлось.» EN "No skill with noticeable
+  popularity was found." Then offer the hidden ones.
 - `missing_sources` not empty. RU: «Не ответили: aitmpl, github — список может быть неполным.»
   EN: "No answer from: aitmpl, github — the list may be incomplete."
 - Groups (`categories`): `number`, `name` and `hint` (RU) or `name_en` and `hint_en` (EN), then
   RU «Выберите номер или напишите, что ищете.», EN "Pick a number or say what you are looking for."
+
+`meta` on a direct link says `proven` too; a link is never hidden, and with `proven: false` say RU
+«новый или малоизвестный: мало установок и оценок» / EN "new or little-known: few installs and
+ratings".
 
 Reputation words: stars as `1.2k★ GitHub`, installs as «8 тыс. установок» / "8k installs", age
 as «создан 3 дня назад» / "created 3 days ago", curated lists as «в подборке awesome-claude-skills»

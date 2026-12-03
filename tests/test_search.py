@@ -69,6 +69,7 @@ class Fake:
 
 def run(queries, provs, **kw):
     kw.setdefault("official_list", OFFICIAL)
+    kw.setdefault("floor", False)  # R49: the popularity floor has its own tests (test_popularity)
     return run_search(queries, provs, **kw)
 
 
@@ -667,6 +668,10 @@ class CliSearchTest(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"UAS_HOME": self._tmp.name})
         env.start()
         self.addCleanup(env.stop)
+        # R49: these recorded answers carry few counts; the popularity floor has its own tests (test_popularity)
+        floor = mock.patch("uaslib.popularity.of_candidate", lambda c: True)
+        floor.start()
+        self.addCleanup(floor.stop)
 
     def skills_sh_on(self):
         """sources.json ships skills_sh switched off (robots.txt); these tests need it as a source."""
@@ -733,14 +738,16 @@ class CliSearchTest(unittest.TestCase):
         code, out = self.search("excel")
         self.assertEqual(code, 0, out)
         self.assertTrue(out["ok"])
-        self.assertEqual(set(out) - {"ok"}, {"candidates", "missing_sources", "warnings", "hidden_red"})
+        self.assertEqual(set(out) - {"ok"}, {"candidates", "missing_sources", "warnings", "hidden_red",
+                                             "hidden_unproven", "unproven"})  # R49/R50
         self.assertLessEqual(len(out["candidates"]), 10)
         self.assertGreaterEqual(len(out["candidates"]), 5)
         first = out["candidates"][0]
         for key in ("name", "kind", "repo", "subpath", "url", "description", "sources", "installs", "stars",
-                    "updated_at", "official", "categories", "flags", "quick_check"):
+                    "updated_at", "official", "categories", "flags", "quick_check", "about"):
             self.assertIn(key, first)
         self.assertEqual(out["hidden_red"], 0)
+        self.assertEqual((out["hidden_unproven"], out["unproven"]), (0, []))  # the floor is off in this class
 
     def test_limit(self):
         code, out = self.search("excel", "--limit", "3")

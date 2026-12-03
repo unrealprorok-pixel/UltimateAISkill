@@ -1,0 +1,208 @@
+"""R49/R50: the popularity floor of a list (soft).
+
+A non-official candidate is "proven" when ANY holds: at least 20 installs (from any source, the largest after the
+merge), at least 5 stars of its own repository (an aggregator repository's stars do not count: a community
+marketplace or curated list of data/sources.json, ``verdict.is_aggregator``), or at least one curated-list entry.
+Official candidates are always shown.  A candidate whose own repository's stars are not known yet is settled by
+the quick check (meta's repository stars) when it is in the quick-checked set; still unknown means not proven.
+
+``candidates[]`` holds the proven ones only; ``hidden_unproven`` counts the others and ``unproven[]`` lists them
+(ranked, at most 20, not quick-checked).  Quick checks go to proven or unknown candidates only, in rank order.
+The category search uses the same floor.  ``meta`` says ``proven`` too, from what it knows."""
+import json
+import sys
+import unittest
+from dataclasses import replace
+from datetime import datetime, timezone
+from unittest import mock
+
+from tests.helpers import GH_API, SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc
+
+sys.path.insert(0, str(SCRIPTS))
+from uaslib import categories, popularity  # noqa: E402
+from uaslib.github import GitHub  # noqa: E402
+from uaslib.meta import quick_check  # noqa: E402
+from uaslib.models import Candidate  # noqa: E402
+from uaslib.official import load_official  # noqa: E402
+from uaslib.search import MAX_UNPROVEN, finish, run_search  # noqa: E402
+from uaslib.targets import parse_target  # noqa: E402
+
+NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
+AGGREGATOR = "anthropics/claude-plugins-community"  # a community marketplace in data/sources.json
+
+
+def cand(repo, **kw):
+    kw.setdefault("name", repo.split("/")[1])
+    kw.setdefault("kind", "skill")
+    kw.setdefault("sources", ["p"])
+    return Candidate(repo=repo, **kw)
+
+
+class Fake:
+    hosts = ()
+
+    def __init__(self, cands, pid="p"):
+        self.id, self.cands = pid, cands
+
+    def search(self, query, limit):
+        return [replace(c, sources=[self.id]) for c in self.cands]
+
+
+def search(cands, **kw):
+    kw.setdefault("official_list", load_official())
+    return run_search(["x"], [Fake(cands)], now=NOW, **kw)
+
+
+class RuleTest(unittest.TestCase):
+    def state(self, **kw):
+        return popularity.proven(owner=kw.pop("owner", "acme"), repo=kw.pop("repo", "xl"), **kw)
+
+    def test_constants_in_one_place(self):
+        self.assertEqual((popularity.PROVEN_MIN_INSTALLS, popularity.PROVEN_MIN_STARS), (20, 5))
+
+    def test_installs(self):
+        self.assertIs(self.state(installs=19, stars=0), False)
+        self.assertIs(self.state(installs=20, stars=0), True)
+        self.assertIs(self.state(installs=20, stars=None), True)
+
+    def test_stars_of_its_own_repository(self):
+        self.assertIs(self.state(stars=4), False)
+        self.assertIs(self.state(stars=5), True)
+        self.assertIs(self.state(stars=None), None)  # not known yet: the quick check can settle it
+        self.assertIs(self.state(installs=5, stars=None), None)
+
+    def test_aggregator_stars_do_not_count(self):
+        owner, repo = AGGREGATOR.split("/")
+        self.assertIs(self.state(owner=owner, repo=repo, stars=100_000), False)
+        self.assertIs(self.state(owner=owner, repo=repo, stars=None), False)  # its stars can never settle it
+        self.assertIs(self.state(owner=owner, repo=repo, stars=100_000, installs=20), True)
+
+    def test_curated_and_official(self):
+        self.assertIs(self.state(stars=0, curated=True), True)
+        self.assertIs(self.state(stars=0, official=True), True)
+        self.assertIs(popularity.proven(owner="", repo="", official=True), True)
+        self.assertIs(popularity.proven(owner="", repo=""), False)
+
+    def test_odd_counts_are_unknown_not_proven(self):
+        for bad in (True, -5, "100", 3.5):
+            self.assertIs(self.state(installs=bad, stars=0), False)
+            self.assertIs(self.state(stars=bad), None)
+
+
+class SearchFloorTest(unittest.TestCase):
+    def test_only_proven_ones_are_shown_and_the_rest_are_listed(self):
+        cands = [cand("a/installs", installs=500), cand("a/stars", stars=10), cand("a/curated", stars=0),
+                 cand("a/few", installs=3, stars=1), cand("%s" % AGGREGATOR, stars=90_000),
+                 cand("a/unknown"), cand("anthropics/skills", name="xlsx")]
+        with mock.patch("uaslib.search._apply_curated", lambda cs, cur: [c.flags.__setitem__("curated", ["l"])
+                                                                         for c in cs if c.repo == "a/curated"]):
+            res = search(cands)
+        self.assertEqual({c.repo for c in res.candidates},
+                         {"a/installs", "a/stars", "a/curated", "anthropics/skills"})
+        self.assertEqual(res.hidden_unproven, 3)
+        self.assertEqual({c.repo for c in res.unproven}, {"a/few", AGGREGATOR, "a/unknown"})
+        self.assertTrue(all(c.quick_check is None for c in res.unproven))
+
+    def test_the_unproven_list_is_ranked_and_capped(self):
+        cands = [cand("a/u%02d" % i, stars=0, installs=i % 20) for i in range(30)]
+        res = search(cands, limit=10)
+        self.assertEqual(res.candidates, [])
+        self.assertEqual(res.hidden_unproven, 30)
+        self.assertEqual(len(res.unproven), MAX_UNPROVEN)
+        self.assertEqual(MAX_UNPROVEN, 20)
+        self.assertEqual([c.repo for c in res.unproven][:3], ["a/u19", "a/u18", "a/u17"])  # by score
+
+    def test_unknown_ones_are_settled_by_the_quick_check(self):
+        stars = {"a/up": 50, "a/down": 2, "a/none": None}
+        seen = []
+
+        def fn(c):
+            seen.append(c.repo)
+            return {"mark": "green", "reason": "ok", "repo": {"stars": stars[c.repo]}, "proven": False}
+        res = search([cand("a/up"), cand("a/down"), cand("a/none"), cand("a/zlater")], quick_check=3,
+                     quick_check_fn=fn)
+        self.assertEqual(seen, ["a/down", "a/none", "a/up"])  # rank order (ties by name)
+        self.assertEqual([c.repo for c in res.candidates], ["a/up"])
+        self.assertEqual(res.candidates[0].stars, 50)
+        self.assertEqual({c.repo for c in res.unproven}, {"a/down", "a/none", "a/zlater"})
+
+    def test_quick_checks_go_to_proven_or_unknown_only_in_rank_order(self):
+        seen = []
+
+        def fn(c):
+            seen.append(c.repo)
+            return {"mark": "green", "reason": "ok", "repo": {"stars": 9}}
+        cands = [cand("a/known-low", installs=19, stars=4),
+                 cand("a/proven", installs=20), cand("a/unknown")]
+        res = search(cands, quick_check=5, quick_check_fn=fn)
+        self.assertNotIn("a/known-low", seen)
+        self.assertEqual(sorted(seen), ["a/proven", "a/unknown"])
+        self.assertEqual([c.repo for c in res.unproven], ["a/known-low"])
+
+    def test_red_ones_stay_hidden_in_a_category_list(self):
+        def fn(c):
+            return {"mark": "red", "reason": "bad", "repo": {"stars": 50}}
+        res = finish([cand("a/red", stars=50, installs=1), cand("a/ok", stars=50)], now=NOW, limit=10,
+                     quick_check=1, quick_check_fn=fn, hide_red=True)
+        self.assertEqual(res.hidden_red, 1)
+        self.assertEqual([c.repo for c in res.candidates], ["a/ok"])
+
+    def test_without_the_floor_nothing_is_hidden(self):
+        res = finish([cand("a/unknown")], now=NOW, limit=10, floor=False)
+        self.assertEqual([c.repo for c in res.candidates], ["a/unknown"])
+        self.assertEqual((res.hidden_unproven, res.unproven), (0, []))
+
+
+class CategoryFloorTest(unittest.TestCase):
+    def test_the_category_search_uses_the_same_floor(self):
+        sub = categories.find_subcategory(categories.load_categories(), "office.excel")
+        provs = [Fake([cand("a/popular", installs=100), cand("a/new", installs=1, stars=0), cand("a/unknown")],
+                      pid="aitmpl")]
+        res = categories.category_search(sub, provs, limit=10, quick_check=0, official_list=load_official(),
+                                         curated={}, now=NOW)
+        self.assertEqual([c.repo for c in res.candidates], ["a/popular"])
+        self.assertEqual(res.hidden_unproven, 2)
+        self.assertEqual({c.repo for c in res.unproven}, {"a/new", "a/unknown"})
+
+
+class CliShapeTest(unittest.TestCase):
+    def test_search_json_has_the_hidden_count_and_list(self):
+        cli = load_cli()
+        cands = [cand("a/popular", installs=100), cand("a/new", installs=1, stars=0)]
+        with mock.patch.object(cli.finder, "build_providers",
+                               side_effect=lambda specs, http, gh, tiers: [Fake(cands)] if "main" in tiers else []), \
+                mock.patch.object(cli, "curated_repos", return_value={}):
+            code, out = run_cli_inproc(cli, ["search", "x"], gh=GitHub(FakeHttp({})))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(set(out) - {"ok"}, {"candidates", "missing_sources", "warnings", "hidden_red",
+                                             "hidden_unproven", "unproven"})
+        self.assertEqual([c["repo"] for c in out["candidates"]], ["a/popular"])
+        self.assertEqual(out["hidden_unproven"], 1)
+        self.assertEqual([c["repo"] for c in out["unproven"]], ["a/new"])
+        self.assertEqual(set(out["unproven"][0]), set(out["candidates"][0]))  # the same fields
+
+
+class MetaProvenTest(unittest.TestCase):
+    def check(self, owner, repo, stars, installs=None):
+        routes = github_routes(owner, repo, {"SKILL.md": "---\nname: xl\ndescription: d\n---\nPlain.\n"})
+        routes["%s/repos/%s/%s" % (GH_API, owner, repo)]["stargazers_count"] = stars
+        return quick_check(parse_target("https://github.com/%s/%s" % (owner, repo)), GitHub(FakeHttp(routes)),
+                           official_list=load_official(), popular=None, official_marketplace_index={}, now=NOW,
+                           installs=installs)
+
+    def test_meta_says_whether_it_is_proven(self):
+        self.assertIs(self.check("acme", "xl", 5)["proven"], True)
+        self.assertIs(self.check("acme", "xl", 4)["proven"], False)
+        self.assertIs(self.check("acme", "xl", 0, installs=25)["proven"], True)
+        owner, repo = AGGREGATOR.split("/")
+        self.assertIs(self.check(owner, repo, 90_000)["proven"], False)
+        official = quick_check(parse_target("https://github.com/anthropics/skills"),
+                               GitHub(FakeHttp(github_routes("anthropics", "skills", {"SKILL.md": "x"}))),
+                               official_list=load_official(), popular=None, official_marketplace_index={}, now=NOW)
+        self.assertIs(official["proven"], True)
+        # a direct link is never hidden: proven only informs what to say about it
+        self.assertIn(self.check("acme", "xl", 0)["mark"], ("green", "yellow"))
+
+
+if __name__ == "__main__":
+    unittest.main()

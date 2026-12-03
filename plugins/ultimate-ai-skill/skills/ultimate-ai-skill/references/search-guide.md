@@ -31,8 +31,16 @@ the phrase in text you do not see. A hit in the name is strong; `readme` or `sou
 The list is already ordered by meaning first: candidates with a hit in the `name` or
 `description`, then those with a hit only in `keywords` or `repo`, then the rest (`readme`, `source`,
 or nothing known). Inside each group official ones come first, then the more installed, starred, fresh
-or curated. Popularity and official status never lift a candidate over a better match, and nothing
-is removed.
+or curated. Popularity and official status never lift a candidate over a better match.
+
+The popularity floor (soft): `candidates[]` holds only proven ones. Official ones always are; any
+other is proven with at least 20 installs (from any source), at least 5 stars of its own repository
+(the stars of a community marketplace or a curated list from the sources list do not count: they
+belong to the collection), or an entry in a curated list. A candidate whose own repository's stars
+are not known at search time (a marketplace entry, say) is settled by its quick check; still unknown
+means not proven. The rest is not dropped: `hidden_unproven` counts them and `unproven[]` lists up to
+20 (ranked, not quick-checked). Offer them under the list (verdict guide, "Lists"); reviews are not
+part of the floor.
 
 Then re-rank by meaning:
 

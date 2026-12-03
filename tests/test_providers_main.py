@@ -12,7 +12,12 @@ sys.path.insert(0, str(SCRIPTS))
 from uaslib.github import GitHub  # noqa: E402
 from uaslib.http import HttpError, RateLimited  # noqa: E402
 from uaslib.models import Candidate  # noqa: E402
-from uaslib.search import per_source, run_search  # noqa: E402
+from uaslib.search import per_source, run_search as _run_search  # noqa: E402
+
+
+def run_search(*args, **kw):  # R49: the popularity floor has its own tests (test_popularity)
+    kw.setdefault("floor", False)
+    return _run_search(*args, **kw)
 from uaslib.search.providers_main import (  # noqa: E402
     AITMPL_API, GITHUB_TOPICS, _github_ref, Aitmpl, ClaudeSkillsInfo, GitHubSearch, Skillselion, SkillsSh, claudeskills_url,
     parse_aitmpl, parse_claudeskills_info, parse_skills_sh, parse_skillselion, skills_sh_url, skillselion_url,

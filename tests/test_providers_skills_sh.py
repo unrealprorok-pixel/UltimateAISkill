@@ -20,7 +20,12 @@ from tests.helpers import (
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.http import HttpError, RateLimited  # noqa: E402
 from uaslib.models import Candidate  # noqa: E402
-from uaslib.search import run_search  # noqa: E402
+from uaslib.search import run_search as _run_search  # noqa: E402
+
+
+def run_search(*args, **kw):  # R49: the popularity floor has its own tests (test_popularity)
+    kw.setdefault("floor", False)
+    return _run_search(*args, **kw)
 from uaslib.search import providers_skills_sh as ps  # noqa: E402
 from uaslib.search.matching import load_synonyms  # noqa: E402
 from uaslib.search.providers_skills_sh import (  # noqa: E402
