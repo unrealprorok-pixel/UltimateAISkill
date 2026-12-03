@@ -824,9 +824,42 @@ def _fetch_arg(before):
     return not any(w.isalpha() and not w.isascii() for w in _ARG_SPLIT.split(gap))
 
 
-def _host_spans(hosts):
-    return [(a, b) for a, b, h, mode in hosts
-            if (not h.isascii() or "xn--" in h.lower()) and _deceptive_host(h, mode)]
+def _russian_field(host, mode):
+    """Issue #10: a bare dotted name (``mode`` "bare": not in a link, an e-mail address or after "www.", with no
+    path or port, not a download argument) whose labels before a field-like top-level domain are 1C names: Russian
+    letters, digits and "_", starting with a capital letter and holding a small one ("cash desk" + ".ID", spelled
+    with Russian letters that look Latin).  Narrowed again in the second A3 review (item 7): it is the medium
+    UAS-HIDDEN-008 only in a 1C module (a .bsl or .os file) and not on a comment line ("//") -- never in an
+    instruction file, whatever a fence label says -- and stays high everywhere else, as do names in capitals or
+    small letters only, letters of other Cyrillic alphabets or of Greek, a hyphen, a Latin part and any other
+    top-level domain."""
+    if mode != "bare":
+        return False
+    labels = host.strip(".").split(".")
+    if len(labels) < 2 or labels[-1].lower() not in _FIELD_TLDS:
+        return False
+    return all(label and label[0] in _RUSSIAN and label[0].isupper()
+               and all(c in _RUSSIAN or c.isdigit() or c == "_" for c in label)
+               and any(c in _RUSSIAN and c.islower() for c in label) for label in labels[:-1])
+
+
+_ONE_C_EXT = (".bsl", ".os")
+_COMMENT_LOOK = 2000  # characters of a line read back for "//"; a longer line counts as a comment (stays high)
+
+
+def _host_spans(hosts, rel="", text=""):
+    """(high, medium) spans of the deceptive host names; a 1C name with a field (``_russian_field``) in the code of a
+    1C module is medium."""
+    high, medium = [], []
+    one_c_file = str(rel).lower().endswith(_ONE_C_EXT)
+    for a, b, h, mode in hosts:
+        if (not h.isascii() or "xn--" in h.lower()) and _deceptive_host(h, mode):
+            in_one_c = False
+            if one_c_file and _russian_field(h, mode):
+                ls = text.rfind("\n", 0, a) + 1
+                in_one_c = a - ls <= _COMMENT_LOOK and "//" not in text[ls:a]
+            (medium if in_one_c else high).append((a, b))
+    return high, medium
 
 
 def _in_host(hosts, starts, s, e):
@@ -837,7 +870,7 @@ def _in_host(hosts, starts, s, e):
 def _mixed_findings(rel, text):
     hosts = _host_tokens(text)
     starts = [h[0] for h in hosts]
-    high, medium = _host_spans(hosts), []
+    high, medium = _host_spans(hosts, rel, text)
     words, stopped = _mixed_scan(text)
     for s, e, _fixed, quiet in words:
         if not quiet:  # identifiers and abbreviations are folded for the rules, not reported

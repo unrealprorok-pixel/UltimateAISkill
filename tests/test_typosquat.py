@@ -197,6 +197,90 @@ class TyposquatTest(unittest.TestCase):
             self.assertEqual((f.rule, f.severity), ("UAS-TYPO-001", Severity.HIGH), name)
         self.assertIsNone(check("claude-helpers", "x", P))
 
+    # issue #9: ordinary English forms of a popular name are a similar name (medium), not a near copy (high)
+    def test_english_forms_of_popular_names_are_medium(self):
+        names, brands = load_popular()
+        cases = {"writing-planner": "writing-plans", "theme-factories": "theme-factory",
+                 "hyperframes-api": "hyperframes-cli", "claude-codes": "codex", "agent-browsing": "agent-browser",
+                 "claude-coder": "codex", "my-coded-notes": "codex", "coders-kit": "codex"}
+        for name, pop in cases.items():
+            with self.subTest(name=name):
+                f = check(name, "x", names, brands)
+                self.assertIsNotNone(f, name)
+                self.assertEqual((f.rule, f.severity, f.category), ("UAS-TYPO-004", Severity.MEDIUM, "typosquat"))
+                self.assertIn("'%s'" % pop, f.message)
+                self.assertEqual(f.evidence, name)
+
+    def test_real_typos_next_to_english_forms_stay_high(self):
+        names, brands = load_popular()
+        for name in ("writing-plams", "writing-plnas", "theme-factroy", "theme-factorie", "hyperframes-cIi",
+                     "hyperframes-cl", "hyperframes-clii", "hyperfranes-cli", "codez-helper", "c0dex", "codexx",
+                     "skill-creatos", "skill-craetor", "agent-browses", "frontend-desig", "frontend-desine",
+                     "cluade-codes", "writing-planz"):
+            with self.subTest(name=name):
+                f = check(name, "x", names, brands)
+                self.assertIsNotNone(f, name)
+                self.assertEqual((f.rule, f.severity), ("UAS-TYPO-001", Severity.HIGH), name)
+
+    def test_english_forms_keep_the_high_findings_of_brands_and_lookalikes(self):
+        names, brands = load_popular()
+        # the ClawHavoc pattern (an exact brand with an ending) and look-alike letters stay high
+        for name in ("clawhubbing", "polymarketing-bot", "clawhubs"):
+            with self.subTest(name=name):
+                f = check(name, "x", names, brands)
+                self.assertEqual((f.rule, f.severity), ("UAS-TYPO-003", Severity.HIGH), name)
+        for name in ("theme-factor" + "і" + "es", "writing-pl" + "а" + "nner", "claude-c" + GRK_O + "des",
+                     "hyperframes-" + "а" + "pi"):
+            with self.subTest(name=name):
+                f = check(name, "x", names, brands)
+                self.assertEqual((f.rule, f.severity), ("UAS-TYPO-002", Severity.HIGH), name)
+        # a one-letter ending swap is similar only for a generic brand word, not for a popular skill name
+        self.assertEqual(check("skill-creatos", "x", names, brands).severity, Severity.HIGH)
+        self.assertEqual(check("codes", "x", {}, {"codex": {"owner": ["openai"], "exact": True}}).severity,
+                         Severity.HIGH)
+
+    # A3-fix item 6: the review's list, from bc84991; only the four names of issue #9 (and the Cyrillic look-alike,
+    # whose result is the same) changed, everything else must keep its rule and severity
+    REVIEW = {"anthropic-skilIs": None, "anthropic-skiIls": None, "antropic": "UAS-TYPO-001:high",
+              "anthropis": "UAS-TYPO-001:high", "anthropid-tools": "UAS-TYPO-001:high", "claudr": "UAS-TYPO-001:high",
+              "clauds-helper": "UAS-TYPO-001:high", "claudd": "UAS-TYPO-001:high", "claude-c0de": None,
+              "pdf": None, "pdfs": None, "xlsx-pro": None, "docx2": None, "frontend-desing": "UAS-TYPO-001:high",
+              "frontend-desinger": "UAS-TYPO-001:high", "c0d3-review": "UAS-TYPO-001:high",
+              "rncp-builder": "UAS-TYPO-001:high", "vveb-design-guidelines": "UAS-TYPO-001:high",
+              "feature-d3v": "UAS-TYPO-001:high", "skill-creaters": "UAS-TYPO-001:high",
+              "skill-creater": "UAS-TYPO-001:high", "theme-factorie": "UAS-TYPO-001:high", "writing-plannner": None,
+              "codec": "UAS-TYPO-001:high", "clause": "UAS-TYPO-001:high", "hyperframes-c1l": "UAS-TYPO-001:high",
+              "rnc-builder": None, "skil-creators": "UAS-TYPO-001:high", "mcp-bilder": "UAS-TYPO-001:high",
+              "openaj": "UAS-TYPO-001:high", "opena1": "UAS-TYPO-001:high", "superpower": "UAS-TYPO-004:medium",
+              "superpowerz": "UAS-TYPO-001:high", "brainstormers": None, "systematic-debuggers": None,
+              "self-improving-agnt": "UAS-TYPO-001:high", "web-artifacts-bilders": "UAS-TYPO-001:high",
+              "code-reveiwer": "UAS-TYPO-001:high", "pr-reveiw-toolkit": "UAS-TYPO-001:high",
+              "plug1n-dev": "UAS-TYPO-001:high", "plugn-dev": "UAS-TYPO-001:high", "c1aude-api": "UAS-TYPO-001:high",
+              "writing-planner": "UAS-TYPO-004:medium", "theme-factories": "UAS-TYPO-004:medium",
+              "claude-codes": "UAS-TYPO-004:medium", "hyperframes-api": "UAS-TYPO-004:medium"}
+
+    def test_the_review_list_keeps_its_findings(self):
+        for name, want in self.REVIEW.items():
+            with self.subTest(name=name):
+                f = check(name, "someone")
+                self.assertEqual(None if f is None else "%s:%s" % (f.rule, f.severity.value), want)
+
+    def test_ascii_lookalikes_stay_near_copies(self):
+        names, brands = load_popular()
+        for name in ("c0d3-review", "rncp-builder", "vveb-design-guidelines", "hyperframes-c1l", "hyperframes-cIi",
+                     "c0dex", "theme-fact0ry", "wr1ting-plans", "c1aude-codes",
+                     # second review: "cl" of the popular name read as "d", and more digits
+                     "hyperframes-di", "agent-5d1-dev", "fr0ntend-de5ign"):
+            with self.subTest(name=name):
+                f = check(name, "x", names, brands)
+                self.assertIsNotNone(f, name)
+                self.assertEqual(f.severity, Severity.HIGH, name)
+
+    def test_the_owner_of_the_popular_name_is_still_exempt(self):
+        names, brands = load_popular()
+        self.assertIsNone(check("writing-planner", "obra", names, brands))
+        self.assertIsNone(check("hyperframes-api", "heygen-com", names, brands))
+
     def test_cache_is_not_poisoned(self):
         names, brands = load_popular()
         with self.assertRaises(TypeError):

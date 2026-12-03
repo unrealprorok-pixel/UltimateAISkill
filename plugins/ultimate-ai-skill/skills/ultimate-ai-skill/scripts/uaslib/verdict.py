@@ -102,17 +102,27 @@ def _aggregators():
     collect other people's skills, so their stars and the age of their owner are the collection's, not the
     record of the author of one skill in it.  None when the list cannot be read."""
     try:
-        doc = json.loads((data_dir() / "sources.json").read_text(encoding="utf-8"))
-        out = set()
-        for s in doc["sources"]:
-            if isinstance(s, dict) and s.get("tier") in _AGGREGATOR_TIERS and isinstance(s.get("url"), str):
-                url = urlsplit(s["url"])
-                parts = url.path.strip("/").split("/")
-                if url.scheme == "https" and url.netloc.lower() == "github.com" and len(parts) == 2 and all(parts):
-                    out.add((parts[0].lower(), parts[1].lower()))
-        return frozenset(out)
+        return _collections(json.loads((data_dir() / "sources.json").read_text(encoding="utf-8")))
     except Exception:
         return None
+
+
+def _collections(doc):
+    """The (owner, repository) pairs, folded, of the marketplaces and curated lists of a sources.json document.
+    Issue #13: a marketplace marked ``"single_author": true`` holds one author's own skills (trailofbits/skills,
+    obra/superpowers-marketplace, ...), so its stars and its owner's age are that author's record: it is no
+    collection.  Only the value true counts, and only for a marketplace (a curated list is other people's skills
+    by its nature)."""
+    out = set()
+    for s in doc["sources"]:
+        if isinstance(s, dict) and s.get("tier") in _AGGREGATOR_TIERS and isinstance(s.get("url"), str):
+            if s.get("tier") == "marketplace" and s.get("single_author") is True:
+                continue
+            url = urlsplit(s["url"])
+            parts = url.path.strip("/").split("/")
+            if url.scheme == "https" and url.netloc.lower() == "github.com" and len(parts) == 2 and all(parts):
+                out.add((parts[0].lower(), parts[1].lower()))
+    return frozenset(out)
 
 
 def is_aggregator(owner, repo) -> bool:

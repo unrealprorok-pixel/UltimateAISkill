@@ -68,7 +68,8 @@ _BY_RULE = {"UAS-PKG-018": "popular_but_updates", "UAS-DESTROY-002": "agent_inst
             # A2 review, item 10: another package index downloads and runs nothing by itself, so it is not
             # "swappable_installer" ("downloads and runs code..."); no kind fits better than the honest "other"
             "UAS-PKG-020": "other", "UAS-PKG-021": "other",
-            "UAS-PERSIST-012": "agent_instructions"}  # A-fix2: a crontab install named in a sentence
+            "UAS-PERSIST-012": "agent_instructions",  # A-fix2: a crontab install named in a sentence
+            "UAS-TYPO-006": "lookalike_name"}  # issue #14: installs under another owner's popular name
 _TEXT_FOR_AGENT = (".md", ".mdx", ".txt", ".rst", ".adoc")
 _TEMPLATES = {
     "yellow": "Caution: %s. Install only if you trust the author and you really need it.",

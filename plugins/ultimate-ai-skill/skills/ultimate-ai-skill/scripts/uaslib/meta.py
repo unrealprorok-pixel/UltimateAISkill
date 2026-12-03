@@ -242,20 +242,50 @@ def _skill_md_name(data: bytes) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def swapped_name_finding(name, folder: str, owner: str, popular=None) -> Finding | None:
+    """Issue #14 (owner decision): a skill installs under the ``name`` of its SKILL.md front matter.  When that name
+    differs from the skill's ``folder`` and is the popular name of another owner (data/popular_names.json), the skill
+    takes the place of that popular skill on install: the medium UAS-TYPO-006.  A copy whose folder and name are the
+    same popular name stays quiet (R22), and so does the owner of the popular name.  The message names only our data
+    (the popular name and its owner); the candidate's own names are in the evidence."""
+    if not isinstance(name, str) or not name.strip():
+        return None
+    key, me = name.strip().lower(), (owner or "").strip().lower()
+    if key == (folder or "").strip().lower():
+        return None
+    names = _popular(popular)[0]
+    pop = next((p for p in names if p.lower() == key), None)
+    if pop is None:
+        return None
+    owners = typosquat.owners_of(names[pop])
+    if me in owners:
+        return None
+    return Finding("UAS-TYPO-006", Severity.MEDIUM, "typosquat",
+                   "The skill installs under the name '%s', a popular skill by %s, although its folder is named "
+                   "differently" % (pop, "/".join(sorted(owners)) or "unknown"),
+                   evidence=_ev("name: %s; folder: %s" % (name.strip(), folder)))
+
+
 def fetched_name_findings(root, *, owner: str, repo: str, subpath: str, official_list,
                           popular=None, extra_names=()) -> list:
     """Name checks for a fetched (or, in meta, mirrored) non-official copy: typosquat on the
-    repository, folder and SKILL.md names, and an official marketplace name in a non-official
-    repository."""
+    repository, folder and SKILL.md names, an official marketplace name in a non-official
+    repository, and (issue #14) a SKILL.md name that is another owner's popular name under another folder."""
     root = Path(root)
+    folder = subpath.rsplit("/", 1)[-1] if subpath else repo  # a skill at the root is in the repository's folder
     names = [repo, subpath.rsplit("/", 1)[-1] if subpath else "", *extra_names]
     skill_md = root / "SKILL.md"
+    own_name = None
     if skill_md.is_file():
         try:
-            names.append(_skill_md_name(_read_head(skill_md, MAX_SKILL_MD)) or "")
+            own_name = _skill_md_name(_read_head(skill_md, MAX_SKILL_MD))
+            names.append(own_name or "")
         except OSError:
             pass
     out = typosquat_findings(owner, names, popular)
+    swapped = swapped_name_finding(own_name, folder, owner, popular)
+    if swapped is not None:
+        out.append(swapped)
     for rel in _MARKETPLACE_FILES:
         path = root / rel
         if path.is_file():

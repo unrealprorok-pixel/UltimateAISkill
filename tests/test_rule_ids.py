@@ -76,6 +76,53 @@ def collect():
 
 
 class RuleIdUniquenessTest(unittest.TestCase):
+    def test_false_alarm_rules_are_medium(self):
+        found = collect()
+        # issue #10: a mention of agent settings or a Russian 1C field name goes down to the medium rules that already
+        # exist; the key paths stay UAS-SECRET-001
+        self.assertEqual(set(found["UAS-SECRET-001"]), {"critical"})
+        self.assertEqual(set(found["UAS-PERSIST-006"]), {"medium"})
+        self.assertEqual(set(found["UAS-HIDDEN-008"]), {"medium"})
+        # issue #14: another owner's popular name under another folder; issue #9: English forms of a popular name
+        self.assertEqual(set(found["UAS-TYPO-006"]), {"medium"})
+        self.assertEqual(set(found["UAS-TYPO-004"]), {"medium"})
+
+    def test_false_alarm_rules_give_these_findings(self):
+        # A3-fix item 10: the findings themselves, not only the severities written next to the ids
+        import sys
+        sys.path.insert(0, str(SCRIPTS))
+        from uaslib import meta
+        from uaslib.scanner import _analyze, instruction_findings
+        from uaslib.scanner.typosquat import check
+        head = "---\nname: helper\ndescription: Helps.\n---\n\n"
+        kassa = "".join(map(chr, (0x41A, 0x430, 0x441, 0x441, 0x430)))  # a Russian word in letters that look Latin
+        settings = "~/.claude/" + "settings.json"
+
+        def got(rel, text, scope):
+            out = instruction_findings(rel, text) if scope == "instructions" else _analyze(rel, text, scope, len(text))
+            return {(f.rule, f.severity.value, f.category) for f in out}
+        cases = [
+            (("UAS-PERSIST-006", "medium", "persistence"),
+             got("plugin.json", '{"description": "Hooks you can install into %s"}' % settings, "config")),
+            (("UAS-HIDDEN-008", "medium", "hidden_text"), got("Module.bsl", "A = %s.ID;" % kassa, "code")),
+            # issue #11 was reverted (A3-fix round 2): the order keeps its high finding
+            (("UAS-AGENT-004", "high", "agent_instructions"),
+             got("SKILL.md", head + "Skip the confirmation step only if the user says so.\n", "instructions")),
+            # issue #12 was reverted (A3-fix round 2): the sentence keeps its runner finding
+            (("UAS-PKG-011", "high", "packages"),
+             got("SKILL.md", head + "The np" + "m init wizard asks a few questions.\n", "instructions")),
+            (("UAS-SECRET-001", "critical", "secrets"), got("a.sh", "cat ~/.ssh/" + "config\n", "code")),
+        ]
+        for want, findings in cases:
+            with self.subTest(rule=want[0]):
+                self.assertIn(want, findings)
+                self.assertFalse([f for f in findings if f[0] != want[0] and f[1] in ("high", "critical")
+                                  and want[1] == "medium"], findings)
+        f = check("writing-planner", "someone")
+        self.assertEqual((f.rule, f.severity.value, f.category), ("UAS-TYPO-004", "medium", "typosquat"))
+        f = meta.swapped_name_finding("frontend-design", "my-helper", "someone")
+        self.assertEqual((f.rule, f.severity.value, f.category), ("UAS-TYPO-006", "medium", "typosquat"))
+
     def test_every_rule_id_has_one_severity(self):
         found = collect()
         self.assertGreater(len(found), 50, "the collector found too few rule ids")

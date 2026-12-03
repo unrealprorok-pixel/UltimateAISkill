@@ -366,7 +366,8 @@ class NearCopyNames(Base):
     def test_the_real_checker_end_to_end(self):
         from uaslib.scanner import typosquat
         names, brands = typosquat.load_popular()
-        f = typosquat.check("writing-planner", "someone", names, brands)
+        # issue #9: "writing-planner" is an English form of the name now (UAS-TYPO-004); a real typo is the near copy
+        f = typosquat.check("writing-plams", "someone", names, brands)
         self.assertIsNotNone(f)
         self.assertEqual(f.rule, "UAS-TYPO-001")
         r = self.scan({"SKILL.md": HEAD + "Plan the writing.\n"}, extra_findings=[f])

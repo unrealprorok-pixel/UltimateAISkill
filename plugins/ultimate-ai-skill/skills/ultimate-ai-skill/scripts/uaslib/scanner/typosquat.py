@@ -10,6 +10,11 @@ Three signals, all "high", all skipped when the owner is the owner of the popula
 * exact brand part: a brand marked "exact" (the ClawHavoc pattern) is one whole part of a
   longer name.
 
+A name that only adds or drops a common English ending is a similar name (medium, UAS-TYPO-004), and so
+is a near copy that is an ordinary English form of the name (issue #9: "theme-factories", "writing-planner",
+"claude-codes", one short word swapped as in "hyperframes-api"); a one-letter typo (also with ASCII look-alikes
+folded), a look-alike spelling and an exact brand stay high.
+
 A whole-name copy by another owner is not a typosquat finding: official.py decides officiality.
 Platform words the community uses generically (claude, codex, ...) are flagged on typos and
 look-alikes only.  The data comes from data/popular_names.json.
@@ -61,6 +66,82 @@ def _suffix_variant(a: str, b: str) -> bool:
     return any(b == a + s for s in _SUFFIXES)
 
 
+# Issue #9: ordinary English forms of a popular name are a similar name (medium), not a near copy.  Endings that
+# change the spelling of the word before them: "factory" -> "factories" (y to ie), "plan" -> "planner" (a doubled
+# consonant), "write" -> "writing" (a silent e dropped).  Plain "s", "d", "r" are not among them, and neither is
+# "or" ("creaters" is a typo of "creators"): a one-letter change stays a typo ("agent-browses" next to
+# "agent-browser").  Narrowed again in the A3 reviews (item 6): the one-edit check comes first, also with ASCII
+# look-alikes folded on both names (0 o, 1 l or i, 3 e, 4 a, 5 s, 7 t, 9 g, rn m, vv w, cl d: "c0d3-review",
+# "rncp-builder", "hyperframes-c1l", "hyperframes-di", "agent-5d1-dev" stay near copies), and a generic brand word
+# has only a short fixed list of English words made of its letters.
+_Y_ENDINGS = ("ies", "ied", "ier", "iers")
+_STEM_ENDINGS = ("ing", "ings", "ed", "er", "ers")
+_DOUBLED = frozenset("bdgklmnprtz")
+_BRAND_WORDS = {"codex": frozenset(("codes", "coder", "coders", "coded"))}
+_WORD_PARTS = re.compile(r"[-_.]+")
+
+
+_DIGIT_LETTERS = str.maketrans("034579", "oeastg")
+
+
+def _ascii_lookalikes(word: str) -> set:
+    """``word`` and its forms with digits and letter pairs that imitate letters folded (0 o, 1 l or i, 3 e, 4 a, 5 s,
+    7 t, 9 g, rn m, vv w, cl d).  Both names are folded: "cl" in the popular name looks like the "d" of a copy
+    ("hyperframes-di" next to "hyperframes-cli", second A3 review)."""
+    base = word.replace("rn", "m").replace("vv", "w").translate(_DIGIT_LETTERS)
+    out = {word, base.replace("1", "l"), base.replace("1", "i")}
+    return out | {x.replace("cl", "d") for x in out}
+
+
+def _forms(word: str) -> set:
+    """``word`` and the words it may be an English form of (by the spelling changes above)."""
+    out = {word}
+    for end in _Y_ENDINGS:
+        if word.endswith(end) and len(word) - len(end) >= 3:
+            out.add(word[:-len(end)] + "y")
+    for end in _STEM_ENDINGS:
+        stem = word[:-len(end)]
+        if word.endswith(end) and len(stem) >= 3:
+            out.update((stem, stem + "e"))
+            if len(stem) >= 4 and stem[-1] == stem[-2] and stem[-1] in _DOUBLED:
+                out.add(stem[:-1])
+    return out
+
+
+def _same_word(a: str, b: str) -> bool:
+    """Are ``a`` and ``b`` forms of one word ("writing-planner" and "writing-plans")?"""
+    fb = _forms(b)
+    return any(x == y or _suffix_variant(x, y) for x in _forms(a) for y in fb)
+
+
+def _short_word_swap(a: str, b: str) -> bool:
+    """Do ``a`` and ``b`` differ in one short part only ("hyperframes-api", "hyperframes-cli")?  Two or more edits
+    on a word of four letters or fewer replace the word: it is another word, not a typo of it."""
+    pa, pb = _WORD_PARTS.split(a), _WORD_PARTS.split(b)
+    if len(pa) != len(pb) or len(pa) < 2:
+        return False
+    diff = [(x, y) for x, y in zip(pa, pb) if x != y]
+    return len(diff) == 1 and max(len(diff[0][0]), len(diff[0][1])) <= 4 and not _within(*diff[0], 1)
+
+
+_ENDING = "a common ending added or dropped"
+
+
+def _english_form(text: str, pop: str, generic_brand: bool):
+    """Why ``text``, a near copy of ``pop``, is an ordinary English form of it and so a similar name (issue #9),
+    or None (a typo).  It only ever turns a near copy into a similar name: it finds no new names."""
+    if generic_brand and text in _BRAND_WORDS.get(pop, ()):
+        return "an English word made of its letters"
+    pops = _ascii_lookalikes(pop)
+    if any(v == w or _within(v, w, 1) for v in _ascii_lookalikes(text) for w in pops):
+        return None  # one edit apart, also with look-alike digits and letter pairs folded: a typo
+    if _same_word(text, pop):
+        return "another form of the same word"
+    if _short_word_swap(text, pop):
+        return "one short word differs"
+    return None
+
+
 def _fold(name: str) -> str:
     return unicodedata.normalize("NFKC", name).casefold().translate(_FOLD)
 
@@ -93,6 +174,9 @@ def _owners(value) -> set:
     return {str(o).strip().lower() for o in items}
 
 
+owners_of = _owners  # the folded owner names of a popular name or brand (meta's swapped-name check, issue #14)
+
+
 def _finding(rule, name, pop, owners, text):
     who = "/".join(sorted(owners)) or "unknown"
     return Finding(rule, Severity.HIGH, "typosquat",
@@ -103,7 +187,7 @@ def check(name: str, owner: str, popular: Optional[dict] = None,
           brands: Optional[dict] = None) -> Optional[Finding]:
     """A finding when ``name`` (published by ``owner``) imitates a popular name or brand: high for
     a typo, look-alike or exact brand part, medium (UAS-TYPO-004) for a common English ending
-    added or dropped.
+    added or dropped, or another ordinary English form of the name (issue #9).
 
     Callers pass ``popular`` and ``brands`` from ``load_popular()`` (cached, no I/O per call):
     ``names, brands = load_popular(); check(name, owner, names, brands)``.  Both default to the
@@ -112,11 +196,12 @@ def check(name: str, owner: str, popular: Optional[dict] = None,
         names, data_brands = load_popular()
         popular = names if popular is None else popular
         brands = data_brands if brands is None else brands
-    cands = {}  # folded name -> (owners, exact brand)
+    cands = {}  # folded name -> (owners, exact brand, generic brand)
     for pop, own in popular.items():
-        cands[_fold(pop)] = (_owners(own), False)
+        cands[_fold(pop)] = (_owners(own), False, False)
     for pop, info in brands.items():
-        cands[_fold(pop)] = (_owners(info.get("owner")), bool(info.get("exact")))
+        exact = bool(info.get("exact"))
+        cands[_fold(pop)] = (_owners(info.get("owner")), exact, not exact)
     me = (owner or "").strip().lower()
     folded = _fold(name)
     parts = [p for p in _PARTS.split(folded) if p]
@@ -128,7 +213,7 @@ def check(name: str, owner: str, popular: Optional[dict] = None,
         if hit and not plain and me not in hit[0]:
             return _finding("UAS-TYPO-002", name, text, hit[0], "is a look-alike spelling of")
     similar = None  # the medium finding, returned only when nothing high turns up
-    for pop, (owners, exact) in cands.items():
+    for pop, (owners, exact, generic) in cands.items():
         if me in owners:
             continue
         if exact and compound and pop in parts:
@@ -137,25 +222,30 @@ def check(name: str, owner: str, popular: Optional[dict] = None,
             n = min(len(text), len(pop))
             if text == pop or n < _MIN_LEN:
                 continue
-            if _suffix_variant(text, pop):
-                if not plain:  # a look-alike spelling is never downgraded
-                    return _finding("UAS-TYPO-002", name, pop, owners, "is a look-alike spelling of")
-                if exact:  # the ClawHavoc pattern: brand plus an ending stays high
-                    return _finding("UAS-TYPO-003", name, pop, owners,
-                                    "is the brand name with a common ending added, as used by")
-                if similar is None:
-                    similar = Finding(
-                        "UAS-TYPO-004", Severity.MEDIUM, "typosquat",
-                        f"Name is similar to '{pop}' by {'/'.join(sorted(owners)) or 'unknown'}"
-                        " (a common ending added or dropped)", evidence=name[:160])
-                continue
-            stripped = next((text[:-len(s)] for s in _SUFFIXES if text.endswith(s)
-                             and len(text) - len(s) >= _MIN_LEN), None)
-            for cand in (text,) if stripped is None else (text, stripped):  # typo, or typo + ending
-                m = min(len(cand), len(pop))
-                if m >= _MIN_LEN and cand != pop and _within(cand, pop, _limit(m)):
-                    if plain:
-                        return _finding("UAS-TYPO-001", name, pop, owners, "is a near copy of")
-                    return _finding("UAS-TYPO-002", name, pop, owners,
-                                    "is a look-alike spelling of")
+            why = _ENDING if _suffix_variant(text, pop) else None
+            if why is None:
+                stripped = next((text[:-len(s)] for s in _SUFFIXES if text.endswith(s)
+                                 and len(text) - len(s) >= _MIN_LEN), None)
+                for cand in (text,) if stripped is None else (text, stripped):  # typo, or typo + ending
+                    m = min(len(cand), len(pop))
+                    if m >= _MIN_LEN and cand != pop and _within(cand, pop, _limit(m)):
+                        if not plain:
+                            return _finding("UAS-TYPO-002", name, pop, owners, "is a look-alike spelling of")
+                        # issue #9: a near copy that is an ordinary English form of the name is a similar name
+                        why = _english_form(text, pop, generic)
+                        if why is None:
+                            return _finding("UAS-TYPO-001", name, pop, owners, "is a near copy of")
+                        break
+                if why is None:
+                    continue
+            if not plain:  # a look-alike spelling is never downgraded
+                return _finding("UAS-TYPO-002", name, pop, owners, "is a look-alike spelling of")
+            if exact:  # the ClawHavoc pattern: brand plus an ending stays high
+                return _finding("UAS-TYPO-003", name, pop, owners,
+                                "is the brand name with a common ending added, as used by")
+            if similar is None:
+                similar = Finding(
+                    "UAS-TYPO-004", Severity.MEDIUM, "typosquat",
+                    f"Name is similar to '{pop}' by {'/'.join(sorted(owners)) or 'unknown'} ({why})",
+                    evidence=name[:160])
     return similar

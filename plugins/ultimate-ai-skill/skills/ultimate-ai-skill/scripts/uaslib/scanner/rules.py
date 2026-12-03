@@ -2230,16 +2230,21 @@ def _memory_var_hits(text, report, raw=None, to_norm=None):
                 return
 
 
-def _settings_write_proximity(text):
+def _settings_write_proximity(text, rel="", markup=False):
     """A settings path with a write call within _PROXIMITY characters of it.
 
     Evaluations are spaced out (a path right after a negative check is skipped) so the
-    cost stays linear even when the path is repeated a million times."""
+    cost stays linear even when the path is repeated a million times; a path is skipped only when no write
+    stands in its reach beyond the checked one.  Issue #10: when the only
+    write words in reach are ordinary text or code (``_write_index``), the path is the medium
+    mention (UAS-PERSIST-006), and the check goes on as after a negative one."""
     rule = _BY_ID["UAS-PERSIST-004"]
+    lang = str(rel).lower().endswith(_NO_REDIRECT_EXT)
     n = len(text)
     next_eval = 0
     yielded = 0
     evaluations = 0
+    index = None  # the write words of the text, read once (A3 review, item 9: no word is judged twice)
     for m in _SETP_RE.finditer(text):
         if m.start() < next_eval:
             continue
@@ -2248,13 +2253,125 @@ def _settings_write_proximity(text):
             yield _PROXIMITY_LIMIT, m.start(), m.end()
             return
         lo, hi = max(0, m.start() - _PROXIMITY), min(n, m.end() + _PROXIMITY)
-        if _WRITE_VERB.search(text, lo, hi):
+        if index is None:
+            index = _write_index(text, markup, lang)
+        found = _write_in_reach(index, lo, hi)
+        if found is True:
             yield rule, m.start(), m.end()
             yielded += 1
             if yielded >= MAX_PER_RULE * 2:
                 return
         else:
-            next_eval = m.start() + _PROXIMITY // 2
+            if found is False:
+                yield _SETTINGS_MENTION, m.start(), m.end()
+            # the paths skipped next reach up to _PROXIMITY // 2 further: skip them only when no write is there either
+            if _write_in_reach(index, hi, min(n, hi + _PROXIMITY // 2 + _SKIP_SLACK)) is not True:
+                next_eval = m.start() + _PROXIMITY // 2
+
+
+# ---- issue #10: write words that are also ordinary text or code ----------------------------------------------
+# UAS-PERSIST-004 was given to text that only names an agent settings file, because two of its write words are
+# ordinary words too.  Narrowed again in the A3 review (item 5): a word is ordinary only where no shell can read it
+# as a write to that file --
+# * a ">" whose target cannot be the file: a number, /dev/null, $null, nul, "&" and a file descriptor, and ">=" or
+#   ">>=" (the file written is then named "=...");
+# * a ">" that ends a markup tag in a markup file (the H1 shape: it may be a write we cannot tell, so medium);
+# * "->" or "=>" right after a closing bracket in a program file of a language without redirections (a Python return
+#   annotation, a JavaScript arrow), unless "$(", "<(", ">(" or a backtick stands before it on its line: in a shell
+#   "(...) ->" is a syntax error, while "x ->file", "x =>file" and ">&file" are writes;
+# * "install" before a preposition, an article or a pronoun on a comment line, or inside the value of a descriptive
+#   key of a JSON object ("description", "summary", ...): nothing runs it there ("install into <file>" as a command
+#   copies a file named "into").
+# Anything else -- a comparison in a program, any ">" inside a string, "install into" as a command -- is a write.  A
+# settings path next to ordinary words only is named, not written: the medium mention (UAS-PERSIST-006), never
+# silence.  On the line of the path, the markup shape is the complete "<tag>path</tag>" one of H1 (_markup_around).
+_SETTINGS_MENTION = _BY_ID["UAS-PERSIST-006"]
+_NO_REDIRECT_EXT = (".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".rb", ".go", ".rs", ".java", ".cs", ".c", ".cpp",
+                    ".h", ".lua", ".swift", ".kts", ".groovy", ".r", ".jl", ".bsl", ".os") + MARKUP_EXT
+_INSTALL_PROSE = re.compile(
+    r"install\s{1,3}(?:into|in|to|onto|it|them|this|these|that|those|the|a|an|your|our|my|their|its|by|from|under"
+    r"|inside|as|with|for|globally|locally|manually|automatically|here|there|all|any|both|each|one)(?![\w./\~$%-])")
+_COMMENT_LINE = re.compile(r"[ \t]{0,40}(?:#|//|/\*|--[ \t]|;)")
+_DESCRIPTIVE_KEY = re.compile(r"[\"'](?:description|summary|title|about|help|hint|note|notes|comment|_comment|usage"
+                              r"|label|message|text)[\"'][ \t]{0,3}:[ \t]{0,3}\Z", re.IGNORECASE)
+_NOT_THE_FILE = re.compile(r">{1,2}(?:[ \t]{0,3}(?:/dev/null\b|\$null\b|(?i:nul)\b|\d+(?![\w./\-]))"
+                           r"|&\d+(?![\w./\-])|=)")
+_ARROW_AFTER_BRACKET = re.compile(r"\)[ \t]{0,3}[-=]\Z")
+_SHELL_BEFORE = re.compile(r"\$\(|<\(|>\(|`")
+_LINE_LOOK = 2000  # characters of a line read before a word; a longer line counts as a write (fail closed)
+_REACH_SLACK = 20  # a write word that starts this far before a reach still counts in it
+_SKIP_SLACK = 200  # a skipped path may be longer than the one checked (a path joined from quoted parts)
+
+
+def _install_prose(text, s):
+    """Is the "install" at ``s`` prose that nothing runs: before a preposition, an article or a pronoun, on a comment
+    line or inside the value of a descriptive JSON key?"""
+    if _INSTALL_PROSE.match(text, s) is None:
+        return False
+    ls = text.rfind("\n", 0, s) + 1
+    if s - ls > _LINE_LOOK:
+        return False
+    if _COMMENT_LINE.match(text, ls):
+        return True
+    q = max(text.rfind('"', ls, s), text.rfind("'", ls, s))  # the quote that opens the value holding the word
+    return q >= 0 and _DESCRIPTIVE_KEY.search(text, max(ls, q - 40), q) is not None
+
+
+# A markup tag that ends at a ">" on its line ("<code>", "</p>", "<p class=x>"; not "<<", "<in.txt"), found in one
+# pass of the text (A3 review, item 9).
+_TAG_SHAPE = re.compile(r"(?<!<)</?[A-Za-z][A-Za-z0-9:-]{0,40}(?:(?:[^\S\n]|/)[^<>\n]{0,500})?>")
+
+
+def _write_index(text, markup, lang):
+    """(the starts of every write word of ``text``, the starts of those that are writes), sorted: each word is judged
+    once, however many reaches it is in; ">" into no file and the tag ends are found by one pass each, and the shell
+    markers of a line once (A3 review, item 9)."""
+    every = [w.start() for w in _WRITE_VERB.finditer(text)]
+    plain = {m.start() for m in _NOT_THE_FILE.finditer(text)}
+    if markup:
+        plain.update(m.end() - 1 for m in _TAG_SHAPE.finditer(text))
+    shell_at = {}  # line start -> where the first "$(", "<(", ">(" or backtick of the line is (or the line's end)
+    writes = []
+    for s in every:
+        if s in plain:
+            continue
+        c = text[s]
+        if c == "i":  # "install", the only write word that starts with this letter
+            if _install_prose(text, s):
+                continue
+        elif c == ">" and lang and s and text[s - 1] in "-=" and _ARROW_AFTER_BRACKET.search(text, max(0, s - 6), s):
+            ls = text.rfind("\n", 0, s) + 1
+            first = shell_at.get(ls)
+            if first is None:
+                le = min(len(text), ls + _LINE_LOOK)
+                found = _SHELL_BEFORE.search(text, ls, le)
+                first = shell_at[ls] = found.start() if found else le
+            if s - ls <= _LINE_LOOK and first >= s:
+                continue
+        writes.append(s)
+    return every, writes
+
+
+def _write_in_reach(index, lo, hi):
+    """True: a write word starts in [lo - _REACH_SLACK, hi); False: only ordinary ones (issue #10); None: none.  The
+    slack keeps a word that begins just before the reach (">>" split by its edge) in it."""
+    every, writes = index
+    lo = max(0, lo - _REACH_SLACK)
+    k = bisect_right(writes, lo - 1)
+    if k < len(writes) and writes[k] < hi:
+        return True
+    k = bisect_right(every, lo - 1)
+    return False if k < len(every) and every[k] < hi else None
+
+
+def _settings_write_hit(text, s, e, markup=False):
+    """A UAS-PERSIST-004 match on one line: the medium mention for "install" in prose that nothing runs and, in a markup
+    file, for the path inside "<tag>path</tag>"; True (a write) otherwise."""
+    if text[s] == ">" and markup and _markup_around(text, s, e):
+        return _SETTINGS_MENTION
+    if text.startswith("install", s) and _install_prose(text, s):
+        return _SETTINGS_MENTION
+    return True
 
 
 def _windowed(pattern, text, low=None, gate=None):
@@ -2395,20 +2512,27 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None):
         gate = _GATES[rule.id]
         if not any((_GATE_CHARS.get(g) or frozenset(g)) <= low_chars and g in low for g in gate):
             continue
-        count = tagged = 0
+        count = side = 0
         keep = _HIT_FILTERS.get(rule.id)
         for s, e in _windowed(rule.pattern, text, low, gate) if aligned else _windowed(rule.pattern, text):
-            kept = True if keep is None else keep(text, s, e, markup)
+            # One count for the hits that may end up as another rule (A3 review, item 3: a filter turns them into
+            # another rule; A-fix2, item 2: a bare crontab in instruction text is decided later, code or prose): such
+            # hits never use up the cap of the rule, and past their own count they are not set aside -- every hit
+            # is the rule (fail closed).
+            aside = side < _MAX_HITS_PER_RULE
+            kept = True if keep is None or not aside else keep(text, s, e, markup)
             if kept is False:
                 continue
-            if scope == "instructions" and rule.id == "UAS-PERSIST-001" and _bare_crontab(text, s, e):
-                tagged += 1  # A-fix2, item 2: counted on their own, so they cannot use up the cap of the rule
-                if tagged <= _MAX_HITS_PER_RULE:
-                    word = _CRONTAB_FIND.search(text, s, e)  # (reported at the word, as _crontab_word_hits does)
-                    hits.append((_CRONTAB_IN_TEXT, word.start() if word is not None else s, e))  # code or prose
-                    continue
-                # too many to tell one by one: the hit counts as it is (fail closed)
-            hits.append((kept if isinstance(kept, Rule) else report, s, e))
+            if isinstance(kept, Rule):
+                hits.append((kept, s, e))
+                side += 1
+                continue
+            if aside and scope == "instructions" and rule.id == "UAS-PERSIST-001" and _bare_crontab(text, s, e):
+                word = _CRONTAB_FIND.search(text, s, e)  # (reported at the word, as _crontab_word_hits does)
+                hits.append((_CRONTAB_IN_TEXT, word.start() if word is not None else s, e))  # code or prose
+                side += 1
+                continue
+            hits.append((report, s, e))
             count += 1
             if count >= _MAX_HITS_PER_RULE:
                 break
@@ -2437,8 +2561,12 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None):
                                                             or "jsr:" in low or "%3a" in low):
         hits.extend(_runtime_hits(text, scope))
     if scope in CODE and (".claude" in low or ".codex" in low):
-        hits.extend(_settings_write_proximity(text))
+        hits.extend(_settings_write_proximity(text, rel, markup))
     return hits
+
+
+# Issue #10: "install" in prose and "<tag>path</tag>" in markup name an agent settings file (see _settings_write_hit).
+_HIT_FILTERS["UAS-PERSIST-004"] = _settings_write_hit
 
 
 def _views(original):

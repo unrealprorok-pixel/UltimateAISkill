@@ -298,6 +298,53 @@ class NarrowedOwnAndAggregators(unittest.TestCase):
                 self.assertIn("UAS-PKG-019", {f.rule for f in res["findings"]})
                 self.assertEqual(res["mark"], "red", res["reason"])
 
+    # issue #13: a marketplace of one author's own skills (marked "single_author" in data/sources.json) is no collection
+    SINGLE_AUTHOR = (("trailofbits", "skills"), ("obra", "superpowers-marketplace"), ("wshobson", "agents"),
+                     ("alirezarezvani", "claude-skills"), ("TrailOfBits", "Skills"))
+
+    def test_a_single_author_marketplace_can_be_established(self):
+        from uaslib.verdict import is_aggregator
+        for owner, repo in self.SINGLE_AUTHOR:
+            with self.subTest(repo=repo):
+                self.assertFalse(is_aggregator(owner, repo))
+                files = {"SKILL.md": skill("Run `%s my-tool run` first." % NPX, "my-tool")}
+                r = self.scan(files, (owner, repo, ["my-tool"]))
+                self.assertEqual({f.rule for f in r.findings if f.category == "packages"}, {"UAS-PKG-018"})
+                self.assertEqual(r.verdict.value, "yellow")
+                nested = {"skills/my-tool/" + k: v for k, v in files.items()}
+                res = self.quick(owner, repo, nested, "https://github.com/%s/%s/tree/main/skills/my-tool" % (owner, repo))
+                self.assertEqual(res["author"]["state"], "established")
+                self.assertNotIn("aggregator", res["author"])
+                self.assertEqual({f.rule for f in res["findings"] if f.category == "packages"}, {"UAS-PKG-018"})
+                # someone else's package from there is still high, and a new author is still new
+                other = self.scan({"SKILL.md": skill("Run `%s other-tool run` first." % NPX, "my-tool")},
+                                  (owner, repo, ["my-tool"]))
+                self.assertEqual({f.rule for f in other.findings if f.category == "packages"}, {"UAS-PKG-011"})
+                young = self.scan(files, (owner, repo, ["my-tool"]), author=NEW)
+                self.assertEqual({f.rule for f in young.findings if f.category == "packages"}, {"UAS-PKG-019"})
+        from uaslib import popularity
+        self.assertIs(popularity.proven(owner="obra", repo="superpowers-marketplace", stars=100), True)
+
+    def test_the_single_author_mark_is_read_strictly(self):
+        import json as _json
+        from uaslib import verdict
+        from uaslib.paths import data_dir
+        doc = _json.loads((data_dir() / "sources.json").read_text(encoding="utf-8"))
+        marked = {s["url"] for s in doc["sources"] if s.get("single_author") is True}
+        self.assertEqual(marked, {"https://github.com/trailofbits/skills", "https://github.com/obra/superpowers-marketplace",
+                                  "https://github.com/wshobson/agents", "https://github.com/alirezarezvani/claude-skills"})
+        self.assertTrue(all(s.get("tier") == "marketplace" for s in doc["sources"] if s.get("single_author") is True))
+        # anything but a true value (a string, 1) leaves a marketplace a collection (fail closed)
+        for value in ("true", 1, None):
+            with self.subTest(value=value):
+                fake = {"sources": [{"id": "m", "tier": "marketplace", "url": "https://github.com/a/b",
+                                     "single_author": value}]}
+                self.assertEqual(verdict._collections(fake), frozenset({("a", "b")}))
+        fake = {"sources": [{"id": "m", "tier": "marketplace", "url": "https://github.com/a/b", "single_author": True},
+                            {"id": "c", "tier": "curated", "url": "https://github.com/c/d", "single_author": True}]}
+        # a curated list is other people's skills by its nature: the mark counts for a marketplace only
+        self.assertEqual(verdict._collections(fake), frozenset({("c", "d")}))
+
     def test_any_other_repository_with_the_same_numbers_is_established(self):
         for owner, repo in (("acme", "tools"), ("ComposioHQ", "other-repo"), ("someone", "awesome-claude-skills")):
             with self.subTest(repo=repo):
