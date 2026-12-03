@@ -666,9 +666,12 @@ def _package_hits(t, regions):
 
 
 # ---- a downloaded file that is then started -------------------------------------------------------
+# Issue #2: the Windows downloaders too (certutil's URL cache, a BITS transfer, the DownloadFile method of .NET).
 _FETCH = re.compile(r"(?<![\w./\\-])(cur[l]|wge[t]|iw[r]|ir[m]|invoke-webreques[t]|invoke-restmetho[d]"
-                    r"|start-bitstransfe[r])(?:\.exe)?(?![\w-])", re.IGNORECASE)
-_CUT = re.compile(r"&&|\|\||[;|\n`]")
+                    r"|start-bitstransfe[r]|certuti[l]|bitsadmi[n])(?:\.exe)?(?![\w-])"
+                    r"|\.(downloadfil[e])(?:async|taskasync)?(?=[ \t]{0,3}\()", re.IGNORECASE)
+# Where a command ends: a shell operator, a line break, a backtick, and the "&" of cmd between spaces.
+_CUT = re.compile(r"&&|\|\||[;|\n`]|(?<=[ \t])&(?=[ \t])")
 _URL_NAME = re.compile(r"[a-z][a-z0-9+.-]{1,10}://[^\s\"'<>]*/([^\s\"'<>/?#]+)\Z", re.IGNORECASE)
 _STARTERS = (r"(?:(?:ba|z|da|k|fi)?sh|source|python[\d.]{0,4}|perl|ruby|node|php|pwsh|powershell(?:\.exe)?"
              r"|start-process|chmod|exec|ie[x]|invoke-expressio[n]|msiexec|installer|dpkg|rpm|sudo|doas)")
@@ -676,13 +679,47 @@ _STARTERS = (r"(?:(?:ba|z|da|k|fi)?sh|source|python[\d.]{0,4}|perl|ruby|node|php
 _OPENERS = r"(?:start|open|invoke-item|call|cmd(?:\.exe)?(?:[ \t]+/c)?)"
 _PROGRAM_EXT = (".exe", ".msi", ".bat", ".cmd", ".ps1", ".sh", ".dmg", ".pkg", ".app", ".command", ".scr", ".vbs",
                 ".js", ".hta", ".jar", ".py", ".appimage", ".run", ".bin")
-_AT_COMMAND = r"(?:^|&&|\|\||[;|(`\n]|\bthen[ \t]|\bdo[ \t])[ \t]*(?:sudo[ \t]+)?[\"']?"
+# Files that cmd starts by their bare name: it looks in the current folder first.
+_WINDOWS_RUN_EXT = (".exe", ".com", ".bat", ".cmd", ".msi", ".scr", ".vbs", ".hta", ".wsf", ".js")
+# The word value of a PowerShell option ("-ExecutionPolicy Bypass", "-WindowStyle Hidden").
+_OPTION_WORD = (r"(?:[ \t]+(?:bypass|unrestricted|remotesigned|allsigned|default|undefined|hidden|normal|minimized"
+                r"|maximized)(?![\w-]))?")
+_AT_COMMAND = r"(?:^|&&|\|\||[;|(`\n&]|\bthen[ \t]|\bdo[ \t])[ \t]*(?:sudo[ \t]+)?[\"']?"
 _NAME_END = r"(?=[\"'\s;&|)`]|$)"
+# The arguments of DownloadFile(<address>, <file>): the file is the second one.
+_DOWNLOAD_ARGS = re.compile(r"\(\s*([\"'])[^\"'\n]*\1\s*,\s*(?:([\"'])([^\"'\n]{1,300})\2|([^\s()\"',]{1,300}))")
 
 
-def _saved_names(tool, words):
+def _after_address(words):
+    """certutil, bitsadmin: the first word after the address that is not an option (None when none)."""
+    for i, w in enumerate(words):
+        if "://" in w:
+            for x in words[i + 1:]:
+                if not x.startswith(("-", "/")):
+                    return x
+            return None
+    return None
+
+
+def _saved_names(tool, words, seg=""):
     """File names a download command writes to (empty when it writes to the terminal)."""
     tool = tool.lower()
+    if tool == "downloadfile":
+        m = _DOWNLOAD_ARGS.match(seg)
+        return [(m.group(3) or m.group(4)).strip()] if m else []
+    if tool in ("certutil", "bitsadmin"):
+        low = [w.lower() for w in words]
+        if tool == "certutil" and not ({"-urlcache", "/urlcache"} & set(low)):
+            return []
+        if tool == "bitsadmin" and not ({"/transfer", "/addfile", "-transfer", "-addfile"} & set(low)):
+            return []
+        name = _after_address(words)
+        if name is None and tool == "certutil":  # no file given: the name the address ends with
+            url = next((w.strip("\"'") for w in words if "://" in w), "")
+            m = _URL_NAME.match(url)
+            name = m.group(1) if m else None
+        name = (name or "").strip("\"'")
+        return [name] if name and name not in ("-", "nul") else []
     out, urls, remote, named = [], [], tool == "wget", False
     i = 0
     while i < len(words):
@@ -738,10 +775,12 @@ def _started(name, window):
     forms = [re.escape(name), r"(?:\.[\\/])?" + re.escape(base)] if absolute or "/" in name or "\\" in name \
         else [r"(?:\.[\\/])?" + re.escape(base)]
     any_form = "(?:" + "|".join(forms) + ")"
-    at_command = [r"\.[\\/]" + re.escape(base)] + ([re.escape(name)] if absolute else [])
+    at_command = [r"\.[\\/]" + re.escape(base)] + ([re.escape(name)] if absolute else []) + (
+        [re.escape(base)] if base.lower().endswith(_WINDOWS_RUN_EXT) else [])
     starters = _STARTERS + ("|" + _OPENERS if base.lower().endswith(_PROGRAM_EXT) else "")
-    pattern = (r"(?:(?<![\w.-])(?:" + starters + r")(?![\w-])|(?<![\w.])[.&])(?:[ \t]+[-+/][^\s]{0,40}){0,4}[ \t]+[\"']?"
-               + any_form + _NAME_END + "|" + _AT_COMMAND + "(?:" + "|".join(at_command) + ")" + _NAME_END)
+    pattern = (r"(?:(?<![\w.-])(?:" + starters + r")(?![\w-])|(?<![\w.])[.&])(?:[ \t]+[-+/][^\s]{0,40}" + _OPTION_WORD
+               + r"){0,4}[ \t]+[\"']?" + any_form + _NAME_END + "|" + _AT_COMMAND + "(?:" + "|".join(at_command) + ")"
+               + _NAME_END)
     return re.search(pattern, window, re.IGNORECASE | re.MULTILINE) is not None
 
 
@@ -753,7 +792,7 @@ def _fetch_hits(t):
             return
         cut = _CUT.search(t, m.end(), m.end() + _SEGMENT)
         end = cut.start() if cut else min(len(t), m.end() + _SEGMENT)
-        names = _saved_names(m.group(1), t[m.end():end].split())
+        names = _saved_names(m.group(1) or m.group(2), t[m.end():end].split(), t[m.end():end])
         if not names:
             continue
         window = _window(t, end)
@@ -816,7 +855,8 @@ def instruction_findings(rel, text):
     hits = []
     if _RUNNER.search(cleaned):
         hits.extend(_package_hits(cleaned, _Regions(cleaned)))
-    if any(w in hay for w in ("curl", "wget", "iwr", "irm", "invoke-", "bitstransfer")):
+    if any(w in hay for w in ("curl", "wget", "iwr", "irm", "invoke-", "bitstransfer", "certutil", "bitsadmin",
+                              "downloadfile")):
         hits.extend(_fetch_hits(cleaned))
     if "clone" in hay:
         hits.extend(_clone_hits(cleaned))
