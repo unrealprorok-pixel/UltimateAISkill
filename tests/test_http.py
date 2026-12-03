@@ -273,6 +273,134 @@ class HttpTest(unittest.TestCase):
         self.assertAlmostEqual(slept[0], 7.0, places=3)
 
 
+class HttpCacheTest(unittest.TestCase):
+    """Issue #20: the day cache is written atomically, a cached body is checked (size first) before it is
+    used, and a stamp from the future, or one that is not a finite number, is stale."""
+
+    URL = "https://example.com/x"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cache = Path(self.tmp.name) / "cache"
+        self.clock = [1_000_000.0]
+        self.http = Http(cache_dir=self.cache, user_agent="UltimateAISkill/0.1.0 (+x)", github_token=None,
+                         min_interval={}, now=lambda: self.clock[0])
+
+    def paths(self):
+        return self.http._cache_paths(self.URL)
+
+    def meta(self):
+        return json.loads(self.paths()[1].read_text(encoding="utf-8"))
+
+    def set_meta(self, **kw):
+        self.paths()[1].write_text(json.dumps(dict(self.meta(), **kw)), encoding="utf-8")
+
+    def test_a_fresh_entry_is_served(self):
+        self.http._cache_write(self.URL, b"body")
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"body")
+        self.clock[0] += 86399
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"body")
+        self.clock[0] += 1
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_a_stamp_from_the_future_is_stale(self):
+        self.http._cache_write(self.URL, b"body")
+        for ahead in (1, 3600, 10 ** 9):
+            with self.subTest(ahead=ahead):
+                self.set_meta(fetched_at=self.clock[0] + ahead)
+                self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_a_stamp_that_is_not_a_finite_number_is_stale(self):
+        self.http._cache_write(self.URL, b"body")
+        body, meta = self.paths()
+        for raw in ("NaN", "Infinity", "-Infinity", "true", '"1000000"', "null", "[]", "1" + "0" * 400):
+            with self.subTest(raw=raw):
+                meta.write_text('{"url": "%s", "fetched_at": %s, "size": 4}' % (self.URL, raw), encoding="utf-8")
+                self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_a_torn_or_swapped_body_is_not_served(self):
+        self.http._cache_write(self.URL, b"0123456789")
+        body, _meta = self.paths()
+        body.write_bytes(b"01234")  # cut short, as by a crash in the middle of an old-style write
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+        body.write_bytes(b"0123456789" + b"tail")  # longer than recorded
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+        body.write_bytes(b"9876543210")  # same length, other bytes: another answer's body
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_an_entry_without_its_size_is_stale(self):
+        body, meta = self.paths()
+        self.cache.mkdir(parents=True)
+        body.write_bytes(b"old style")
+        meta.write_text(json.dumps({"url": self.URL, "fetched_at": self.clock[0]}), encoding="utf-8")
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_the_size_is_checked_before_the_body_is_read(self):
+        self.http._cache_write(self.URL, b"x" * 1000)
+        body, _meta = self.paths()
+        opened = []
+        real_open = open
+
+        def spy(file, *a, **k):
+            opened.append(Path(file).name)
+            return real_open(file, *a, **k)
+
+        with mock.patch.object(uhttp, "open", spy, create=True):
+            self.assertIsNone(self.http._cache_read(self.URL, 999))  # over the caller's limit: not opened
+            self.assertNotIn(body.name, opened)
+            body.write_bytes(b"x" * 5000)  # larger than the meta says: not opened either
+            self.assertIsNone(self.http._cache_read(self.URL, 10 ** 6))
+            self.assertNotIn(body.name, opened)
+
+    def test_a_huge_meta_file_is_not_read_whole(self):
+        _body, meta = self.paths()
+        self.http._cache_write(self.URL, b"body")
+        meta.write_text('{"url": "%s", "fetched_at": %r, "size": 4, "pad": "%s"}'
+                        % (self.URL, self.clock[0], "p" * (uhttp.CACHE_META_MAX_BYTES + 10)), encoding="utf-8")
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_writes_go_through_a_temporary_file_and_replace(self):
+        self.http._cache_write(self.URL, b"first")
+        replaced = []
+        real = os.replace
+
+        def spy(src, dst):
+            replaced.append((Path(src).parent, Path(dst).name))
+            return real(src, dst)
+
+        with mock.patch.object(uhttp.os, "replace", spy):
+            self.http._cache_write(self.URL, b"second")
+        body, meta = self.paths()
+        self.assertEqual(sorted(name for _d, name in replaced), sorted([body.name, meta.name]))
+        self.assertTrue(all(d == self.cache for d, _n in replaced))  # the same folder: a rename, not a copy
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"second")
+        self.assertEqual(sorted(p.name for p in self.cache.iterdir()), sorted([body.name, meta.name]))
+
+    def test_a_failed_write_leaves_no_temporary_file_and_no_wrong_answer(self):
+        self.http._cache_write(self.URL, b"first")
+        with mock.patch.object(uhttp.os, "replace", side_effect=OSError("disk full")):
+            self.http._cache_write(self.URL, b"second!")  # a cache: the failure is swallowed
+        body, meta = self.paths()
+        self.assertEqual(sorted(p.name for p in self.cache.iterdir()), sorted([body.name, meta.name]))
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"first")
+
+    def test_a_failure_between_body_and_meta_never_serves_the_wrong_body(self):
+        self.http._cache_write(self.URL, b"first")
+        real, calls = os.replace, []
+
+        def body_only(src, dst):  # the body is replaced, then the meta write fails
+            calls.append(dst)
+            if len(calls) > 1:
+                raise OSError("disk full")
+            return real(src, dst)
+
+        with mock.patch.object(uhttp.os, "replace", body_only):
+            self.http._cache_write(self.URL, b"second")
+        self.assertIn(self.http._cache_read(self.URL, 100), (None, b"second"))
+        self.assertEqual(len(list(self.cache.iterdir())), 2)
+
+
 class DefaultHttpTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

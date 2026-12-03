@@ -5,8 +5,10 @@ import email.utils
 import hashlib
 import http.client
 import json
+import math
 import os
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -21,6 +23,7 @@ from .procrun import find_program, is_batch
 GITHUB_API_HOST = "api.github.com"
 BUILTIN_MIN_INTERVAL = {"habr.com": 10.0}
 BACKOFF_SECONDS = 60  # after HTTP 403 or 429 without a Retry-After
+CACHE_META_MAX_BYTES = 64 * 1024  # a cache meta file: the address, a stamp, a size and a digest
 
 
 class HttpError(Exception):
@@ -54,6 +57,21 @@ def _retry_after_seconds(value, now: float) -> float:
         return min(max(when - now, 1), 3600)
     except (TypeError, ValueError, IndexError, OverflowError, OSError, AttributeError):
         return BACKOFF_SECONDS
+
+
+def _write_replace(path: Path, data: bytes) -> None:
+    """``path`` holds ``data`` in full or keeps what it had: a temporary file next to it, then a rename."""
+    fd, tmp = tempfile.mkstemp(prefix=".uas-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _host(url: str) -> str:
@@ -151,28 +169,51 @@ class Http:
         return self.cache_dir / (key + ".bin"), self.cache_dir / (key + ".json")
 
     def _cache_read(self, url: str, max_bytes: int) -> bytes | None:
+        """A cached body still fresh, or None. The meta file is read with a cap; its stamp must be a finite
+        number not in the future (a clock set back, or a planted file, never makes an entry fresh for
+        longer); the body's size is checked before it is opened, and its length and digest must be the
+        ones the meta recorded (so a torn body, or a body and a meta from two different writes, is
+        never served)."""
         paths = self._cache_paths(url)
         if paths is None:
             return None
         body_path, meta_path = paths
         try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            if self._now() - float(meta["fetched_at"]) >= self.ttl:
+            with open(meta_path, "rb") as fh:
+                raw = fh.read(CACHE_META_MAX_BYTES + 1)
+            if len(raw) > CACHE_META_MAX_BYTES:
                 return None
-            data = body_path.read_bytes()
-        except (OSError, ValueError, KeyError, TypeError):
+            meta = json.loads(raw.decode("utf-8"))
+            stamp, size, digest = meta["fetched_at"], meta["size"], meta["sha256"]
+            if (isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp)
+                    or type(size) is not int or not isinstance(digest, str) or meta.get("url") != url):
+                return None
+            if not 0 <= self._now() - stamp < self.ttl:
+                return None
+            if not 0 <= size <= max_bytes or os.stat(body_path).st_size != size:
+                return None
+            with open(body_path, "rb") as fh:
+                data = fh.read(size + 1)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError):
             return None
-        return data if len(data) <= max_bytes else None
+        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+            return None
+        return data
 
     def _cache_write(self, url: str, data: bytes) -> None:
+        """Body first, then its meta (stamp, size, digest), each through a temporary file in the cache
+        folder and ``os.replace``: a reader sees a whole old file or a whole new one. A failed write is
+        ignored (it is only a cache) and leaves no temporary file."""
         paths = self._cache_paths(url)
         if paths is None:
             return
         body_path, meta_path = paths
+        meta = json.dumps({"url": url, "fetched_at": self._now(), "size": len(data),
+                           "sha256": hashlib.sha256(data).hexdigest()}).encode("utf-8")
         try:
             body_path.parent.mkdir(parents=True, exist_ok=True)
-            body_path.write_bytes(data)
-            meta_path.write_text(json.dumps({"url": url, "fetched_at": self._now()}), encoding="utf-8")
+            _write_replace(body_path, data)
+            _write_replace(meta_path, meta)
         except OSError:
             pass
 
