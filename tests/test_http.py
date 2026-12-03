@@ -322,11 +322,22 @@ class HttpCacheTest(unittest.TestCase):
                 self.assertIsNone(self.http._cache_read(self.URL, 100))
 
     def test_a_stamp_that_is_not_a_finite_number_is_stale(self):
+        # the meta of a real write (size and digest right), with only its stamp replaced as raw JSON
         self.http._cache_write(self.URL, b"body")
-        body, meta = self.paths()
-        for raw in ("NaN", "Infinity", "-Infinity", "true", '"1000000"', "null", "[]", "1" + "0" * 400):
+        _body, meta = self.paths()
+        good = json.loads(meta.read_text(encoding="utf-8"))
+        self.assertEqual(set(good), {"url", "fetched_at", "size", "sha256"})
+
+        def stamp(raw):
+            meta.write_text(json.dumps(dict(good, fetched_at="@STAMP@")).replace('"@STAMP@"', raw), encoding="utf-8")
+
+        stamp(repr(self.clock[0] - 10))  # positive control: a finite stamp of ten seconds ago is served
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"body")
+        stamp(str(int(self.clock[0])))  # an integer stamp is a number too
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"body")
+        for raw in ("NaN", "Infinity", "-Infinity", "true", "false", '"1000000"', "null", "[]", "1" + "0" * 400):
             with self.subTest(raw=raw):
-                meta.write_text('{"url": "%s", "fetched_at": %s, "size": 4}' % (self.URL, raw), encoding="utf-8")
+                stamp(raw)
                 self.assertIsNone(self.http._cache_read(self.URL, 100))
 
     def test_a_torn_or_swapped_body_is_not_served(self):
