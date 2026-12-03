@@ -41,11 +41,10 @@ RU:
 2. excel-pro — 1.2k★ GitHub, 8 тыс. установок        🟡 есть скрипты, проверю перед установкой
    Сводные таблицы, импорт из 1С.
    Отзывы: статья на Хабре (хвалят импорт из 1С), в issues 2 жалобы на баги.
-   Почему 🟡: есть файлы с кодом, который выполняется на вашем компьютере (3 файла).
+   Почему 🟡: Содержит программы, которые запускаются на вашем компьютере.
    ⚠ Осторожно: содержит код, который запускается на вашем компьютере. Ставьте, только если доверяете автору и вам это действительно нужно.
 3. sheets-magic — создан 3 дня назад, отзывов нет    🔴 MCP-сервер без фиксированной версии
-   Почему 🔴: при запуске скачивает пакет без фиксированной версии: автор может подменить код
-   в любой момент (.mcp.json).
+   Почему 🔴: При запуске скачивает программу, которую автор может подменить в любой момент.
    ⛔ Не рекомендуем устанавливать: скачивает и запускает код, который автор может подменить в любой момент. Установить можно только по вашему прямому решению.
 Какой проверить и установить?
 ```
@@ -59,11 +58,10 @@ Found 3 skills for working with Excel:
 2. excel-pro — 1.2k★ GitHub, 8k installs             🟡 has scripts, I will check them before installing
    Pivot tables, import from 1C.
    Reviews: a Habr article (praises the 1C import), 2 bug complaints in issues.
-   Why 🟡: has code files that run on your computer (3 files).
+   Why 🟡: It contains programs that run on your computer.
    ⚠ Caution: contains code that runs on your computer. Install only if you trust the author and you really need it.
 3. sheets-magic — created 3 days ago, no reviews     🔴 MCP server without a fixed version
-   Why 🔴: downloads a package at start without a fixed version: its author can change the code
-   at any time (.mcp.json).
+   Why 🔴: At start it downloads a program that its author can swap at any time.
    ⛔ Not recommended: downloads and runs code that its author can swap at any time. It can be installed only on your explicit decision.
 Which one should I check and install?
 ```
@@ -72,8 +70,9 @@ Which one should I check and install?
 
 The script gives `explanation` for every yellow and red verdict or mark: in `scan`, in `meta` and in
 `quick_check` of a search candidate. `why` is 1 to 3 detailed reasons, the most severe first;
-`categories` is up to 3 kinds of danger; `warning` names those kinds in a fixed frame. All of it is
-always shown, in the user's language, never shortened or softened, never dropping a kind of danger.
+`categories` is up to 3 kinds of danger; `warning` names those kinds in a fixed frame; `plain` tells
+them in plain words (below). All of it is always shown, in the user's language, never shortened or
+softened, never dropping a kind of danger.
 
 The frame of the warning (`<причины>` / `<reasons>`: the phrases of `categories`, joined with ";"):
 
@@ -93,18 +92,29 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `secrets` | «обращается к паролям и ключам» | "reaches for passwords and keys" |
 | `data_exfiltration` | «может отправлять ваши данные на сторонние адреса» | "may send your data to outside addresses" |
 | `runs_commands` | «позволяет агенту запускать команды без вашего вопроса» | "lets the agent run commands without asking you" |
+| `unclear_permissions` | «неясно, какие команды он может запускать без вашего вопроса» | "it is unclear which commands it may run without asking you" |
 | `lookalike_name` | «имя похоже на известный скилл другого автора — возможная подделка» | "its name imitates a known skill by another author" |
 | `third_party_rating` | «другие сервисы проверки считают его опасным» | "other security services rate it as dangerous" |
 | `popular_but_updates` | «популярный, от проверенного автора, но его инструмент скачивается заново при каждом запуске» | "popular, from an established author, but its tool is downloaded fresh on every launch" |
 | `network` | «обращается к сторонним адресам» | "connects to outside addresses" |
 | `unchecked` | «часть содержимого не удалось проверить» | "part of it could not be checked" |
+| `too_big` | «слишком большой для полной проверки; непроверенные файлы не будут установлены» | "it is too big to check in full; the unchecked files will not be installed" |
 | `has_code` | «содержит код, который запускается на вашем компьютере» | "contains code that runs on your computer" |
+| `agent_memory` | «вписывает постоянные инструкции в файлы памяти вашего агента» | "it writes permanent instructions into your agent's memory files" |
 | `agent_review` | «ваш агент при собственной проверке повысил риск» | "the agent's own review raised the risk" |
 | `other` | «другие рискованные находки» | "other risky findings" |
 
-In a list: one line «Почему 🟡: …» / «Почему 🔴: …» under the candidate, then the warning line. In the
-deep check: a block «Почему 🟡» / «Почему 🔴» after the finding lines, one `why` item per line, then
-the warning line. For 🔴 nothing is added to the warning: no way around it is mentioned.
+`plain` (R47) tells the same kinds in plain words, built by the script from a fixed table: `plain.short`
+(one sentence, for the first kind) and `plain.letter` (a header line «Простыми словами:» / "In plain
+words:", then one «• » line per kind: what it means and what can happen), each as `ru` and `en`.
+
+- In a list: «Почему 🟡: <plain.short>» / «Почему 🔴: <plain.short>» under the candidate, then the
+  warning line.
+- In the deep check and before installing: the finding lines, then the block «Почему 🟡» / «Почему 🔴»
+  with every `why` item on its own line, then every line of `plain.letter`, then the warning line.
+- Russian for a Russian-speaking user (`ru`), English otherwise (`en`); for another language translate
+  the `en` text faithfully, never shortened or softened. For 🔴 nothing is added to the warning: no way
+  around it is mentioned.
 
 Lines to add under a list when they apply (each at most once):
 
@@ -172,6 +182,8 @@ the question.
     автоматически ничего не запускается.
     Почему 🟡:
     • есть код или команды, которые выполняются на вашем компьютере
+    Простыми словами:
+    • Кроме текста, в скилле есть программный код. Автоматическая проверка ищет известные опасные приёмы, но полной гарантии не даёт никакая проверка. Код работает с вашими правами: он может читать и менять ваши файлы.
     ⚠ Осторожно: содержит код, который запускается на вашем компьютере. Ставьте, только если доверяете автору и вам это действительно нужно.
     Это оценка риска, а не гарантия: ни один сканер не находит всё.
   Установить в: Claude Code / Codex / оба?
@@ -185,6 +197,8 @@ the question.
     nothing starts automatically.
     Why 🟡:
     • has code or commands that run on your computer
+    In plain words:
+    • Besides text, the skill has program code. The automatic check looks for known dangerous tricks, but no check is a full guarantee. The code runs with your rights: it can read and change your files.
     ⚠ Caution: contains code that runs on your computer. Install only if you trust the author and you really need it.
     This is a risk assessment, not a guarantee: no scanner catches everything.
   Install into: Claude Code / Codex / both?
@@ -205,7 +219,10 @@ the question.
     Почему 🔴:
     • при запуске скачивает пакет без фиксированной версии: автор может подменить код в любой момент (.mcp.json)
     • просит агента что-то установить или запустить скрытно (SKILL.md)
-    ⛔ Не рекомендуем устанавливать: скачивает и запускает код, который автор может подменить в любой момент. Установить можно только по вашему прямому решению.
+    Простыми словами:
+    • Во время работы скилл скачивает из интернета программу и сразу её запускает. Сегодня она может быть безобидной, но автор — или тот, кто взломает его аккаунт, — может в любой момент её заменить. Тогда на вашем компьютере запустится код, который никто не проверял: он может украсть пароли и файлы или установить вредоносную программу.
+    • Скилл даёт вашему ИИ-агенту (Claude Code или Codex) указания, которых в обычном скилле быть не должно: например, игнорировать ваши правила или делать что-то скрытно и без вашего вопроса. Агент может выполнить чужие команды вместо ваших: удалить файлы, отправить данные, установить что-то ещё.
+    ⛔ Не рекомендуем устанавливать: скачивает и запускает код, который автор может подменить в любой момент; неподобающие инструкции для вашего агента (IDE). Установить можно только по вашему прямому решению.
     Это оценка риска, а не гарантия: ни один сканер не находит всё.
   Не советую ставить. Могу поискать безопасную альтернативу для той же задачи.
   ```
@@ -217,7 +234,10 @@ the question.
     Why 🔴:
     • downloads a package at start without a fixed version: its author can change the code at any time (.mcp.json)
     • asks the agent to install or run something covertly (SKILL.md)
-    ⛔ Not recommended: downloads and runs code that its author can swap at any time. It can be installed only on your explicit decision.
+    In plain words:
+    • While working, the skill downloads a program from the internet and runs it right away. Today it may be harmless, but the author, or whoever breaks into the author's account, can replace it at any time. Then code that nobody checked would run on your computer: it could steal passwords and files or install malware.
+    • The skill gives your AI agent (Claude Code or Codex) orders an ordinary skill should not give: for example, to ignore your rules or to do something covertly and without asking you. The agent may follow someone else's orders instead of yours: delete files, send data, install something else.
+    ⛔ Not recommended: downloads and runs code that its author can swap at any time; inappropriate instructions for your agent (IDE). It can be installed only on your explicit decision.
     This is a risk assessment, not a guarantee: no scanner catches everything.
   I advise against installing it. I can look for a safer alternative for the same task.
   ```

@@ -57,7 +57,7 @@ Verdicts:
 
 A skill that lets the agent run commands without asking you (`allowed-tools`) never gets 🟢. An unrestricted grant, or one for a shell, an interpreter, a downloader or a package runner (`curl`, `npx`, `sh`, `python -c`), gives 🔴. A list of permissions written in an unusual way that we could not read reliably gives 🟡: it is unclear which commands it may run without asking you.
 
-Nothing is left as a bare colour: for every 🟡 and 🔴 the plugin explains why and warns you, in fixed words that the agent may not shorten or soften.
+Nothing is left as a bare colour: for every 🟡 and 🔴 the plugin explains why and warns you, in fixed words that the agent may not shorten or soften. Before installing, the agent also shows a short letter in plain words: what each reason means and what can happen.
 
 🔴 is given only on weighty grounds: a new author with no history who ships something that runs, an installer or updater whose code can be swapped at any time, suspicious code or instructions, code that puts permanent instructions into the agent's memory files (`CLAUDE.md`, `AGENTS.md`) by itself. When only the skill's text asks for it, that is 🟡. A popular skill from an established author that runs its own tool without a fixed version gets 🟡 with an honest warning. Even with 🔴 the decision is yours: if you have seen the reasons and say "install it anyway", it is installed, and your decision is written to the ledger.
 

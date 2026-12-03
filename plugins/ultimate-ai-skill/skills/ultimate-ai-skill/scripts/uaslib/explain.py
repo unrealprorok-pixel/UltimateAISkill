@@ -1,7 +1,7 @@
 """Why a verdict or a quick mark is yellow or red, and the warning that goes with it (ruling R39).
 
-``explanation()`` gives ``{"why": [...], "categories": [...], "warning": "..."}`` for yellow and red, None for anything
-else.  It is built by this code from what the verdict rests on (``verdict.red_findings``, the rating
+``explanation()`` gives ``{"why": [...], "categories": [...], "warning": "...", "plain": {...}}`` for yellow and red,
+None for anything else.  It is built by this code from what the verdict rests on (``verdict.red_findings``, the rating
 rules of R34, the medium findings, the file inventory), so the agent cannot forget or soften it.
 
 ``why`` holds one to three short reasons, the most severe first, one per rule.  Only our own rule
@@ -12,6 +12,10 @@ rule id or left out.
 ``categories`` holds up to three kinds of danger (ids of ``REASONS``), the most severe first, and
 ``warning`` is built from them: a fixed frame per colour around the phrases of that one table (R41).
 The red one says the decision is the user's and offers no way around it.
+
+``plain`` (R47) is the same kinds told in plain words, in Russian and English: a short sentence and a letter
+(a header, then what each kind means and what can happen), from the one table ``PLAIN`` and the ids in
+``categories`` only.
 """
 import re
 
@@ -29,12 +33,15 @@ REASONS = {
     "secrets": "reaches for passwords and keys",
     "data_exfiltration": "may send your data to outside addresses",
     "runs_commands": "lets the agent run commands without asking you",
+    "unclear_permissions": "it is unclear which commands it may run without asking you",
     "lookalike_name": "its name imitates a known skill by another author",
     "third_party_rating": "other security services rate it as dangerous",
     "popular_but_updates": "popular, from an established author, but its tool is downloaded fresh on every launch",
     "network": "connects to outside addresses",
     "unchecked": "part of it could not be checked",
+    "too_big": "it is too big to check in full; the unchecked files will not be installed",
     "has_code": "contains code that runs on your computer",
+    "agent_memory": "it writes permanent instructions into your agent's memory files",
     "agent_review": "the agent's own review raised the risk",
     "other": "other risky findings",
 }
@@ -53,7 +60,10 @@ _BY_CATEGORY = {
     "typosquat": "lookalike_name", "third_party": "third_party_rating", "unscannable": "unchecked",
 }
 # Rules whose kind differs from their family's.
-_BY_RULE = {"UAS-PKG-018": "popular_but_updates", "UAS-DESTROY-002": "agent_instructions"}
+_BY_RULE = {"UAS-PKG-018": "popular_but_updates", "UAS-DESTROY-002": "agent_instructions",
+            "UAS-PERM-005": "unclear_permissions",  # R44: allowed-tools that could not be read
+            "UAS-SCAN-010": "too_big",  # R45: files over the limits, not downloaded and not installed
+            "UAS-PERSIST-009": "agent_memory", "UAS-PERSIST-010": "agent_memory"}  # R46
 _TEXT_FOR_AGENT = (".md", ".mdx", ".txt", ".rst", ".adoc")
 _TEMPLATES = {
     "yellow": "Caution: %s. Install only if you trust the author and you really need it.",
@@ -86,6 +96,204 @@ def clean_categories(categories) -> list:
     """Known category ids only, in order, without repeats, at most MAX_CATEGORIES (never empty)."""
     ids = [c if isinstance(c, str) and c in REASONS else "other" for c in (categories if isinstance(categories, list) else ())]
     return list(dict.fromkeys(ids))[:MAX_CATEGORIES] or ["other"]
+
+
+# ---- the plain-language letter (R47) -----------------------------------------------------------------
+# One table, the only source of ``explanation["plain"]``: for every kind of danger a short sentence, what it
+# means and what can happen, in Russian and English.  Nothing of the candidate (no text, file name or number)
+# goes in: ``plain`` is built from the ids in ``categories`` alone.
+PLAIN = {
+    "new_author": {
+        "ru": ("Автор — новый пользователь GitHub без истории: проверить его репутацию нельзя.",
+               "Аккаунт автора создан недавно, у него почти нет звёзд и установок. Мы не можем понять, кто это и "
+               "можно ли ему доверять.",
+               "Новые аккаунты часто заводят специально, чтобы распространять вредоносные скиллы."),
+        "en": ("The author is a new GitHub user with no history: their reputation cannot be checked.",
+               "The author's account is recent and has almost no stars or installs. We cannot tell who they are or "
+               "whether to trust them.",
+               "New accounts are often created just to spread malicious skills."),
+    },
+    "malicious_code": {
+        "ru": ("В коде есть строки, похожие на вредоносные.",
+               "Мы нашли приёмы, которые обычно используют вредоносные программы: спрятанный или зашифрованный код, "
+               "автозапуск вместе с компьютером, удаление файлов, изменение настроек агента.",
+               "Такой код может незаметно работать на вашем компьютере, красть данные или ломать систему."),
+        "en": ("Some lines of code look malicious.",
+               "We found tricks that malicious programs typically use: hidden or encrypted code, starting together "
+               "with the computer, deleting files, changing the agent's settings.",
+               "Such code can run unnoticed on your computer, steal data or break the system."),
+    },
+    "agent_instructions": {
+        "ru": ("В тексте есть инструкции, которые могут заставить вашего агента действовать против вас.",
+               "Скилл даёт вашему ИИ-агенту (Claude Code или Codex) указания, которых в обычном скилле быть не "
+               "должно: например, игнорировать ваши правила или делать что-то скрытно и без вашего вопроса.",
+               "Агент может выполнить чужие команды вместо ваших: удалить файлы, отправить данные, установить "
+               "что-то ещё."),
+        "en": ("The text has instructions that can make your agent act against you.",
+               "The skill gives your AI agent (Claude Code or Codex) orders an ordinary skill should not give: for "
+               "example, to ignore your rules or to do something covertly and without asking you.",
+               "The agent may follow someone else's orders instead of yours: delete files, send data, install "
+               "something else."),
+    },
+    "swappable_installer": {
+        "ru": ("При запуске скачивает программу, которую автор может подменить в любой момент.",
+               "Во время работы скилл скачивает из интернета программу и сразу её запускает. Сегодня она может быть "
+               "безобидной, но автор — или тот, кто взломает его аккаунт, — может в любой момент её заменить.",
+               "Тогда на вашем компьютере запустится код, который никто не проверял: он может украсть пароли и "
+               "файлы или установить вредоносную программу."),
+        "en": ("At start it downloads a program that its author can swap at any time.",
+               "While working, the skill downloads a program from the internet and runs it right away. Today it may "
+               "be harmless, but the author, or whoever breaks into the author's account, can replace it at any "
+               "time.",
+               "Then code that nobody checked would run on your computer: it could steal passwords and files or "
+               "install malware."),
+    },
+    "secrets": {
+        "ru": ("Обращается к вашим паролям или ключам доступа.",
+               "Скилл читает или указывает на места, где на компьютере хранятся пароли и ключи: ключи SSH, доступы "
+               "к облакам, файлы с токенами.",
+               "Если эти данные утекут, посторонние получат доступ к вашим серверам, аккаунтам и деньгам."),
+        "en": ("It reaches for your passwords or access keys.",
+               "The skill reads or points to the places where your computer keeps passwords and keys: SSH keys, "
+               "cloud credentials, token files.",
+               "If these leak, strangers get into your servers, accounts and money."),
+    },
+    "data_exfiltration": {
+        "ru": ("Может отправлять ваши данные на сторонние адреса.",
+               "В скилле есть код или команды, которые отправляют данные с вашего компьютера в интернет.",
+               "Ваши файлы, переписка или пароли могут оказаться у посторонних."),
+        "en": ("It may send your data to outside addresses.",
+               "The skill has code or commands that send data from your computer to the internet.",
+               "Your files, messages or passwords may end up with strangers."),
+    },
+    "runs_commands": {
+        "ru": ("Разрешает агенту запускать команды без вашего вопроса.",
+               "Скилл заранее даёт себе разрешение запускать программы на вашем компьютере, и агент не будет "
+               "спрашивать подтверждения.",
+               "Если что-то пойдёт не так или скилл подменят, команды выполнятся без вашего ведома."),
+        "en": ("It lets the agent run commands without asking you.",
+               "The skill gives itself permission in advance to run programs on your computer, so the agent will "
+               "not ask you to confirm.",
+               "If something goes wrong or the skill is swapped, commands run without your knowledge."),
+    },
+    "unclear_permissions": {
+        "ru": ("Не удалось прочитать, какие команды скилл разрешает себе запускать без вашего вопроса.",
+               "Список разрешений записан необычным способом, и мы не смогли точно его разобрать. Там может быть "
+               "одна безобидная команда, а может быть разрешение запускать что угодно.",
+               "Если разрешено всё, агент сможет выполнять любые команды без вашего подтверждения."),
+        "en": ("We could not read which commands the skill allows itself to run without asking you.",
+               "Its list of permissions is written in an unusual way and we could not parse it reliably. It may "
+               "hold one harmless command, or permission to run anything.",
+               "If it allows everything, the agent can run any command without your confirmation."),
+    },
+    "lookalike_name": {
+        "ru": ("Название почти совпадает с известным скиллом другого автора.",
+               "Имя скилла отличается от популярного скилла одной-двумя буквами или подражает ему. Так часто "
+               "маскируют поддельные скиллы.",
+               "Вы можете поставить подделку вместо настоящего скилла."),
+        "en": ("Its name nearly matches a known skill by another author.",
+               "The name differs from a popular skill by a letter or two, or imitates it. Fake skills are often "
+               "disguised this way.",
+               "You may install a fake instead of the real skill."),
+    },
+    "third_party_rating": {
+        "ru": ("Другие сервисы проверки безопасности считают его опасным.",
+               "Независимые сервисы, которые проверяют скиллы, отметили этот скилл как рискованный.",
+               "Возможно, они нашли то, что не видит наша проверка."),
+        "en": ("Other security services consider it dangerous.",
+               "Independent services that check skills marked this one as risky.",
+               "They may have found something our check does not see."),
+    },
+    "popular_but_updates": {
+        "ru": ("Популярный скилл известного автора, но его программа скачивается заново при каждом запуске.",
+               "Автор известный, скилл популярный. Но его инструмент не хранится внутри скилла: каждый раз из "
+               "интернета скачивается последняя версия.",
+               "Если аккаунт автора взломают, следующая версия может оказаться вредоносной и попадёт к вам "
+               "автоматически."),
+        "en": ("A popular skill from a known author, but its program is downloaded anew on every launch.",
+               "The author is known and the skill is popular. But its tool is not kept inside the skill: the "
+               "latest version is downloaded from the internet each time.",
+               "If the author's account is broken into, the next version may be malicious and will reach you "
+               "automatically."),
+    },
+    "network": {
+        "ru": ("Обращается к сайтам в интернете.",
+               "Скилл подключается к внешним адресам в интернете.",
+               "Обычно это нужно для работы, но тем же путём можно передать ваши данные наружу."),
+        "en": ("It connects to sites on the internet.",
+               "The skill connects to outside addresses on the internet.",
+               "Usually its work needs this, but the same way can carry your data out."),
+    },
+    "unchecked": {
+        "ru": ("Часть скилла не удалось проверить.",
+               "Некоторые файлы мы не смогли прочитать или разобрать: например, файлы необычного типа, ссылки или "
+               "архивы.",
+               "В непроверенной части может быть что угодно, включая вредоносный код."),
+        "en": ("Part of the skill could not be checked.",
+               "Some files could not be read or unpacked: files of unusual types, links or archives.",
+               "The unchecked part could hold anything, including malicious code."),
+    },
+    "too_big": {
+        "ru": ("Скилл слишком большой: часть файлов не проверена и не будет установлена.",
+               "Скилл больше наших пределов проверки (100 МБ всего или 10 МБ на файл). Лишние файлы мы не "
+               "скачивали и не проверяли, поэтому и устанавливать их не будем.",
+               "Опасности от них нет — их не будет на вашем компьютере, но скилл может работать не полностью."),
+        "en": ("The skill is too big: some files were not checked and will not be installed.",
+               "The skill exceeds our check limits (100 MB in all or 10 MB per file). We did not download or check "
+               "the extra files, so we will not install them either.",
+               "They pose no danger, since they will not be on your computer, but the skill may not work "
+               "completely."),
+    },
+    "has_code": {
+        "ru": ("Содержит программы, которые запускаются на вашем компьютере.",
+               "Кроме текста, в скилле есть программный код. Автоматическая проверка ищет известные опасные приёмы, "
+               "но полной гарантии не даёт никакая проверка.",
+               "Код работает с вашими правами: он может читать и менять ваши файлы."),
+        "en": ("It contains programs that run on your computer.",
+               "Besides text, the skill has program code. The automatic check looks for known dangerous tricks, but "
+               "no check is a full guarantee.",
+               "The code runs with your rights: it can read and change your files."),
+    },
+    "agent_memory": {
+        "ru": ("Вписывает постоянные инструкции в память вашего агента (CLAUDE.md или AGENTS.md).",
+               "Скилл сам вписывает или просит вписать текст в CLAUDE.md или AGENTS.md — эти файлы агент читает в "
+               "начале каждой работы.",
+               "Такие инструкции будут действовать во всех ваших будущих сессиях, даже после удаления скилла."),
+        "en": ("It writes permanent instructions into your agent's memory (CLAUDE.md or AGENTS.md).",
+               "The skill writes, or asks to write, text into CLAUDE.md or AGENTS.md, files the agent reads at the "
+               "start of every session.",
+               "These instructions keep working in all your future sessions, even after the skill is removed."),
+    },
+    "agent_review": {
+        "ru": ("Ваш агент при собственном разборе счёл скилл более рискованным.",
+               "Автоматическая проверка не нашла серьёзного, но агент, прочитав скилл, увидел признаки риска и "
+               "поднял оценку.",
+               "Возможны проблемы, которые не ловят автоматические правила."),
+        "en": ("Your agent, reviewing the skill itself, judged it riskier.",
+               "The automatic check found nothing serious, but the agent read the skill, saw signs of risk and "
+               "raised the rating.",
+               "There may be problems that automatic rules do not catch."),
+    },
+    "other": {
+        "ru": ("Есть другие рискованные признаки.",
+               "Проверка нашла признаки риска, которые не попали в основные группы.",
+               "Подробности — в списке находок."),
+        "en": ("There are other risky signs.",
+               "The check found signs of risk outside the main groups.",
+               "The details are in the list of findings."),
+    },
+}
+_PLAIN_HEADER = {"ru": "Простыми словами:", "en": "In plain words:"}
+
+
+def plain(categories) -> dict:
+    """The plain-language letter of the kinds of danger ``categories`` (R47): ``short`` (the short sentence of
+    the first kind) and ``letter`` (a header line, then one bullet per kind: what it means and what can happen),
+    in Russian and English, from PLAIN alone."""
+    kinds = clean_categories(categories)
+    return {"short": {lang: PLAIN[kinds[0]][lang][0] for lang in ("ru", "en")},
+            "letter": {lang: [_PLAIN_HEADER[lang]] + ["• %s %s" % (PLAIN[k][lang][1], PLAIN[k][lang][2])
+                                                      for k in kinds] for lang in ("ru", "en")}}
 
 
 MAX_WHY = 3
@@ -246,4 +454,4 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     if raised == colour and not kinds:
         kinds.append("agent_review")
     kinds = clean_categories(kinds)
-    return {"why": why, "categories": kinds, "warning": warning(colour, kinds)}
+    return {"why": why, "categories": kinds, "warning": warning(colour, kinds), "plain": plain(kinds)}
