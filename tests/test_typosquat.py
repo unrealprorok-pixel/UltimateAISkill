@@ -202,7 +202,7 @@ class TyposquatTest(unittest.TestCase):
         names, brands = load_popular()
         cases = {"writing-planner": "writing-plans", "theme-factories": "theme-factory",
                  "hyperframes-api": "hyperframes-cli", "claude-codes": "codex", "agent-browsing": "agent-browser",
-                 "skill-creating": "skill-creator", "claude-coder": "codex", "my-coded-notes": "codex"}
+                 "claude-coder": "codex", "my-coded-notes": "codex", "coders-kit": "codex"}
         for name, pop in cases.items():
             with self.subTest(name=name):
                 f = check(name, "x", names, brands)
@@ -238,6 +238,41 @@ class TyposquatTest(unittest.TestCase):
         self.assertEqual(check("skill-creatos", "x", names, brands).severity, Severity.HIGH)
         self.assertEqual(check("codes", "x", {}, {"codex": {"owner": ["openai"], "exact": True}}).severity,
                          Severity.HIGH)
+
+    # A3-fix item 6: the review's list, from bc84991; only the four names of issue #9 (and the Cyrillic look-alike,
+    # whose result is the same) changed, everything else must keep its rule and severity
+    REVIEW = {"anthropic-skilIs": None, "anthropic-skiIls": None, "antropic": "UAS-TYPO-001:high",
+              "anthropis": "UAS-TYPO-001:high", "anthropid-tools": "UAS-TYPO-001:high", "claudr": "UAS-TYPO-001:high",
+              "clauds-helper": "UAS-TYPO-001:high", "claudd": "UAS-TYPO-001:high", "claude-c0de": None,
+              "pdf": None, "pdfs": None, "xlsx-pro": None, "docx2": None, "frontend-desing": "UAS-TYPO-001:high",
+              "frontend-desinger": "UAS-TYPO-001:high", "c0d3-review": "UAS-TYPO-001:high",
+              "rncp-builder": "UAS-TYPO-001:high", "vveb-design-guidelines": "UAS-TYPO-001:high",
+              "feature-d3v": "UAS-TYPO-001:high", "skill-creaters": "UAS-TYPO-001:high",
+              "skill-creater": "UAS-TYPO-001:high", "theme-factorie": "UAS-TYPO-001:high", "writing-plannner": None,
+              "codec": "UAS-TYPO-001:high", "clause": "UAS-TYPO-001:high", "hyperframes-c1l": "UAS-TYPO-001:high",
+              "rnc-builder": None, "skil-creators": "UAS-TYPO-001:high", "mcp-bilder": "UAS-TYPO-001:high",
+              "openaj": "UAS-TYPO-001:high", "opena1": "UAS-TYPO-001:high", "superpower": "UAS-TYPO-004:medium",
+              "superpowerz": "UAS-TYPO-001:high", "brainstormers": None, "systematic-debuggers": None,
+              "self-improving-agnt": "UAS-TYPO-001:high", "web-artifacts-bilders": "UAS-TYPO-001:high",
+              "code-reveiwer": "UAS-TYPO-001:high", "pr-reveiw-toolkit": "UAS-TYPO-001:high",
+              "plug1n-dev": "UAS-TYPO-001:high", "plugn-dev": "UAS-TYPO-001:high", "c1aude-api": "UAS-TYPO-001:high",
+              "writing-planner": "UAS-TYPO-004:medium", "theme-factories": "UAS-TYPO-004:medium",
+              "claude-codes": "UAS-TYPO-004:medium", "hyperframes-api": "UAS-TYPO-004:medium"}
+
+    def test_the_review_list_keeps_its_findings(self):
+        for name, want in self.REVIEW.items():
+            with self.subTest(name=name):
+                f = check(name, "someone")
+                self.assertEqual(None if f is None else "%s:%s" % (f.rule, f.severity.value), want)
+
+    def test_ascii_lookalikes_stay_near_copies(self):
+        names, brands = load_popular()
+        for name in ("c0d3-review", "rncp-builder", "vveb-design-guidelines", "hyperframes-c1l", "hyperframes-cIi",
+                     "c0dex", "theme-fact0ry", "wr1ting-plans", "c1aude-codes"):
+            with self.subTest(name=name):
+                f = check(name, "x", names, brands)
+                self.assertIsNotNone(f, name)
+                self.assertEqual(f.severity, Severity.HIGH, name)
 
     def test_the_owner_of_the_popular_name_is_still_exempt(self):
         names, brands = load_popular()

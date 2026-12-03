@@ -12,8 +12,8 @@ Three signals, all "high", all skipped when the owner is the owner of the popula
 
 A name that only adds or drops a common English ending is a similar name (medium, UAS-TYPO-004), and so
 is a near copy that is an ordinary English form of the name (issue #9: "theme-factories", "writing-planner",
-"claude-codes", one short word swapped as in "hyperframes-api"); a look-alike spelling and an exact brand
-stay high.
+"claude-codes", one short word swapped as in "hyperframes-api"); a one-letter typo (also with ASCII look-alikes
+folded), a look-alike spelling and an exact brand stay high.
 
 A whole-name copy by another owner is not a typosquat finding: official.py decides officiality.
 Platform words the community uses generically (claude, codex, ...) are flagged on typos and
@@ -68,15 +68,23 @@ def _suffix_variant(a: str, b: str) -> bool:
 
 # Issue #9: ordinary English forms of a popular name are a similar name (medium), not a near copy.  Endings that
 # change the spelling of the word before them: "factory" -> "factories" (y to ie), "plan" -> "planner" (a doubled
-# consonant), "create" -> "creating", "creator" (a silent e dropped).  Plain "s", "d", "r" are not among them: a
-# one-letter change at the end stays a typo ("agent-browses" is one letter from "agent-browser").
+# consonant), "write" -> "writing" (a silent e dropped).  Plain "s", "d", "r" are not among them, and neither is
+# "or" ("creaters" is a typo of "creators"): a one-letter change stays a typo ("agent-browses" next to
+# "agent-browser").  Narrowed again in the A3 review (item 6): the one-edit check comes first, also on the name with
+# ASCII look-alikes folded (0 o, 1 l or i, 3 e, rn m, vv w, cl d: "c0d3-review", "rncp-builder", "hyperframes-c1l"
+# stay near copies), and a generic brand word has only a short fixed list of English words made of its letters.
 _Y_ENDINGS = ("ies", "ied", "ier", "iers")
-_STEM_ENDINGS = ("ing", "ings", "ed", "er", "ers", "or", "ors")
+_STEM_ENDINGS = ("ing", "ings", "ed", "er", "ers")
 _DOUBLED = frozenset("bdgklmnprtz")
-# A generic brand word (claude, codex) and an English word that is its first letters plus an ending ("codes",
-# "coder", "coded"): another word, not a typo.  Only for brands the community uses generically.
-_SWAP_ENDINGS = frozenset("sdr")
+_BRAND_WORDS = {"codex": frozenset(("codes", "coder", "coders", "coded"))}
 _WORD_PARTS = re.compile(r"[-_.]+")
+
+
+def _ascii_lookalikes(word: str) -> set:
+    """``word`` with digits and letter pairs that imitate letters folded (0 o, 1 l or i, 3 e, rn m, vv w, cl d)."""
+    base = word.replace("rn", "m").replace("vv", "w").replace("0", "o").replace("3", "e")
+    out = {base.replace("1", "l"), base.replace("1", "i")}
+    return out | {x.replace("cl", "d") for x in out}
 
 
 def _forms(word: str) -> set:
@@ -110,27 +118,16 @@ def _short_word_swap(a: str, b: str) -> bool:
     return len(diff) == 1 and max(len(diff[0][0]), len(diff[0][1])) <= 4 and not _within(*diff[0], 1)
 
 
-def _ending_swap(a: str, brand: str) -> bool:
-    """Is ``a`` (or ``a`` without a common ending) the brand word with its last letter replaced by an English
-    ending ("codes", "coder", "coders" next to "codex")?"""
-    if len(brand) < _MIN_LEN:
-        return False
-    for x in {a} | {a[:-len(s)] for s in _SUFFIXES if a.endswith(s)}:
-        if len(x) == len(brand) and x[:-1] == brand[:-1] and x[-1] in _SWAP_ENDINGS:
-            return True
-    return False
-
-
 _ENDING = "a common ending added or dropped"
 
 
 def _english_form(text: str, pop: str, generic_brand: bool):
     """Why ``text``, a near copy of ``pop``, is an ordinary English form of it and so a similar name (issue #9),
     or None (a typo).  It only ever turns a near copy into a similar name: it finds no new names."""
-    if generic_brand and _ending_swap(text, pop):
-        return "a common ending in place of its last letter"
-    if _within(text, pop, 1):
-        return None  # one edit apart: a typo
+    if generic_brand and text in _BRAND_WORDS.get(pop, ()):
+        return "an English word made of its letters"
+    if any(v == pop or _within(v, pop, 1) for v in {text} | _ascii_lookalikes(text)):
+        return None  # one edit apart, also with look-alike digits and letter pairs folded: a typo
     if _same_word(text, pop):
         return "another form of the same word"
     if _short_word_swap(text, pop):
