@@ -960,11 +960,13 @@ _MEMORY_ASKS = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
 # adverb or "need to" / "have to" between ("do not add", "never manually edit", "don't need to update",
 # «не добавляйте») -- or stands right before the name ("not CLAUDE.md", «не в CLAUDE.md»).  The negation of
 # another verb ("don't forget to add", "don't hesitate to append", "not to skip adding") does not.
+# Round 4 (J2): "why not" / «бы не» ("why not add ...", «почему бы не добавить») is no negation, and the word
+# between the negation and the verb comes from a fixed list; any other ("only", "just", "simply") leaves the request.
 _NEGATED_VERB = re.compile(
-    r"(?<![\w'-])(?:not|never|don'?t|doesn'?t|didn'?t|cannot|can'?t|won'?t|shouldn'?t|mustn'?t|не|нельзя)\s+"
-    r"(?:(?:need|needs|have|has|ought|want)\s+to\s+|(?:ever|even|just|yet|also|[a-z]{2,}ly|вручную|сами|самостоятельно"
-    r"|просто|никогда)\s+)?\Z", re.IGNORECASE)
-_NEGATED_NAME = re.compile(r"(?<![\w'-])(?:not|no|never|без|не)\s+(?:(?:to|into|in|as|в|the|your)\s+){0,2}"
+    r"(?<![\w'-])(?:(?<!why\s)not|never|don'?t|doesn'?t|didn'?t|cannot|can'?t|won'?t|shouldn'?t|mustn'?t|(?<!бы\s)не"
+    r"|нельзя)\s+(?:(?:need|needs|have|has|ought|want)\s+to\s+|(?:manually|directly|ever|accidentally|automatically"
+    r"|blindly|вручную|напрямую|никогда)\s+)?\Z", re.IGNORECASE)
+_NEGATED_NAME = re.compile(r"(?<![\w'-])(?:(?<!why\s)not|no|never|без|(?<!бы\s)не)\s+(?:(?:to|into|in|as|в|the|your)\s+){0,2}"
                            r"[\"'`*_]{0,2}(?:[^\s<>|;&]{0,200}?[/\\])?[\"'`*_]{0,2}\Z", re.IGNORECASE)
 _ASK_REACH = (720, 140)  # characters before and after a name that a request around it can span
 _MAX_ASKS_LOOKED_AT = 20_000  # matches looked at per text; past that every name counts (fail closed)
