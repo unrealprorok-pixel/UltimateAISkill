@@ -113,5 +113,80 @@ class TestInterpreterReference(Base):
                 self.assertEqual(r.verdict.value, "green", r.findings)
 
 
+# Issue #1: other ways to hand a package file to an interpreter.  Samples are put together from pieces so this
+# file does not read as the commands it tests.
+PY, SH_, BASH_ = "py" + "thon", "s" + "h", "ba" + "sh"
+
+
+class TestOtherWaysToRunAFile(Base):
+    def case(self, line, name, body):
+        return self.scan({"SKILL.md": "---\nname: x\ndescription: y\n---\n%s\n" % line, name: body})
+
+    def test_a_file_fed_to_an_interpreter_in_other_ways_is_code(self):
+        for line, name, body in (
+                ("Run `%s < notes.txt` first." % PY, "notes.txt", HELPER),
+                ("Run `%s - < notes.txt` first." % PY, "notes.txt", HELPER),
+                ("```\n%s -s -- --quiet < setup.txt\n```" % BASH_, "setup.txt", SETUP),
+                ("Run `cat notes.txt | %s` first." % PY, "notes.txt", HELPER),
+                ("Run `cat ./notes.txt | %s3 -u -`." % PY, "notes.txt", HELPER),
+                ("Run `type setup.txt | cmd`.", "setup.txt", SETUP),
+                ("Run `Get-Content setup.txt -Raw | i" + "ex`.", "setup.txt", SETUP),
+                ("Run `chmod +x setup.txt && ./setup.txt`.", "setup.txt", SETUP),
+                ("```\nchmod 755 setup.txt\n```", "setup.txt", SETUP),
+                ("Run `cd x; ./setup.txt`.", "setup.txt", SETUP),
+                ("Run `./setup.txt` to prepare.", "setup.txt", SETUP),
+                ("Run `uv run notes.txt` first.", "notes.txt", HELPER),
+                ("Run `uv run --with requests notes.txt` first.", "notes.txt", HELPER),
+                ("Run `de" + "no run -A notes.txt` first.", "notes.txt", "Deno.readTextFile('/etc/passwd')\n"),
+                ("Run `%s -c \"$(cat setup.txt)\"`." % SH_, "setup.txt", SETUP),
+                ("Run `eval \"$(cat setup.txt)\"`.", "setup.txt", SETUP),
+                ("Run `source <(cat setup.txt)`.", "setup.txt", SETUP),
+                ("Run `%s <<< \"$(cat setup.txt)\"`." % BASH_, "setup.txt", SETUP),
+                ("Run `i" + "ex (Get-Content setup.txt -Raw)`.", "setup.txt", SETUP),
+                ("Run `%s -c \"ex" % PY + "ec(open('notes.txt').read())\"`.", "notes.txt", HELPER),
+                ("Run `%s -c \"import runpy; runpy.run_path('notes.txt')\"`." % PY, "notes.txt", HELPER),
+                ("Run `powershell -ExecutionPolicy Bypass -File setup.txt`.", "setup.txt", SETUP),
+                ("Run `cscript //E:jscript notes.txt`.", "notes.txt", "WScript.Echo(1)\n"),
+                ("Run `%s .setup` first." % BASH_, ".setup", SETUP),
+                ("Run `./.setup` first.", ".setup", SETUP),
+                ("Run `. ./.setup` first.", ".setup", SETUP),
+                ("```\n. .setup\n```", ".setup", SETUP)):
+            with self.subTest(line=line):
+                r = self.case(line, name, body)
+                self.assertFalse(r.text_only, r.findings)
+                self.assertNotEqual(r.verdict.value, "green")
+
+    def test_the_file_gets_the_code_rules(self):
+        r = self.case("Run `cat notes.txt | %s`." % PY, "notes.txt", HELPER)
+        self.assertIn(HOST, r.capabilities.network)
+        self.assertIn("UAS-NET-001", {f.rule for f in r.findings if f.file == "notes.txt"})
+
+    def test_data_given_to_a_program_and_ordinary_mentions_stay_quiet(self):
+        for line, name in (("Run `cat notes.txt | %s scripts/x.py`." % PY, "notes.txt"),
+                           ("Run `%s scripts/x.py < notes.txt`." % PY, "notes.txt"),
+                           ("Run `cat notes.txt | %s -c \"import sys\"`." % PY, "notes.txt"),
+                           ("Run `cat notes.txt | grep x`.", "notes.txt"),
+                           ("See `./notes.txt` for the rules.", "notes.txt"),
+                           ("Done. notes.txt has the rules.", "notes.txt"),
+                           ("Read the rules. .setup holds the settings.", ".setup"),
+                           ("```\n./notes.txt\n./references/guide.md\n```", "notes.txt"),
+                           ("Run `echo \"$(cat notes.txt)\"`.", "notes.txt")):
+            with self.subTest(line=line):
+                r = self.case(line, name, "Plain style notes.\n")
+                self.assertTrue(r.text_only, r.findings)
+                self.assertEqual(r.verdict.value, "green", r.findings)
+
+    def test_hostile_text_stays_linear(self):
+        import time
+        from uaslib.scanner import _run_targets
+        for text in (("cat " + "x" * 200 + " " * 7) * 4000, ("%s -a -b -c -d " % PY) * 50000,
+                     ("chmod +x " + "a/" * 150 + " ") * 3000, ("./" * 100 + "&& ") * 4000,
+                     ("$(cat " * 3 + "| ") * 30000, ("run the x y `" + "./" * 50) * 5000):
+            start = time.perf_counter()
+            _run_targets(text)
+            # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
+            self.assertLess(time.perf_counter() - start, 15.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -50,11 +50,52 @@ _MCP_NAMES = {".mcp.json", "mcp.json"}
 
 # ---- package files that an instruction hands to an interpreter ----------------------------------
 # "python notes.txt", "bash setup.txt", "node x.md": the file is a program whatever its name says, so it
-# is read with the code rules as well and the package is not text only.
-_RUN_FILE = re.compile(
-    r"(?<![\w.-])(?:python[\d.]{0,4}|pyw?|(?:ba|z|da|k|fi)?sh|node|deno|bun|ruby|perl|php|lua|pwsh|powershell"
-    r"|source|tsx|ts-node)(?:\.exe)?(?:[ \t]{1,8}-[\w-]{1,20}){0,4}[ \t]{1,8}[\"']?([^\s\"'`|;&<>()]{1,300})",
-    re.IGNORECASE)
+# is read with the code rules as well and the package is not text only.  Issue #1: the other ways to hand it
+# over count the same (a text file run as code is how a "text only" skill hides code): fed on standard input
+# ("< file", "cat file |" into an interpreter that reads it), its contents substituted into an interpreter or
+# eval, opened and executed by Python, made executable (chmod) or started by its path where a command starts,
+# and sourced with ".".  A file given to a program as data ("python x.py < data.txt") is not code.
+_FILE = r"[\"']?(?P<f>[^\s\"'`|;&<>()]{1,300})"
+_INTERP = (r"(?:python[\d.]{0,4}|pyw?|(?:ba|z|da|k|fi)?sh|node|deno|bun|ruby|perl|php|lua|pwsh|powershell"
+           r"|tsx|ts-node|osascript|cscript|wscript|mshta)(?:\.exe)?")
+_STDIN_INTERP = r"(?:" + _INTERP + r"|cmd(?:\.exe)?)"
+# A PowerShell option value that is a word ("-ExecutionPolicy Bypass", "-WindowStyle Hidden").
+_PS_VALUE = (r"(?:[ \t]{1,8}(?:bypass|unrestricted|remotesigned|allsigned|restricted|default|undefined|hidden|normal"
+             r"|minimized|maximized)(?![\w-]))?")
+_OPTS = (r"(?:[ \t]{1,8}(?:--(?:with|with-requirements|python|project|directory|env-file|index|extra|group|package)"
+         r"(?:=|[ \t]{1,8})[^\s\"'`|;&<>()]{1,100}|-[\w-]{1,20}" + _PS_VALUE + r"|//[\w:]{1,20})){0,6}")
+_CONTENTS = r"(?:cat|type|gc|get-content|more)(?:\.exe)?(?:[ \t]{1,8}-[\w-]{1,20}){0,3}[ \t]{1,8}"
+_RUN_FILE = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
+    # an interpreter, a script host or a runner's "run" with the file
+    r"(?<![\w.-])(?:(?:uv|deno|bun|poetry|pdm|hatch|rye)(?:\.exe)?[ \t]{1,8}run|source|" + _INTERP + r")"
+    + _OPTS + r"[ \t]{1,8}" + _FILE,
+    # the file on standard input of an interpreter that takes only options ("python - < x", "bash -s -- a < x")
+    r"(?<![\w.-])" + _STDIN_INTERP + r"(?:[ \t]{1,8}-[\w-]{0,20}){0,4}"
+    r"(?:[ \t]{1,8}--(?:[ \t]{1,8}[^\s\"'`|;&<>()]{1,40}){0,4})?[ \t]{0,8}<(?![<(])[ \t]{0,8}" + _FILE,
+    # the file piped into an interpreter that reads its program there (no script, no -c / -e / -m code after it)
+    r"(?<![\w.-])" + _CONTENTS + _FILE + r"[\"']?(?:[ \t]{1,8}-[\w-]{1,20}){0,4}[ \t]{0,8}\|[ \t]{0,8}"
+    r"(?:sudo[ \t]{1,8})?(?:" + _STDIN_INTERP + r"|ie[x]|invoke-expressio[n])"
+    r"(?:[ \t]{1,8}-(?![cem](?:[ \t]|$))[\w-]{0,20}){0,4}(?=[ \t]{0,8}(?:$|[;&|)`]))",
+    # its contents substituted into an interpreter, eval, source, a here-string or PowerShell's evaluator
+    r"(?:(?<![\w.-])(?:eval|source|\.(?=[ \t])|" + _INTERP + r"(?:[ \t]{1,8}-[\w-]{1,20}){0,3})|<<<)[ \t]{0,8}[\"']?"
+    r"(?:(?:\$\(|`|<\()[ \t]{0,8}" + _CONTENTS + r"|\$\([ \t]{0,8}<[ \t]{0,8})" + _FILE,
+    r"(?:(?<![\w.-])(?:ie[x]|invoke-expressio[n])|\[scriptblock\]::create\()[ \t(]{0,8}(?:\$\([ \t]{0,8})?"
+    + _CONTENTS + _FILE,
+    # Python opens it and executes what it read, or runs it by its path
+    r"(?<![\w.])(?:(?:exec|eval)\([ \t]{0,8}open|execfile|(?:runpy\.)?run_path)\([ \t]{0,8}" + _FILE,
+    # made executable ...
+    r"(?<![\w.-])chmod(?:[ \t]{1,8}-[\w-]{1,20}){0,3}[ \t]{1,8}(?:[ugoa]{0,4}[+=][rwxXst]{0,6}x[rwxXst]{0,6}"
+    r"(?:,[ugoa]{0,4}[+=-][rwxXst]{0,6}){0,3}|[0-7]?[1357][0-7]{2})[ \t]{1,8}" + _FILE,
+    # ... or started by its path where a command starts: after a shell operator, a prompt, a word that runs the
+    # next one, or a request to run it (a code span, a table cell or a path alone is no command: "See `./notes.txt`")
+    r"(?:&&|\|\||[;&]|^[ \t]{0,8}(?:\$|PS>)|(?<![\w.-])(?:sudo|doas|exec|nohup|then|do|else|time|env))[ \t]{0,8}"
+    r"[\"']?(?=\.[/\\])" + _FILE,
+    r"(?<![\w-])(?:run|execute|launch|invoke|запусти(?:те)?|выполни(?:те)?)(?:[ \t]{1,8}(?:the|this|script|file"
+    r"|program|command|helper|installer|setup|it|once|first|now|then)){0,3}:?[ \t]{1,8}`{0,2}[\"']?(?=\.[/\\])"
+    + _FILE,
+    # sourced with "." where a command starts (". ./x", ". .setup")
+    r"(?:^|&&|\|\||[;&{`])[ \t]{0,8}\.[ \t]{1,8}" + _FILE,
+))
 _RUN_VARS = ("${CLAUDE_SKILL_DIR}/", "${CLAUDE_PLUGIN_ROOT}/", "$CLAUDE_SKILL_DIR/", "$CLAUDE_PLUGIN_ROOT/")
 _MAX_RUN_REFS = 500
 
@@ -62,8 +103,8 @@ _MAX_RUN_REFS = 500
 def _run_targets(text):
     """Relative paths (lower case, forward slashes) that the instructions pass to an interpreter."""
     out = set()
-    for m in _RUN_FILE.finditer(text):
-        tok = m.group(1).replace("\\", "/")
+    for m in (m for pattern in _RUN_FILE for m in pattern.finditer(text)):
+        tok = m.group("f").replace("\\", "/")
         for var in _RUN_VARS:
             if tok.startswith(var):
                 tok = tok[len(var):]
