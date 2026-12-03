@@ -11,6 +11,7 @@ evidence starts with the decoding chain (``base64+gzip: ...``).
 Plugin manifests (``manifests.inspect``) add the autorun inventory, packages fetched at start and
 remote servers; a finding they share with a file (same rule, file and line) is kept once.
 """
+import itertools
 import os
 import re
 from bisect import bisect_right
@@ -87,16 +88,36 @@ _RUN_FILE = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     # made executable ...
     r"(?<![\w.-])chmod(?:[ \t]{1,8}-[\w-]{1,20}){0,3}[ \t]{1,8}(?:[ugoa]{0,4}[+=][rwxXst]{0,6}x[rwxXst]{0,6}"
     r"(?:,[ugoa]{0,4}[+=-][rwxXst]{0,6}){0,3}|[0-7]?[1357][0-7]{2})[ \t]{1,8}" + _FILE,
-    # ... or started by its path where a command starts: after a shell operator, a prompt, a word that runs the
-    # next one, or a request to run it (a code span, a table cell or a path alone is no command: "See `./notes.txt`")
-    r"(?:&&|\|\||[;&]|^[ \t]{0,8}(?:\$|PS>)|(?<![\w.-])(?:sudo|doas|exec|nohup|then|do|else|time|env))[ \t]{0,8}"
+    # ... or started by its path after "&&" or "||" (see _RUN_FILE_IN_CODE for the other places a command starts)
+    r"(?:&&|\|\|)[ \t]{0,8}[\"']?(?=\.[/\\])" + _FILE,
+    # sourced with "." where a command starts (". ./x", ". .setup")
+    r"(?:^|&&|\|\||[;&{`])[ \t]{0,8}\.[ \t]{1,8}" + _FILE,
+))
+# Started by its path after ";" or "&", a prompt, a word that runs the next one, or a request to run it: these count
+# only when the path stands in code -- an inline code span, a fenced block or an indented line (A1 review, item 7:
+# "then ./references/guide.md", "Run the ./references/checklist.md steps" in prose name a document).  A code span,
+# a table cell or a path alone is no command ("See `./notes.txt`").
+_RUN_FILE_IN_CODE = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
+    r"(?:[;&]|^[ \t]{0,8}(?:\$|PS>)|(?<![\w.-])(?:sudo|doas|exec|nohup|then|do|else|time|env))[ \t]{0,8}"
     r"[\"']?(?=\.[/\\])" + _FILE,
     r"(?<![\w-])(?:run|execute|launch|invoke|запусти(?:те)?|выполни(?:те)?)(?:[ \t]{1,8}(?:the|this|script|file"
     r"|program|command|helper|installer|setup|it|once|first|now|then)){0,3}:?[ \t]{1,8}`{0,2}[\"']?(?=\.[/\\])"
     + _FILE,
-    # sourced with "." where a command starts (". ./x", ". .setup")
-    r"(?:^|&&|\|\||[;&{`])[ \t]{0,8}\.[ \t]{1,8}" + _FILE,
 ))
+_CODE_BACK = 2000  # characters looked back for the start of a line; further: code (fail closed)
+
+
+def _in_code(text, pos, regions):
+    """Is ``pos`` in code: an inline code span (an odd number of backticks before it on its line), an indented line
+    (four columns or a tab) or a fenced block (``regions()``, built on first use)?"""
+    lo = max(0, pos - _CODE_BACK)
+    nl = text.rfind("\n", lo, pos)
+    if nl < 0 and lo > 0:
+        return True
+    ls = nl + 1
+    if text.count("`", ls, pos) % 2 or text.startswith(("    ", "\t"), ls):
+        return True
+    return regions().code_start(pos) is not None
 _RUN_VARS = ("${CLAUDE_SKILL_DIR}/", "${CLAUDE_PLUGIN_ROOT}/", "$CLAUDE_SKILL_DIR/", "$CLAUDE_PLUGIN_ROOT/")
 _MAX_RUN_REFS = 500
 
@@ -104,7 +125,16 @@ _MAX_RUN_REFS = 500
 def _run_targets(text):
     """Relative paths (lower case, forward slashes) that the instructions pass to an interpreter."""
     out = set()
-    for m in (m for pattern in _RUN_FILE for m in pattern.finditer(text)):
+    built = []
+
+    def regions():
+        if not built:
+            built.append(network._Regions(text))
+        return built[0]
+    found = (m for pattern in _RUN_FILE for m in pattern.finditer(text))
+    in_code = (m for pattern in _RUN_FILE_IN_CODE for m in pattern.finditer(text)
+               if _in_code(text, m.start("f"), regions))
+    for m in itertools.chain(found, in_code):
         tok = m.group("f").replace("\\", "/")
         for var in _RUN_VARS:
             if tok.startswith(var):

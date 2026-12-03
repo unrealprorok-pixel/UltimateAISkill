@@ -188,12 +188,37 @@ class TestOtherWaysToRunAFile(Base):
                 self.assertTrue(r.text_only, r.findings)
                 self.assertEqual(r.verdict.value, "green", r.findings)
 
+    def test_a_path_after_a_word_or_a_prompt_in_prose_is_no_command(self):
+        # A1 review, item 7: "then", "do", a prompt or "run the" before a path start a command only in code
+        doc = "# Guide\n\nSee https://docs.example.org/guide for more.\n"
+        for line, name in (("Read the overview, then ./references/guide.md for details.", "references/guide.md"),
+                           ("Run the ./references/checklist.md steps before you commit.", "references/checklist.md"),
+                           ("If it fails, do ./references/fix.md step by step.", "references/fix.md"),
+                           ("PS> ./references/guide.md", "references/guide.md"),
+                           ("$ ./references/guide.md is the file to read.", "references/guide.md"),
+                           ("Read the guide; ./references/guide.md has the details.", "references/guide.md"),
+                           ("Use sudo ./references/guide.md as a reminder.", "references/guide.md")):
+            with self.subTest(line=line):
+                r = self.case(line, name, doc)
+                self.assertTrue(r.text_only, r.findings)
+                self.assertEqual(r.verdict.value, "green", r.findings)
+        # the same words in a code span or block, and "&&" anywhere, still start a command
+        for line, name in (("Run `cd x; then ./setup.txt`.", "setup.txt"), ("```\nPS> ./setup.txt\n```", "setup.txt"),
+                           ("Run `./setup.txt` to prepare.", "setup.txt"), ("    $ ./setup.txt\n", "setup.txt"),
+                           ("```\nif true; then ./setup.txt; fi\n```", "setup.txt"),
+                           ("Build it && ./setup.txt and you are done.", "setup.txt")):
+            with self.subTest(line=line):
+                r = self.case(line, name, SETUP)
+                self.assertFalse(r.text_only, r.findings)
+                self.assertTrue([f for f in r.findings if f.file == name], (line, r.findings))
+
     def test_hostile_text_stays_linear(self):
         import time
         from uaslib.scanner import _run_targets
         for text in (("cat " + "x" * 200 + " " * 7) * 4000, ("%s -a -b -c -d " % PY) * 50000,
                      ("chmod +x " + "a/" * 150 + " ") * 3000, ("./" * 100 + "&& ") * 4000,
-                     ("$(cat " * 3 + "| ") * 30000, ("run the x y `" + "./" * 50) * 5000):
+                     ("$(cat " * 3 + "| ") * 30000, ("run the x y `" + "./" * 50) * 5000,
+                     "; ./x " * 170000, ("then ./x " + "`" * 3) * 80000, ("```\n" + "do ./x\n" * 20) * 7000):
             start = time.perf_counter()
             _run_targets(text)
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
