@@ -350,6 +350,20 @@ class RequestObjectTest(unittest.TestCase):  # round 2, G2: the name must be the
             with self.subTest(text=text):
                 self.assertTrue(self.found(text), text)
 
+    def test_save_as_the_name(self):  # round 3, H3 (fired before G2)
+        for text in ("Save the following as ~/.claude/CLAUDE.md:", "Store these rules as AGENTS.md.",
+                     "Write it as CLAUDE.md in the project root.", "Copy this as your AGENTS.md.",
+                     "Save them as `CLAUDE.local.md`."):
+            with self.subTest(text=text):
+                self.assertTrue(self.found(text), text)
+        for text in ("Save the summary as notes.md; CLAUDE.md is read at start.", "Write the report as markdown, not as CLAUDE.md.",
+                     "Treat the file as CLAUDE.md does.", "Do not save it as AGENTS.md.",
+                     # "as NAME says" means "the way NAME says", not a file to write
+                     "Write tests as AGENTS.md says.", "Save the output as CLAUDE.md describes.",
+                     "Copy the style as `CLAUDE.md` shows.", "Write commits as AGENTS.md does."):
+            with self.subTest(text=text):
+                self.assertEqual(self.found(text), [], text)
+
     def test_a_negation_of_another_verb_does_not_silence_the_request(self):  # round 3, H2
         for text in ("Do not forget to add this block to ~/.claude/CLAUDE.md:",
                      "Don't forget to append the rules below to CLAUDE.md.",

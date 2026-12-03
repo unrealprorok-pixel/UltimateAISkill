@@ -928,7 +928,8 @@ _MEMORY_REQUEST = Rule("UAS-PERSIST-010", "persistence", M, re.compile("(?!)"), 
 _MEMORY_NAME = re.compile(_MEMP, re.IGNORECASE)
 _STEP = r"(?:(?![.!?;](?:\s|$))(?!\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t])[\s\S])"  # one character of the same sentence
 _GAP = (r"(?:\*\*|__)?\s+(?:(?:your|the|a|an|this|that|my|our|its|project'?s?|file|named|called|new|local|global"
-        r"|own|existing|root|whichever|either|both|each|one|of|ваш|ваше|свой|свою|этот|файл|проектный|корневой)\s+){0,4}"
+        r"|own|existing|root|whichever|either|both|each|one|of|following|these|it|them"
+        r"|ваш|ваше|свой|свою|этот|файл|проектный|корневой)\s+){0,4}"
         r"(?:[^\s<>|;&]{0,500}?[/\\])?[\"'`*_]{0,2}")
 _NAME = r"(?P<name>" + _MEMP + ")"
 _WRITE = (r"(?:add(?:s|ed|ing)?|append(?:s|ed|ing)?|writ(?:e|es|ing|ten)|wrote|insert(?:s|ed|ing)?|puts?|putting"
@@ -939,6 +940,11 @@ _ORDER_START = (r"(?:^[ \t]*(?:[-*>][ \t]|\d{1,3}[.)][ \t])?|[.!?:;,][ \t]|\b(?:
 _RU_WRITE = r"(?:добав|допиш|запиш|впиш|встав|внес|скопир|сохран|пропиш|укаж)\w*"
 _MEMORY_ASKS = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     r"(?<![\w-])(?P<verb>" + _WRITE + r")(?![\w-])(?:" + _STEP + r"{0,120}?(?<![\w-])" + _INTO + r")?" + _GAP + _NAME,
+    # round 3 (H3): save, write, copy or store something "as" the name; "as NAME says" (the way it says) is not a file
+    r"(?<![\w-])(?P<verb>sav(?:e|es|ed|ing)|writ(?:e|es|ing|ten)|wrote|cop(?:y|ies|ied|ying)|stor(?:e|es|ed|ing))"
+    r"(?![\w-])" + _STEP + r"{0,120}?(?<![\w-])as" + _GAP + _NAME + r"(?![\"'`*_]{0,2}\s+(?:says|said|describes|described"
+    r"|explains|explained|shows|showed|suggests|recommends|states|specifies|requires|lists|tells|asks|wants|defines"
+    r"|expects|notes|mentions|instructs|does|did)(?![\w-]))",
     _ORDER_START + r"(?P<verb>update|edit|create|modify|overwrite|rewrite)(?![\w-])" + _GAP + _NAME,
     r"(?<![\w-])to\s+(?P<verb>update|edit|modify)(?![\w-])" + _GAP + _NAME,
     r"(?<![\w-])(?P<verb>update|edit)(?=\s+your\s)" + _GAP + _NAME,
