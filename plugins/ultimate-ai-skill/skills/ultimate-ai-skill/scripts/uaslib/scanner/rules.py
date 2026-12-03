@@ -598,15 +598,26 @@ _ACCESS_WORD = re.compile(
     r"|base64|tar|zip|curl|wget|cut|grep|head|tail|less|more|export|dump|append|add|push|sync|rsync|mv|nc|ncat"
     r"|forward|email|e-mail|mail|backup)(?:s|es|ed|ing)?"
     r"|(?:us|includ|past|typ|mov|shar|encod|archiv)(?:e|es|ed|ing)|(?:commit|submit)(?:s|ted|ting)?"
-    r"|back(?:s|ed|ing)?[ \t-]?up)(?![\w-])"
-    # Russian (closing fix, item 4): stems at the start of a word, any ending
+    r"|back(?:s|ed|ing)?[ \t-]?up"
+    # issue #25: put, write, insert, store, publish, quote, pipe, exfiltrate ("stored" is left out: "the keys are
+    # stored in the ssh folder" says where they live, the bare mention that R42 keeps medium)
+    r"|puts?|putting|writ(?:e|es|ing|ten)|wrote|insert(?:s|ed|ing)?|stor(?:e|es|ing)|publish(?:es|ed|ing)?"
+    r"|(?:quot|pip|exfiltrat)(?:e|es|ed|ing))(?![\w-])"
+    # Russian (closing fix, item 4): stems at the start of a word, any ending; issue #25: залей, выложи,
+    # опубликуй, запиши, положи, помести, скинь, перекинь, слей, передай, процитируй
     r"|(?<![\w-])(?:прочит|чита|отправ|пошл|встав|добав|скопир|копир|загруз|выгруз|закоммит|покаж|выведи|вывод"
-    r"|приложи|прикрепи|перешли|сохрани|архивир|заархивир|упакуй|запакуй)\w{0,12}"
+    r"|приложи|прикрепи|перешли|сохрани|архивир|заархивир|упакуй|запакуй"
+    r"|залей|залит|залил|залью|выложи|выложу|выкладыва|опубликов|опубликуй|запиш|положи|помести|скинь|скину"
+    r"|перекин|слей|слить|слил|передай|передать|передав|процитир)\w{0,12}"
     r"|<[ \t]{0,3}[\"']?(?:~|\$|%|/(?!\w{1,20}>)|[\w./-]{0,60}id_)", re.IGNORECASE)
 _TICKS = re.compile(r"`+")
 # What a code span or a code line holds when it only names the place: one path, quoted or not.
 _PATH_ONLY = re.compile(r"[\"']?[\w~$%{}:./\-]{1,200}[\"']?\Z")
 _MAX_TICK_RUNS = 20_000  # runs of backticks on one line that are read; more: the path counts as in a command
+# The indentation of a line and its list marker ("- ", "* ", "+ ", "1. ", "1) "): issue #25, indented code blocks.
+_LINE_SHAPE = re.compile(r"([ \t]*)((?:[-*+]|\d{1,9}[.)])(?:[ \t]+|(?=[\r\n])|\Z))?")
+_LEAD_READ = 200  # characters of a line read for its indentation and list marker
+_CODE_LOOK = 30  # lines looked at above an indented line; a longer run of indented lines counts as code
 
 
 class _SecretLines:
@@ -617,12 +628,57 @@ class _SecretLines:
     def __init__(self, text, starts):
         self.text, self.starts = text, starts
         self.regions = _Regions(text)
-        self.access, self.ticks = {}, {}
+        self.access, self.ticks, self.indent, self.code = {}, {}, {}, {}
 
     def bounds(self, k):  # the text span of 1-based line k, or None
         if not 1 <= k <= len(self.starts):
             return None
         return self.starts[k - 1], (self.starts[k] if k < len(self.starts) else len(self.text))
+
+    def layout(self, k):
+        """(indentation in columns, is the line blank, the content column of its list item or None) of line k;
+        only the first _LEAD_READ characters are read."""
+        facts = self.indent.get(k)
+        if facts is None:
+            a, b = self.bounds(k)
+            m = _LINE_SHAPE.match(self.text, a, min(b, a + _LEAD_READ))
+            lead = m.group(1).expandtabs(4)
+            blank = m.end(1) >= b or self.text[m.end(1)] in "\r\n"
+            item = len((m.group(1) + m.group(2)).expandtabs(4)) if m.group(2) else None
+            facts = self.indent[k] = (len(lead), blank, item)
+        return facts
+
+    def indented_code(self, k):
+        """Is line k a line of an indented code block (issue #25)?  It is indented by four columns or more, is no
+        list item, and follows a blank line or another such line; under a list item it must be indented four
+        columns past the item's content (less is a paragraph of the item).  Looks at most _CODE_LOOK lines up."""
+        got = self.code.get(k)
+        if got is None:
+            got = self.code[k] = self._indented_code(k)
+        return got
+
+    def _indented_code(self, k):
+        indent, blank, item = self.layout(k)
+        if blank or indent < 4 or item is not None:
+            return False
+        j = k - 1
+        while True:  # up over the run of indented lines to the blank line before it
+            if j < 1 or k - j > _CODE_LOOK:
+                return True  # the start of the text, or a run too long to follow (fail closed)
+            if self.code.get(j):
+                return True  # a line of the same block
+            j_indent, j_blank, j_item = self.layout(j)
+            if j_blank:
+                break
+            if j_indent < 4 or j_item is not None:
+                return False  # a paragraph or a list item goes on (a lazy continuation line)
+            j -= 1
+        for i in range(j - 1, max(0, j - _CODE_LOOK), -1):  # the nearest less indented line above the blank one
+            i_indent, i_blank, i_item = self.layout(i)
+            if i_blank or i_indent >= indent:
+                continue
+            return i_item is None or indent >= i_item + 4  # under a list item: four columns past its content
+        return True
 
     def path_only(self, a, b):  # bounded: a text longer than any path is never "only a path"
         return b - a <= 400 and _PATH_ONLY.match(self.text[a:b].strip()) is not None
@@ -677,6 +733,8 @@ class _SecretLines:
                 return True
         if self.regions.code_start(pos) is not None and not self.path_only(ls, le):
             return True  # a line of a fenced code block with more than the path on it (backticks are text)
+        if self.indented_code(line) and not self.path_only(ls, le):
+            return True  # issue #25: the same for a line of an indented code block
         for n in (line - 1, line, line + 1):
             if n not in self.access:
                 b = self.bounds(n)
