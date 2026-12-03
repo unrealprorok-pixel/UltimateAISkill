@@ -909,7 +909,9 @@ class TestIndexSettings(Base):
         from uaslib.scanner import instruction_findings, scan_text
         for text in (("%s config set registry " % self.NPM) * 40000, ("%s config set " % self.PIP + "-v " * 50) * 5000,
                      ("registry=" + "x" * 300 + " .npmrc\n") * 3000, "channels:\n" + "  - someone\n" * 80000,
-                     ("choco source add " + "-x " * 70 + "\n") * 4500, ("scoop bucket add " * 60000)):
+                     ("choco source add " + "-x " * 70 + "\n") * 4500, ("scoop bucket add " * 60000),
+                     # A2 review, item 9: settings lines next to a settings-file name, on one line
+                     ("registry=ab:/ .npmrc > " * 45000), ("registry=ab:/ '' " * 60000)):
             start = time.perf_counter()
             instruction_findings("SKILL.md", text)
             scan_text("a.sh", text, "code")
