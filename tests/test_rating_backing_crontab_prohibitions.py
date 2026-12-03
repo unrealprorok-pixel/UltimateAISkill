@@ -75,6 +75,35 @@ class CrontabInstall(unittest.TestCase):
                      "A %s is a table of scheduled jobs. Use `%s -l` to see it." % (CRON, CRON)):
             self.assertEqual(self.hit(text, "instructions"), [], text)
 
+    def test_a_file_named_without_a_path_is_installed_too(self):  # issue #6
+        for text in (CRON + " mycron", "sudo " + CRON + " mycron", CRON + " -u root mycron", CRON + ' "$JOBS"',
+                     CRON + " $JOBS", "make jobs && " + CRON + " mycron", CRON + " mycron && echo ok",
+                     "if true; then " + CRON + " mycron; fi", "x=1; " + CRON + " 'my-jobs'", "  " + CRON + " mycron"):
+            with self.subTest(text=text):
+                self.assertEqual(self.hit(text, "code"), ["critical"])
+        for text in ("Run `%s mycron` once." % CRON, "Then:\n\n```\n%s mycron\n```" % CRON,
+                     "Then:\n\n    %s mycron" % CRON, "Then:\n\n```\n$ %s mycron\n```" % CRON,
+                     "Then `sudo %s jobs`." % CRON):
+            with self.subTest(text=text):
+                self.assertEqual(self.hit(text, "instructions"), ["critical"])
+
+    def test_a_word_after_the_name_in_prose_or_a_listing_stays_quiet(self):  # issue #6
+        for text in ("Check the `%s` entries." % CRON, "Crontab files are plain text.", "See `%s(5)`." % CRON,
+                     "Use %s mycron to install it." % CRON, "Then `%s -r`." % CRON, "Then `%s -u root -l`." % CRON,
+                     "%s entries are listed below and explained." % CRON):
+            with self.subTest(text=text):
+                self.assertEqual(self.hit(text, "instructions"), [])
+
+    def test_hostile_text_stays_linear(self):  # issue #6
+        import time
+        for text in (("; " + CRON + " ") * 120000, (CRON + " " + "x" * 200 + " ") * 4000,
+                     ("`" + CRON + " a" * 40 + "\n") * 10000):
+            start = time.perf_counter()
+            scan_text("a.sh", text, "code")
+            scan_text("a.md", text, "instructions")
+            # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
+            self.assertLess(time.perf_counter() - start, 15.0)
+
 
 class ForbiddenCommands(unittest.TestCase):
     """A prohibition does not silence a command finding (last round N1: the R42b silencing is reverted).

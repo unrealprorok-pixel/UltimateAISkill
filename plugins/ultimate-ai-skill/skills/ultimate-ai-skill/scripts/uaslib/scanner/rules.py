@@ -272,6 +272,12 @@ RULES = (
           # a crontab installed from a file: the argument is a path (a slash, a dot, ~ or a variable), so
           # "the crontab entries" and the listing form stay quiet
           r"|\bcrontab\s(?:-u\s[\w.-]{1,40}\s)?[\"']?(?!-)(?!(?:e\.g|i\.e|etc)\b)[\w~$(){}-]{0,80}[/.][\w./~$(){}-]{0,120}"
+          # issue #6: a file named without a path ("mycron", "$JOBS") where a command starts (a line, a code span,
+          # after a shell operator, a prompt, sudo, then or do) and as the last word of the command; the program
+          # word in lower case only, so a sentence that starts with the word stays prose
+          r"|(?:^|[;&|(`{]|\$\(|\b(?:then|do|else)\s)\s{0,3}(?:(?:\$|PS>)\s)?(?:sudo\s(?:-u\s[\w.-]{1,40}\s)?)?"
+          r"(?-i:cronta[b])\s(?:-u\s[\w.-]{1,40}\s)?[\"']?(?!-)[\w~$(){}@%+=:,.-]{1,120}[\"']?"
+          r"(?=[ \t]{0,3}(?:$|[;&|)`#]))"
           r"|\bschtasks\b[^\n]{0,30}/create|\bsystemctl\s{1,20}(?:--user\s{1,20})?enable\b"
           r"|Library" + _SEP + r"LaunchAgent[s]|Library" + _SEP + r"LaunchDaemon[s]"
           r"|\blaunchctl\s{1,20}(?:load|bootstrap)\b|\.config/autostar[t]"
