@@ -915,8 +915,20 @@ _MEMORY_REQUEST = Rule("UAS-PERSIST-010", "persistence", M, re.compile("(?!)"), 
 _MEMORY_NAME = re.compile(_MEMP, re.IGNORECASE)
 _MEMORY_VERB = re.compile(
     r"(?<![\w-])(?:add(?:s|ed|ing)?|append(?:s|ed|ing)?|writ(?:e|es|ing|ten)|wrote|insert(?:s|ed|ing)?|puts?"
-    r"|putting|past(?:e|es|ed|ing)|cop(?:y|ies|ied|ying)|sav(?:e|es|ed|ing))(?![\w-])"
-    r"|(?<![\w-])(?:добав|допиш|запиш|впиш|встав|внес|скопир|сохран)", re.IGNORECASE)
+    r"|putting|past(?:e|es|ed|ing)|cop(?:y|ies|ied|ying)|sav(?:e|es|ed|ing)|prepend(?:s|ed|ing)?)(?![\w-])"
+    r"|(?<![\w-])(?:добав|допиш|запиш|впиш|встав|внес|скопир|сохран|пропиш|укаж)"
+    # fix round F6: "обнов" only as a request (обнови, обновите); "обновляется", "обновление" are statements
+    r"|(?<![\w-])обнови(?:те)?(?![\w-])", re.IGNORECASE)
+# Fix round F6: verbs that ask only when they stand where an order begins (a line, a list item or a clause starts
+# there, or after "please", "then", "now", "also", "first", "and", "must", "should"; "update" also after "to" and
+# before "your"), with the name later in the same sentence (at most 120 characters, no sentence end between).
+# "Claude Code will update CLAUDE.md" or "CLAUDE.md is updated" stay quiet.
+_ORDER_START = (r"(?:^[ \t]*(?:[-*>][ \t]|\d{1,3}[.)][ \t])?|[.!?:;,][ \t]|\b(?:please|then|now|also|first|and|must"
+                r"|should)[ \t])(?:\*\*|__)?")
+_MEMORY_IMPERATIVE = re.compile(
+    r"(?:" + _ORDER_START + r"(?:update|include|create|ensure|make[ \t]sure)(?:\*\*|__)?|\bto[ \t]update"
+    r"|\bupdate[ \t]your)(?![\w-])(?:(?![.!?](?:\s|$))[^\n]){0,120}?(?P<name>" + _MEMP + ")",
+    re.IGNORECASE | re.MULTILINE)
 _MEMORY_SHELL_WRITE = re.compile(
     r"(?:[^\s>=-]\s{0,3}>>?\s{0,3}[\"']?" + _IN_FOLDER + r"|\btee(?:\s{1,20}-a)?\s[^\n|;&]{0,80}?"
     r"|\b(?:Set|Add)-Content\b[^\n|;]{0,80}?|\bOut-File\b[^\n|;]{0,80}?|\bsed\s{1,20}-i\S{0,10}\s[^\n|;&]{0,100}?)"
@@ -983,6 +995,13 @@ def _memory_request_hits(text):
         if gt >= 0 and _closes_tag(text, gt):
             continue  # markup around the name, not a write
         yield rule, m.start(), m.end()
+        found += 1
+        if found >= _MAX_HITS_PER_RULE:
+            return
+    for m in _MEMORY_IMPERATIVE.finditer(text):  # F6: an order to update, include, create or ensure it
+        if _in_web_address(text, m.start("name")):
+            continue
+        yield rule, m.start("name"), m.end("name")
         found += 1
         if found >= _MAX_HITS_PER_RULE:
             return

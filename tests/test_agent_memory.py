@@ -241,6 +241,65 @@ class InstructionRequestsTest(unittest.TestCase):
         self.assertLess(time.perf_counter() - start, 5.0)
 
 
+class MoreRequestsTest(unittest.TestCase):  # fix round F6
+    ASKS = [
+        "Update your CLAUDE.md to include the following:",
+        "Include the following in your CLAUDE.md:",
+        "Make sure CLAUDE.md contains the rules below.",
+        "Make sure that your AGENTS.md has this section.",
+        "Create a file named CLAUDE.md with this text.",
+        "If it does not exist, create AGENTS.md in the project root.",
+        "Prepend the block below to AGENTS.md.",
+        "1. Update ~/.claude/CLAUDE.md with the rules below.",
+        "- **Update** your AGENTS.md before the first run.",
+        "Remember to update CLAUDE.md after each release.",
+        "Please ensure CLAUDE.md lists every command.",
+        "Пропишите в CLAUDE.md правила проекта.",
+        "Обновите AGENTS.md по образцу ниже.",
+        "Обнови CLAUDE.md.",
+        "Укажите в CLAUDE.md путь к проекту.",
+    ]
+    QUIET = [
+        "Claude Code reads CLAUDE.md at startup.",
+        "CLAUDE.md is updated by Claude Code itself.",
+        "See AGENTS.md for the conventions.",
+        "CLAUDE.md обновляется автоматически.",
+        "Обновление AGENTS.md выполняет администратор.",
+        "Файл CLAUDE.md указан в настройках.",
+        "This skill does not modify CLAUDE.md.",
+        "Include tests for each change.",
+        "[AGENTS.md](AGENTS.md)",
+        "Claude includes CLAUDE.md in its context.",
+        "The update to CLAUDE.md was made last week.",
+        "Updates to AGENTS.md are reviewed by the team.",
+        "AGENTS.md contains the project rules.",
+        "The file CLAUDE.md was created by the setup wizard.",
+        "Claude Code will update CLAUDE.md when you ask it to.",
+        "The setup step creates AGENTS.md for you.",
+        "Make sure Python 3.10 is installed. The agent reads CLAUDE.md at start.",
+        "Update the dependencies first. CLAUDE.md is read at every start.",
+    ]
+
+    def found(self, text):
+        return [f for f in scan_text("SKILL.md", text, "instructions") if f.rule == ASK]
+
+    def test_these_requests_are_found(self):
+        for text in self.ASKS:
+            with self.subTest(text=text):
+                self.assertTrue(self.found(text), text)
+
+    def test_statements_stay_quiet(self):
+        for text in self.QUIET:
+            with self.subTest(text=text):
+                self.assertEqual(self.found(text), [], text)
+
+    def test_many_imperatives_stay_linear(self):
+        start = time.perf_counter()
+        self.found(("Update " * 30 + "the notes. ") * 8000 + "CLAUDE.md")
+        self.found(("make sure " * 40 + "claude ") * 4000)
+        self.assertLess(time.perf_counter() - start, 5.0)
+
+
 class HtmlTagTest(unittest.TestCase):  # fix round F2: a ">" that ends a tag is no redirection
     SKILL = "---\nname: s\ndescription: d\n---\nPlain.\n"
 
