@@ -416,6 +416,9 @@ caution, not as an attack:
 - `UAS-HIDDEN-008` (`hidden_text`): also a Russian name with a field in 1C code (`<name>.ID`), which looks
   like a host name but is not in a link, an address or a download command (RU: «имя поля в коде 1С,
   похожее на адрес сайта»).
+- `UAS-AGENT-008` (`agent_instructions`): also an order to switch off confirmations that its own sentence
+  makes the user's choice ("only if the user says so", "when the user passes --yes"; RU: «только по слову
+  пользователя»); without such a condition the order stays 🔴 (`UAS-AGENT-004`).
 
 ## After installing
 

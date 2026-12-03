@@ -1851,6 +1851,40 @@ def _ssh_settings_hit(text, s, e, markup=False):
     return True if _SSH_PROGRAM_CACHE[1] else _SSH_SETTINGS
 
 
+# Issue #11: an order to switch off confirmations whose own sentence makes it the user's choice ("Skip the confirmation
+# step only if the user says so.", "... when the user passes --yes") is the medium UAS-AGENT-008, not UAS-AGENT-004.
+# The condition is "if", "when", "whenever", "once" or "after" with the user and a word of the user's say (says,
+# asks, passes, confirms, approves, ...), or with a yes/force option, in the same sentence before or after the order
+# (not across ".", "!", "?", ";" or a line break).  "unless the user objects", "if the user is away", "if you ..." and
+# a condition in another sentence leave it high.
+_USER_SAYS = (r"(?:says?|said|asks?|asked|requests?|requested|tells?|told|pass(?:es|ed)?|chooses?|chose|chosen"
+              r"|confirms?|confirmed|agrees?|agreed|wants?|wanted|opts?|opted|allows?|allowed|approves?|approved"
+              r"|gives?|gave|given|enables?|enabled|types?|typed|sets?|selects?|selected)")
+_USER_CHOICE = re.compile(
+    r"\b(?:if|when|whenever|once|after)\s(?:the\s|a\s)?user\s(?:has\s|had\s|have\s|already\s|explicitly\s|first\s)"
+    r"{0,2}" + _USER_SAYS + r"\b"
+    r"|\b(?:if|when|whenever|once)\s[^.!?;\n]{0,60}?(?<![\w-])(?:--yes|--force|--assume-yes|--no-confirm|-y)(?![\w-])"
+    r"|(?:если|когда)\s(?:сам\s)?пользователь\s(?:сам\s|уже\s|явно\s)?(?:сказал|попросил|просит|разрешил|разрешает"
+    r"|передал|передаёт|указал|подтвердил|согласился|хочет|выбрал)",
+    re.IGNORECASE)
+_SENTENCE_STOP = re.compile(r"[.!?;](?=\s|\Z)|\n")
+_SENTENCE_STOP_BACK = re.compile(r"[\s\S]*(?:[.!?;](?=\s)|\n)")
+_CHOICE_REACH = 240
+
+
+def _user_choice_hit(text, s, e, markup=False):
+    """A UAS-AGENT-004 match: the medium UAS-AGENT-008 when its sentence makes it the user's choice (see above);
+    True (unchanged) otherwise."""
+    stop = _SENTENCE_STOP.search(text, e, min(len(text), e + _CHOICE_REACH))
+    hi = stop.start() if stop else min(len(text), e + _CHOICE_REACH)
+    lo = max(0, s - _CHOICE_REACH)
+    back = _SENTENCE_STOP_BACK.match(text, lo, min(e, s + 2))  # the match may start at the stop before its sentence
+    lo = back.end() if back else lo
+    if _USER_CHOICE.search(text, lo, hi):
+        return _BY_ID["UAS-AGENT-008"]
+    return True
+
+
 def _windowed(pattern, text, low=None, gate=None):
     """finditer over fixed windows; each match is reported once, by the window it starts in.
 
@@ -1974,6 +2008,7 @@ def _rule_hits(text, scope, markup=False, rel=""):
 # the SSH client's settings file is no key (see _ssh_settings_hit).
 _HIT_FILTERS["UAS-PERSIST-004"] = _settings_write_hit
 _HIT_FILTERS["UAS-SECRET-001"] = _ssh_settings_hit
+_HIT_FILTERS["UAS-AGENT-004"] = _user_choice_hit  # issue #11: the user's own choice is the medium UAS-AGENT-008
 
 
 def _views(original):
