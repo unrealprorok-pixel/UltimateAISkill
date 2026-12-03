@@ -16,7 +16,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from unittest import mock
 
-from tests.helpers import GH_API, SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc
+from tests.helpers import GH_API, SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc, skills_sh_listed, temp_uas_home
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import categories, popularity  # noqa: E402
@@ -186,9 +186,11 @@ class MetaProvenTest(unittest.TestCase):
     def check(self, owner, repo, stars, installs=None):
         routes = github_routes(owner, repo, {"SKILL.md": "---\nname: xl\ndescription: d\n---\nPlain.\n"})
         routes["%s/repos/%s/%s" % (GH_API, owner, repo)]["stargazers_count"] = stars
-        return quick_check(parse_target("https://github.com/%s/%s" % (owner, repo)), GitHub(FakeHttp(routes)),
-                           official_list=load_official(), popular=None, official_marketplace_index={}, now=NOW,
-                           installs=installs)
+        with temp_uas_home():
+            if installs is not None:  # the skills.sh count the list read (issue #15)
+                skills_sh_listed(owner, repo, repo, installs)
+            return quick_check(parse_target("https://github.com/%s/%s" % (owner, repo)), GitHub(FakeHttp(routes)),
+                               official_list=load_official(), popular=None, official_marketplace_index={}, now=NOW)
 
     def test_meta_says_whether_it_is_proven(self):
         self.assertIs(self.check("acme", "xl", 5)["proven"], True)

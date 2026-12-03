@@ -244,6 +244,16 @@ class HttpTest(unittest.TestCase):
         self.assertNotIn("authorization", [k.lower() for k in new.unredirected_hdrs])
         self.assertIn("user-agent", [k.lower() for k in new.headers])
 
+    def test_redirect_to_an_address_with_userinfo_is_refused(self):
+        # issue #22 (review): a redirect target with a name, a password or an escaped "@" is never followed
+        for newurl in ("https://user:pw@evil.example/", "https://user@evil.example/x", "https://@evil.example/",
+                       "https://user%40evil.example/x", "https://evil.example%2Fx/", "https://a%2540b.example/"):
+            with self.subTest(newurl=newurl):
+                with self.assertRaises(HttpError) as cm:
+                    self._redirect(uhttp._SafeRedirect(), newurl)
+                self.assertEqual(cm.exception.status, 302)
+        self.assertIsNotNone(self._redirect(uhttp._SafeRedirect(), "https://codeload.github.com/a/b?x=a@b%40"))
+
     def test_redirect_to_api_github_keeps_authorization(self):
         new = self._redirect(uhttp._SafeRedirect(), "https://api.github.com/other")
         keys = [k.lower() for k in list(new.headers) + list(new.unredirected_hdrs)]
@@ -271,6 +281,145 @@ class HttpTest(unittest.TestCase):
         h.get_text(self.url("/b"))
         self.assertEqual(len(slept), 1)
         self.assertAlmostEqual(slept[0], 7.0, places=3)
+
+
+class HttpCacheTest(unittest.TestCase):
+    """Issue #20: the day cache is written atomically, a cached body is checked (size first) before it is
+    used, and a stamp from the future, or one that is not a finite number, is stale."""
+
+    URL = "https://example.com/x"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cache = Path(self.tmp.name) / "cache"
+        self.clock = [1_000_000.0]
+        self.http = Http(cache_dir=self.cache, user_agent="UltimateAISkill/0.1.0 (+x)", github_token=None,
+                         min_interval={}, now=lambda: self.clock[0])
+
+    def paths(self):
+        return self.http._cache_paths(self.URL)
+
+    def meta(self):
+        return json.loads(self.paths()[1].read_text(encoding="utf-8"))
+
+    def set_meta(self, **kw):
+        self.paths()[1].write_text(json.dumps(dict(self.meta(), **kw)), encoding="utf-8")
+
+    def test_a_fresh_entry_is_served(self):
+        self.http._cache_write(self.URL, b"body")
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"body")
+        self.clock[0] += 86399
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"body")
+        self.clock[0] += 1
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_a_stamp_from_the_future_is_stale(self):
+        self.http._cache_write(self.URL, b"body")
+        for ahead in (1, 3600, 10 ** 9):
+            with self.subTest(ahead=ahead):
+                self.set_meta(fetched_at=self.clock[0] + ahead)
+                self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_a_stamp_that_is_not_a_finite_number_is_stale(self):
+        # the meta of a real write (size and digest right), with only its stamp replaced as raw JSON
+        self.http._cache_write(self.URL, b"body")
+        _body, meta = self.paths()
+        good = json.loads(meta.read_text(encoding="utf-8"))
+        self.assertEqual(set(good), {"url", "fetched_at", "size", "sha256"})
+
+        def stamp(raw):
+            meta.write_text(json.dumps(dict(good, fetched_at="@STAMP@")).replace('"@STAMP@"', raw), encoding="utf-8")
+
+        stamp(repr(self.clock[0] - 10))  # positive control: a finite stamp of ten seconds ago is served
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"body")
+        stamp(str(int(self.clock[0])))  # an integer stamp is a number too
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"body")
+        for raw in ("NaN", "Infinity", "-Infinity", "true", "false", '"1000000"', "null", "[]", "1" + "0" * 400):
+            with self.subTest(raw=raw):
+                stamp(raw)
+                self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_a_torn_or_swapped_body_is_not_served(self):
+        self.http._cache_write(self.URL, b"0123456789")
+        body, _meta = self.paths()
+        body.write_bytes(b"01234")  # cut short, as by a crash in the middle of an old-style write
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+        body.write_bytes(b"0123456789" + b"tail")  # longer than recorded
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+        body.write_bytes(b"9876543210")  # same length, other bytes: another answer's body
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_an_entry_without_its_size_is_stale(self):
+        body, meta = self.paths()
+        self.cache.mkdir(parents=True)
+        body.write_bytes(b"old style")
+        meta.write_text(json.dumps({"url": self.URL, "fetched_at": self.clock[0]}), encoding="utf-8")
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_the_size_is_checked_before_the_body_is_read(self):
+        self.http._cache_write(self.URL, b"x" * 1000)
+        body, _meta = self.paths()
+        opened = []
+        real_open = open
+
+        def spy(file, *a, **k):
+            opened.append(Path(file).name)
+            return real_open(file, *a, **k)
+
+        with mock.patch.object(uhttp, "open", spy, create=True):
+            self.assertIsNone(self.http._cache_read(self.URL, 999))  # over the caller's limit: not opened
+            self.assertNotIn(body.name, opened)
+            body.write_bytes(b"x" * 5000)  # larger than the meta says: not opened either
+            self.assertIsNone(self.http._cache_read(self.URL, 10 ** 6))
+            self.assertNotIn(body.name, opened)
+
+    def test_a_huge_meta_file_is_not_read_whole(self):
+        _body, meta = self.paths()
+        self.http._cache_write(self.URL, b"body")
+        meta.write_text('{"url": "%s", "fetched_at": %r, "size": 4, "pad": "%s"}'
+                        % (self.URL, self.clock[0], "p" * (uhttp.CACHE_META_MAX_BYTES + 10)), encoding="utf-8")
+        self.assertIsNone(self.http._cache_read(self.URL, 100))
+
+    def test_writes_go_through_a_temporary_file_and_replace(self):
+        self.http._cache_write(self.URL, b"first")
+        replaced = []
+        real = os.replace
+
+        def spy(src, dst):
+            replaced.append((Path(src).parent, Path(dst).name))
+            return real(src, dst)
+
+        with mock.patch.object(uhttp.os, "replace", spy):
+            self.http._cache_write(self.URL, b"second")
+        body, meta = self.paths()
+        self.assertEqual(sorted(name for _d, name in replaced), sorted([body.name, meta.name]))
+        self.assertTrue(all(d == self.cache for d, _n in replaced))  # the same folder: a rename, not a copy
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"second")
+        self.assertEqual(sorted(p.name for p in self.cache.iterdir()), sorted([body.name, meta.name]))
+
+    def test_a_failed_write_leaves_no_temporary_file_and_no_wrong_answer(self):
+        self.http._cache_write(self.URL, b"first")
+        with mock.patch.object(uhttp.os, "replace", side_effect=OSError("disk full")):
+            self.http._cache_write(self.URL, b"second!")  # a cache: the failure is swallowed
+        body, meta = self.paths()
+        self.assertEqual(sorted(p.name for p in self.cache.iterdir()), sorted([body.name, meta.name]))
+        self.assertEqual(self.http._cache_read(self.URL, 100), b"first")
+
+    def test_a_failure_between_body_and_meta_never_serves_the_wrong_body(self):
+        self.http._cache_write(self.URL, b"first")
+        real, calls = os.replace, []
+
+        def body_only(src, dst):  # the body is replaced, then the meta write fails
+            calls.append(dst)
+            if len(calls) > 1:
+                raise OSError("disk full")
+            return real(src, dst)
+
+        with mock.patch.object(uhttp.os, "replace", body_only):
+            self.http._cache_write(self.URL, b"second")
+        self.assertIn(self.http._cache_read(self.URL, 100), (None, b"second"))
+        self.assertEqual(len(list(self.cache.iterdir())), 2)
 
 
 class DefaultHttpTest(unittest.TestCase):
@@ -342,6 +491,50 @@ class HttpsOnlyTest(unittest.TestCase):
                     with self.subTest(url=url, kw=kw), self.assertRaises(HttpError):
                         self.http.get_bytes(url, **kw)
         self.assertEqual(opened, [])
+
+    def test_an_address_with_userinfo_is_refused_before_any_request(self):
+        # issue #22: a name or password before the host is never sent anywhere, on https or plain http
+        opened = []
+        local = Http(cache_dir=Path(self.tmp.name) / "cache", user_agent="UltimateAISkill/0.1.0 (+x)",
+                     github_token=None, min_interval={}, plain_http_hosts=("127.0.0.1",))
+        urls = ("https://user@example.com/x", "https://user:pw@example.com/x", "https://:@example.com/x",
+                "https://@example.com/x", "https://user@api.github.com/repos/a/b", "HTTPS://u@Example.com/x",
+                "https://a@b@example.com/x", "https://user%40x@example.com/x")
+        for h in (self.http, local):
+            with mock.patch.object(h._opener, "open", side_effect=lambda *a, **k: opened.append(a)), \
+                    mock.patch.object(h._opener_no_redirect, "open", side_effect=lambda *a, **k: opened.append(a)):
+                for url in urls + ("http://u@127.0.0.1:8080/x", "http://u:p@127.0.0.1/x"):
+                    for kw in ({}, {"use_cache": False}, {"follow_redirects": False}):
+                        with self.subTest(url=url, kw=kw), self.assertRaises(HttpError):
+                            h.get_bytes(url, **kw)
+        self.assertEqual(opened, [])
+
+    def test_a_cached_answer_for_an_address_with_userinfo_is_not_served(self):
+        url = "https://user@example.com/x"
+        self.http._cache_write(url, b"poisoned")
+        with self.assertRaises(HttpError):
+            self.http.get_bytes(url)
+
+    def test_a_percent_sign_in_the_host_part_is_refused(self):
+        # issue #22 (review): "%40" is an escaped "@"; no address of ours has "%" before the path
+        for url in ("https://user%40evil.com/x", "https://evil.com%2F@x/", "https://example.com%3A443/x",
+                    "https://%65xample.com/x"):
+            with self.subTest(url=url), self.assertRaises(HttpError):
+                self.http._require_https(url)
+        self.http._require_https("https://example.com/a%40b?c=%41")  # in the path or query: allowed
+
+    def test_an_address_that_is_not_text_is_an_http_error(self):
+        # review: the base raised HttpError for these, never TypeError
+        for url in (None, b"https://example.com/x", b"https://u@example.com/x", 5, ["https://example.com/"],
+                    bytearray(b"https://example.com/x")):
+            for kw in ({}, {"use_cache": False}):
+                with self.subTest(url=url, kw=kw), self.assertRaises(HttpError):
+                    self.http.get_bytes(url, **kw)
+
+    def test_a_plain_address_and_a_port_still_pass(self):
+        for url in ("https://example.com/x", "https://example.com:8443/x?a=b@c", "https://example.com/a@b"):
+            with self.subTest(url=url):
+                self.http._require_https(url)  # no exception: "@" in the path or query is not userinfo
 
     def test_a_cached_answer_of_another_scheme_is_not_served(self):
         url = "http://example.com/x"

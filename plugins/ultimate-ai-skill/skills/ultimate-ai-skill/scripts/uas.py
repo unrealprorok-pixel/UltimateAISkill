@@ -263,9 +263,10 @@ def cmd_search(args) -> None:
         # other services' ratings: asked for the first MAX_SEARCH_RATINGS candidates only (two requests each, cached)
         state["rated"] = state.get("rated", 0) + 1
         rated = http if state["rated"] <= MAX_SEARCH_RATINGS else None
+        # R40 counts skills.sh installs only, looked up as meta and fetch look them up (issue #15): the
+        # merged count of the list (the largest of any catalog) never stands in for them
         return quick.quick_check(target, gh, official_list=lst, popular=popular,
-                                 official_marketplace_index=state.get("index", {}), third_party_http=rated,
-                                 installs=c.installs)  # the count the catalog already gave (R40)
+                                 official_marketplace_index=state.get("index", {}), third_party_http=rated)
 
     # Main sources and the eight community marketplaces are asked together (one answer, ranked together).
     # The six curated READMEs only add a flag. Marketplace files and READMEs come from the raw host through

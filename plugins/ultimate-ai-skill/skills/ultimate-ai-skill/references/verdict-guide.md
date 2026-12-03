@@ -322,7 +322,9 @@ ready phrase to copy.
 
 `author` in `meta`, `fetch` and `scan`: `login`, `age_days`, `stars`, `installs`, `state`. The state is
 measured, never taken from the candidate's text; unknown data gives `neither`, and a local folder has
-no author.
+no author. `installs` is the skill's skills.sh count only, the same in a list's quick check, `meta` and
+`fetch`: the count the list read from its skills.sh page that day, otherwise the page itself. Another
+catalog's count (downloads, stars) never stands in for it, so a list's `installs` can be larger.
 
 | state | when | effect |
 |---|---|---|
@@ -522,6 +524,8 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `not_implemented_kind` | Removing this kind is not supported yet. Say so. |
 | `unsafe_path` | A link, junction or unexpected folder sits where something would be written or deleted. Nothing was changed. Ask the user to look at that folder themselves; do not work around it. |
 | `ledger_corrupt` | The install ledger (`installed.json` in `uas_home`) is damaged. Nothing is installed or removed until the user fixes or moves it; do not edit or delete it yourself. |
+| `ledger_busy` | Another install or removal is running and holds the ledger's lock. Nothing was changed. Wait until it finishes, then run the command once more; do not delete `installed.json.lock`. |
+| `ledger_unavailable` | The ledger's lock file (`installed.json.lock` in `uas_home`) cannot be opened: the folder is read-only, or something other than a file sits there. Nothing was changed. Show the message; the user fixes the folder. |
 
 **Failures while installing or uninstalling**
 

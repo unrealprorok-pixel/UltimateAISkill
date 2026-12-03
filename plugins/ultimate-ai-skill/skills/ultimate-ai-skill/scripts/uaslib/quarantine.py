@@ -555,7 +555,7 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
                 created = gh.user_created_at(info.owner_login)
             except Exception:  # not known: the author is then neither new nor established
                 created = None
-            author = quick.author_history(third_party_http, owner, name, sub.rsplit("/", 1)[-1] if sub else name,
+            author = quick.author_history(third_party_http, owner, name, quick.skills_sh_slug(ref.subpath, sub, name),
                                           info.owner_login, quick._age_days(created, datetime.now(timezone.utc)),
                                           info.stars)
         source = "https://github.com/%s/%s/tree/%s%s" % (owner, name, sha, "/" + sub if sub else "")

@@ -28,7 +28,8 @@ from pathlib import Path
 
 from .install_checks import (check_ours, check_parents, checked_quarantine, hash_or_none, named_exactly,
                              quarantine_meta, real_dest, red_override, skill_name, stored_verdict, unsafe)
-from .ledger import APP_DIRS, InstallError, Ledger, LedgerEntry, skills_dir, valid_name  # noqa: F401
+from .ledger import (APP_DIRS, InstallError, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove,  # noqa: F401
+                     skills_dir, valid_name)
 from .models import Verdict
 from .paths import user_home
 from .procrun import Runner, batch_safe, is_batch  # noqa: F401  (re-exported)
@@ -258,6 +259,7 @@ def _left_behind(step: _Step, trash) -> list:
     return out
 
 
+@holding_lock  # issue #21: parallel runs never interleave between reading and writing the ledger
 def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str | None",
                   ledger: Ledger) -> dict:
     meta, fdir, thash = checked_quarantine(qid)
@@ -314,6 +316,7 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
 
 
 # ---- uninstall -----------------------------------------------------------------------------------
+@holding_lock_to_remove
 def uninstall_skill(name: str, *, ledger: Ledger) -> dict:
     """Remove every recorded copy of ``name`` and its ledger entry; all copies are checked first."""
     if not valid_name(name):

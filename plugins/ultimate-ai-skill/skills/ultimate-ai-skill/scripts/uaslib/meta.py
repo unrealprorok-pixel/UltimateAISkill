@@ -700,15 +700,28 @@ def _file_findings(entries, sub, files, kind) -> list:
     return out
 
 
-def author_history(http, owner: str, repo: str, skill: str, login, age_days, stars, installs=None) -> dict:
-    """The author's measured history (``verdict.author_record``). ``installs``: the skills.sh count when
-    the caller already has it; otherwise the skill's page is asked once, and only when the answer could
-    change the state (an old account without the stars, or a young one with few)."""
+def skills_sh_slug(asked: str, located: str, repo: str) -> str:
+    """The skill's name on skills.sh, the same for the quick check and the deep check (issue #15): a skill
+    asked for by its name (a skills.sh link, ``--skill``) keeps that name even when its folder is named
+    otherwise; a folder or file link gives the folder found; no path, the repository's name."""
+    name = (asked or "").strip("/")
+    if name and "/" not in name and located and located.rsplit("/", 1)[-1] != name:
+        return name
+    if located:
+        return located.rstrip("/").rsplit("/", 1)[-1]
+    return repo
+
+
+def author_history(http, owner: str, repo: str, skill: str, login, age_days, stars) -> dict:
+    """The author's measured history (``verdict.author_record``). Its installs come from ``skill_installs``
+    only: the count the skills.sh cache holds (what the list read), else the skill's page, which is asked
+    only when the answer could change the state (an old account without the stars, or a young one with
+    few). The quick check and the deep check both come here, with the same ``skill`` (``skills_sh_slug``),
+    so they see the same count (issue #15); no caller can put another catalog's count in its place."""
+    from .search.providers_skills_sh import skill_installs
     could_matter = isinstance(age_days, int) and isinstance(stars, int) and (
         age_days > ESTABLISHED_DAYS and stars <= ESTABLISHED_STARS or age_days < NEW_DAYS and stars < NEW_STARS)
-    if installs is None and http is not None and could_matter:
-        from .search.providers_skills_sh import skill_installs
-        installs = skill_installs(http, owner, repo, skill or repo)
+    installs = skill_installs(http if could_matter else None, owner, repo, skill or repo)
     return author_record(login, age_days, stars, installs, aggregator=is_aggregator(owner, repo))
 
 
@@ -802,7 +815,7 @@ def _plugin_ref(target, official_list) -> dict:
 
 
 def quick_check(target, gh, *, official_list=None, popular=None, official_marketplace_index=None,
-                now: datetime | None = None, third_party_http=None, installs=None) -> dict:
+                now: datetime | None = None, third_party_http=None) -> dict:
     """The quick check of a GitHub target or a plugin reference, with the fields of the CLI table.
 
     ``popular``: None (the data file), ``typosquat.load_popular()``'s (names, brands), or names only.
@@ -884,10 +897,10 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
     alternative = (index.get("%s/%s" % (ref.full.lower(), sub.lower())) if sub else None) or index.get(ref.full.lower())
     out.update(official_alternative=alternative, findings=findings)
     inv = out["inventory"]
-    author = author_history(third_party_http, ref.owner, ref.repo, sub or asked, info.owner_login, age, info.stars,
-                            installs)
+    author = author_history(third_party_http, ref.owner, ref.repo, skills_sh_slug(ref.subpath, sub, ref.repo),
+                            info.owner_login, age, info.stars)
     out["author"] = author
-    # R49: proven by what meta knows (the installs the caller gave or skills.sh told, the repository's own stars);
+    # R49: proven by what meta knows (the skills.sh installs of author_history, the repository's own stars);
     # a direct link is never hidden, this only says whether it is new or little-known
     out["proven"] = popularity.proven(installs=author.get("installs"), stars=info.stars, owner=ref.owner,
                                       repo=ref.repo) is True

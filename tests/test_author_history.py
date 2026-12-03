@@ -8,7 +8,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, FakeHttp, github_routes, load_cli, make_tree, run_cli_inproc
+from tests.helpers import (SCRIPTS, FakeHttp, github_routes, load_cli, make_tree, run_cli_inproc, skills_sh_listed,
+                           temp_uas_home)
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import explain, quarantine, scanner  # noqa: E402
@@ -135,13 +136,16 @@ class ScanTest(unittest.TestCase):
 
 class QuickCheckTest(unittest.TestCase):
     def check(self, files, *, age, stars, owner="acme", repo="tools", installs=None, http_routes=None):
+        """``installs``: the skills.sh count the list read (issue #15: the one place an author's installs come from)."""
         routes = github_routes(owner, repo, files, user_created=created(age))
         routes["https://api.github.com/repos/%s/%s" % (owner, repo)]["stargazers_count"] = stars
         routes.update(http_routes or {})
         self.http = FakeHttp(routes)
-        return quick_check(parse_target("https://github.com/%s/%s" % (owner, repo)), GitHub(self.http),
-                           official_list=load_official(), popular=None, official_marketplace_index={}, now=NOW,
-                           installs=installs)
+        with temp_uas_home():
+            if installs is not None:
+                skills_sh_listed(owner, repo, repo, installs)
+            return quick_check(parse_target("https://github.com/%s/%s" % (owner, repo)), GitHub(self.http),
+                               official_list=load_official(), popular=None, official_marketplace_index={}, now=NOW)
 
     def test_new_author_text_only_is_yellow_with_the_reason(self):
         res = self.check({"SKILL.md": TEXT}, age=20, stars=2)

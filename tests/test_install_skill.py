@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import (SCRIPTS, FakeRunner, load_cli, make_dir_link, make_tree, remove_dir_link,
-                           run_cli, run_cli_inproc)
+from tests.helpers import (SCRIPTS, FakeRunner, ledger_lock_code, ledger_locked_elsewhere, load_cli, make_dir_link,
+                           make_tree, remove_dir_link, run_cli, run_cli_inproc)
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import installer, paths, quarantine, safefs  # noqa: E402
@@ -894,6 +894,50 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(code, 127)
         self.assertTrue(err)
         self.assertEqual(r.which(sys.executable) is not None, True)
+
+
+class LedgerLockHeldTest(_Base):
+    """Issue #21: an install or a removal holds the ledger's lock from its first read to its last write,
+    so a parallel run cannot read the ledger in between and lose this run's entry."""
+
+    def probe_while(self, module, name):
+        """Patch ``module.name`` so that, when it runs, the ledger's lock is checked to be taken."""
+        real, seen = getattr(module, name), []
+
+        def wrapped(*a, **kw):
+            seen.append(ledger_lock_code(self.L.path))  # another thread cannot take it
+            return real(*a, **kw)
+
+        patcher = mock.patch.object(module, name, wrapped)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return seen
+
+    def test_install_and_uninstall_hold_the_lock(self):
+        seen = self.probe_while(installer, "_plan")  # after the ledger is read, before it is written
+        self.install(self.make_q(), [CLAUDE, CODEX])
+        self.assertEqual(seen, ["ledger_busy"])
+        seen = self.probe_while(installer, "check_parents")
+        uninstall_skill("xl", ledger=self.L)
+        self.assertEqual(seen, ["ledger_busy", "ledger_busy"])
+        self.assertIsNone(ledger_lock_code(self.L.path))  # released afterwards
+
+    def test_a_busy_ledger_refuses_before_anything_is_copied(self):
+        qid = self.make_q()
+        with ledger_locked_elsewhere(self.L.path):
+            self.L.lock_wait = 0.2
+            self.refused("ledger_busy", self.install, qid)
+        self.assertFalse((self.home / ".claude/skills/xl").exists())
+        self.assertIsNone(self.L.get("xl"))
+
+    def test_uninstalling_with_nothing_recorded_creates_nothing(self):
+        # review: neither the uas home nor the lock file appears for a name that is not installed
+        self.assertFalse(self.uas.exists())
+        for name, code in (("xl", "not_installed"), ("../x", "invalid_name")):
+            with self.subTest(name=name):
+                self.refused(code, installer.uninstall, name, runner=FakeRunner(), ledger=self.L)
+                self.refused(code, uninstall_skill, name, ledger=self.L)
+        self.assertFalse(self.uas.exists())
 
 
 if __name__ == "__main__":

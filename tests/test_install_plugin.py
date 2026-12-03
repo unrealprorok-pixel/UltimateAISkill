@@ -14,8 +14,8 @@ import unittest
 from pathlib import Path, PurePosixPath
 from unittest import mock
 
-from tests.helpers import (ROOT, SCRIPTS, FakeRunner, load_cli, make_dir_link, make_tree, remove_dir_link,
-                           run_cli_inproc)
+from tests.helpers import (ROOT, SCRIPTS, FakeRunner, ledger_lock_code, ledger_locked_elsewhere, load_cli,
+                           make_dir_link, make_tree, remove_dir_link, run_cli_inproc)
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import installer, paths, plugin_installer, procrun, quarantine  # noqa: E402
@@ -1310,6 +1310,39 @@ class CliTest(_Base):
         with mock.patch.object(plugin_installer, "rename", busy):
             code, out = self.cli(FakeRunner(found=BOTH_CLIS), "uninstall", "xl")
         self.assertEqual((code, out["error"]["code"]), (1, "uninstall_partial"))
+
+
+class PluginLedgerLockTest(_Base):
+    """Issue #21: a plugin install or removal holds the ledger's lock throughout (the local marketplace's
+    manifests are rebuilt from the ledger too)."""
+
+    def test_install_and_uninstall_hold_the_lock(self):
+        real, seen = plugin_installer._listed, []
+
+        def wrapped(ledger):
+            seen.append(ledger_lock_code(self.L.path))  # another thread cannot take it
+            return real(ledger)
+
+        with mock.patch.object(plugin_installer, "_listed", wrapped):
+            self.install(self.make_q())
+            uninstall_plugin("xl", runner=FakeRunner(found=BOTH_CLIS), ledger=self.L)
+        self.assertEqual(seen, ["ledger_busy", "ledger_busy"])
+        self.assertIsNone(self.L.get("xl"))
+
+    def test_a_busy_ledger_refuses_before_anything_is_copied(self):
+        qid = self.make_q()
+        with ledger_locked_elsewhere(self.L.path):
+            self.L.lock_wait = 0.2
+            self.refused("ledger_busy", self.install, qid)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.runner.calls, [])
+
+    def test_uninstalling_with_nothing_recorded_creates_nothing(self):
+        self.assertFalse(self.uas.exists())
+        for name, code in (("xl", "not_installed"), ("../x", "invalid_name")):
+            with self.subTest(name=name):
+                self.refused(code, uninstall_plugin, name, runner=FakeRunner(), ledger=self.L)
+        self.assertFalse(self.uas.exists())
 
 
 if __name__ == "__main__":

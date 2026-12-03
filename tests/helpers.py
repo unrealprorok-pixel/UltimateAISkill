@@ -1,9 +1,12 @@
+import contextlib
 import io
 import json
 import os
 import subprocess
 import sys
 import tarfile
+import threading
+import unittest
 import zipfile
 from pathlib import Path
 
@@ -98,6 +101,88 @@ def check_fast(testcase, fn, baseline, label=""):
         elapsed = min(elapsed, best_time(fn, runs=2))
     testcase.assertLess(elapsed, limit, "%s took %.2f s; limit %.2f s (%d x baseline %.3f s)"
                         % (label, elapsed, limit, PERF_FACTOR, baseline))
+
+
+# Issue #26: a hostile-input timing test that scans dozens of 1 MB samples takes 10-30 s. Such a test is
+# marked with ``slow_test``: it stays in the one-command suite (CI runs it, and so does a plain local
+# run), and a developer may skip it for a quick local run with UAS_SKIP_SLOW_TESTS=1. Its inputs keep
+# their full size on purpose: several scanner budgets switch to their fallback path only near 1 MB, so a
+# smaller input would no longer check those paths.
+SKIP_SLOW_ENV = "UAS_SKIP_SLOW_TESTS"
+
+
+def slow_test(fn):
+    """Mark ``fn`` as a slow timing test: run by default, skipped when UAS_SKIP_SLOW_TESTS is 1."""
+    fn.slow_test = True
+    return unittest.skipIf(os.environ.get(SKIP_SLOW_ENV) == "1",
+                           "slow hostile-input timing test, skipped because %s=1" % SKIP_SLOW_ENV)(fn)
+
+
+@contextlib.contextmanager
+def temp_uas_home():
+    """A temporary UAS_HOME (and UAS_USER_HOME) for the block: nothing of the real home is read or written."""
+    import tempfile
+    from unittest import mock
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / "user").mkdir()
+        with mock.patch.dict(os.environ, {"UAS_HOME": str(Path(td) / "home"), "UAS_USER_HOME": str(Path(td) / "user")}):
+            yield Path(td)
+
+
+def skills_sh_listed(owner, repo, skill, installs):
+    """Record a skills.sh install count as the list leaves it (the skills.sh cache of the current UAS_HOME):
+    the place the quick check and the deep check take an author's installs from (issue #15)."""
+    from uaslib.search.providers_skills_sh import DescriptionCache
+    cache = DescriptionCache()
+    cache.set_installs(("%s/%s/%s" % (owner, repo, skill)).lower(), installs)
+    cache.save()
+
+
+# Issue #21: the install ledger's lock is re-entrant within one thread (for any Ledger of the same file), so
+# a test that needs it taken by "someone else" takes it in another thread.
+@contextlib.contextmanager
+def ledger_locked_elsewhere(path):
+    """The lock of the install ledger at ``path``, held by another thread until the block ends."""
+    from uaslib.ledger import Ledger
+    taken, done, errors = threading.Event(), threading.Event(), []
+
+    def hold():
+        try:
+            with Ledger(path).locked():
+                taken.set()
+                done.wait(60)
+        except BaseException as e:  # reported in the test's own thread
+            errors.append(e)
+            taken.set()
+
+    thread = threading.Thread(target=hold, daemon=True)
+    thread.start()
+    taken.wait(60)
+    if errors:
+        raise errors[0]
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join(60)
+
+
+def ledger_lock_code(path):
+    """The InstallError code another thread gets when it tries the ledger's lock without waiting (None: free)."""
+    from uaslib.ledger import InstallError, Ledger
+    out = []
+
+    def probe():
+        try:
+            with Ledger(path, lock_wait=0).locked():
+                out.append(None)
+        except InstallError as e:
+            out.append(e.code)
+
+    thread = threading.Thread(target=probe)
+    thread.start()
+    thread.join(60)
+    return out[0]
 
 
 def make_zip(files, *, encrypted=(), compression=zipfile.ZIP_DEFLATED):
