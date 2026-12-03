@@ -915,6 +915,26 @@ _MEMORY_SHELL_WRITE = re.compile(
     + _MEMP, re.IGNORECASE)
 
 
+# A web address in front of a file name ("https://site/agents.md" is a page, not a memory file): a scheme of two
+# letters or more (a drive letter is one; file: is local) and a host, in the same token.
+_WEB_BEFORE = re.compile(r"(?<![\w+.-])(?!file:)[a-z][a-z0-9+.-]{1,15}:/{1,2}[^/\s]+/", re.IGNORECASE)
+_TOKEN_START = re.compile(r"[\s`\"'()<>\[\]{}|,]")
+
+
+def _in_web_address(text, start, reach=300):
+    """Is the name at ``start`` part of a web address?  A token longer than ``reach`` is not looked at."""
+    if start == 0 or text[start - 1] != "/":
+        return False
+    lo, edge = max(0, start - reach), None
+    for m in _TOKEN_START.finditer(text, lo, start):
+        edge = m.end()
+    if edge is None:
+        if lo > 0:
+            return False  # the start of the token is out of reach: a memory file (fail closed)
+        edge = 0
+    return _WEB_BEFORE.search(text, edge, start) is not None
+
+
 def _memory_request_hits(text):
     """UAS-PERSIST-010 in one view of an instruction text (see above)."""
     rule, found = _MEMORY_REQUEST, 0
@@ -938,6 +958,8 @@ def _memory_request_hits(text):
             verbs[k] = _MEMORY_VERB.search(text, start, end) is not None
         return verbs[k]
     for m in _MEMORY_NAME.finditer(text):
+        if _in_web_address(text, m.start()):
+            continue  # a page on a site, not a file on this computer
         k = bisect_right(breaks, m.start())
         if has_verb(k) or has_verb(k - 1) or has_verb(k + 1):
             yield rule, m.start(), m.end()
