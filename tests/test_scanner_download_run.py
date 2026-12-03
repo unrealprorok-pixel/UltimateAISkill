@@ -780,7 +780,8 @@ class TestIndexSettings(Base):
                 "conda config --add channels someone", "mamba config --prepend channels %s" % m,
                 "conda config --set channel_alias %s" % m, "gem sources --add %s" % m,
                 "choco source add -n=mine -s=%s" % m, "choco source add --name mine --source %s" % m,
-                "winget source add --name mine %s" % m, "conda config --add channels pytorch"]
+                "winget source add --name mine %s" % m, "conda config --add channels pytorch",
+                "%s config --global set registry %s" % (self.NPM, m)]
 
     def narrow_commands(self):  # A2 review, item 4: the medium UAS-PKG-021
         m = self.MIRROR
@@ -1219,6 +1220,11 @@ class TestQuotedCommandInASentence(Base):
                 self.expect(body, "high", "UAS-PKG-011")
         self.expect('Run "%s some-tool@1.2.3".' % n, "medium", "UAS-PKG-012")
         self.expect('Type "%s install fancy-formatter".' % self.PIP, "medium", "UAS-PKG-016")
+        # A2 review, optional forms: emphasis, brackets, a glued dash or ellipsis
+        for body in ('Then run *"%s some-tool"*.' % n, "Then run **%s some-tool**." % n, "Then run [%s some-tool]." % n,
+                     'Then run "%s some-tool"—it is quick.' % n, 'Then run "%s some-tool"…' % n):
+            with self.subTest(body=body):
+                self.expect(body, "high", "UAS-PKG-011")
 
     def test_quoted_words_that_name_no_package_stay_quiet(self):
         for body in ('The "%s" command is a runner.' % self.NPX, 'Say "npm is great".', '"%s" is a runner.' % self.NPX,

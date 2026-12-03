@@ -82,7 +82,8 @@ _VALUE = r"[\"']?(?P<val>[^\s\"'`;&|)]{1,300})"
 # (pattern, ecosystem): each pattern has the group "val", the index it sets
 _COMMANDS = tuple((re.compile(p, re.IGNORECASE), eco) for p, eco in (
     # npm, pnpm, yarn: "config set" (or "set") of a registry, a scoped registry or yarn's npmRegistryServer
-    (r"(?<![\w./-])(?:np[m]|pnp[m]|yar[n])(?:\.cmd|\.exe)?[\"']?[ \t]{1,3}(?:config[ \t]{1,3})?set[ \t]{1,3}"
+    (r"(?<![\w./-])(?:np[m]|pnp[m]|yar[n])(?:\.cmd|\.exe)?[\"']?[ \t]{1,3}"
+     r"(?:config[ \t]{1,3}(?:(?:-g|--global|--location[= ]\w{1,10})[ \t]{1,3}){0,2})?set[ \t]{1,3}"
      r"(?:(?:-g|--global|--location[= ]\w{1,10}|-L[ \t]{1,3}\w{1,10})[ \t]{1,3}){0,3}"
      r"[\"']?(?P<scope>@[\w.-]{1,100}:|npmScopes\.[\w.-]{1,100}\.)?(?:registry|npmRegistryServer)[\"']?"
      r"(?:[ \t]{0,3}=[ \t]{0,3}|[ \t]{1,3})" + _VALUE, "npm"),

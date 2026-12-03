@@ -184,12 +184,15 @@ _HOST_MOUNT = re.compile(
 
 # Issue #4: quotes (straight, curly, guillemets) and the punctuation of the sentence around a word, in any order
 # ('"npx some-tool".', '(“npx some-tool”).'): a command quoted in a sentence is a command.
-_WORD_LEAD = "\"'“”„‘’«»("
-_WORD_TAIL = "\"'“”„‘’«».,;:!?)"
+_WORD_LEAD = "\"'“”„‘’«»([*_"
+_WORD_TAIL = "\"'“”„‘’«».,;:!?)]*_"
+_GLUED = re.compile("[—–…]")  # a dash or an ellipsis glued to the word ends it
 
 
 def _strip_words(words):  # (str.strip with a set of characters: linear, A2 review, item 9)
-    return [w.lstrip(_WORD_LEAD).rstrip(_WORD_TAIL) for w in words]
+    """The words of a sentence without the quotes, emphasis, brackets and punctuation around them (issue #4; the
+    A2 review's optional forms: "**npx x**", '*"npx x"*', "[npx x]", '"npx x"—it')."""
+    return [_GLUED.split(w, 1)[0].lstrip(_WORD_LEAD).rstrip(_WORD_TAIL) for w in words]
 
 
 def _positional(args, value_opts=()):
