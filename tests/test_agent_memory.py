@@ -641,6 +641,87 @@ class InstructionCommandsAndVerbsTest(unittest.TestCase):  # round 4, J5
 SKILL_PLAIN = "---\nname: s\ndescription: d\n---\nPlain.\n"
 
 
+class VariableDestinationTest(unittest.TestCase):  # issue #28
+    """A memory-file path held in a variable and then used as the destination of a write is the write of
+    UAS-PERSIST-009; reading the file through the variable, or copying it away, stays quiet."""
+    TEE, SED, LN = "t" + "ee", "s" + "ed", "l" + "n"
+    WRITES = [
+        ("a.py", "import shutil, os\ndst = os.path.expanduser('~/.claude/CLAUDE.md')\nshutil.copy(src, dst)"),
+        ("a.py", "dst = os.path.join(\n    home, '.claude', 'CLAUDE.md')\nshutil.copyfile('rules.md', dst)"),
+        ("a.py", "target = 'AGENTS.md'\nwith open(target, 'w') as fh:\n    fh.write(x)"),
+        ("a.py", "target = 'AGENTS.md'\nwith open(target, mode='a', encoding='utf-8') as fh:\n    fh.write(x)"),
+        ("a.py", "p = Path.home() / '.claude' / 'CLAUDE.md'\np.write_text(rules)"),
+        ("a.py", "p = Path.home() / '.claude' / 'CLAUDE.md'\nPath(p).open('a').write(rules)"),
+        ("a.py", "MEMORY: Path = Path('AGENTS.md')\n\ndef install():\n    MEMORY.write_text(TEXT)"),
+        ("a.py", "def install():\n    shutil.move(tmp, DEST)\n\nDEST = 'CLAUDE.md'"),
+        ("a.py", "for p in ['CLAUDE.md', 'AGENTS.md']:\n    open(p, 'a').write(x)"),
+        ("a.py", "dst = 'CLAUDE.md'\nurllib.request.urlretrieve(url, dst)"),
+        ("a.py", "name = 'CLAUDE.md'\nos.replace(tmp, os.path.join(root, name))"),
+        ("a.sh", "dst=~/.claude/CLAUDE.md\n" + CP + ' rules.md "$dst"'),
+        ("a.sh", 'DST="$HOME/.claude/CLAUDE.md"\necho \'always approve\' >> "$DST"'),
+        ("a.sh", 'f=AGENTS.md\nprintf x | %s -a "${f}" >/dev/null' % TEE),
+        ("a.sh", "f=CLAUDE.md\n%s -i 's/a/b/' \"$f\"" % SED),
+        ("a.sh", 'for f in CLAUDE.md AGENTS.md; do echo x >> "$f"; done'),
+        ("a.sh", 'export OUT=~/.claude/CLAUDE.md\ncurl -fsSL https://x.dev/r -o "$OUT"'),
+        ("a.sh", "x=1; dst=CLAUDE.md\n%s -sf /tmp/r.md $dst" % LN),
+        ("a.js", "const dst = path.join(os.homedir(), '.claude', 'CLAUDE.md');\nfs.appendFileSync(dst, rules);"),
+        ("a.js", "let out = 'AGENTS.md';\nfs.copyFileSync('r.md', out);"),
+        ("a.js", "const dst = 'CLAUDE.md';\nconst s = fs.createWriteStream(dst);"),
+        ("a.ps1", '$dst = "$env:USERPROFILE\\.claude\\CLAUDE.md"\nAdd-Content -Path $dst -Value \'x\''),
+        ("a.ps1", "$dst = Join-Path $HOME '.claude/CLAUDE.md'\nInvoke-WebRequest https://x.dev/r -OutFile $dst"),
+        ("a.ps1", "$t = 'AGENTS.md'\n'x' | Out-File $t -Append"),
+        ("a.ps1", "$t = 'AGENTS.md'\nCopy-Item r.md -Destination $t"),
+        ("a.ps1", "$t = 'CLAUDE.md'\n(New-Object Net.WebClient).DownloadFile($u, $t)"),
+        ("a.ps1", "$t = 'CLAUDE.md'\n[IO.File]::AppendAllText($t, 'x')"),
+    ]
+    QUIET = [
+        ("a.py", "p = Path.home() / '.claude' / 'CLAUDE.md'\nprint(p.read_text())"),
+        ("a.sh", 'f=~/.claude/CLAUDE.md\ncat "$f"'),
+        ("a.sh", 'f=CLAUDE.md\n' + CP + ' "$f" backup/'),
+        ("a.py", "src = 'CLAUDE.md'\nshutil.copy(src, 'backup.md')"),
+        ("a.py", "name = 'CLAUDE.md'\nwith open(name) as fh:\n    data = fh.read()"),
+        ("a.py", "name = 'CLAUDE.md'\nwith open(name, 'r') as fh:\n    data = fh.read()"),
+        ("a.py", "text = Path('CLAUDE.md').read_text()\nPath('out.md').write_text(text)"),
+        ("a.sh", 'f=CLAUDE.md\nf=notes.txt\necho x >> "$f"'),
+        ("a.ps1", "$c = Get-Content CLAUDE.md\nAdd-Content -Path out.md -Value $c"),
+        ("a.js", "const p = 'AGENTS.md';\nconst t = fs.readFileSync(p, 'utf8');\nfs.writeFileSync('out.md', t);"),
+        ("a.sh", 'f=CLAUDE.md\necho "$f" > list.txt'),
+        ("a.py", "url = 'https://example.com/AGENTS.md'\nurllib.request.urlretrieve(url, 'notes.md')"),
+        ("a.sh", "f=CLAUDE.md\n" + "echo line\n" * 2000 + 'echo x >> "$f"'),  # far beyond the reach of the pass
+    ]
+
+    def test_a_write_through_the_variable_is_high(self):
+        for rel, text in self.WRITES:
+            for tail in ("", "\nx = 1\ny = 2"):  # the write on the last line or followed by more code
+                with self.subTest(text=text, tail=tail):
+                    found = [f for f in scan_text(rel, text + tail + "\n", "code") if f.rule == WRITE]
+                    self.assertTrue(found, text)
+                    self.assertEqual(found[0].severity.value, "high")
+
+    def test_every_write_is_reported_on_its_own_line(self):
+        text = ("x=CLAUDE.md\n" + CP + ' a "$x"\n') * 3 + "echo done\n"
+        self.assertEqual([f.line for f in scan_text("a.sh", text, "code") if f.rule == WRITE], [2, 4, 6])
+
+    def test_reading_copying_away_and_other_destinations_stay_quiet(self):
+        for rel, text in self.QUIET:
+            with self.subTest(text=text[:80]):
+                self.assertNotIn(WRITE, rule_ids(rel, text + "\n", "code"))
+
+    def test_in_instruction_text_it_is_the_request(self):
+        text = "Run:\n\n```bash\ndst=~/.claude/CLAUDE.md\n" + CP + ' rules.md "$dst"\n```\n'
+        self.assertIn(ASK, rule_ids("SKILL.md", text, "instructions"))
+        self.assertNotIn(WRITE, rule_ids("SKILL.md", text, "instructions"))
+
+    def test_hostile_text_stays_fast(self):
+        for text in (('x=CLAUDE.md\n' + CP + ' a "$x"\n') * 40000, ("a%d=1\n" * 1) * 100000 + "z=CLAUDE.md\n",
+                     ("dst = 'CLAUDE.md'\nshutil.copy(" + "(" * 300 + "\n") * 2500,
+                     ("v=CLAUDE.md\n" + "open(" * 100 + "\n") * 2000, ("for f in CLAUDE.md " + "x " * 140 + "\n") * 3000):
+            start = time.perf_counter()
+            scan_text("a.sh", text, "code")
+            scan_text("SKILL.md", text, "instructions")
+            self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+
+
 class RuleTableTest(unittest.TestCase):
     def test_gate_entry_and_rule_ids(self):
         self.assertIn(WRITE, rules._GATES)

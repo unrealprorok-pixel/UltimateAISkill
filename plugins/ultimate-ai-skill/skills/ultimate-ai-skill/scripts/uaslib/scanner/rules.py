@@ -1485,6 +1485,175 @@ def _memory_request_hits(text):
                     return
 
 
+# ---- a memory-file path held in a variable (issue #28) -----------------------------------------------------
+# "dst=~/.claude/<memory file>" (or "dst = os.path.expanduser(...)", "const dst = path.join(...)", "$dst = ...", the
+# value going on over at most three lines while a bracket is open, "for f in <names>") and then a write whose
+# DESTINATION is that variable ('cp x "$dst"', 'echo y >> "$DST"', "shutil.copy(src, dst)", "open(dst, 'w')",
+# "dst.write_text(...)", "-OutFile $dst") is the write of UAS-PERSIST-009 (in instruction text the request,
+# UAS-PERSIST-010).  Reading the file through the variable, copying it away, or the variable as data stays quiet.
+# The last assignment of the variable before the write must hold the name, at most _VAR_BACK characters before it;
+# with none before, the first one after, at most _VAR_AHEAD characters later (a function above its constant).
+# One pass over the assignments, one over each write form, and a bounded reading of each call's arguments: linear.
+_VAR_ASSIGN = re.compile(
+    r"(?:^|[;&{]|\b(?:then|do)[ \t])[ \t]{0,40}(?:(?:export|local|readonly|declare|typeset|set|const|let|var|my|our)"
+    r"(?:[ \t]{1,3}-\w{1,3})?[ \t]{1,3}){0,2}(?:\$(?:env:|script:|global:)?)?(?P<name>[A-Za-z_]\w{0,40})"
+    r"(?:[ \t]{0,3}:[ \t]{0,3}[\w.\[\], |]{1,60}?)?[ \t]{0,3}(?<![=!<>+\-*/%&|^:])=(?!=)[ \t]{0,3}(?P<val>[^\n;]{0,300})"
+    r"|\b(?:for|foreach)[ \t]{0,3}\(?[ \t]{0,3}(?:\$|(?:const|let|var)[ \t]{1,3})?(?P<loop>[A-Za-z_]\w{0,40})[ \t]{1,3}"
+    r"(?:in|of)[ \t]{1,3}(?P<items>[^\n;]{0,300})", re.MULTILINE | re.IGNORECASE)
+_VAR_BACK, _VAR_AHEAD = 6000, 3000
+# a shell or PowerShell variable as the destination ("$dst", "${dst}", "$env:dst", quoted or not)
+_DEST_VAR = r"[\"']?\$\{?(?:env:)?(?P<v>[A-Za-z_]\w{0,40})\}?[\"']?"
+_VAR_SHELL_WRITES = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
+    # a redirection, tee, the PowerShell writers (their -Path / -FilePath or first word) and download targets
+    r"(?:(?<![-=<>&\d])>>?|\btee(?:\s-a)?|\b(?:Set|Add)-Content\b(?:[^\n|;]{0,120}?\s-(?:Literal)?Path)?"
+    r"|\bOut-File\b(?:[^\n|;]{0,120}?\s-(?:File|Literal)Path)?|\s-(?:OutFile|Destination))(?:[=:]|\s{0,3})" + _DEST_VAR,
+    # copying, moving, linking or editing in place onto it (the last word of the command)
+    r"\b(?:cp|mv|install|ln|Copy-Item|Move-Item|sed\s-i\S{0,10})\s[^\n;&|]{0,200}?\s" + _DEST_VAR + _LAST_WORD,
+    # the output option of a download tool (curl, wget or pandoc must come earlier: see _downloader_before)
+    r"\s(?:-[a-np-z]{0,8}o|--output(?:-document)?)(?:[=:]|\s{1,3})" + _DEST_VAR,
+))
+# calls whose destination is one of their arguments (read by _call_args; _call_destination picks it)
+_VAR_CALL = re.compile(
+    r"(?:(?<![\w$.])(?P<prefix>(?:\w{1,20}\.){0,3})|\.|\[(?:System\.)?IO\.File\]::)"
+    r"(?P<fn>copy\w{0,6}|move|replace|rename(?:Sync)?|link|symlink|copyFile(?:Sync)?|urlretrieve"
+    r"|DownloadFile(?:Async|TaskAsync)?|writeFile(?:Sync)?|appendFile(?:Sync)?|createWriteStream"
+    r"|(?:WriteAll|AppendAll)(?:Text|Bytes|Lines)|open)\s{0,3}\(", re.IGNORECASE)
+_FIRST_ARG = ("writefile", "writefilesync", "appendfile", "appendfilesync", "createwritestream")
+# a write method called on the variable, or on Path(<variable>)
+_VAR_RECEIVER = re.compile(
+    r"(?:(?<![\w.$])(?P<v>[A-Za-z_]\w{0,40})|\b(?:pathlib\.)?(?:Pure)?Path\(\s{0,3}(?P<w>[A-Za-z_]\w{0,40})\s{0,3}\))"
+    r"\s{0,3}\.(?:write_text|write_bytes|open\(\s{0,3}(?:mode\s{0,3}=\s{0,3})?[\"'](?:[awx]|r\+))")
+_WRITE_MODE = re.compile(r"\s*(?:mode\s*=\s*)?[bfru]?[\"'](?:[awx]\+?|r\+)[bt]?[\"']", re.IGNORECASE)
+_ARG_TOKEN = re.compile(r"[()\[\]{},]|\"(?:[^\"\\\n]|\\.){0,300}\"|'(?:[^'\\\n]|\\.){0,300}'")
+_CALL_READ, _CALL_TOKENS = 400, 64  # characters and tokens of a call's arguments that are read
+_STRING = re.compile(r"\"(?:[^\"\\\n]|\\.){0,300}\"|'(?:[^'\\\n]|\\.){0,300}'")
+_IDENT = re.compile(r"(?<![\w.$])(?:\$\{?(?:env:)?)?([A-Za-z_]\w{0,40})(?![\w(])")
+
+
+def _call_args(text, open_paren):
+    """The (start, end) of each argument of the call whose "(" is at ``open_paren``, or None when the call does not
+    close within _CALL_READ characters and _CALL_TOKENS tokens."""
+    depth, args, start, tokens = 0, [], open_paren + 1, 0
+    for m in _ARG_TOKEN.finditer(text, open_paren + 1, min(len(text), open_paren + 1 + _CALL_READ)):
+        tokens += 1
+        if tokens > _CALL_TOKENS:
+            return None
+        tok = m.group(0)
+        if tok in "([{":
+            depth += 1
+        elif tok in ")]}":
+            if depth == 0:
+                args.append((start, m.start()))
+                return args
+            depth -= 1
+        elif tok == "," and depth == 0:
+            args.append((start, m.start()))
+            start = m.end()
+    return None
+
+
+def _call_destination(text, m, args):
+    """The (start, end) of the argument a call of _VAR_CALL writes to, or None (a read, or another function)."""
+    fn, prefix = m.group("fn").lower(), (m.group("prefix") or "").lower()
+    if fn == "open":
+        if len(args) > 1 and any(_WRITE_MODE.match(text, a, b) for a, b in args[1:]):
+            return args[0]
+        return None
+    if fn in _FIRST_ARG or fn.startswith(("writeall", "appendall")):
+        return args[0]
+    if fn in ("replace", "rename", "renamesync") and len(args) == 1:
+        return args[0]  # pathlib: the path the receiver is moved to
+    if len(args) < 2:
+        return None
+    if fn in ("replace", "link", "symlink") and prefix != "os.":
+        return None  # str.replace(old, new) and the like
+    return args[1]
+
+
+def _memory_vars(text):
+    """{variable name (lower case): ([offsets of its assignments], [does each hold a memory-file name])} for the
+    variables of ``text`` that are assigned a memory-file name at least once."""
+    seen = {}
+    for m in _VAR_ASSIGN.finditer(text):
+        group = "val" if m.group("name") is not None else "items"
+        name = (m.group("name") or m.group("loop")).lower()
+        vs, ve = m.start(group), m.end(group)
+        val = text[vs:ve]
+        if _MEMORY_NAME.search(val) is None and (val.count("(") > val.count(")") or val.count("[") > val.count("]")
+                                                 or val.rstrip().endswith(("\\", "`", "+", ","))):
+            stop = min(len(text), ve + 300)  # the value goes on over at most three more lines
+            for _ in range(3):
+                nl = text.find("\n", ve + 1, stop)
+                ve = stop if nl < 0 else nl
+                if nl < 0:
+                    break
+        holds = any(not _in_web_address(text, n.start()) for n in _MEMORY_NAME.finditer(text, vs, ve))
+        offsets, flags = seen.setdefault(name, ([], []))
+        offsets.append(m.start())
+        flags.append(holds)
+    return {n: v for n, v in seen.items() if any(v[1])}
+
+
+def _holds_memory(mvars, name, pos):
+    """Does the variable ``name`` hold a memory-file name where it is used at ``pos``?"""
+    entry = mvars.get(name.lower())
+    if entry is None:
+        return False
+    offsets, flags = entry
+    k = bisect_right(offsets, pos) - 1
+    if k >= 0:
+        return flags[k] and pos - offsets[k] <= _VAR_BACK
+    return flags[0] and offsets[0] - pos <= _VAR_AHEAD
+
+
+def _downloader_before(text, s):
+    """Is there a curl, wget or pandoc earlier on the line of ``s`` (at most 300 characters back)?"""
+    start = max(text.rfind("\n", max(0, s - 300), s) + 1, s - 300)
+    return _DOWNLOADER.search(text, start, s) is not None
+
+
+def _memory_var_hits(text, report):
+    """``report`` for every write whose destination is a variable that holds a memory-file name (see above)."""
+    mvars = _memory_vars(text)
+    if not mvars:
+        return
+    names = re.compile(r"(?<![\w.])(?:" + "|".join(re.escape(n) for n in mvars) + r")(?![\w])", re.IGNORECASE)
+    found = 0
+    for k, pattern in enumerate(_VAR_SHELL_WRITES):
+        for m in pattern.finditer(text):
+            if k == 2 and not _downloader_before(text, m.start()):
+                continue
+            if _holds_memory(mvars, m.group("v"), m.start()):
+                yield report, m.start(), m.end()
+                found += 1
+                if found >= _MAX_HITS_PER_RULE:
+                    return
+    for m in _VAR_RECEIVER.finditer(text):
+        if _holds_memory(mvars, m.group("v") or m.group("w"), m.start()):
+            yield report, m.start(), m.end()
+            found += 1
+            if found >= _MAX_HITS_PER_RULE:
+                return
+    for m in _VAR_CALL.finditer(text):
+        paren = m.end() - 1
+        if names.search(text, paren, min(len(text), paren + _CALL_READ)) is None:
+            continue  # no variable of ours in reach
+        args = _call_args(text, paren)
+        if args is None:
+            hit = True  # a call too long to read, with one of the variables in it (fail closed)
+        else:
+            dest = _call_destination(text, m, args)
+            if dest is None:
+                continue
+            expr = _STRING.sub(lambda s: " " * len(s.group(0)), text[dest[0]:dest[1]])
+            hit = any(_holds_memory(mvars, i.group(1), m.start()) for i in _IDENT.finditer(expr))
+        if hit:
+            yield report, m.start(), paren + 1
+            found += 1
+            if found >= _MAX_HITS_PER_RULE:
+                return
+
+
 def _settings_write_proximity(text):
     """A settings path with a write call within _PROXIMITY characters of it.
 
@@ -1613,6 +1782,8 @@ def _rule_hits(text, scope, markup=False, rel=""):
             hits.append((rule, s, s + 4))
         if "claude" in low or "agents" in low:
             hits.extend(_memory_request_hits(text))
+    if ("claude" in low or "agents" in low) and _MEMORY_NAME.search(text):  # issue #28: a path in a variable
+        hits.extend(_memory_var_hits(text, _MEMORY_REQUEST if scope == "instructions" else _BY_ID["UAS-PERSIST-009"]))
     if "$" in text:
         hits.extend(_var_command_hits(text))
     if any(w in low for w in ("cd", "chdir", "location", "pushd", "sl")) and any(w in low for w in _KEY_GATE):
