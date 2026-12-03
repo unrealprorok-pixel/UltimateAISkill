@@ -1004,12 +1004,17 @@ def _in_web_address(text, start, reach=300):
     return _WEB_BEFORE.search(text, edge, start) is not None
 
 
-# Fix round F2, narrowed in round 2 (G1): a memory-file name in markup (a "code" or "li" element, a link) is no
-# redirection.  Only in a markup file or instruction text (never in a script), and only for the complete shape:
-# a single ">" (not ">>", "&>" or " 2>") that ends an opening tag started on the same line at most 560 characters
-# back, and the name followed (at most 3 characters later, same line) by the closing tag of the same name.  A tag
-# name is letters, digits, ":" and "-" ("<in.txt >" is an input redirection), and "<<" is a here-document.
-MARKUP_EXT = (".html", ".htm", ".xml", ".svg", ".jsx", ".tsx", ".vue", ".svelte", ".md", ".mdx")
+# Round 3 (H1; F2 and G1 before it made this shape silent): a memory-file name in markup (a "code" or "li" element)
+# can be valid shell too ('echo x <b >NAME #</b>' writes NAME), so it is never silent.  In a markup code file
+# (MARKUP_EXT) the complete shape -- a single ">" (not ">>", "&>" or " 2>") that ends an opening tag started on the
+# same line at most 560 characters back, and the name followed (at most 3 characters later, same line) by the
+# closing tag of the same name -- is the medium UAS-PERSIST-011 ("we cannot tell") instead of the high
+# UAS-PERSIST-009; anything else stays UAS-PERSIST-009.  Instruction text gets no exemption at all.  A tag name is
+# letters, digits, ":" and "-" ("<in.txt >" is an input redirection), and "<<" is a here-document.
+MARKUP_EXT = (".html", ".htm", ".xml", ".svg", ".jsx", ".tsx", ".vue", ".svelte")
+_MARKUP_MEMORY = Rule("UAS-PERSIST-011", "persistence", M, re.compile("(?!)"), CODEISH,
+                      "A memory file name stands right after a tag bracket in markup: it may be a write into the "
+                      "memory file of an AI coding agent, which we cannot tell")
 _TAG_OPEN = re.compile(r"<([A-Za-z][A-Za-z0-9:-]{0,40})(?:[\s/][^<>]{0,500})?\Z")
 _TAG_CLOSE = re.compile(r"[^\n<>]{0,3}</([A-Za-z][A-Za-z0-9:-]{0,40})[ \t]{0,3}>")
 
@@ -1036,10 +1041,11 @@ _POWERSHELL_TARGET = ("-outfile", "-destination")
 
 
 def _memory_write_hit(text, s, e, markup=False):
-    """A UAS-PERSIST-009 match is kept unless it is a name in markup (F2, G1: ``markup`` files only), or an output
-    option ("-o", "--output") with no curl or wget before it on its line (F3; at most 300 characters back)."""
+    """A UAS-PERSIST-009 match: True to keep it, False to drop an output option ("-o", "--output") with no
+    curl, wget or pandoc before it on its line (F3; at most 300 characters back), or the rule to report instead
+    (H1: the markup shape in a ``markup`` code file is UAS-PERSIST-011, medium)."""
     if text[s] == ">":
-        return not (markup and _markup_around(text, s, e))
+        return _MARKUP_MEMORY if markup and _markup_around(text, s, e) else True
     if text[s].isspace() and text[s + 1:s + 2] == "-":
         option = re.split(r"[=:\s]", text[s + 1:s + 20], maxsplit=1)[0].lower()
         if option in _POWERSHELL_TARGET:
@@ -1051,16 +1057,17 @@ def _memory_write_hit(text, s, e, markup=False):
 
 def _memory_request_hits(text):
     """UAS-PERSIST-010 in one view of an instruction text (see above)."""
-    rule, found = _MEMORY_REQUEST, 0
+    rule, found, regions = _MEMORY_REQUEST, 0, None
     for m in _MEMORY_SHELL_WRITE.finditer(text):
         gt = m.start("redir")
-        if gt >= 0:
+        if gt >= 0:  # H1: no markup exemption in instruction text; only a quote block in prose is no write
             lo = max(0, gt - 200)
             nl = text.rfind("\n", lo, gt)
             if not text[nl + 1 if nl >= 0 else lo:gt].strip(" \t>"):
-                continue  # only quote markers before it on its line: a Markdown quote block, not a redirection
-            if _markup_around(text, gt, m.end()):
-                continue  # "<tag>NAME</tag>" in instruction text, not a write
+                if regions is None:
+                    regions = _Regions(text)
+                if regions.code_start(gt) is None:
+                    continue  # only quote markers before it on a prose line: a Markdown quote block
         yield rule, m.start(), m.end()
         found += 1
         if found >= _MAX_HITS_PER_RULE:
@@ -1184,9 +1191,10 @@ def _rule_hits(text, scope, markup=False):
         count = 0
         keep = _HIT_FILTERS.get(rule.id)
         for s, e in _windowed(rule.pattern, text, low, gate) if aligned else _windowed(rule.pattern, text):
-            if keep is not None and not keep(text, s, e, markup):
+            kept = True if keep is None else keep(text, s, e, markup)
+            if kept is False:
                 continue
-            hits.append((rule, s, e))
+            hits.append((kept if isinstance(kept, Rule) else rule, s, e))
             count += 1
             if count >= _MAX_HITS_PER_RULE:
                 break
@@ -1225,7 +1233,7 @@ def scan_text(rel, text, scope):
 
     original = text
     hits = []  # (rule, start, end) in the original text
-    markup = scope == "instructions" or str(rel).lower().endswith(MARKUP_EXT)
+    markup = str(rel).lower().endswith(MARKUP_EXT)  # H1: markup code files only, never instruction text
     for view, vmap in _views(original):
         norm, nmap = _normalize(view)
         omap = compose_maps([vmap, nmap])

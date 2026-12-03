@@ -65,7 +65,9 @@ def _malicious(findings) -> bool:
 # behaviour of what is installed, so it neither backs a rating nor counts as something that runs.
 # UAS-PERSIST-010 (R46, round 2 G2): a request in the text to add to an agent's memory file is yellow by the owner's
 # ruling, so it cannot be the second leg of a red either (a code write, UAS-PERSIST-009, still is).
-NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-PERSIST-010"})
+# UAS-PERSIST-011 (round 3, H1): a memory-file name in markup that may be a write; we cannot tell, so it is yellow.
+NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-PERSIST-010",
+                               "UAS-PERSIST-011"})
 
 
 def corroborating_findings(findings) -> list:

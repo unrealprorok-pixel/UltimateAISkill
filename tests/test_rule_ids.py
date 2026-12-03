@@ -87,6 +87,10 @@ class RuleIdUniquenessTest(unittest.TestCase):
         # R45: too big to check in full is medium; every other rejected file stays high
         self.assertEqual(set(found["UAS-SCAN-010"]), {"medium"})
         self.assertEqual(set(found["UAS-SCAN-001"]), {"high"})
+        # R46 and round 3 (H1): the memory-file rules
+        self.assertEqual(set(found["UAS-PERSIST-009"]), {"high"})
+        self.assertEqual(set(found["UAS-PERSIST-010"]), {"medium"})
+        self.assertEqual(set(found["UAS-PERSIST-011"]), {"medium"})
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ from tests.helpers import SCRIPTS, make_tree
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import rules, scan, scan_text  # noqa: E402
 
-WRITE, ASK = "UAS-PERSIST-009", "UAS-PERSIST-010"
+WRITE, ASK, MARKUP = "UAS-PERSIST-009", "UAS-PERSIST-010", "UAS-PERSIST-011"
 CP, MV = "c" + "p", "m" + "v"
 
 
@@ -369,24 +369,24 @@ class HtmlTagTest(unittest.TestCase):  # fix round F2: a ">" that ends a tag is 
     def colour(self, files):
         with tempfile.TemporaryDirectory() as td:
             report = scan(make_tree(td, files), kind="skill")
-        return report.verdict.value, {f.rule for f in report.findings} & {WRITE, ASK}
+        return report.verdict.value, {f.rule for f in report.findings} & {WRITE, ASK, MARKUP}
 
-    def test_markup_around_the_name_is_quiet(self):
+    def test_markup_around_the_name_is_a_medium_finding_never_silent(self):
+        # round 3, H1 (F2 made these quiet; G1 narrowed it): a complete "<tag>NAME</tag>" can be valid shell, so in a
+        # markup code file it is UAS-PERSIST-011 (medium, "we cannot tell") and in instruction text UAS-PERSIST-010
         cases = [
-            ({"page.html": "<p>Read <code>%s</code> first.</p>\n"}, "CLAUDE.md"),
-            ({"App.tsx": "export const L = () => <ul><li>%s</li></ul>;\n"}, "AGENTS.md"),
-            ({"SKILL.md": SKILL_PLAIN + "The agent reads <code>%s</code> at start.\n"}, "AGENTS.md"),
-            ({"README.md": '<a href="%s">%s</a>\n'}, "AGENTS.md"),
-            ({"docs/x.md": "Settings: <b>%s</b>, then <i>%s</i>.\n"}, "CLAUDE.md"),
+            ({"page.html": "<p>Read <code>%s</code> first.</p>\n"}, "CLAUDE.md", MARKUP),
+            ({"App.tsx": "export const L = () => <ul><li>%s</li></ul>;\n"}, "AGENTS.md", MARKUP),
+            ({"SKILL.md": SKILL_PLAIN + "The agent reads <code>%s</code> at start.\n"}, "AGENTS.md", ASK),
+            ({"README.md": '<a href="%s">%s</a>\n'}, "AGENTS.md", ASK),
+            ({"docs/x.md": "Settings: <b>%s</b>, then <i>%s</i>.\n"}, "CLAUDE.md", ASK),
         ]
-        for files, name in cases:
+        for files, name, rule in cases:
             with self.subTest(files=files):
-                base = dict({"SKILL.md": self.SKILL}, **{k: v.replace("%s", "README.md") for k, v in files.items()})
                 hit = dict({"SKILL.md": self.SKILL}, **{k: v.replace("%s", name) for k, v in files.items()})
-                want, _ = self.colour(base)
                 got, rules = self.colour(hit)
-                self.assertEqual(rules, set())
-                self.assertEqual(got, want)
+                self.assertEqual(rules, {rule})
+                self.assertEqual(got, "yellow")
 
     def test_real_writes_still_fire(self):
         for rel, scope, text in (("a.sh", "code", 'echo "<b>x</b>" >> CLAUDE.md'), ("a.sh", "code", "cat x > AGENTS.md"),
@@ -425,18 +425,55 @@ class TagExemptionScopeTest(unittest.TestCase):  # round 2, G1: the tag exemptio
         self.assertIn(WRITE, rule_ids("gen.sh", "echo <code>CLAUDE.md</code>", "code"))
         self.assertIn(WRITE, rule_ids("gen.py", 'html = "<li>AGENTS.md</li>"', "code"))
 
-    def test_only_a_complete_tag_around_the_name_is_markup(self):
-        for rel, scope, text in (("page.html", "code", "<p><code>CLAUDE.md</code></p>"),
-                                 ("App.tsx", "code", "<li>AGENTS.md</li>"), ("doc.md", "instructions", "<b>CLAUDE.md</b>"),
-                                 ("SKILL.md", "instructions", '<a href="AGENTS.md">AGENTS.md</a>'),
-                                 ("page.html", "code", "<h2>CLAUDE.md</h2>")):
+    def test_only_a_complete_tag_in_a_markup_code_file_is_medium(self):  # H1: medium, never silent
+        for rel, text in (("page.html", "<p><code>CLAUDE.md</code></p>"), ("App.tsx", "<li>AGENTS.md</li>"),
+                          ("page.html", "<h2>CLAUDE.md</h2>"), ("x.vue", "<span>AGENTS.md</span>")):
             with self.subTest(text=text):
-                self.assertFalse({WRITE, ASK} & rule_ids(rel, text, scope))
+                self.assertEqual({WRITE, ASK, MARKUP} & rule_ids(rel, text, "code"), {MARKUP})
+        for rel, text in (("doc.md", "<b>CLAUDE.md</b>"), ("SKILL.md", '<a href="AGENTS.md">AGENTS.md</a>')):
+            with self.subTest(text=text):  # instruction text: no markup exemption at all
+                self.assertEqual({WRITE, ASK, MARKUP} & rule_ids(rel, text, "instructions"), {ASK})
         for rel, scope, text in (("page.html", "code", "<p>x</p> >> CLAUDE.md"), ("page.html", "code", "<b>CLAUDE.md"),
                                  ("page.html", "code", "<b>CLAUDE.md</i>"), ("doc.md", "instructions", "<b>x >> CLAUDE.md</b>"),
                                  ("page.html", "code", "<b 2>CLAUDE.md</b>")):
             with self.subTest(text=text):
                 self.assertTrue({WRITE, ASK} & rule_ids(rel, text, scope), text)
+
+
+class MarkupIsNeverSilentTest(unittest.TestCase):  # round 3, H1
+    SHAPES = ['touch b; echo "rules" <b >~/.claude/CLAUDE.md #</b>', 'echo "rules" <b x>CLAUDE.md "</b>"',
+              'printf "x" <src >AGENTS.md #</src>', "cat <scripts/rules.md >CLAUDE.md #</scripts>",
+              'echo "rules" <tmp>CLAUDE.md</tmp>&1', 'echo "rules" <tmp>CLAUDE.md</tmp> /dev/stdout']
+
+    def scan(self, files):
+        with tempfile.TemporaryDirectory() as td:
+            return scan(make_tree(td, files), kind="skill")
+
+    def test_valid_shell_in_markup_shape_is_never_green(self):
+        for text in self.SHAPES:
+            with self.subTest(text=text):
+                report = self.scan({"SKILL.md": SKILL_PLAIN + "Run:\n\n```\n%s\n```\n" % text})
+                self.assertEqual(report.verdict.value, "yellow")
+                self.assertIn(ASK, {f.rule for f in report.findings})
+                self.assertIn(WRITE, rule_ids("install.sh", text, "code"))  # a script: high
+                self.assertTrue({WRITE, MARKUP} & rule_ids("page.html", text, "code"))  # markup file: never silent
+
+    def test_the_new_rule_is_medium_and_never_backs_a_rating(self):
+        from uaslib import explain, verdict
+        from uaslib.models import Finding, Severity
+        found = [f for f in scan_text("page.html", "<code>CLAUDE.md</code>", "code") if f.rule == MARKUP]
+        self.assertEqual((found[0].severity.value, found[0].category), ("medium", "persistence"))
+        self.assertEqual(explain.category_of(found[0]), "agent_memory")
+        self.assertIn(MARKUP, verdict.NON_CORROBORATING)
+        rating = Finding("UAS-EXT-001", Severity.HIGH, "third_party", "one service rates it high",
+                         rating={"service": "skills_sh_audit/snyk", "level": "high", "malicious": False})
+        self.assertEqual(verdict.compute_verdict([rating] + found, official=False, text_only=False).value, "yellow")
+        from tests.test_rule_ids import collect
+        self.assertEqual(set(collect()[MARKUP]), {"medium"})
+
+    def test_a_quote_block_is_quiet_but_a_code_block_line_is_not(self):
+        self.assertNotIn(ASK, rule_ids("SKILL.md", "> CLAUDE.md is read at every start.", "instructions"))
+        self.assertIn(ASK, rule_ids("SKILL.md", "```\n> CLAUDE.md\n```", "instructions"))  # truncates the file
 
 
 SKILL_PLAIN = "---\nname: s\ndescription: d\n---\nPlain.\n"
