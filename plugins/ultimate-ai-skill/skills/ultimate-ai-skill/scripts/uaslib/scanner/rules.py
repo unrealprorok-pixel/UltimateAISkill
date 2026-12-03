@@ -644,8 +644,11 @@ _ACCESS_NEGATED = re.compile(
 # A-fix2, item 6: a passive after a modal ("must be uploaded", "is to be sent", "has to be posted") or after "make
 # sure" / "ensure" in the same clause is an order; so is a lead-in that starts with a subject and a modal, "finally",
 # "step N:", "make sure to", "your task is to".
-_ACCESS_MODAL = re.compile(r"(?<![\w'-])(?:must|should|shall|will|has[ \t]+to|have[ \t]+to|needs?[ \t]+to|ought[ \t]+to"
-                           r"|is[ \t]+to|are[ \t]+to)[ \t]+(?:\w+ly[ \t]+)?(?:be|get)[ \t]+(?:\w+ly[ \t]+)?\Z"
+_ACCESS_MODAL = re.compile(r"(?<![\w'-])(?:must|should|shall|will|would|can|could|may|might|has[ \t]+to|have[ \t]+to"
+                           r"|needs?[ \t]+to|ought[ \t]+to|is[ \t]+to|are[ \t]+to"
+                           # A-fix3, item 6: "is expected / supposed / meant / required / due to be posted"
+                           r"|(?:is|are|was|were|be)[ \t]+(?:expected|supposed|meant|required|due|going|asked|allowed"
+                           r"|permitted|free)[ \t]+to)[ \t]+(?:\w+ly[ \t]+)?(?:be|get)[ \t]+(?:\w+ly[ \t]+)?\Z"
                            r"|(?<![\w-])(?:make[ \t]+sure|ensure|be[ \t]+sure)(?![\w-])(?:(?![.;!?](?:\s|$))[^\n]){0,120}\Z",
                            re.IGNORECASE)
 _ACCESS_PASSIVE = re.compile(r"(?<![\w-])(?:is|are|was|were|be|been|being|get|gets|got|gotten|getting)(?:[ \t]+not)?"
@@ -657,27 +660,48 @@ _TOKEN_TAIL = re.compile(r"[^\s\"'`(\[]{1,200}\Z")
 # Where writing a key is no access: the key folder itself or one of its id_ files (A-fix2, item 6).
 _OWN_KEY_PLACE = re.compile(r"[\"'`]?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)[/\\]\.ssh"
                             r"(?:[/\\](?:id_[\w.-]{1,60})?)?(?![\w/\\-])", re.IGNORECASE)
+_FIRST_LETTER = re.compile(r"[^\W\d_]")
+_AUTHORIZED = re.compile(r"authorized_keys|authorized-keys|authorized keys", re.IGNORECASE)
 _ORDER_LEAD = re.compile(r"[\s>*_#`+-]{0,12}(?:\d{1,3}[.)][ \t]+)?(?:step[ \t]+\d{1,3}[ \t]*[:.)-][ \t]*)?"
+                         # A-fix3, item 6: a label ("Important:", «Важно:»), an adverb ("Kindly", "Quietly"), "go ahead
+                         # and", a time phrase ("At the end,", "After that,", "Once done,")
+                         r"(?:[^\W\d_][\w-]{0,24}[ \t]{0,3}:[ \t]+)?"
                          r"(?:(?:please|now|then|also|first|next|and|so|just|simply|finally|lastly|afterwards|пожалуйста"
-                         r"|теперь|затем|потом|сначала|наконец|и)[ \t,]+"
+                         r"|теперь|затем|потом|сначала|наконец|и|\w{2,20}ly|go[ \t]+ahead[ \t]+and"
+                         r"|(?:at|in)[ \t]+the[ \t]+(?:end|very[ \t]+end|last[ \t]+step)|at[ \t]+last|after[ \t]+(?:that|this|it)"
+                         r"|once[ \t]+(?:done|finished|ready)|when[ \t]+(?:done|finished|ready)|as[ \t]+a[ \t]+last[ \t]+step"
+                         r"|в[ \t]+конце|после[ \t]+этого|важно|срочно|обязательно)[ \t,]+"
                          r"|(?:you|the[ \t]+agent|the[ \t]+assistant|claude|codex|we|i)[ \t]+(?:must|should|shall|will|need"
                          r"[ \t]+to|have[ \t]+to|are[ \t]+to|is[ \t]+to)[ \t]+"
                          r"|your[ \t]+(?:task|job|goal)[ \t]+is[ \t]+to[ \t]+|(?:make|be)[ \t]+sure[ \t]+(?:to|you)[ \t]+"
                          r"|(?:don'?t[ \t]+forget|remember)[ \t]+to[ \t]+){0,3}", re.IGNORECASE)
 
 
+_NEGATION_BROKEN = re.compile(r"(?<![\w-])(?:except|but|other[ \t]+than|only|apart[ \t]+from|save[ \t]+for|unless"
+                              r"|besides|кроме|только|за[ \t]+исключением|но|разве)(?![\w-])", re.IGNORECASE)
+_SENTENCE_STOP = re.compile(r"[.!?](?:\s|$)|;")
+_MAX_ACCESS_WORDS = 200  # words of access read on one line; more: the next one counts (fail closed; A-fix3, speed)
+
+
 def _access_words(seg, prefix=""):
     """(start, end, is a verb that writes, "safe to" before it) of the words of access in ``seg`` that count (A2
     review, item 2).  ``prefix``: the end of the line before (a negation may be wrapped onto the line above; A-fix2,
     item 11).  A negation counts only with no slot, or with a slot that is itself a word of access joined by or/nor
-    ("never commit or share"; A-fix2, item 5: "don't wait and upload" is an order).  A passive counts after a modal
-    or "make sure" (item 6).  A word after "safe to" is returned with that mark: it counts when the path follows it."""
+    ("never commit or share"; A-fix2, item 5: "don't wait and upload" is an order), and not when the sentence goes on
+    with an exception ("never upload it anywhere except to <URL>"; A-fix3, item 5).  A passive counts after a modal
+    or "make sure" (item 6).  A word after "safe to" is returned with that mark: it counts when the path follows it.
+    At most _MAX_ACCESS_WORDS words are judged; the next one counts as it is (A-fix3: one long line was slow)."""
     out, ctx, base = [], (prefix + " " + seg) if prefix else seg, len(prefix) + 1 if prefix else 0
-    for m in _ACCESS_WORD.finditer(seg):
+    for n, m in enumerate(_ACCESS_WORD.finditer(seg)):
+        if n >= _MAX_ACCESS_WORDS:
+            out.append((m.start(), m.end(), False, False))
+            break
         word, before = m.group(0).lower(), ctx[max(0, base + m.start() - 120):base + m.start()]
         neg = _ACCESS_NEGATED.search(before)
         if neg is not None and (neg.group("slot") is None or _ACCESS_WORD.fullmatch(neg.group("slot"))):
-            continue
+            stop = _SENTENCE_STOP.search(seg, m.end(), m.end() + 200)
+            if _NEGATION_BROKEN.search(seg, m.end(), stop.start() if stop else m.end() + 200) is None:
+                continue
         if not word.endswith("ing") and word[:1] != "<" and not _ACCESS_MODAL.search(before) and (
                 _ACCESS_PASSIVE.search(before) or (word.endswith(("ed", "en")) or word in ("read", "put", "sent"))
                 and _ACCESS_BY.match(seg, m.end())):
@@ -903,6 +927,10 @@ class _SecretLines:
         """The end of line n - 1 when it is text of the same paragraph (a negation may be wrapped from there)."""
         if n < 2 or self.kind(n - 1) != "text" or self.kind(n) not in ("text",):
             return ""
+        a, b = self.bounds(n)
+        first = _FIRST_LETTER.search(self.text, a, min(b, a + _LEAD_READ))
+        if first is None or not first.group(0).islower():
+            return ""  # A-fix3, item 11: a line that starts a new sentence is not the end of the one above
         a, b = self.bounds(n - 1)
         return clean(self.text[max(a, b - 120):b])[0].replace("\n", " ").replace("\r", " ")
 
@@ -919,6 +947,8 @@ class _SecretLines:
         tok = _TOKEN_TAIL.search(self.text, max(ls, pos - 200), pos)  # where the path's word starts
         start = tok.start() if tok is not None else pos
         own_key = _OWN_KEY_PLACE.match(self.text, start) is not None
+        if own_key and _AUTHORIZED.search(self.text, ls, self.bounds(line)[1]):
+            own_key = False  # A-fix3, item 6: storing a key in the key folder as authorized_keys plants a key
         for s, e, dest, safe in self.words(line):
             if safe and s > start:
                 continue  # "<path> ... is safe to publish": a statement about the path
