@@ -2188,7 +2188,8 @@ _INDEX_SETTING_WEAK = Rule("UAS-PKG-021", "packages", M, re.compile("(?!)"), ANY
                            "bucket, an example, or a settings file the tool does not read here): what it installs may "
                            "come from there")
 _INDEX_WORDS = ("config", "source", "bucket", "tap", "registry", "index-url", "index_url", "find-links", "find_links",
-                "channel_alias")
+                "channel_alias", "condarc", "npmrc", "yarnrc", "pip.conf", "pip.ini", "uv.toml", "bunfig", "goproxy",
+                "mirror.")
 
 
 # A2 review, item 3: the bare crontab install of issue #6 found in instruction text, until scan_text has seen whether

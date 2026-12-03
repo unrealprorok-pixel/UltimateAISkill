@@ -271,7 +271,7 @@ _CONDA_FAMILY = frozenset(("conda", "mamba", "micromamba"))
 # the command ("NAME=value pip install x", "export NAME=value", "$env:NAME = value", "set NAME=value").
 _INDEX_ENV = re.compile(
     r"(?<![\w$-])(?:(PIP_INDEX_URL|PIP_EXTRA_INDEX_URL|PIP_FIND_LINKS|PIPX_DEFAULT_INDEX_URL|UV_INDEX_URL"
-    r"|UV_EXTRA_INDEX_URL|UV_DEFAULT_INDEX|UV_INDEX|UV_FIND_LINKS)|(NPM_CONFIG_REGISTRY|YARN_REGISTRY"
+    r"|UV_EXTRA_INDEX_URL|UV_DEFAULT_INDEX|UV_INDEX|UV_FIND_LINKS|PIP_CONFIG_FILE)|(NPM_CONFIG_REGISTRY|YARN_REGISTRY"
     r"|YARN_NPM_REGISTRY_SERVER|BUN_CONFIG_REGISTRY))[ \t]*=[ \t]*[\"']?([^\s\"'`;&|]*)", re.IGNORECASE)
 
 
@@ -286,7 +286,7 @@ def _index_env(t):
         if len(first) == 2:
             break
     for s, _e, eco, weighty in indexes.command_hits(t):
-        if weighty and s < first.get(eco, len(t)):  # (A2 review, item 4: one scope, a loopback host, an example: no)
+        if (weighty or eco.startswith("npm@")) and s < first.get(eco, len(t)):  # (A2 review, item 4: one scope, a loopback host, an example: no)
             first[eco] = s
     return first
 
@@ -635,7 +635,9 @@ def _package_hits(t, regions):
             if env is None:  # where the text first points a package manager at another index (once per text)
                 env = _index_env(t)
             for s in specs:
-                if env.get(s["ecosystem"], len(t)) < m.start():
+                pkg = s.get("package") or ""
+                scoped = "npm" + pkg.split("/", 1)[0].lower() if s["ecosystem"] == "npm" and pkg.startswith("@") else ""
+                if min(env.get(s["ecosystem"], len(t)), env.get(scoped, len(t)) if scoped else len(t)) < m.start():
                     s["custom"], s["pinned"] = True, False  # a version number does not fix what another index serves
         for s in specs:
             if s["ecosystem"] == "docker":

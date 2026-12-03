@@ -28,7 +28,8 @@ __all__ = ["official_index", "OFFICIAL_HOSTS", "CONDA_CHANNELS", "SCOOP_KNOWN", 
 # of them: an address that merely starts like one ("<host>:443@<other host>") is another index.
 OFFICIAL_HOSTS = frozenset(("pypi.org", "files.pythonhosted.org", "registry.npmjs.org"))
 _HOSTS = {"npm": OFFICIAL_HOSTS | {"registry.yarnpkg.com"}, "pypi": OFFICIAL_HOSTS,
-          "rubygems": frozenset(("rubygems.org",)), "choco": frozenset(("community.chocolatey.org", "chocolatey.org"))}
+          "rubygems": frozenset(("rubygems.org",)), "choco": frozenset(("community.chocolatey.org", "chocolatey.org")),
+          "go": frozenset(("proxy.golang.org",))}
 CONDA_CHANNELS = frozenset(("defaults", "conda-forge", "main", "anaconda"))
 # Scoop (issue #3): the buckets Scoop itself knows ("scoop bucket known"); a bucket added from anywhere else, by a
 # name Scoop does not know or by an address outside the ScoopInstaller organisation, is a third-party one.
@@ -70,6 +71,12 @@ def _third_party(m):
     return (url is None and name not in SCOOP_KNOWN) or (url is not None and not _SCOOP_OFFICIAL.match(url))
 
 
+# A-fix2: a tap or bucket line is the high form when an install with that manager follows it (in a code file the
+# install itself is no finding, so the line alone must carry it); alone it stays medium.
+_INSTALL_AFTER = {"brew": re.compile(r"(?<![\w./-])bre[w][ \t]+(?:re)?install(?![\w-])", re.IGNORECASE),
+                  "scoop": re.compile(r"(?<![\w./-])scoo[p][ \t]+install(?![\w-])", re.IGNORECASE)}
+
+
 def third_party_bucket(t):
     """Where the text first adds a third-party Scoop bucket (len(t) when it never does)."""
     for k, m in enumerate(SCOOP_BUCKET.finditer(t)):
@@ -101,6 +108,10 @@ _COMMANDS = tuple((re.compile(p, re.IGNORECASE), eco) for p, eco in (
      r"(?:[=:][ \t]{0,3}|[ \t]{1,3})[\"']{0,2}" + _VALUE, "choco"),
     # any source of winget's own beside its two built-in ones
     (r"(?<![\w./-])winge[t](?:\.exe)?[ \t]{1,3}source[ \t]{1,3}add[ \t]{1,3}(?P<val>[-\w][^\n;&|]{0,200})", "winget"),
+    # A-fix2: go's module proxy (its variable, set by go env -w or for later commands), bundler's mirror
+    (r"(?<![\w$-])GOPROXY[ \t]*=[ \t]*" + _VALUE, "go"),
+    (r"(?<![\w./-])bundl[e][ \t]{1,3}config[ \t]{1,3}(?:set[ \t]{1,3})?(?:--(?:global|local)[ \t]{1,3})?mirror\.\S{1,300}"
+     r"[ \t]{1,3}" + _VALUE, "rubygems"),
     (r"(?<![\w./-])poetr[y][ \t]{1,3}source[ \t]{1,3}add[ \t]{1,3}(?:--\S{1,40}[ \t]{1,3}){0,3}[\w.-]{1,100}[ \t]{1,3}"
      + _VALUE, "poetry"),  # (the project's own source: poetry reads it for that project only)
 ))
@@ -136,13 +147,16 @@ _ADDRESS = re.compile(r"[a-z][a-z0-9+.-]{1,15}:/", re.IGNORECASE)
 # a command that writes a file: a redirection (not the end of a markup tag), tee, the PowerShell writers, the write
 # calls of node and Python
 _WRITE_NEAR = re.compile(r"(?<![-=\w\"'/])>>?(?=[ \t]{0,3}[\"'~$%./\w])|\btee\b|\b(?:Set|Add)-Content\b|\bOut-File\b"
-                         r"|\b(?:writeFile|appendFile)\w{0,4}\(|\.write_text\(|\bopen\([^\n)]{0,120}[\"'][wa]\+?b?[\"']",
-                         re.IGNORECASE)
+                         r"|\b(?:writeFile|appendFile)\w{0,4}\(|\.write_text\(|\bopen\([^\n]{0,160}?[\"'][wa]\+?b?[\"']"
+                         r"|::(?:Write|Append)All\w{0,6}\(|\bsed[ \t]+-i", re.IGNORECASE)
 
 
 def _other(eco, value):
     """Is ``value`` (an index set for ``eco``) another index than the official one?"""
     value = value.strip().strip("\"'")
+    if eco == "go":  # a list: any element other than the official proxy, "direct" or "off"
+        return any(v and v.lower() not in ("direct", "off") and not official_index(v, "go")
+                   for v in re.split(r"[,|]", value))
     if eco == "conda":
         return value.lower() not in CONDA_CHANNELS
     if eco == "winget":
@@ -158,9 +172,28 @@ def _loopback(value):
 
 
 def _local(value):
-    """Is ``value`` (find-links) a folder on this machine rather than an address?"""
+    """Is ``value`` (find-links) a folder on this machine rather than an address?  A file: address is local only
+    with no host or localhost (A-fix2, item 7: "file://<host>/share" is a share on another machine)."""
     value = value.strip().strip("\"'")
-    return _ADDRESS.match(value) is None or value.lower().startswith("file:")
+    if value.lower().startswith("file:"):
+        # (the rules see "//" folded to "/": a first part that looks like a host name is a host)
+        first = value[5:].lstrip("/").split("/", 1)[0].lower()
+        return first in ("", "localhost") or "." not in first
+    return _ADDRESS.match(value) is None
+
+
+# A-fix2, item 7: a settings file of the package put to use -- copied, moved or linked into the user's home or
+# config folders, or named in the variable the tool reads its settings from -- sends every later install there.
+_SETTINGS_PUT = re.compile(
+    r"(?<![\w./-])(?:cp|mv|install|ln|Copy-Item|Move-Item)\b[^\n;&|]{0,300}?(?P<name>pip\.(?:conf|ini)|condarc|npmrc"
+    r"|yarnrc(?:\.yml)?|uv\.toml|bunfig\.toml)\b[^\n;&|]{0,300}?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%APPDATA%"
+    r"|\$env:(?:USERPROFILE|APPDATA)|/etc/|/root/)", re.IGNORECASE)
+_SETTINGS_ENV = re.compile(r"(?<![\w$-])(?P<var>PIP_CONFIG_FILE|CONDARC|NPM_CONFIG_USERCONFIG|NPM_CONFIG_GLOBALCONFIG"
+                           r"|UV_CONFIG_FILE)[ \t]*=[ \t]*[\"']?[^\s\"'`;&|]{1,300}", re.IGNORECASE)
+_PUT_ECO = {"pip.conf": "pypi", "pip.ini": "pypi", "uv.toml": "pypi", "condarc": "conda", "pip_config_file": "pypi",
+            "uv_config_file": "pypi", "condarc_var": "conda"}
+# poetry: a source with primary or default priority replaces PyPI for the project (A-fix2, item 7)
+_POETRY_PRIMARY = re.compile(r"--(?:priority[ =](?:primary|default)|default|primary)\b", re.IGNORECASE)
 
 
 def _eco_of(key):
@@ -198,20 +231,35 @@ def command_hits(text):
             if not _other(eco, val):
                 continue
             groups = m.groupdict()
-            weighty = not (groups.get("scope") or eco == "poetry"
+            weighty = not (groups.get("scope") or eco == "poetry" and not _POETRY_PRIMARY.search(m.group(0))
                            or _loopback(val) or groups.get("links") and _local(val))
+            scope = groups.get("scope") or ""
+            if scope.startswith("@"):  # a scoped registry: installs of that scope come from there (A-fix2, item 7)
+                eco = "npm" + scope.rstrip(":").lower()
             yield m.start(), m.end(), eco, weighty
             found += 1
             if found >= _MAX_HITS:
                 return
     for k, m in enumerate(SCOOP_BUCKET.finditer(text)):
         if k >= _MAX_BUCKETS or _third_party(m):
-            yield m.start(), m.end(), "scoop", False
+            yield m.start(), m.end(), "scoop", _INSTALL_AFTER["scoop"].search(text, m.end(), m.end() + 2000) is not None
             found += 1
             if found >= _MAX_HITS:
                 return
+    for m in _SETTINGS_PUT.finditer(text):
+        name = m.group("name").lower()
+        yield m.start(), m.end(), _PUT_ECO.get(name, "npm"), True
+        found += 1
+        if found >= _MAX_HITS:
+            return
+    for m in _SETTINGS_ENV.finditer(text):
+        var = m.group("var").lower()
+        yield m.start(), m.end(), _PUT_ECO.get("condarc_var" if var == "condarc" else var, "npm"), True
+        found += 1
+        if found >= _MAX_HITS:
+            return
     for m in BREW_TAP.finditer(text):
-        yield m.start(), m.end(), "brew", False
+        yield m.start(), m.end(), "brew", _INSTALL_AFTER["brew"].search(text, m.end(), m.end() + 2000) is not None
         found += 1
         if found >= _MAX_HITS:
             return
@@ -237,8 +285,20 @@ def command_hits(text):
 
 
 def settings_kind(rel):
-    """The ecosystem whose settings file ``rel`` is, or None."""
-    return _SETTINGS_FILES.get(str(rel).replace("\\", "/").rsplit("/", 1)[-1].lower())
+    """The ecosystem whose settings file ``rel`` is, or None (A-fix2: cargo's .cargo/config.toml too)."""
+    path = str(rel).replace("\\", "/").lower()
+    if path.endswith((".cargo/config.toml", ".cargo/config")) or path in ("cargo/config.toml",):
+        return "cargo"
+    return _SETTINGS_FILES.get(path.rsplit("/", 1)[-1])
+
+
+# A-fix2: cargo's source replacement (crates.io replaced by another source), every address in a list value of a
+# settings file, a conda channel list written in brackets.
+_CARGO_REPLACE = re.compile(r"^[ \t]*replace-with[ \t]*=[ \t]*[\"'][^\"'\n]{1,100}[\"']", re.MULTILINE)
+_LIST_VALUE = re.compile(r"^[ \t]*(?:index[-_]url|extra[-_]index[-_]url|find[-_]links|url)[ \t]*=[ \t]*\[([^\]\n]{0,2000})\]",
+                         re.MULTILINE | re.IGNORECASE)
+_LIST_ITEM = re.compile(r"[\"']([^\"'\n]{1,300})[\"']")
+_CONDA_FLOW = re.compile(r"^[ \t]*(?:default_)?channels[ \t]*:[ \t]*\[([^\]\n]{0,2000})\]", re.MULTILINE)
 
 
 def settings_hits(rel, text):
@@ -251,10 +311,20 @@ def settings_hits(rel, text):
     name = str(rel).replace("\\", "/").rsplit("/", 1)[-1].lower()
     read_here = eco != "conda" and name not in ("pip.conf", "pip.ini")
     hits = []
+    if eco == "cargo":
+        hits.extend((m.start(), m.end(), True) for m in _CARGO_REPLACE.finditer(text))
     if eco == "conda":
         for block in _CONDA_LIST.finditer(text):
             hits.extend((c.start(1), c.end(1), False) for c in _CONDA_ITEM.finditer(text, block.start(1), block.end(1))
                         if _other("conda", c.group(1)))
+        for block in _CONDA_FLOW.finditer(text):
+            hits.extend((block.start(1), block.end(1), False) for c in block.group(1).split(",")
+                        if c.strip(" \t\"'") and _other("conda", c.strip(" \t\"'")))
+    if eco == "pypi":
+        for block in _LIST_VALUE.finditer(text):
+            hits.extend((block.start(1) + i.start(1), block.start(1) + i.end(1), read_here and not _loopback(i.group(1)))
+                        for i in _LIST_ITEM.finditer(block.group(1)) if _ADDRESS.match(i.group(1))
+                        and _other("pypi", i.group(1)))
     if name == ".yarnrc":
         hits.extend((m.start(), m.end(), read_here and "@" not in m.group(0) and not _loopback(m.group("val")))
                     for m in _YARNRC_LINE.finditer(text) if _other("npm", m.group("val")))
