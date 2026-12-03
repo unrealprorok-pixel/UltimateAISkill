@@ -1212,16 +1212,21 @@ _RUNTIME_CUT = re.compile(r"&&|\|\||[;|`()]")
 # on; so does a backtick that _command_words reads on after: see _command_end).
 _RUNTIME_END = re.compile(r"&&|\|\||[;|`)]|(?<!\$)\(|(?<![\\^])\n")
 _LINE_GOES_ON = re.compile(r"\\(?:n|r\\n)?|\^")
-_REMOTE_WORD = re.compile(r"(?!file:)[a-z][a-z0-9+.-]{1,15}:(?:/|%2f)", re.IGNORECASE)
-_REACHABLE = re.compile(r":/|:%2f|npm:|jsr:", re.IGNORECASE)
-_REACHABLE_OR_VAR = re.compile(r":/|:%2f|npm:|jsr:|[$%]", re.IGNORECASE)
+# (A-fix2: the colon may be encoded too, "https%3A%2F%2F...")
+_REMOTE_WORD = re.compile(r"(?!file:)[a-z][a-z0-9+.-]{1,15}(?::|%3a)(?:/|%2f)", re.IGNORECASE)
+_REACHABLE = re.compile(r":/|:%2f|%3a%2f|%3a/|npm:|jsr:", re.IGNORECASE)
+_REACHABLE_OR_VAR = re.compile(r":/|:%2f|%3a%2f|%3a/|npm:|jsr:|[$%]", re.IGNORECASE)
+# A-fix2: the program word given by a substitution ("$(which deno) run ...", '"$(command -v deno)" run ...')
+_SUBST_PROGRAM = re.compile(r"\$\([ \t]{0,3}(?:which|command[ \t]{1,3}-v|type[ \t]{1,3}-p|where(?:\.exe)?)[ \t]{1,3}\Z")
+_SUBST_PROGRAM_END = re.compile(r"[ \t]{0,3}\)[\"']?")
 # "$( ... )" on one line (no nested parentheses) is one word: its parentheses and blanks are hidden (same length).
 _SUBST = re.compile(r"\$\([^()\n`]{0,300}\)")
 _SUBST_OPEN, _SUBST_BLANK, _SUBST_CLOSE = "\x01", "\x02", "\x03"  # control characters that are no blanks
 _NEXT_SPAN = re.compile(r"[ \t]{1,3}`(?!`)")
 # An assignment of an address to a variable (shell, export, cmd's set, PowerShell, $env:).
 _REMOTE_ASSIGN = re.compile(r"(?:^|[\s;&|(`{])(?:export[ \t]+|set[ \t]+[\"']?|\$env:|\$)?([A-Za-z_]\w{0,40})[ \t]*=[ \t]*"
-                            r"[\"']?(?!file:)[a-z][a-z0-9+.-]{1,15}:(?:/|%2f)", re.IGNORECASE | re.MULTILINE)
+                            r"[\"']?(?:(?!file:)[a-z][a-z0-9+.-]{1,15}(?::|%3a)(?:/|%2f)|(?:npm|jsr):[@\w])",
+                            re.IGNORECASE | re.MULTILINE)  # (A-fix2: an npm: or jsr: package held in it too)
 _VAR_WORD = re.compile(r"\$\{?(?:env:)?([A-Za-z_]\w{0,40})\}?(?![\w])|%([A-Za-z_]\w{0,40})%", re.IGNORECASE)
 
 
@@ -1513,8 +1518,18 @@ def _runtime_hits(text, scope=None):
             if found_next is None:
                 return  # no address or package anywhere further on
             nxt = found_next.start()
-        if term < m.end():
-            term = _command_end(text, m.end(), in_code)
+        start = m.end()
+        if _SUBST_PROGRAM.search(text, max(0, m.start() - 40), m.start()):
+            close = _SUBST_PROGRAM_END.match(text, start)
+            start = close.end() if close else start  # "$(which deno)": the command goes on after the ")"
+        if term < start:
+            term = _command_end(text, start, in_code)
+        # A-fix2 (A1 review): the program given by a backtick substitution ("deno run -A \`echo <address>\`", or
+        # an unescaped one in code): its line, up to _RUNTIME_SPAN characters, is what the command may fetch
+        tick_end = -1
+        if text[term:term + 1] == "`" and ((term > 0 and text[term - 1] == "\\") or in_code(term)):
+            le = text.find("\n", term, term + _RUNTIME_SPAN)
+            tick_end = min(len(text), term + _RUNTIME_SPAN) if le < 0 else le
         ev = _EVAL_FORM.match(text, m.end())
         if ev is not None and m.group(1).lower() in ("deno", "bun") and not in_address(text, m.start()):
             le = text.find("\n", ev.end(), ev.end() + _EVAL_READ)
@@ -1524,7 +1539,7 @@ def _runtime_hits(text, scope=None):
                 yield rule, m.start(), ev.end()
                 found += 1
                 continue
-        if nxt >= term:
+        if nxt >= max(term, tick_end):
             continue  # nothing this command could fetch before it ends
         count += 1
         if count > _RUNTIME_MAX:  # too many commands to read one by one: fail closed
@@ -1534,12 +1549,14 @@ def _runtime_hits(text, scope=None):
             return
         if in_address(text, m.start()):
             continue  # a path inside a web address, not a program
-        start = m.end()
         if text[start:start + 1] in ("\"", "'"):
             start += 1  # the closing quote of a quoted program word ("deno", '/usr/bin/bun'): the shell drops it
         words, end, unfinished = _command_words(text, start, in_code)
         program = remote = False
-        for w, role in runtime_words(m.group(1), words):
+        for w, role in runtime_words(m.group(1), words + ["\0"] if tick_end >= 0 else words):
+            if w == "\0":  # the backtick substitution is the program, or an option's value
+                remote = remote or (role != "value" and _REACHABLE.search(text, term, tick_end) is not None)
+                break
             remote = remote or _remote_word(w, remote_vars)
             program = program or role == "program"
         if remote or (unfinished and not program):
@@ -2292,7 +2309,7 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None):
         hits.extend((_INDEX_SETTING if weighty else _INDEX_SETTING_WEAK, s, e)
                     for s, e, weighty in indexes.settings_hits(rel, text))
     if ("deno" in low or "bun" in low or "dx" in text) and (":/" in text or ":%2f" in low or "npm:" in low
-                                                            or "jsr:" in low):
+                                                            or "jsr:" in low or "%3a" in low):
         hits.extend(_runtime_hits(text, scope))
     if scope in CODE and (".claude" in low or ".codex" in low):
         hits.extend(_settings_write_proximity(text))
