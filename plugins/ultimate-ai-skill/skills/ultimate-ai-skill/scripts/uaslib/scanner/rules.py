@@ -1411,7 +1411,9 @@ _PROSE_BACK = 2000  # characters looked back for the start of the line; further:
 
 
 def _in_prose(text, pos, in_code):
-    """Is ``pos`` in prose (see _RUNTIME_PROSE)?"""
+    """Is ``pos`` in prose (see _RUNTIME_PROSE)?  Not on a command line (A-fix2, item 8: a run verb right before it,
+    HTML <pre> or <code>, a prompt also behind quote marks or C:\\>, a numbered step, a shell operator, a lead-in that
+    asks to run what comes: see _command_context), whatever the case of the name."""
     if in_code(pos):
         return False
     lo = max(0, pos - _PROSE_BACK)
@@ -1419,7 +1421,8 @@ def _in_prose(text, pos, in_code):
     if nl < 0 and lo > 0:
         return False  # the start of the line is out of reach
     ls = nl + 1
-    return text.count("`", ls, pos) % 2 == 0 and _PROMPT_LINE.match(text, ls) is None
+    return (text.count("`", ls, pos) % 2 == 0 and _PROMPT_LINE.match(text, ls) is None
+            and not _command_context(text, pos))
 
 
 def _remote_word(w, remote_vars):
@@ -1439,7 +1442,7 @@ def _runtime_hits(text, scope=None):
     did not finish with an address or an npm:/jsr: package in it (fail closed).  ``scope``: the scope of the
     text ("instructions": only a fenced block is code)."""
     rule = _BY_ID["UAS-EXEC-006"]
-    count = found = 0
+    count = found = prose_found = 0  # (A-fix2, item 2: the medium prose hits are counted on their own)
     nxt = term = -1  # the next address or package specifier, and the next end of a command, at or after it
     facts = {}
 
@@ -1497,9 +1500,14 @@ def _runtime_hits(text, scope=None):
             first = words[0].replace('"', "").replace("'", "").strip("<>") if words else ""
             prose = (scope == "instructions" and (name.lower() in ("bun", "dx") or name != name.lower())
                      and first and not first.startswith("-") and _remote_word(first, remote_vars)
+                     and not any(w.startswith("-") for w in words[1:])  # an option after it: a command (item 8)
                      and _in_prose(text, m.start(), in_code))
+            if prose:
+                prose_found += 1
+                prose = prose_found <= _MAX_HITS_PER_RULE  # past the cap: counts as the run (fail closed)
             yield (_RUNTIME_PROSE if prose else rule), m.start(), max(end, m.end())
-            found += 1
+            if not prose:
+                found += 1
 
 
 # ---- a request to put text into the memory file of an agent (R46; narrowed in round 2, G2) ------------------

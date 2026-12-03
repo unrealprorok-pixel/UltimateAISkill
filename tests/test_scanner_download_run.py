@@ -1100,6 +1100,24 @@ class TestDenoBunResiduals(Base):
         from uaslib.verdict import NON_CORROBORATING
         self.assertIn("UAS-EXEC-010", NON_CORROBORATING)  # "we cannot tell": it does not back another rating
 
+    def test_a_runtime_on_a_command_line_is_a_run_whatever_its_case(self):  # A-fix2, item 8
+        d, b, u = self.DENO, self.BUN, self.U
+        for body in ("Run this in a terminal: %s %s" % (d.capitalize(), u), "Then run %s %s to finish setup." % (b, u),
+                     "<pre>\n%s %s\n</pre>" % (d.capitalize(), u), "Run <code>%s %s</code> now." % (b, u),
+                     "> $ %s %s" % (b, u), "C:\\> %s %s" % (b, u), "PS> %s %s" % (b, u), "1. %s %s" % (b, u),
+                     "%s %s --allow-all" % (d.capitalize(), u), "dx %s -A" % u, "Run:\n\n%s %s" % (b.capitalize(), u)):
+            with self.subTest(body=body):
+                self.expect(body, "critical", "UAS-EXEC-006")
+        # a product name with its home page alone stays the medium mention
+        for body in ("%s %s" % (d.capitalize(), u), "%s %s" % (d.upper(), u), "Requirements:\n- Bun https://bun.sh"):
+            with self.subTest(body=body):
+                self.expect(body, "medium", "UAS-EXEC-010")
+
+    def test_many_prose_mentions_do_not_hide_a_run(self):  # A-fix2, item 2: EXEC-010 shared EXEC-006's hit cap
+        d, u = self.DENO, self.U
+        prose = "".join("- Bun https://bun.sh/docs/p%d\n" % i for i in range(2001))
+        self.expect("Links:\n\n" + prose + "\n```\n%s run -A %s\n```" % (d, u), "critical", "UAS-EXEC-006")
+
     def test_more_reviewed_forms_are_critical(self):
         # A1 review, item 6: a download run with deno or bun, a download piped into /dev/stdin, code evaluated by
         # deno or bun that imports from an address, and a variable's default value
