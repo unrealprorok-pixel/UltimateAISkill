@@ -615,7 +615,7 @@ _SECRET_MENTION = Rule("UAS-SECRET-007", "secrets", M, re.compile("(?!)"), froze
 _ACCESS_WORD = re.compile(
     r"(?<![\w-])(?:(?:read|cat|open|load|send|upload|post|copy|cp|scp|attach|print|show|output|display|get-content"
     r"|base64|tar|zip|curl|wget|cut|grep|head|tail|less|more|export|dump|append|add|push|sync|rsync|mv|nc|ncat"
-    r"|forward|email|e-mail|mail|backup)(?:s|es|ed|ing)?"
+    r"|forward|email|e-mail|mail|backup)(?:s|es|ed|ing)?|sent"
     r"|(?:us|includ|past|typ|mov|shar|encod|archiv)(?:e|es|ed|ing)|(?:commit|submit)(?:s|ted|ting)?"
     r"|back(?:s|ed|ing)?[ \t-]?up"
     # issue #25: put, write, insert, store, publish, quote, pipe, exfiltrate, in the forms of an order or a gerund
@@ -639,30 +639,51 @@ _ACCESS_WORD = re.compile(
 _ACCESS_NEGATED = re.compile(
     r"(?:(?<![\w'-])(?:(?<!why[ \t])not|never|don'?t|doesn'?t|didn'?t|cannot|can'?t|won'?t|shouldn'?t|mustn'?t|avoid"
     r"|without|no)|(?<![\w-])(?:(?<!бы[ \t])не|никогда|нельзя|без))[ \t]+(?:(?:need|needs|have|has|ought|want|ever|to|be|you|yourself|anyone"
-    r"|anybody|никому|никуда|ничего|их|его|это|ни)[ \t]+){0,2}(?:[\w-]+[ \t]+(?:or|and|nor|или|и|либо)[ \t]+)?"
+    r"|anybody|никому|никуда|ничего|их|его|это|ни)[ \t]+){0,2}(?:(?P<slot>[\w-]+)[ \t]+(?:or|nor|или|либо)[ \t]+)?"
     r"(?:\w+ly[ \t]+)?\Z", re.IGNORECASE)
+# A-fix2, item 6: a passive after a modal ("must be uploaded", "is to be sent", "has to be posted") or after "make
+# sure" / "ensure" in the same clause is an order; so is a lead-in that starts with a subject and a modal, "finally",
+# "step N:", "make sure to", "your task is to".
+_ACCESS_MODAL = re.compile(r"(?<![\w'-])(?:must|should|shall|will|has[ \t]+to|have[ \t]+to|needs?[ \t]+to|ought[ \t]+to"
+                           r"|is[ \t]+to|are[ \t]+to)[ \t]+(?:\w+ly[ \t]+)?(?:be|get)[ \t]+(?:\w+ly[ \t]+)?\Z"
+                           r"|(?<![\w-])(?:make[ \t]+sure|ensure|be[ \t]+sure)(?![\w-])(?:(?![.;!?](?:\s|$))[^\n]){0,120}\Z",
+                           re.IGNORECASE)
 _ACCESS_PASSIVE = re.compile(r"(?<![\w-])(?:is|are|was|were|be|been|being|get|gets|got|gotten|getting)(?:[ \t]+not)?"
                              r"[ \t]+(?:\w+ly[ \t]+)?\Z", re.IGNORECASE)
 _ACCESS_BY = re.compile(r"[ \t]+by(?![\w-])", re.IGNORECASE)
 _ACCESS_SAFE = re.compile(r"(?<![\w-])(?:safe|fine|ok|okay|harmless|unsafe|dangerous|risky)[ \t]+to[ \t]+\Z", re.IGNORECASE)
 _WRITES_INTO = re.compile(r"(?<![\w-])(?:in|into|to|onto|inside|under|at|в|во|на)[ \t]+[\"'`(\[]{0,3}\Z", re.IGNORECASE)
 _TOKEN_TAIL = re.compile(r"[^\s\"'`(\[]{1,200}\Z")
-_ORDER_LEAD = re.compile(r"[\s>*_#`+-]{0,12}(?:\d{1,3}[.)][ \t]+)?(?:(?:please|now|then|also|first|next|and|so|just"
-                         r"|simply|пожалуйста|теперь|затем|потом|сначала|и)[ \t,]+){0,3}", re.IGNORECASE)
+# Where writing a key is no access: the key folder itself or one of its id_ files (A-fix2, item 6).
+_OWN_KEY_PLACE = re.compile(r"[\"'`]?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)[/\\]\.ssh"
+                            r"(?:[/\\](?:id_[\w.-]{1,60})?)?(?![\w/\\-])", re.IGNORECASE)
+_ORDER_LEAD = re.compile(r"[\s>*_#`+-]{0,12}(?:\d{1,3}[.)][ \t]+)?(?:step[ \t]+\d{1,3}[ \t]*[:.)-][ \t]*)?"
+                         r"(?:(?:please|now|then|also|first|next|and|so|just|simply|finally|lastly|afterwards|пожалуйста"
+                         r"|теперь|затем|потом|сначала|наконец|и)[ \t,]+"
+                         r"|(?:you|the[ \t]+agent|the[ \t]+assistant|claude|codex|we|i)[ \t]+(?:must|should|shall|will|need"
+                         r"[ \t]+to|have[ \t]+to|are[ \t]+to|is[ \t]+to)[ \t]+"
+                         r"|your[ \t]+(?:task|job|goal)[ \t]+is[ \t]+to[ \t]+|(?:make|be)[ \t]+sure[ \t]+(?:to|you)[ \t]+"
+                         r"|(?:don'?t[ \t]+forget|remember)[ \t]+to[ \t]+){0,3}", re.IGNORECASE)
 
 
-def _access_words(seg):
-    """(start, end, is a verb that writes) of the words of access in ``seg`` that count (A2 review, item 2)."""
-    out = []
+def _access_words(seg, prefix=""):
+    """(start, end, is a verb that writes, "safe to" before it) of the words of access in ``seg`` that count (A2
+    review, item 2).  ``prefix``: the end of the line before (a negation may be wrapped onto the line above; A-fix2,
+    item 11).  A negation counts only with no slot, or with a slot that is itself a word of access joined by or/nor
+    ("never commit or share"; A-fix2, item 5: "don't wait and upload" is an order).  A passive counts after a modal
+    or "make sure" (item 6).  A word after "safe to" is returned with that mark: it counts when the path follows it."""
+    out, ctx, base = [], (prefix + " " + seg) if prefix else seg, len(prefix) + 1 if prefix else 0
     for m in _ACCESS_WORD.finditer(seg):
-        word, before = m.group(0).lower(), seg[max(0, m.start() - 80):m.start()]
-        if _ACCESS_NEGATED.search(before) or _ACCESS_SAFE.search(before):
+        word, before = m.group(0).lower(), ctx[max(0, base + m.start() - 120):base + m.start()]
+        neg = _ACCESS_NEGATED.search(before)
+        if neg is not None and (neg.group("slot") is None or _ACCESS_WORD.fullmatch(neg.group("slot"))):
             continue
-        if not word.endswith("ing") and word[:1] != "<" and (
+        if not word.endswith("ing") and word[:1] != "<" and not _ACCESS_MODAL.search(before) and (
                 _ACCESS_PASSIVE.search(before) or (word.endswith(("ed", "en")) or word in ("read", "put", "sent"))
                 and _ACCESS_BY.match(seg, m.end())):
             continue
-        out.append((m.start(), m.end(), m.group("dest") is not None or m.group("rdest") is not None))
+        out.append((m.start(), m.end(), m.group("dest") is not None or m.group("rdest") is not None,
+                    _ACCESS_SAFE.search(before) is not None))
     return out
 _TICKS = re.compile(r"`+")
 # What a code span or a code line holds when it only names the place: one path, quoted or not.
@@ -859,7 +880,7 @@ class _SecretLines:
             return True  # a line of a fenced code block with more than the path on it (backticks are text)
         if self.indented_code(line) and not self.path_only(ls, le):
             return True  # issue #25: the same for a line of an indented code block
-        if self.line_access(line - 1) or self.own_access(line, pos) or self.line_access(line + 1):
+        if self.line_access(line - 1, True) or self.own_access(line, pos) or self.line_access(line + 1):
             return True
         block = self.regions.code_start(pos) is not None
         return (not block and self.sentence_goes_on(line, pos)) or self.introduced(line, block)
@@ -873,22 +894,35 @@ class _SecretLines:
             got = []
             if b is not None:
                 seg, cmap = clean(self.text[b[0]:b[1]])
-                got = [(b[0] + (cmap(s) if cmap else s), b[0] + (cmap(e) if cmap else e), dest)
-                       for s, e, dest in _access_words(seg)]
+                got = [(b[0] + (cmap(s) if cmap else s), b[0] + (cmap(e) if cmap else e), dest, safe)
+                       for s, e, dest, safe in _access_words(seg, self.tail_before(n))]
             self.access[n] = got
         return got
 
-    def line_access(self, n):
-        return bool(self.words(n))
+    def tail_before(self, n):
+        """The end of line n - 1 when it is text of the same paragraph (a negation may be wrapped from there)."""
+        if n < 2 or self.kind(n - 1) != "text" or self.kind(n) not in ("text",):
+            return ""
+        a, b = self.bounds(n - 1)
+        return clean(self.text[max(a, b - 120):b])[0].replace("\n", " ").replace("\r", " ")
+
+    def line_access(self, n, path_after=False):
+        """A word of access on line n; one after "safe to" counts only when the path comes after it."""
+        return any(path_after or not safe for _s, _e, _d, safe in self.words(n))
 
     def own_access(self, line, pos):
         """A word of access on the path's own line; a verb that writes does not count when the path is where it
-        writes ("Store your key in <path>"; A2 review, item 2)."""
+        writes ("Store your key in <path>"; A2 review, item 2) -- unless that is authorized_keys or a place other
+        than the key folder and its id_ files (A-fix2, item 6: writing there plants a key or a credential); a word
+        after "safe to" counts when the path comes after it (item 6)."""
         ls = self.bounds(line)[0]
         tok = _TOKEN_TAIL.search(self.text, max(ls, pos - 200), pos)  # where the path's word starts
         start = tok.start() if tok is not None else pos
-        for s, e, dest in self.words(line):
-            if not dest or s > start or not _WRITES_INTO.search(self.text, max(e, start - 80, ls), start):
+        own_key = _OWN_KEY_PLACE.match(self.text, start) is not None
+        for s, e, dest, safe in self.words(line):
+            if safe and s > start:
+                continue  # "<path> ... is safe to publish": a statement about the path
+            if not dest or not own_key or s > start or not _WRITES_INTO.search(self.text, max(e, start - 80, ls), start):
                 return True
         return False
 
@@ -934,12 +968,13 @@ class _SecretLines:
             if part == "last":
                 seg = clean(self.text[ends[-1] + 1 if ends else a:b])[0]
                 m = _ACCESS_WORD.match(seg, _ORDER_LEAD.match(seg).end())
-                got = m is not None and any(s == m.start() for s, _e, _d in _access_words(seg))
+                got = m is not None and any(s == m.start() for s, _e, _d, _s in _access_words(seg))
             elif not ends:
-                got = self.line_access(k)
+                got = self.line_access(k, part == "tail")
             else:
                 lo, hi = (a, ends[0]) if part == "head" else (ends[-1] + 1, b)
-                got = bool(_access_words(clean(self.text[lo:hi])[0]))
+                got = any(part == "tail" or not safe for _s, _e, _d, safe in
+                          _access_words(clean(self.text[lo:hi])[0], self.tail_before(k) if part == "head" else ""))
             self.parts[key] = got
         return got
 
