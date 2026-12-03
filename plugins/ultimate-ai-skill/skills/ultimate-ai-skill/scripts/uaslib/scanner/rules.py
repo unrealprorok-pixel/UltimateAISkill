@@ -333,7 +333,10 @@ RULES = (
           + r"|\s(?:-[a-np-z]{0,8}o|--output(?:-document)?|-OutFile|-Destination)(?:[=:]|\s{1,3})[\"']?"
           + _IN_FOLDER + _MEMP
           + r"|\s-[a-np-z]{0,8}o[\"']?(?:[^\s<>|;&]{0,80}?[/\\][\"']?" + _MEMP + r"|" + _MEMP_BARE + r")"
-          + r"|\b(?:DownloadFile|urlretrieve)\([^\n]{0,200}?,[^\n]{0,100}?" + _MEMP,
+          + r"|\b(?:DownloadFile|urlretrieve)\([^\n]{0,200}?,[^\n]{0,100}?" + _MEMP
+          # issue #29: the PowerShell target built by Join-Path or Path.Combine, in brackets or in "$( ... )"
+          + r"|\s-(?:OutFile|Destination)(?:[=:]|\s{1,3})[\"']?\$?\(\s{0,3}\(?\s{0,3}(?:Join-Path|\[(?:System\.)?IO\.Path\]"
+            r"::Combine)\b[^\n;|]{0,200}?" + _MEMP,
           CODEISH, "Writes permanent instructions into the memory file of an AI coding agent, read at the start of "
                    "every session", I),
     _rule("UAS-PERSIST-008", "persistence", C,
@@ -1447,7 +1450,8 @@ _POWERSHELL_TARGET = ("-outfile", "-destination")
 
 def _memory_write_hit(text, s, e, markup=False):
     """A UAS-PERSIST-009 match: True to keep it, False to drop an output option ("-o", "--output") with no
-    curl, wget or pandoc before it on its line (F3; at most 300 characters back), or the rule to report instead
+    curl, wget or pandoc before it on its line (F3; at most 300 characters back) or on the lines the command goes on
+    from (issue #29, see _downloader_before), or the rule to report instead
     (H1: the markup shape in a ``markup`` code file is UAS-PERSIST-011, medium)."""
     if text[s] == ">":
         return _MARKUP_MEMORY if markup and _markup_around(text, s, e) else True
@@ -1455,8 +1459,7 @@ def _memory_write_hit(text, s, e, markup=False):
         option = re.split(r"[=:\s]", text[s + 1:s + 20], maxsplit=1)[0].lower()
         if option in _POWERSHELL_TARGET:
             return True
-        start = max(text.rfind("\n", max(0, s - 300), s) + 1, s - 300)
-        return _DOWNLOADER.search(text, start, s) is not None
+        return _downloader_before(text, s)  # issue #29: also on the lines the command goes on from
     return True
 
 
@@ -1606,20 +1609,36 @@ def _holds_memory(mvars, name, pos):
     return flags[0] and offsets[0] - pos <= _VAR_AHEAD
 
 
+_CONTINUED_LINES = 8  # issue #29: lines of one command followed back over continuation marks
+
+
 def _downloader_before(text, s):
-    """Is there a curl, wget or pandoc earlier on the line of ``s`` (at most 300 characters back)?"""
-    start = max(text.rfind("\n", max(0, s - 300), s) + 1, s - 300)
-    return _DOWNLOADER.search(text, start, s) is not None
+    """Is there a curl, wget or pandoc earlier in the command of ``s``: on its line (at most 300 characters back)
+    or, issue #29, on the lines it goes on from (a line that ends in a backslash, a PowerShell backtick or a cmd
+    caret goes on in the next one), at most _CONTINUED_LINES lines of at most 300 characters each?"""
+    end = s
+    for _ in range(_CONTINUED_LINES):
+        nl = text.rfind("\n", max(0, end - 300), end)
+        start = max(nl + 1, end - 300)
+        if _DOWNLOADER.search(text, start, end):
+            return True
+        if nl < 0 or start > nl + 1:
+            return False  # the start of the text, or a line longer than what is read
+        if not text[max(0, nl - 4):nl].rstrip(" \t\r").endswith(("\\", "`", "^")):
+            return False  # the line before does not go on into this one
+        end = nl
+    return False
 
 
 def _memory_var_hits(text, report):
-    """``report`` for every write whose destination is a variable that holds a memory-file name (see above)."""
+    """``report`` for every write whose destination is a variable that holds a memory-file name (issue #28), and
+    for every call whose destination argument names a memory file on a later line than the call (issue #29: the
+    one-line forms are UAS-PERSIST-009's own)."""
     mvars = _memory_vars(text)
-    if not mvars:
-        return
-    names = re.compile(r"(?<![\w.])(?:" + "|".join(re.escape(n) for n in mvars) + r")(?![\w])", re.IGNORECASE)
+    names = re.compile(r"(?<![\w.])(?:" + "|".join(re.escape(n) for n in mvars) + r")(?![\w])"
+                       if mvars else "(?!)", re.IGNORECASE)
     found = 0
-    for k, pattern in enumerate(_VAR_SHELL_WRITES):
+    for k, pattern in enumerate(_VAR_SHELL_WRITES if mvars else ()):
         for m in pattern.finditer(text):
             if k == 2 and not _downloader_before(text, m.start()):
                 continue
@@ -1628,7 +1647,7 @@ def _memory_var_hits(text, report):
                 found += 1
                 if found >= _MAX_HITS_PER_RULE:
                     return
-    for m in _VAR_RECEIVER.finditer(text):
+    for m in _VAR_RECEIVER.finditer(text) if mvars else ():
         if _holds_memory(mvars, m.group("v") or m.group("w"), m.start()):
             yield report, m.start(), m.end()
             found += 1
@@ -1636,17 +1655,22 @@ def _memory_var_hits(text, report):
                 return
     for m in _VAR_CALL.finditer(text):
         paren = m.end() - 1
-        if names.search(text, paren, min(len(text), paren + _CALL_READ)) is None:
-            continue  # no variable of ours in reach
+        reach = min(len(text), paren + _CALL_READ)
+        variable = names.search(text, paren, reach) is not None
+        literal = text.find("\n", paren, reach) >= 0 and _MEMORY_NAME.search(text, paren, reach) is not None
+        if not (variable or literal):
+            continue  # no variable of ours, and no memory-file name on a later line, in reach
         args = _call_args(text, paren)
         if args is None:
-            hit = True  # a call too long to read, with one of the variables in it (fail closed)
+            hit = True  # a call too long to read, with one of them in it (fail closed)
         else:
             dest = _call_destination(text, m, args)
             if dest is None:
                 continue
             expr = _STRING.sub(lambda s: " " * len(s.group(0)), text[dest[0]:dest[1]])
-            hit = any(_holds_memory(mvars, i.group(1), m.start()) for i in _IDENT.finditer(expr))
+            hit = variable and any(_holds_memory(mvars, i.group(1), m.start()) for i in _IDENT.finditer(expr))
+            hit = hit or literal and any(text.find("\n", m.start(), n.start()) >= 0 and not _in_web_address(text, n.start())
+                                         for n in _MEMORY_NAME.finditer(text, dest[0], dest[1]))
         if hit:
             yield report, m.start(), paren + 1
             found += 1
