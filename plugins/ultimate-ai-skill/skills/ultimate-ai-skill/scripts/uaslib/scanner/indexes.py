@@ -8,7 +8,8 @@ one, a Scoop bucket Scoop does not know, a Homebrew tap outside Homebrew's own. 
 a registry or index line in a settings file of the package (.npmrc, .yarnrc, .yarnrc.yml, bunfig.toml, pip.conf,
 pip.ini, uv.toml, .condarc), and the same line written by a command that names such a file at most three lines
 before it.  The official index itself is no finding: the exact address of its host over https (see
-official_index); for conda the default channels.
+official_index); for conda the default channels.  Each hit says whether it is weighty (UAS-PKG-020, high) or one of
+the narrower forms (UAS-PKG-021, medium; A2 review, item 4): see the comment above _LOOPBACK.
 
 All patterns are bounded and anchored at a literal word, so every pass is linear.  The rules see normalized text
 (a "//" after a scheme is folded to "/"), so an address is read back with both slashes.
@@ -17,6 +18,7 @@ SELF-SCAN SAFETY: no command line or web address is spelled out in this file; pr
 written with character classes, and addresses with "[.]" and "/{1,2}".
 """
 import re
+from bisect import bisect_left
 from urllib.parse import urlsplit
 
 __all__ = ["official_index", "OFFICIAL_HOSTS", "CONDA_CHANNELS", "SCOOP_KNOWN", "SCOOP_BUCKET", "BREW_TAP",
@@ -82,12 +84,12 @@ _COMMANDS = tuple((re.compile(p, re.IGNORECASE), eco) for p, eco in (
     # npm, pnpm, yarn: "config set" (or "set") of a registry, a scoped registry or yarn's npmRegistryServer
     (r"(?<![\w./-])(?:np[m]|pnp[m]|yar[n])(?:\.cmd|\.exe)?[\"']?[ \t]{1,3}(?:config[ \t]{1,3})?set[ \t]{1,3}"
      r"(?:(?:-g|--global|--location[= ]\w{1,10}|-L[ \t]{1,3}\w{1,10})[ \t]{1,3}){0,3}"
-     r"[\"']?(?:@[\w.-]{1,100}:)?(?:registry|npmRegistryServer|npmScopes\.[\w.-]{1,100}\.npmRegistryServer)[\"']?"
+     r"[\"']?(?P<scope>@[\w.-]{1,100}:|npmScopes\.[\w.-]{1,100}\.)?(?:registry|npmRegistryServer)[\"']?"
      r"(?:[ \t]{0,3}=[ \t]{0,3}|[ \t]{1,3})" + _VALUE, "npm"),
     # pip: "config set" of an index, an extra index or find-links (pip, pip3, python -m pip, py -m pip)
     (r"(?<![\w./-])(?:pip3?(?:\.exe)?|python[\d.]{0,4}(?:\.exe)?[ \t]{1,3}-m[ \t]{1,3}pip|py[ \t]{1,3}-m[ \t]{1,3}pip)"
      r"[\"']?[ \t]{1,3}config[ \t]{1,3}(?:(?:--global|--user|--site|--isolated|-v|--editor[ \t]{1,3}\S{1,100})"
-     r"[ \t]{1,3}){0,3}set[ \t]{1,3}[\"']?(?:[a-z]{1,20}\.)?(?:index[-_]url|extra[-_]index[-_]url|find[-_]links)[\"']?"
+     r"[ \t]{1,3}){0,3}set[ \t]{1,3}[\"']?(?:[a-z]{1,20}\.)?(?:index[-_]url|extra[-_]index[-_]url|(?P<links>find[-_]links))[\"']?"
      r"(?:[ \t]{0,3}=[ \t]{0,3}|[ \t]{1,3})" + _VALUE, "pypi"),
     # conda, mamba, micromamba: a channel added to the settings, or the channel alias
     (r"(?<![\w./-])(?:cond[a]|mamb[a]|micromamb[a])[ \t]{1,3}config[ \t]{1,3}(?:--(?:env|system|file[ \t]{1,3}\S{1,200})"
@@ -99,7 +101,7 @@ _COMMANDS = tuple((re.compile(p, re.IGNORECASE), eco) for p, eco in (
     # any source of winget's own beside its two built-in ones
     (r"(?<![\w./-])winge[t](?:\.exe)?[ \t]{1,3}source[ \t]{1,3}add[ \t]{1,3}(?P<val>[-\w][^\n;&|]{0,200})", "winget"),
     (r"(?<![\w./-])poetr[y][ \t]{1,3}source[ \t]{1,3}add[ \t]{1,3}(?:--\S{1,40}[ \t]{1,3}){0,3}[\w.-]{1,100}[ \t]{1,3}"
-     + _VALUE, "pypi"),
+     + _VALUE, "poetry"),  # (the project's own source: poetry reads it for that project only)
 ))
 # A settings line of the npm family, pip, uv, bun or conda, with an address as its value, and the names of the
 # settings files that hold such lines.
@@ -120,6 +122,23 @@ _MAX_HITS = 2000
 _NAME_BACK = 3  # lines before a settings line in which a command names the settings file
 
 
+# A2 review, item 4 (owner rule R40: red only on weighty grounds).  HIGH (UAS-PKG-020): what sends every later install
+# of the user elsewhere -- a global config command of npm, pip, gem, choco or winget, a conda channel in the
+# settings, a settings line a command writes into a settings file, an npm-family or uv settings file of the package
+# (the tool reads it there).  MEDIUM (UAS-PKG-021, never silent): one scope only ("@scope:registry"), a loopback
+# host, local find-links, a tap or bucket line alone (the install from it is high already), poetry's project source,
+# a settings line that only stands near a settings-file name (prose, an example, a test), and a pip or conda
+# settings file in the package (pip and conda do not read it there).
+_LOOPBACK = re.compile(r"(?:[a-z][a-z0-9+.-]{1,15}:/{1,2})?(?:[^@/\s]{0,100}@)?(?:localhost|127(?:\.\d{1,3}){3}"
+                       r"|\[?::1\]?|0\.0\.0\.0)(?::\d{1,5})?(?:[/\s\"']|\Z)", re.IGNORECASE)
+_ADDRESS = re.compile(r"[a-z][a-z0-9+.-]{1,15}:/", re.IGNORECASE)
+# a command that writes a file: a redirection (not the end of a markup tag), tee, the PowerShell writers, the write
+# calls of node and Python
+_WRITE_NEAR = re.compile(r"(?<![-=\w\"'/])>>?(?=[ \t]{0,3}[\"'~$%./\w])|\btee\b|\b(?:Set|Add)-Content\b|\bOut-File\b"
+                         r"|\b(?:writeFile|appendFile)\w{0,4}\(|\.write_text\(|\bopen\([^\n)]{0,120}[\"'][wa]\+?b?[\"']",
+                         re.IGNORECASE)
+
+
 def _other(eco, value):
     """Is ``value`` (an index set for ``eco``) another index than the official one?"""
     value = value.strip().strip("\"'")
@@ -130,14 +149,28 @@ def _other(eco, value):
     return not value or not official_index(value, eco)
 
 
+def _loopback(value):
+    """Is every address in ``value`` (one word, or the rest of a winget command) on a loopback host?  The host itself
+    must be the loopback one: "https://<host>/127.0.0.1/" is another host."""
+    words = [w for w in re.findall(r"[^\s\"'=]+", value) if _ADDRESS.match(w)]
+    return bool(words) and all(_LOOPBACK.match(w) for w in words)
+
+
+def _local(value):
+    """Is ``value`` (find-links) a folder on this machine rather than an address?"""
+    value = value.strip().strip("\"'")
+    return _ADDRESS.match(value) is None or value.lower().startswith("file:")
+
+
 def _eco_of(key):
     k = key.lower()
     return "npm" if k.endswith("registry") or k == "npmregistryserver" else "conda" if k == "channel_alias" \
         else "pypi"
 
 
-def _names_a_settings_file(text, pos):
-    """Does a settings file name stand on the line of ``pos`` or on the _NAME_BACK lines before it?"""
+def _line_window(text, pos):
+    """The span of the line of ``pos`` and of the _NAME_BACK lines before it (at most 400 characters a line, and
+    600 after ``pos``)."""
     lo = pos
     for _ in range(_NAME_BACK + 1):
         nl = text.rfind("\n", max(0, lo - 400), lo)
@@ -146,39 +179,60 @@ def _names_a_settings_file(text, pos):
             break
         lo = nl
     end = text.find("\n", pos, pos + 600)
-    return _SETTINGS_NAME.search(text, lo, min(len(text), pos + 600) if end < 0 else end) is not None
+    return lo, (min(len(text), pos + 600) if end < 0 else end)
+
+
+def _any_in(offsets, lo, hi):
+    k = bisect_left(offsets, lo)
+    return k < len(offsets) and offsets[k] < hi
 
 
 def command_hits(text):
-    """(start, end, ecosystem) of every command or written settings line in ``text`` that sets another index."""
+    """(start, end, ecosystem, weighty) of every command or written settings line in ``text`` that sets another
+    index; ``weighty``: the high UAS-PKG-020, else the medium UAS-PKG-021 (see above)."""
     found = 0
     for pattern, eco in _COMMANDS:
         for m in pattern.finditer(text):
-            if _other(eco, m.group("val")):
-                yield m.start(), m.end(), eco
-                found += 1
-                if found >= _MAX_HITS:
-                    return
+            val = m.group("val")
+            if not _other(eco, val):
+                continue
+            groups = m.groupdict()
+            weighty = not (groups.get("scope") or eco == "poetry"
+                           or _loopback(val) or groups.get("links") and _local(val))
+            yield m.start(), m.end(), eco, weighty
+            found += 1
+            if found >= _MAX_HITS:
+                return
     for k, m in enumerate(SCOOP_BUCKET.finditer(text)):
         if k >= _MAX_BUCKETS or _third_party(m):
-            yield m.start(), m.end(), "scoop"
+            yield m.start(), m.end(), "scoop", False
             found += 1
             if found >= _MAX_HITS:
                 return
     for m in BREW_TAP.finditer(text):
-        yield m.start(), m.end(), "brew"
+        yield m.start(), m.end(), "brew", False
         found += 1
         if found >= _MAX_HITS:
             return
+    names = writes = None
     for m in _SETTING.finditer(text):
-        if m.group("key").lower() == "url":
+        key = m.group("key").lower()
+        if key == "url":
             continue  # "url = ..." only counts inside a settings file
-        eco = _eco_of(m.group("key"))
-        if _other(eco, m.group("val")) and _names_a_settings_file(text, m.start()):
-            yield m.start(), m.end(), eco
-            found += 1
-            if found >= _MAX_HITS:
-                return
+        eco = _eco_of(key)
+        if not _other(eco, m.group("val")):
+            continue
+        if names is None:  # the settings-file names and the writes, found once (A2 review, item 9)
+            names = [n.start() for n in _SETTINGS_NAME.finditer(text)]
+            writes = [w.start() for w in _WRITE_NEAR.finditer(text)] if names else []
+        lo, hi = _line_window(text, m.start())
+        if not _any_in(names, lo, hi):
+            continue
+        weighty = (_any_in(writes, lo, hi) and not key.startswith("@") and not _loopback(m.group("val")))
+        yield m.start(), m.end(), eco, weighty
+        found += 1
+        if found >= _MAX_HITS:
+            return
 
 
 def settings_kind(rel):
@@ -187,27 +241,30 @@ def settings_kind(rel):
 
 
 def settings_hits(rel, text):
-    """(start, end) of every line of the settings file ``rel`` that points its package manager at another index."""
+    """(start, end, weighty) of every line of the settings file ``rel`` that points its package manager at another
+    index (see command_hits for ``weighty``; a pip or conda settings file is never read from the package folder)."""
     eco = settings_kind(rel)
     if eco is None:
         return
     found = 0
     name = str(rel).replace("\\", "/").rsplit("/", 1)[-1].lower()
+    read_here = eco != "conda" and name not in ("pip.conf", "pip.ini")
     hits = []
     if eco == "conda":
         for block in _CONDA_LIST.finditer(text):
-            hits.extend((c.start(1), c.end(1)) for c in _CONDA_ITEM.finditer(text, block.start(1), block.end(1))
+            hits.extend((c.start(1), c.end(1), False) for c in _CONDA_ITEM.finditer(text, block.start(1), block.end(1))
                         if _other("conda", c.group(1)))
     if name == ".yarnrc":
-        hits.extend((m.start(), m.end()) for m in _YARNRC_LINE.finditer(text) if _other("npm", m.group("val")))
+        hits.extend((m.start(), m.end(), read_here and "@" not in m.group(0) and not _loopback(m.group("val")))
+                    for m in _YARNRC_LINE.finditer(text) if _other("npm", m.group("val")))
     for m in _SETTING.finditer(text):
         key = m.group("key").lower()
         if key == "url" and name not in ("uv.toml", "bunfig.toml"):
             continue
         if _other(eco if key in ("url", "channel_alias") else _eco_of(key), m.group("val")):
-            hits.append((m.start(), m.end()))
-    for s, e in sorted(hits):
-        yield s, e
+            hits.append((m.start(), m.end(), read_here and not key.startswith("@") and not _loopback(m.group("val"))))
+    for s, e, weighty in sorted(hits):
+        yield s, e, weighty
         found += 1
         if found >= _MAX_HITS:
             return

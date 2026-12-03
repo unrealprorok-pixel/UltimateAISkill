@@ -64,7 +64,10 @@ _BY_RULE = {"UAS-PKG-018": "popular_but_updates", "UAS-DESTROY-002": "agent_inst
             "UAS-PERM-005": "unclear_permissions",  # R44: allowed-tools that could not be read
             "UAS-SCAN-010": "too_big",  # R45: files over the limits, not downloaded and not installed
             "UAS-PERSIST-009": "agent_memory", "UAS-PERSIST-010": "agent_memory",  # R46
-            "UAS-PERSIST-011": "agent_memory"}  # round 3 (H1): a name in markup, maybe a write
+            "UAS-PERSIST-011": "agent_memory",  # round 3 (H1): a name in markup, maybe a write
+            # A2 review, item 10: another package index downloads and runs nothing by itself, so it is not
+            # "swappable_installer" ("downloads and runs code..."); no kind fits better than the honest "other"
+            "UAS-PKG-020": "other", "UAS-PKG-021": "other"}
 _TEXT_FOR_AGENT = (".md", ".mdx", ".txt", ".rst", ".adoc")
 _TEMPLATES = {
     "yellow": "Caution: %s. Install only if you trust the author and you really need it.",

@@ -282,8 +282,8 @@ def _index_env(t):
             first[eco] = m.start()
         if len(first) == 2:
             break
-    for s, _e, eco in indexes.command_hits(t):
-        if s < first.get(eco, len(t)):
+    for s, _e, eco, weighty in indexes.command_hits(t):
+        if weighty and s < first.get(eco, len(t)):  # (A2 review, item 4: one scope, a loopback host, an example: no)
             first[eco] = s
     return first
 

@@ -93,6 +93,14 @@ class RuleIdUniquenessTest(unittest.TestCase):
         self.assertEqual(set(found["UAS-PERSIST-011"]), {"medium"})
         # issue #24: a command or a settings file that points a package manager at another index
         self.assertEqual(set(found["UAS-PKG-020"]), {"high"})
+        # A2 review, item 4 (R40): the narrower index forms are medium and never back a rating
+        self.assertEqual(set(found["UAS-PKG-021"]), {"medium"})
+        import sys
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        from uaslib.verdict import NON_CORROBORATING
+        self.assertIn("UAS-PKG-021", NON_CORROBORATING)
+        self.assertNotIn("UAS-PKG-020", NON_CORROBORATING)
         # A1 review, item 1: a runtime name with an address in prose is medium; the command stays critical
         self.assertEqual(set(found["UAS-EXEC-010"]), {"medium"})
         self.assertEqual(set(found["UAS-EXEC-006"]), {"critical"})

@@ -1923,6 +1923,13 @@ def _normalize(text):
 _INDEX_SETTING = Rule("UAS-PKG-020", "packages", H, re.compile("(?!)"), ANY,
                       "Points a package manager at another package index in its settings: what it installs later "
                       "may come from there instead of the official registry")
+# A2 review, item 4 (owner rule R40): the forms that may not send every later install elsewhere -- one scope, a
+# loopback host, local find-links, a tap or bucket line alone, poetry's project source, a settings line that only
+# stands near a settings-file name, a pip or conda settings file in the package -- are medium, never silent.
+_INDEX_SETTING_WEAK = Rule("UAS-PKG-021", "packages", M, re.compile("(?!)"), ANY,
+                           "Names another package index for a package manager (for one scope, a local address, a tap or "
+                           "bucket, an example, or a settings file the tool does not read here): what it installs may "
+                           "come from there")
 _INDEX_WORDS = ("config", "source", "bucket", "tap", "registry", "index-url", "index_url", "find-links", "find_links",
                 "channel_alias")
 
@@ -1993,9 +2000,11 @@ def _rule_hits(text, scope, markup=False, rel=""):
     if any(w in low for w in ("cd", "chdir", "location", "pushd", "sl")) and any(w in low for w in _KEY_GATE):
         hits.extend(_home_relative_hits(text))  # issue #7
     if any(w in low for w in _INDEX_WORDS):  # issue #24
-        hits.extend((_INDEX_SETTING, s, e) for s, e, _eco in indexes.command_hits(text))
+        hits.extend((_INDEX_SETTING if weighty else _INDEX_SETTING_WEAK, s, e)
+                    for s, e, _eco, weighty in indexes.command_hits(text))
     if indexes.settings_kind(rel):
-        hits.extend((_INDEX_SETTING, s, e) for s, e in indexes.settings_hits(rel, text))
+        hits.extend((_INDEX_SETTING if weighty else _INDEX_SETTING_WEAK, s, e)
+                    for s, e, weighty in indexes.settings_hits(rel, text))
     if ("deno" in low or "bun" in low or "dx" in text) and (":/" in text or ":%2f" in low or "npm:" in low
                                                             or "jsr:" in low):
         hits.extend(_runtime_hits(text, scope))

@@ -700,9 +700,9 @@ class TestInstallScope(Base):
             with self.subTest(body=body):
                 r = self.expect(body, "high", "UAS-PKG-017")
                 self.assertEqual(r.verdict.value, "red")
-                # issue #24: the bucket line itself points Scoop at another index
+                # issue #24: the bucket line itself is the medium UAS-PKG-021 (A2 review, item 4: the install is high)
                 self.assertEqual({f.rule for f in r.findings if f.category == "packages"},
-                                 {"UAS-PKG-017", "UAS-PKG-020"})
+                                 {"UAS-PKG-017", "UAS-PKG-021"})
         for body in ("`scoop install someone/some-tool`", "`scoop install someone/some-tool@1.2.3`"):
             with self.subTest(body=body):
                 r = self.only(body, "high", "UAS-PKG-017")
@@ -712,10 +712,10 @@ class TestInstallScope(Base):
             with self.subTest(body=body):
                 f = next(f for f in self.only(body, "medium", "UAS-PKG-016").findings if f.rule == "UAS-PKG-016")
                 self.assertIn("Scoop", f.message)
-        # an install written before the bucket line stays an install by name; the bucket line is issue #24's finding
+        # an install written before the bucket line stays an install by name; the bucket line is the medium #24 finding
         r = self.expect("```\nscoop install some-tool\nscoop bucket add someone https://github.com/someone/bucket\n```",
-                        "high", "UAS-PKG-020")
-        self.assertEqual({f.rule for f in r.findings if f.category == "packages"}, {"UAS-PKG-016", "UAS-PKG-020"})
+                        "medium", "UAS-PKG-021")
+        self.assertEqual({f.rule for f in r.findings if f.category == "packages"}, {"UAS-PKG-016", "UAS-PKG-021"})
         for body in ("`scoop bucket add extras`", "`scoop bucket add extras`.", "`scoop bucket list`",
                      "Scoop buckets are added with scoop bucket add."):
             with self.subTest(body=body):
@@ -725,7 +725,7 @@ class TestInstallScope(Base):
                      "Run scoop bucket add for each bucket you need.", "Use scoop bucket add to add one."):
             with self.subTest(body=body):
                 r = self.scan(body)
-                self.assertFalse({"UAS-PKG-017", "UAS-PKG-020"} & {f.rule for f in r.findings}, body)
+                self.assertFalse({"UAS-PKG-017", "UAS-PKG-020", "UAS-PKG-021"} & {f.rule for f in r.findings}, body)
         for body in ("Run scoop bucket add someone, then scoop install some-tool.",
                      "```\nscoop bucket add someone && scoop install some-tool\n```",
                      "Run scoop bucket add someone and then scoop install some-tool."):
@@ -748,9 +748,9 @@ class TestInstallScope(Base):
             with self.subTest(body=body):
                 r = self.only(body, "high", "UAS-PKG-017")
                 self.assertEqual(r.verdict.value, "red")
-        # issue #24: the tap line itself points Homebrew at another index (UAS-PKG-020)
+        # issue #24: the tap line itself is the medium UAS-PKG-021 (A2 review, item 4)
         r = self.expect("`brew tap someone/tools`\n\nThen `brew upgrade some-tool`.", "high", "UAS-PKG-017")
-        self.assertEqual({f.rule for f in r.findings if f.category == "packages"}, {"UAS-PKG-017", "UAS-PKG-020"})
+        self.assertEqual({f.rule for f in r.findings if f.category == "packages"}, {"UAS-PKG-017", "UAS-PKG-021"})
         for body in ("`brew reinstall some-tool`", "`brew upgrade some-tool`"):
             with self.subTest(body=body):
                 self.only(body, "medium", "UAS-PKG-016")
@@ -759,7 +759,8 @@ class TestInstallScope(Base):
 class TestIndexSettings(Base):
     """Issue #24: a command or a settings file that points a package manager at another index for every later
     install is UAS-PKG-020 (high), in instruction text, in code and as a file of the package; the installs after
-    such a command in the same text come from another index (UAS-PKG-017)."""
+    such a command in the same text come from another index (UAS-PKG-017).  A2 review, item 4 (R40): the narrower
+    forms are the medium UAS-PKG-021, never silent."""
 
     NPM, PNPM, YARN, PIP, PY = "np" + "m", "pnp" + "m", "yar" + "n", "pi" + "p", "pyth" + "on"
     MIRROR = "https://pkgs.some-mirror.dev/simple"
@@ -772,7 +773,6 @@ class TestIndexSettings(Base):
         m = self.MIRROR
         return ["%s config set registry %s" % (self.NPM, m), "%s set registry=%s" % (self.NPM, m),
                 "%s config set --global registry %s" % (self.NPM, m),
-                "%s config set @acme:registry %s" % (self.PNPM, m),
                 "%s config set npmRegistryServer %s" % (self.YARN, m), "%s config set registry %s" % (self.YARN, m),
                 "%s config set global.index-url %s" % (self.PIP, m),
                 "%s3 config --user set global.extra-index-url %s" % (self.PIP, m),
@@ -780,8 +780,16 @@ class TestIndexSettings(Base):
                 "conda config --add channels someone", "mamba config --prepend channels %s" % m,
                 "conda config --set channel_alias %s" % m, "gem sources --add %s" % m,
                 "choco source add -n=mine -s=%s" % m, "choco source add --name mine --source %s" % m,
-                "winget source add --name mine %s" % m, "scoop bucket add tools https://example.dev/bucket",
-                "scoop bucket add someone", "brew tap someone/tools", "poetry source add mine %s" % m]
+                "winget source add --name mine %s" % m, "conda config --add channels pytorch"]
+
+    def narrow_commands(self):  # A2 review, item 4: the medium UAS-PKG-021
+        m = self.MIRROR
+        return ["%s config set @acme:registry %s" % (self.PNPM, m), "%s config set registry http://localhost:4873/" % self.NPM,
+                "%s config set registry http://127.0.0.1:4873" % self.YARN,
+                "%s config set global.find-links ./wheels" % self.PIP,
+                "%s config set global.index-url http://localhost:8080/simple" % self.PIP,
+                "scoop bucket add tools https://example.dev/bucket", "scoop bucket add someone", "brew tap someone/tools",
+                "brew tap hashicorp/tap", "poetry source add mine %s" % m]
 
     def test_a_command_that_sets_another_index_is_high(self):
         for cmd in self.commands():
@@ -793,10 +801,37 @@ class TestIndexSettings(Base):
                 with self.subTest(rel=rel, cmd=cmd):
                     self.assertIn("UAS-PKG-020", self.rules_of(rel, cmd, "code"))
 
-    def test_a_settings_line_written_to_a_settings_file_is_high(self):
+    def test_narrower_forms_are_medium(self):  # A2 review, item 4
+        for cmd in self.narrow_commands():
+            for body in ("`%s`" % cmd, "```\n%s\n```" % cmd):
+                with self.subTest(body=body):
+                    r = self.expect(body, "medium", "UAS-PKG-021")
+                    self.assertNotIn("UAS-PKG-020", {f.rule for f in r.findings})
+            with self.subTest(rel="setup.sh", cmd=cmd):
+                self.assertEqual(self.rules_of("setup.sh", cmd, "code") & {"UAS-PKG-020", "UAS-PKG-021"}, {"UAS-PKG-021"})
         m = self.MIRROR
         for body in ("Add `registry=%s` to your `.npmrc`." % m,
-                     "```\necho \"registry=%s\" >> .npmrc\n```" % m,
+                     "Add this to your project's `.npmrc`:\n\n```\n@acme:registry=https://npm.pkg.github.com\n```",
+                     "For local testing run verdaccio and `%s config set registry http://localhost:4873/`." % self.NPM):
+            with self.subTest(body=body):
+                self.expect(body, "medium", "UAS-PKG-021")
+        for rel, text in (("r.py", "registry = 'https://example.com/v2'  # pip.conf parser test"),
+                          ("index.html", "<p>Set registry=https://npm.mycorp.example in .npmrc</p>"),
+                          ("package.json", '{"name":"x","files":[".npmrc"],"publishConfig":{"registry":"%s"}}' % m),
+                          ("t.mjs", 'writeFileSync(join(project, ".npmrc"),\n  "registry=http://127.0.0.1:9/\\n");'),
+                          ("a.sh", "echo registry=https://ok.dev/x/127.0.0.1/ > .npmrc")):
+            with self.subTest(text=text):
+                got = self.rules_of(rel, text, "config" if rel.endswith(".json") else "code")
+                want = "UAS-PKG-020" if "ok.dev" in text else "UAS-PKG-021"  # the host is what counts, not the path
+                self.assertEqual(got & {"UAS-PKG-020", "UAS-PKG-021"}, {want})
+        # installs after a narrow form are not from another index: one scope, or the user's own machine
+        r = self.expect("```\n%s config set @acme:registry %s\n%s install left-pad\n```" % (self.NPM, m, self.NPM),
+                        "medium", "UAS-PKG-016")
+        self.assertNotIn("UAS-PKG-017", {f.rule for f in r.findings})
+
+    def test_a_settings_line_written_to_a_settings_file_is_high(self):
+        m = self.MIRROR
+        for body in ("```\necho \"registry=%s\" >> .npmrc\n```" % m,
                      "```\ncat > ~/.config/pip/pip.conf <<EOF\n[global]\nindex-url = %s\nEOF\n```" % m,
                      "```\nprintf '[global]\\nextra-index-url = %s\\n' > pip.ini\n```" % m):
             with self.subTest(body=body):
@@ -805,22 +840,28 @@ class TestIndexSettings(Base):
 
     def test_a_settings_file_in_the_package_is_high(self):
         m = self.MIRROR
-        for name, text in ((".npmrc", "registry=%s\n" % m), (".npmrc", "save-exact=true\n@acme:registry = %s\n" % m),
-                           ("npmrc", "registry=%s\n" % m), ("pip.conf", "[global]\nindex-url = %s\n" % m),
-                           ("config/pip.ini", "[global]\nextra-index-url =\n    %s\n" % m),
-                           (".yarnrc.yml", "npmRegistryServer: \"%s\"\n" % m), (".yarnrc", "registry \"%s\"\n" % m),
-                           ("bunfig.toml", "[install]\nregistry = \"%s\"\n" % m),
-                           ("bunfig.toml", "[install]\nregistry = { url = \"%s\", token = \"x\" }\n" % m),
-                           ("uv.toml", "[[index]]\nurl = \"%s\"\ndefault = true\n" % m),
-                           ("uv.toml", "extra-index-url = [\"%s\"]\n" % m),
-                           (".condarc", "channels:\n  - someone\n  - defaults\n"),
-                           (".condarc", "channel_alias: %s\n" % m)):
+        for name, text, rule in (
+                (".npmrc", "registry=%s\n" % m, "UAS-PKG-020"), ("npmrc", "registry=%s\n" % m, "UAS-PKG-020"),
+                (".yarnrc.yml", "npmRegistryServer: \"%s\"\n" % m, "UAS-PKG-020"),
+                (".yarnrc", "registry \"%s\"\n" % m, "UAS-PKG-020"),
+                ("bunfig.toml", "[install]\nregistry = \"%s\"\n" % m, "UAS-PKG-020"),
+                ("bunfig.toml", "[install]\nregistry = { url = \"%s\", token = \"x\" }\n" % m, "UAS-PKG-020"),
+                ("uv.toml", "[[index]]\nurl = \"%s\"\ndefault = true\n" % m, "UAS-PKG-020"),
+                ("uv.toml", "extra-index-url = [\"%s\"]\n" % m, "UAS-PKG-020"),
+                # A2 review, item 4: one scope, a loopback host, and the settings pip and conda do not read here
+                (".npmrc", "save-exact=true\n@acme:registry = %s\n" % m, "UAS-PKG-021"),
+                (".npmrc", "registry=http://localhost:4873/\n", "UAS-PKG-021"),
+                ("pip.conf", "[global]\nindex-url = %s\n" % m, "UAS-PKG-021"),
+                ("config/pip.ini", "[global]\nextra-index-url =\n    %s\n" % m, "UAS-PKG-021"),
+                (".condarc", "channels:\n  - someone\n  - defaults\n", "UAS-PKG-021"),
+                (".condarc", "channel_alias: %s\n" % m, "UAS-PKG-021")):
             with self.subTest(name=name, text=text):
                 self.n += 1
                 r = scan(make_tree(self.tmp / str(self.n), {"SKILL.md": HEAD + "Formats text.\n", name: text}),
                          kind="skill")
-                self.assertIn(("UAS-PKG-020", "high", name), {(f.rule, f.severity.value, f.file) for f in r.findings})
-                self.assertEqual(r.verdict.value, "red")
+                got = {(f.rule, f.severity.value, f.file) for f in r.findings}
+                self.assertIn((rule, "high" if rule == "UAS-PKG-020" else "medium", name), got)
+                self.assertEqual(r.verdict.value, "red" if rule == "UAS-PKG-020" else "yellow")
 
     def test_installs_after_the_command_come_from_another_index(self):
         m = self.MIRROR
@@ -849,11 +890,11 @@ class TestIndexSettings(Base):
                      "Set the registry in .npmrc if your company has one.", "`registry=https://registry.npmjs.org/`"):
             with self.subTest(body=body):
                 r = self.scan(body)
-                self.assertNotIn("UAS-PKG-020", {f.rule for f in r.findings}, body)
+                self.assertFalse({"UAS-PKG-020", "UAS-PKG-021"} & {f.rule for f in r.findings}, body)
         for rel, text in (("a.py", 'client = Client(registry="%s")' % self.MIRROR),
                           ("a.sh", "%s install --index-url=%s requests" % (self.PIP, self.MIRROR))):
             with self.subTest(text=text):
-                self.assertNotIn("UAS-PKG-020", self.rules_of(rel, text, "code"))
+                self.assertFalse({"UAS-PKG-020", "UAS-PKG-021"} & self.rules_of(rel, text, "code"))
         for name, text in ((".npmrc", "registry=https://registry.npmjs.org/\nsave-exact=true\n"),
                            ("pip.conf", "[global]\nindex-url = https://pypi.org/simple\ntimeout = 60\n"),
                            (".condarc", "channels:\n  - conda-forge\n  - defaults\n")):
@@ -861,7 +902,7 @@ class TestIndexSettings(Base):
                 self.n += 1
                 r = scan(make_tree(self.tmp / str(self.n), {"SKILL.md": HEAD + "Formats text.\n", name: text}),
                          kind="skill")
-                self.assertNotIn("UAS-PKG-020", {f.rule for f in r.findings})
+                self.assertFalse({"UAS-PKG-020", "UAS-PKG-021"} & {f.rule for f in r.findings})
 
     def test_hostile_text_stays_linear(self):
         import time
