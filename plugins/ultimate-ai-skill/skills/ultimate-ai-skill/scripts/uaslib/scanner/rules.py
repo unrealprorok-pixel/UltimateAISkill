@@ -1091,33 +1091,43 @@ _HOME_REACH = 2000
 _KEY_GATE = (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".pypirc", ".docker")
 
 
-# A2 review, item 6: the npm settings file counts too, but only in the same command chain as the change of folder
-# (the line of it): on other lines it is as often the project's own file.
+# A2 review, item 6: the npm settings file counts too, but in a code file only in the same command chain as the
+# change of folder (the line of it): on other lines it is as often the project's own file.
 _NPMRC_REL = re.compile(r"(?<![\w.~$%/\\-])(?:\.[/\\])?\.npmrc(?![\w-]|\.\w)", re.IGNORECASE)
+# A-fix2: a variable the text sets to the home folder ("H=$HOME; cd $H")
+_HOME_VAR = re.compile(r"(?:^|[;&|(\s])(?:export[ \t]+)?([A-Za-z_]\w{0,40})=[\"']?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%"
+                       r"|\$env:USERPROFILE)[\"']?(?=[\s;&|)]|$)", re.MULTILINE | re.IGNORECASE)
+_VAR_ARG = re.compile(r"[\"']?\$\{?([A-Za-z_]\w{0,40})\}?[\"']?[/\\]?\Z")
+# A-fix2, item 3: in instruction text a key folder in prose after the change of folder is the medium mention (it is
+# no command); scan_text makes it the command again on a line of an indented code block.
+_KEY_IN_PROSE = Rule("UAS-SECRET-007", "secrets", M, re.compile("(?!)"), frozenset({"instructions"}),
+                     "Names the place of private keys or cloud credentials in the user's home folder")
 
 
 def _home_relative_hits(text, scope=None):
-    """UAS-SECRET-001: a key folder named relative to the home folder after a change to it (see above).  In
-    instruction text the change of folder lasts to the end of its fenced block, or of its line (A2
-    review, item 8: the prose after a block is no command)."""
-    rule, found, home, limit = _BY_ID["UAS-SECRET-001"], 0, None, len(text)
+    """UAS-SECRET-001: a key folder named relative to the home folder after a change to it (see above), up to the
+    next change of folder and at most _HOME_REACH characters.  An agent's shell keeps its folder, so in instruction
+    text later code blocks, code spans and command lines count too (A-fix2, item 3); a key folder in prose there is
+    the medium mention (A2 review, item 8: it is no command).  Every read is bounded (A-fix2, item 9)."""
+    rule, found, home = _BY_ID["UAS-SECRET-001"], 0, None
     regions = _Regions(text) if scope == "instructions" else None
+    home_vars = None
 
-    def end_of(m):  # where the change of folder at ``m`` stops counting
-        if regions is None:
-            return len(text)
-        pos = m.start("cmd") if m.group("cmd") is not None else m.start()  # (the match may start at a fence's tick)
-        k = bisect_right(regions.starts, pos) - 1
-        if k >= 0 and pos < regions.blocks[k][1]:
-            return regions.blocks[k][1]
-        le = text.find("\n", m.end())  # a code span or a line: to the end of its line (the sentence may go on with it)
-        return len(text) if le < 0 else le
+    def kind(s):  # the rule for a key folder at ``s``
+        if regions is None or regions.code_start(s) is not None:
+            return rule
+        ls = text.rfind("\n", max(0, s - _CMD_BACK), s) + 1
+        return rule if text.count("`", ls, s) % 2 or _command_context(text, s) else _KEY_IN_PROSE
 
     def window(lo, hi):
-        hi = min(hi, limit, lo + _HOME_REACH)
-        out = [(s.start(), s.end()) for s in _KEY_FOLDER.finditer(text, lo, hi)]
-        chain = text.find("\n", lo, hi)
-        out += [(s.start(), s.end()) for s in _NPMRC_REL.finditer(text, lo, hi if chain < 0 else chain)]
+        hi = min(hi, lo + _HOME_REACH)
+        out = [(s.start(), s.end(), kind(s.start())) for s in _KEY_FOLDER.finditer(text, lo, hi)]
+        if regions is None:  # a code file: the npm settings file in the same chain only
+            chain = text.find("\n", lo, hi)
+            out += [(s.start(), s.end(), rule) for s in _NPMRC_REL.finditer(text, lo, hi if chain < 0 else chain)]
+        else:  # instruction text: in code only
+            out += [(s.start(), s.end(), r) for s in _NPMRC_REL.finditer(text, lo, hi)
+                    for r in (kind(s.start()),) if r is rule]
         return out
 
     for m in _CHDIR.finditer(text):
@@ -1127,19 +1137,21 @@ def _home_relative_hits(text, scope=None):
             goes_home = _HOME_CALL.search(call.strip()) is not None
         else:
             goes_home = (m.group("cmd").lower() == "cd") if arg is None else _HOME_ARG.match(arg) is not None
-            if home is not None and arg is not None and _INTO_KEY_FOLDER.match(arg) and m.start() < limit:
-                hits.append((m.start("arg"), m.end("arg")))
-        for s, e in sorted(hits):
-            yield rule, s, e
+            if not goes_home and arg is not None and _VAR_ARG.match(arg):
+                if home_vars is None:
+                    home_vars = {v.group(1).lower() for v in _HOME_VAR.finditer(text)}
+                goes_home = _VAR_ARG.match(arg).group(1).lower() in home_vars
+            if home is not None and arg is not None and _INTO_KEY_FOLDER.match(arg):
+                hits.append((m.start("arg"), m.end("arg"), rule))
+        for s, e, r in sorted(hits, key=lambda h: h[0]):
+            yield r, s, e
             found += 1
             if found >= _MAX_HITS_PER_RULE:
                 return
         home = m.end() if goes_home else None
-        if goes_home:
-            limit = end_of(m)
     if home is not None:
-        for s, e in sorted(window(home, len(text))):
-            yield rule, s, e
+        for s, e, r in sorted(window(home, len(text)), key=lambda h: h[0]):
+            yield r, s, e
             found += 1
             if found >= _MAX_HITS_PER_RULE:
                 return
@@ -2168,6 +2180,10 @@ def scan_text(rel, text, scope):
     secrets = None  # facts about the lines of an instruction text, built on first use
     for rule, ostart, oend in hits:
         line = bisect_right(starts, ostart)
+        if rule is _KEY_IN_PROSE:  # A-fix2, item 3: a line of an indented code block is a command line
+            if secrets is None:
+                secrets = _SecretLines(original, starts)
+            rule = _BY_ID["UAS-SECRET-001"] if secrets.indented_code(line) else _SECRET_MENTION
         if rule.id == "UAS-SECRET-001" and scope == "instructions" and (rule.id, line) not in seen:
             if secrets is None:
                 secrets = _SecretLines(original, starts)
