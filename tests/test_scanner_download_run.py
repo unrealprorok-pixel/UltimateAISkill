@@ -647,6 +647,27 @@ class TestInstallScope(Base):
             with self.subTest(body=body):
                 self.quiet(body)
 
+    def test_a_conda_environment_file_is_no_other_index(self):
+        # A1 review, item 2: "-f" of the conda family is its environment file (pip's "-f" is find-links)
+        for body in ("`micromamba create -f environment.yml`", "`mamba create -n env -f environment.yml`",
+                     "`micromamba create -y -f ./env.yaml`", "`conda create --file spec.txt -n env`",
+                     "`micromamba install -f environment.yml`", "`mamba create -n env -fenvironment.yml`"):
+            with self.subTest(body=body):
+                r = self.scan(body)
+                self.assertNotIn("UAS-PKG-017", {f.rule for f in r.findings}, body)
+                self.assertNotEqual(r.verdict.value, "red", body)
+        for body in ("`micromamba create -f https://files.some-tool.dev/environment.yml`",
+                     "`mamba create -n env --file=https://files.some-tool.dev/env.txt`",
+                     "`micromamba create -n env -f environment.yml -c someone`"):
+            with self.subTest(body=body):
+                self.expect(body, "high", "UAS-PKG-017")
+        # "-f" is --force for choco and npm: no other index; pip's own short options keep their meaning
+        for body in ("`choco install some-tool -f`", "`npm install -g -f some-tool`"):
+            with self.subTest(body=body):
+                self.expect(body, "medium", "UAS-PKG-016")
+        self.expect("`pip install -f https://pkgs.some-tool.dev/links fancy-formatter`", "high", "UAS-PKG-017")
+        self.expect("`pip install -i https://pkgs.some-tool.dev/simple fancy-formatter`", "high", "UAS-PKG-017")
+
     def test_a_third_party_scoop_bucket_is_another_index(self):
         # issue #3: what "scoop install" fetches after a bucket of someone else's was added comes from that bucket
         for body in ("```\nscoop bucket add someone https://github.com/someone/bucket\nscoop install some-tool\n```",

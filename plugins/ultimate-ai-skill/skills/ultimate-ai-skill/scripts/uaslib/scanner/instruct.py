@@ -296,7 +296,7 @@ _SYSTEM_VALUE = {
     "choco": ("-s", "--source", "--version", "-u", "--user", "-p", "--password", "--params", "--package-parameters",
               "--ia", "--install-arguments", "--timeout", "--execution-timeout", "--cache", "-c"),
     "scoop": ("-a", "--arch"),
-    "conda": ("-c", "--channel", "-n", "--name", "-p", "--prefix", "--file", "--solver", "--clone"),
+    "conda": ("-c", "--channel", "-n", "--name", "-p", "--prefix", "-f", "--file", "--solver", "--clone"),
 }
 # A third-party tap added earlier in the text: what "brew install x" then installs comes from it.  Scoop (issue #3):
 # a bucket Scoop does not know, by its name or by an address outside the ScoopInstaller organisation, is a
@@ -361,6 +361,17 @@ def _system_install(prog, a):
             eco == "conda" and "::" in name and name.split("::", 1)[0].lower() not in _CONDA_CHANNELS) or (
             eco == "scoop" and "/" in name and name.split("/", 1)[0].lower() not in _SCOOP_KNOWN)
         out.append(s)
+    if eco == "conda":  # A1 review, item 2: the environment file ("-f", "--file"); at an address it is another index
+        files = _option_values(a, ("-f", "--file")) + [x[2:] for x in a if x.startswith("-f") and len(x) > 2]
+        for f in (f.strip("\"'") for f in files):
+            if "://" in f:
+                s = manifests._spec(eco, f, False, None, None, f)
+                s["custom"] = True
+                out.append(s)
+        if files and custom and not out:  # its packages, from another channel
+            s = manifests._unknown(eco, None)
+            s["custom"] = True
+            out.append(s)
     return out
 
 
@@ -487,7 +498,9 @@ def _another_index(s, words):
     pip = manifests._program(words[0]) in ("pip", "pip3", "python", "python3", "py", "uv", "uvx", "pipx")
     for i, w in enumerate(words[1:], 1):
         name, eq, val = w.partition("=")
-        if name in manifests._CUSTOM_INDEX:
+        # the short forms "-i" and "-f" are pip's (and uv's); elsewhere they mean other things (conda's "-f" is its
+        # environment file, A1 review item 2; npm's and choco's "-f" is --force)
+        if name in manifests._CUSTOM_INDEX and (pip or name.startswith("--")):
             val = val if eq else (words[i + 1] if i + 1 < len(words) else "")
         elif pip and re.match(r"-[if][^-]", w):  # pip's short option glued to its value: -i<address>
             val = w[2:].lstrip("=")
