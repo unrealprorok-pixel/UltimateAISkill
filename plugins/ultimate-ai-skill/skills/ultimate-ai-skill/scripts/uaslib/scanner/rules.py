@@ -1226,6 +1226,30 @@ def _command_end(text, pos, in_code):
     return pos
 
 
+# A1 review, item 1: in prose -- an instruction text outside a fenced block, an inline code span and a prompt line
+# -- a product name with its home page ("- Bun <address>", "Runtime: Deno <address>") or the word "bun" or "dx" with
+# only an address after it (no subcommand, no option) may be a link as well as a command: the medium UAS-EXEC-010,
+# never silence.  Every code form stays UAS-EXEC-006, and so does "deno <address>" in lower case; scan_text makes a
+# line of an indented code block (which the normalized text cannot show) UAS-EXEC-006 again.
+_RUNTIME_PROSE = Rule("UAS-EXEC-010", "remote_exec", M, re.compile("(?!)"), frozenset({"instructions"}),
+                      "Names a script runtime with a web address in a sentence: it may tell the agent to run the "
+                      "program at that address")
+_PROMPT_LINE = re.compile(r"[ \t]*(?:\$|PS>|>>>|%|#)[ \t]")
+_PROSE_BACK = 2000  # characters looked back for the start of the line; further: code (fail closed)
+
+
+def _in_prose(text, pos, in_code):
+    """Is ``pos`` in prose (see _RUNTIME_PROSE)?"""
+    if in_code(pos):
+        return False
+    lo = max(0, pos - _PROSE_BACK)
+    nl = text.rfind("\n", lo, pos)
+    if nl < 0 and lo > 0:
+        return False  # the start of the line is out of reach
+    ls = nl + 1
+    return text.count("`", ls, pos) % 2 == 0 and _PROMPT_LINE.match(text, ls) is None
+
+
 def _remote_word(w, remote_vars):
     """Is the word an address, a "$( ... )" with an address in it, or a variable the text assigns an address?"""
     if _REMOTE_WORD.match(w) is not None:
@@ -1288,7 +1312,12 @@ def _runtime_hits(text, scope=None):
             remote = remote or _remote_word(w, remote_vars)
             program = program or role == "program"
         if remote or (unfinished and not program):
-            yield rule, m.start(), max(end, m.end())
+            name = m.group(1)
+            first = words[0].replace('"', "").replace("'", "").strip("<>") if words else ""
+            prose = (scope == "instructions" and (name.lower() in ("bun", "dx") or name != name.lower())
+                     and first and not first.startswith("-") and _remote_word(first, remote_vars)
+                     and _in_prose(text, m.start(), in_code))
+            yield (_RUNTIME_PROSE if prose else rule), m.start(), max(end, m.end())
             found += 1
 
 
@@ -1860,6 +1889,11 @@ def scan_text(rel, text, scope):
                 secrets = _SecretLines(original, starts)
             if not secrets.accessed(line, ostart):
                 rule = _SECRET_MENTION
+        if rule is _RUNTIME_PROSE:  # A1 review, item 1: a line of an indented code block is code
+            if secrets is None:
+                secrets = _SecretLines(original, starts)
+            if secrets.indented_code(line):
+                rule = _BY_ID["UAS-EXEC-006"]
         key = (rule.id, line)
         if key in seen:
             continue

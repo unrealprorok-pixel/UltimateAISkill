@@ -93,6 +93,9 @@ class RuleIdUniquenessTest(unittest.TestCase):
         self.assertEqual(set(found["UAS-PERSIST-011"]), {"medium"})
         # issue #24: a command or a settings file that points a package manager at another index
         self.assertEqual(set(found["UAS-PKG-020"]), {"high"})
+        # A1 review, item 1: a runtime name with an address in prose is medium; the command stays critical
+        self.assertEqual(set(found["UAS-EXEC-010"]), {"medium"})
+        self.assertEqual(set(found["UAS-EXEC-006"]), {"critical"})
 
 
 if __name__ == "__main__":

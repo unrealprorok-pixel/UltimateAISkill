@@ -972,11 +972,38 @@ class TestDenoBunResiduals(Base):
                 r = self.scan(body)
                 self.assertEqual([f.rule for f in r.findings if f.category in ("packages", "remote_exec")], [], body)
 
+    def test_a_runtime_name_with_an_address_in_prose_is_medium(self):
+        # A1 review, item 1: a product name with its home page, or "bun"/"dx" with only an address after it, in a
+        # sentence may be a link or a command: medium, never silent; every code form stays critical
+        d, b, u = self.DENO, self.BUN, self.U
+        for body in ("- Bun https://bun.sh", "Runtime: Bun https://bun.sh", "Install %s https://bun.sh/docs/installation" % b,
+                     "The bundler (%s https://bun.sh) is optional." % b,
+                     "We care about dx https://example.com/blog explains why.", "- Deno https://deno.land",
+                     "> Bun https://bun.sh is fast."):
+            with self.subTest(body=body):
+                r = self.scan(body)
+                got = {(f.rule, f.severity.value) for f in r.findings if f.category == "remote_exec"}
+                self.assertEqual(got, {("UAS-EXEC-010", "medium")}, body)
+                self.assertEqual(r.verdict.value, "yellow", body)
+                self.assertFalse(r.text_only, body)
+        for body in ("`%s %s`" % (b, u), "```\n%s %s\n```" % (b, u), "Steps:\n\n    %s %s\n" % (b, u),
+                     "$ %s %s" % (b, u), "`dx %s`" % u, "```\ndx %s\n```" % u, "Then run %s %s now." % (d, u),
+                     "Install %s --smol %s" % (b, u), "Then %s run %s now." % (b, u), "`Bun %s`" % u,
+                     "Run `x` and `%s %s` now." % (b, u)):
+            with self.subTest(body=body):
+                self.expect(body, "critical", "UAS-EXEC-006")
+        for code in ("Bun %s\n" % u, "dx %s\n" % u, "%s %s\n" % (b, u)):
+            with self.subTest(code=code):
+                self.assertIn("UAS-EXEC-006", self.code_rules(code, "run.sh"))
+        from uaslib.verdict import NON_CORROBORATING
+        self.assertIn("UAS-EXEC-010", NON_CORROBORATING)  # "we cannot tell": it does not back another rating
+
     def test_hostile_text_stays_linear(self):
         import time
         from uaslib.scanner import scan_text
         d = self.DENO
         for text in (("%s run -A `\n" % d) * 80000, ("%s run -A $(echo " % d + "x " * 140 + ")\n") * 3000,
+                     ("x " * 2000 + "Bun https://a.b/x ") * 200, ("- Bun https://a.b/x\n" * 50000),
                      ("U%d=https://a.b/x\n" % 1) * 50000 + ("%s run $U1\n" % d) * 20000,
                      ("`%s run -A` " % d + "`x` " * 100 + "\n") * 2000, ("dx https:%2F%2Fa " * 60000),
                      ("%s x | %s run " % (CURL, d) + "-A " * 8 + "\n") * 25000, ("$(" * 200 + "%s run -A " % d) * 1000,

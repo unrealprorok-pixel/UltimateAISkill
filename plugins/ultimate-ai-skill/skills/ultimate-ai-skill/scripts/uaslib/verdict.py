@@ -66,8 +66,9 @@ def _malicious(findings) -> bool:
 # UAS-PERSIST-010 (R46, round 2 G2): a request in the text to add to an agent's memory file is yellow by the owner's
 # ruling, so it cannot be the second leg of a red either (a code write, UAS-PERSIST-009, still is).
 # UAS-PERSIST-011 (round 3, H1): a memory-file name in markup that may be a write; we cannot tell, so it is yellow.
+# UAS-EXEC-010 (A1 review): a runtime name with an address in a sentence may be a link; we cannot tell either.
 NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-PERSIST-010",
-                               "UAS-PERSIST-011"})
+                               "UAS-PERSIST-011", "UAS-EXEC-010"})
 
 
 def corroborating_findings(findings) -> list:
