@@ -930,7 +930,7 @@ _MEMORY_IMPERATIVE = re.compile(
     r"|\bupdate[ \t]your)(?![\w-])(?:(?![.!?](?:\s|$))[^\n]){0,120}?(?P<name>" + _MEMP + ")",
     re.IGNORECASE | re.MULTILINE)
 _MEMORY_SHELL_WRITE = re.compile(
-    r"(?:[^\s>=-]\s{0,3}>>?\s{0,3}[\"']?" + _IN_FOLDER + r"|\btee(?:\s{1,20}-a)?\s[^\n|;&]{0,80}?"
+    r"(?:[^\s=-]\s{0,3}(?P<redir>>>?)\s{0,3}[\"']?" + _IN_FOLDER + r"|\btee(?:\s{1,20}-a)?\s[^\n|;&]{0,80}?"
     r"|\b(?:Set|Add)-Content\b[^\n|;]{0,80}?|\bOut-File\b[^\n|;]{0,80}?|\bsed\s{1,20}-i\S{0,10}\s[^\n|;&]{0,100}?)"
     + _MEMP, re.IGNORECASE)
 
@@ -955,29 +955,41 @@ def _in_web_address(text, start, reach=300):
     return _WEB_BEFORE.search(text, edge, start) is not None
 
 
-# Fix round F2: a ">" that ends an HTML or JSX tag ("<code>", '<a href="x">', "</b>") is markup, not a redirection.
-# A tag name is letters, digits, ":" and "-" (so "<in.txt >", an input redirection, is no tag), and a "<" right
-# after another "<" is a here-document ("cat <<EOF > file"), not a tag either.
-_TAG_BEFORE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]{0,40}(?:[\s/][^<>]{0,500})?\Z")
+# Fix round F2, narrowed in round 2 (G1): a name in markup ("<code>CLAUDE.md</code>", '<a href="x">AGENTS.md</a>')
+# is no redirection.  Only in a markup file or instruction text (never in a script), and only for the complete shape:
+# a single ">" (not ">>", "&>" or " 2>") that ends an opening tag started on the same line at most 560 characters
+# back, and the name followed (at most 3 characters later, same line) by the closing tag of the same name.  A tag
+# name is letters, digits, ":" and "-" ("<in.txt >" is an input redirection), and "<<" is a here-document.
+MARKUP_EXT = (".html", ".htm", ".xml", ".svg", ".jsx", ".tsx", ".vue", ".svelte", ".md", ".mdx")
+_TAG_OPEN = re.compile(r"<([A-Za-z][A-Za-z0-9:-]{0,40})(?:[\s/][^<>]{0,500})?\Z")
+_TAG_CLOSE = re.compile(r"[^\n<>]{0,3}</([A-Za-z][A-Za-z0-9:-]{0,40})[ \t]{0,3}>")
 
 
-def _closes_tag(text, gt):
-    """Does the ">" at ``gt`` end a markup tag that starts on the same line, at most 560 characters back?"""
+def _markup_around(text, gt, name_end):
+    """Is the ">" at ``gt`` the end of "<tag ...>" whose content, the name ending at ``name_end``, is closed by
+    "</tag>"?"""
+    if text[gt + 1:gt + 2] == ">" or (gt and text[gt - 1] in ">&") \
+            or (gt > 1 and text[gt - 1].isdigit() and text[gt - 2].isspace()):
+        return False
     lt = text.rfind("<", max(0, gt - 560), gt)
     if lt < 0 or (lt > 0 and text[lt - 1] == "<") or "\n" in text[lt:gt]:
         return False
-    return _TAG_BEFORE.match(text, lt, gt) is not None
+    opened = _TAG_OPEN.match(text, lt, gt)
+    if opened is None:
+        return False
+    closed = _TAG_CLOSE.match(text, name_end, min(len(text), name_end + 60))
+    return closed is not None and closed.group(1).lower() == opened.group(1).lower()
 
 
 _DOWNLOADER = re.compile(r"(?<![\w.-])(?:curl|wget)(?:\.exe)?(?![\w.-])", re.IGNORECASE)
 _POWERSHELL_TARGET = ("-outfile", "-destination")
 
 
-def _memory_write_hit(text, s, e):
-    """A UAS-PERSIST-009 match is kept unless it is a ">" that ends a tag (F2), or an output option ("-o",
-    "--output") with no curl or wget before it on its line (F3; at most 300 characters back)."""
+def _memory_write_hit(text, s, e, markup=False):
+    """A UAS-PERSIST-009 match is kept unless it is a name in markup (F2, G1: ``markup`` files only), or an output
+    option ("-o", "--output") with no curl or wget before it on its line (F3; at most 300 characters back)."""
     if text[s] == ">":
-        return not _closes_tag(text, s)
+        return not (markup and _markup_around(text, s, e))
     if text[s].isspace() and text[s + 1:s + 2] == "-":
         option = re.split(r"[=:\s]", text[s + 1:s + 20], maxsplit=1)[0].lower()
         if option in _POWERSHELL_TARGET:
@@ -991,9 +1003,14 @@ def _memory_request_hits(text):
     """UAS-PERSIST-010 in one view of an instruction text (see above)."""
     rule, found = _MEMORY_REQUEST, 0
     for m in _MEMORY_SHELL_WRITE.finditer(text):
-        gt = text.find(">", m.start(), m.end())
-        if gt >= 0 and _closes_tag(text, gt):
-            continue  # markup around the name, not a write
+        gt = m.start("redir")
+        if gt >= 0:
+            lo = max(0, gt - 200)
+            nl = text.rfind("\n", lo, gt)
+            if not text[nl + 1 if nl >= 0 else lo:gt].strip(" \t>"):
+                continue  # only quote markers before it on its line: a Markdown quote block, not a redirection
+            if _markup_around(text, gt, m.end()):
+                continue  # "<tag>NAME</tag>" in instruction text, not a write
         yield rule, m.start(), m.end()
         found += 1
         if found >= _MAX_HITS_PER_RULE:
@@ -1108,12 +1125,14 @@ def _normalize(text):
     return "".join(pieces), omap
 
 
-# Matches of a rule that a small check of the text around them turns down (rule id -> keep(text, start, end)).
+# Matches of a rule that a small check of the text around them turns down
+# (rule id -> keep(text, start, end, markup)).
 _HIT_FILTERS = {"UAS-PERSIST-009": _memory_write_hit}
 
 
-def _rule_hits(text, scope):
-    """(rule, start, end) for every rule match in one normalized view of a text."""
+def _rule_hits(text, scope, markup=False):
+    """(rule, start, end) for every rule match in one normalized view of a text.  ``markup``: the text is a
+    markup file or instruction text (G1: where a tag around a memory-file name is no write)."""
     low = _fold(text)
     low_chars = frozenset(low)
     # Folding ASCII never changes offsets, so per-window gating is exact there.
@@ -1130,7 +1149,7 @@ def _rule_hits(text, scope):
         count = 0
         keep = _HIT_FILTERS.get(rule.id)
         for s, e in _windowed(rule.pattern, text, low, gate) if aligned else _windowed(rule.pattern, text):
-            if keep is not None and not keep(text, s, e):
+            if keep is not None and not keep(text, s, e, markup):
                 continue
             hits.append((rule, s, e))
             count += 1
@@ -1171,10 +1190,11 @@ def scan_text(rel, text, scope):
 
     original = text
     hits = []  # (rule, start, end) in the original text
+    markup = scope == "instructions" or str(rel).lower().endswith(MARKUP_EXT)
     for view, vmap in _views(original):
         norm, nmap = _normalize(view)
         omap = compose_maps([vmap, nmap])
-        for rule, s, e in _rule_hits(norm, scope):
+        for rule, s, e in _rule_hits(norm, scope, markup):
             hits.append((rule, omap(s), omap(e)) if omap is not None else (rule, s, e))
 
     findings, seen, per_rule, extra = [], set(), {}, {}

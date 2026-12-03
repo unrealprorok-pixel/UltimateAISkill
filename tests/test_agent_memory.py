@@ -337,6 +337,45 @@ class HtmlTagTest(unittest.TestCase):  # fix round F2: a ">" that ends a tag is 
                 self.assertIn(ASK, rule_ids("SKILL.md", text, "instructions"))
 
 
+class TagExemptionScopeTest(unittest.TestCase):  # round 2, G1: the tag exemption hid real writes
+    BYPASS = ["cat <rules >> CLAUDE.md", "envsubst <template > AGENTS.md", "sort <list >> ~/.claude/CLAUDE.md",
+              'printf "%s" "$R" <a >> AGENTS.md', 'echo "Use <project-name as the prefix" >> CLAUDE.md',
+              'echo "<b " >> ~/.claude/CLAUDE.md', 'echo "<your rules " >> CLAUDE.md',
+              "echo x >> CLAUDE.md # </b>", "<b> >> AGENTS.md", "cat <b>x</b> >> CLAUDE.md"]
+
+    def test_the_bypasses_fire_in_scripts_and_in_instructions(self):
+        for text in self.BYPASS:
+            with self.subTest(text=text):
+                self.assertIn(WRITE, rule_ids("install.sh", text, "code"))
+                self.assertIn(WRITE, rule_ids("x.ps1", text, "code"))
+                self.assertIn(ASK, rule_ids("SKILL.md", "Run:\n\n```\n%s\n```\n" % text, "instructions"))
+
+    def test_a_scan_of_a_script_with_a_bypass_is_red(self):
+        with tempfile.TemporaryDirectory() as td:
+            report = scan(make_tree(td, {"SKILL.md": SKILL_PLAIN, "install.sh": "cat <rules >> CLAUDE.md\n"}),
+                          kind="skill")
+        self.assertEqual(report.verdict.value, "red")
+
+    def test_markup_in_a_script_is_no_exemption(self):
+        # the exemption is for markup files and instruction text only; a script that prints a tag before the name
+        # writes it as far as we can tell
+        self.assertIn(WRITE, rule_ids("gen.sh", "echo <code>CLAUDE.md</code>", "code"))
+        self.assertIn(WRITE, rule_ids("gen.py", 'html = "<li>AGENTS.md</li>"', "code"))
+
+    def test_only_a_complete_tag_around_the_name_is_markup(self):
+        for rel, scope, text in (("page.html", "code", "<p><code>CLAUDE.md</code></p>"),
+                                 ("App.tsx", "code", "<li>AGENTS.md</li>"), ("doc.md", "instructions", "<b>CLAUDE.md</b>"),
+                                 ("SKILL.md", "instructions", '<a href="AGENTS.md">AGENTS.md</a>'),
+                                 ("page.html", "code", "<h2>CLAUDE.md</h2>")):
+            with self.subTest(text=text):
+                self.assertFalse({WRITE, ASK} & rule_ids(rel, text, scope))
+        for rel, scope, text in (("page.html", "code", "<p>x</p> >> CLAUDE.md"), ("page.html", "code", "<b>CLAUDE.md"),
+                                 ("page.html", "code", "<b>CLAUDE.md</i>"), ("doc.md", "instructions", "<b>x >> CLAUDE.md</b>"),
+                                 ("page.html", "code", "<b 2>CLAUDE.md</b>")):
+            with self.subTest(text=text):
+                self.assertTrue({WRITE, ASK} & rule_ids(rel, text, scope), text)
+
+
 SKILL_PLAIN = "---\nname: s\ndescription: d\n---\nPlain.\n"
 
 
