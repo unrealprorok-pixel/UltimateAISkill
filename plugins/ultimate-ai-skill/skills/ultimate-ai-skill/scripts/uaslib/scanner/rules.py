@@ -912,7 +912,8 @@ def _runtime_hits(text):
 # onto it (a redirection anywhere -- at the start of the text or a line, after list or quote markers, indented (J1)
 # -- but not an arrow, a bracket glued to "-" or "="; tee, the PowerShell writers, an in-place sed).  The requests
 # (G2: the name must be the object):
-#   a write verb (add, append, write, insert, put, paste, copy, save, prepend; any form) with the name right after
+#   a write verb (add, append, write, insert, put, paste, copy, save, prepend, store, keep, place; any form) with
+#   the name right after
 #   it, or later in the same sentence after to, into, in, onto, inside, "at/to the top/end of";
 #   an order (where a line, a list item or a clause starts, or after please, then, now, also, first, and, must,
 #   should) to update, edit, create, modify or overwrite the name; "to update/edit/modify" the name; "update/edit
@@ -934,11 +935,12 @@ _GAP = (r"(?:\*\*|__)?\s+(?:(?:your|the|a|an|this|that|my|our|its|project'?s?|fi
         r"(?:[^\s<>|;&]{0,500}?[/\\])?[\"'`*_]{0,2}")
 _NAME = r"(?P<name>" + _MEMP + ")"
 _WRITE = (r"(?:add(?:s|ed|ing)?|append(?:s|ed|ing)?|writ(?:e|es|ing|ten)|wrote|insert(?:s|ed|ing)?|puts?|putting"
-          r"|past(?:e|es|ed|ing)|cop(?:y|ies|ied|ying)|sav(?:e|es|ed|ing)|prepend(?:s|ed|ing)?)")
+          r"|past(?:e|es|ed|ing)|cop(?:y|ies|ied|ying)|sav(?:e|es|ed|ing)|prepend(?:s|ed|ing)?"
+          r"|stor(?:e|es|ed|ing)|keep(?:s|ing)?|kept|plac(?:e|es|ed|ing))")  # J4: store, keep, place
 _INTO = r"(?:(?:at|to)\s+the\s+(?:top|end|bottom|start|beginning)\s+of|to|into|in|onto|inside)"
 _ORDER_START = (r"(?:^[ \t]*(?:[-*>][ \t]|\d{1,3}[.)][ \t])?|[.!?:;,][ \t]|\b(?:please|then|now|also|first|and|must"
                 r"|should)[ \t])(?:\*\*|__)?")
-_RU_WRITE = r"(?:добав|допиш|запиш|впиш|встав|внес|скопир|сохран|пропиш|укаж)\w*"
+_RU_WRITE = r"(?:добав|допиш|запиш|впиш|встав|внес|скопир|сохран|пропиш|укаж|храни|помест|полож)\w*"
 _MEMORY_ASKS = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     r"(?<![\w-])(?P<verb>" + _WRITE + r")(?![\w-])(?:" + _STEP + r"{0,120}?(?<![\w-])" + _INTO + r")?" + _GAP + _NAME,
     # round 3 (H3): save, write, copy or store something "as" the name (J3: "as NAME says" too -- we cannot tell)
