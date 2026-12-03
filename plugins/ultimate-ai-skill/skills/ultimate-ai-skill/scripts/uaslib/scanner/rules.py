@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from itertools import accumulate
 
 from ..models import Finding, Severity
+from . import indexes
 from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are re-exported)
     EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, make_evidence, reveal, shell_view)
 from .network import _Regions
@@ -1562,14 +1563,24 @@ def _normalize(text):
     return "".join(pieces), omap
 
 
+# Issue #24: a command or a settings line that points a package manager at another index for every later install
+# (indexes.py), in any file, and such a line in a settings file of the package (.npmrc, pip.conf, ...).
+_INDEX_SETTING = Rule("UAS-PKG-020", "packages", H, re.compile("(?!)"), ANY,
+                      "Points a package manager at another package index in its settings: what it installs later "
+                      "may come from there instead of the official registry")
+_INDEX_WORDS = ("config", "source", "bucket", "tap", "registry", "index-url", "index_url", "find-links", "find_links",
+                "channel_alias")
+
+
 # Matches of a rule that a small check of the text around them turns down
 # (rule id -> keep(text, start, end, markup)).
 _HIT_FILTERS = {"UAS-PERSIST-009": _memory_write_hit}
 
 
-def _rule_hits(text, scope, markup=False):
+def _rule_hits(text, scope, markup=False, rel=""):
     """(rule, start, end) for every rule match in one normalized view of a text.  ``markup``: the text is a
-    markup file or instruction text (G1: where a tag around a memory-file name is no write)."""
+    markup file or instruction text (G1: where a tag around a memory-file name is no write).  ``rel``: the path of
+    the file (a settings file of a package manager is read for its index lines)."""
     low = _fold(text)
     low_chars = frozenset(low)
     # Folding ASCII never changes offsets, so per-window gating is exact there.
@@ -1606,6 +1617,10 @@ def _rule_hits(text, scope, markup=False):
         hits.extend(_var_command_hits(text))
     if any(w in low for w in ("cd", "chdir", "location", "pushd", "sl")) and any(w in low for w in _KEY_GATE):
         hits.extend(_home_relative_hits(text))  # issue #7
+    if any(w in low for w in _INDEX_WORDS):  # issue #24
+        hits.extend((_INDEX_SETTING, s, e) for s, e, _eco in indexes.command_hits(text))
+    if indexes.settings_kind(rel):
+        hits.extend((_INDEX_SETTING, s, e) for s, e in indexes.settings_hits(rel, text))
     if ("deno" in low or "bun" in low or "dx" in text) and (":/" in text or ":%2f" in low or "npm:" in low
                                                             or "jsr:" in low):
         hits.extend(_runtime_hits(text, scope))
@@ -1638,7 +1653,7 @@ def scan_text(rel, text, scope):
     for view, vmap in _views(original):
         norm, nmap = _normalize(view)
         omap = compose_maps([vmap, nmap])
-        for rule, s, e in _rule_hits(norm, scope, markup):
+        for rule, s, e in _rule_hits(norm, scope, markup, rel):
             hits.append((rule, omap(s), omap(e)) if omap is not None else (rule, s, e))
 
     findings, seen, per_rule, extra = [], set(), {}, {}

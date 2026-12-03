@@ -91,6 +91,8 @@ class RuleIdUniquenessTest(unittest.TestCase):
         self.assertEqual(set(found["UAS-PERSIST-009"]), {"high"})
         self.assertEqual(set(found["UAS-PERSIST-010"]), {"medium"})
         self.assertEqual(set(found["UAS-PERSIST-011"]), {"medium"})
+        # issue #24: a command or a settings file that points a package manager at another index
+        self.assertEqual(set(found["UAS-PKG-020"]), {"high"})
 
 
 if __name__ == "__main__":

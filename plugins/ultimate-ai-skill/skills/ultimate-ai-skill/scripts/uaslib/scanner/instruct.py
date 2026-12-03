@@ -28,11 +28,10 @@ patterns are written with character classes.
 import re
 from contextvars import ContextVar
 from dataclasses import dataclass
-from urllib.parse import urlsplit
 
 from .. import frontmatter
 from ..models import Finding, Severity
-from . import manifests
+from . import indexes, manifests
 from .evasion import MAX_PER_RULE, clean, line_of, make_evidence
 from .network import _Regions
 from .rules import in_address
@@ -260,10 +259,9 @@ _REGISTRY = {"pypi": "PyPI", "npm": "the npm registry", "cargo": "crates.io", "r
              "brew": "Homebrew", "winget": "the winget catalog", "apt": "the system's package sources (apt)",
              "choco": "the Chocolatey community repository", "scoop": "Scoop's default buckets",
              "conda": "the default conda channels", "jsr": "JSR"}
-# The official registries by host name (closing fix, item 1).  An address is official only when it is
-# exactly one of them: an address that merely starts like one ("<host>:443@<other host>") is another index.
-_OFFICIAL_HOSTS = frozenset(("pypi.org", "files.pythonhosted.org", "registry.npmjs.org"))
-_CONDA_CHANNELS = frozenset(("defaults", "conda-forge", "main", "anaconda"))
+# The official registries (closing fix, item 1) and the conda channels that are no other index: indexes.py.
+_official_index = indexes.official_index
+_CONDA_CHANNELS = indexes.CONDA_CHANNELS
 # The conda family: mamba and micromamba take the same commands and channels.
 _CONDA_FAMILY = frozenset(("conda", "mamba", "micromamba"))
 # Environment variables that point a package manager at another index, as an assignment anywhere before
@@ -274,24 +272,9 @@ _INDEX_ENV = re.compile(
     r"|YARN_NPM_REGISTRY_SERVER|BUN_CONFIG_REGISTRY))[ \t]*=[ \t]*[\"']?([^\s\"'`;&|]*)", re.IGNORECASE)
 
 
-def _official_index(value):
-    """Is ``value`` exactly the address of an official registry?  https, no user name or password, the
-    host exactly one of ours, the default port.  An at sign, a backslash, a fragment, a query, an escape
-    or a space anywhere in it makes it another index (fail closed)."""
-    v = value.strip().strip("\"'")
-    if not v.isascii() or any(c in v for c in "@\\#?%") or any(c.isspace() or not c.isprintable() for c in v):
-        return False
-    try:
-        parts = urlsplit(v)
-        port = parts.port
-    except ValueError:
-        return False
-    return (parts.scheme.lower() == "https" and parts.username is None and parts.password is None
-            and (parts.hostname or "") in _OFFICIAL_HOSTS and port in (None, 443))
-
-
 def _index_env(t):
-    """{ecosystem: offset of the first assignment of another index in ``t``}."""
+    """{ecosystem: offset of the first assignment of another index in ``t``, or (issue #24) of the first command
+    or settings line that points the package manager of that ecosystem at another index}."""
     first = {}
     for m in _INDEX_ENV.finditer(t):
         eco = "pypi" if m.group(1) else "npm"
@@ -299,6 +282,9 @@ def _index_env(t):
             first[eco] = m.start()
         if len(first) == 2:
             break
+    for s, _e, eco in indexes.command_hits(t):
+        if s < first.get(eco, len(t)):
+            first[eco] = s
     return first
 
 
@@ -312,28 +298,14 @@ _SYSTEM_VALUE = {
     "scoop": ("-a", "--arch"),
     "conda": ("-c", "--channel", "-n", "--name", "-p", "--prefix", "--file", "--solver", "--clone"),
 }
-# A third-party tap added earlier in the text: what "brew install x" then installs comes from it.
-_BREW_TAP = re.compile(r"(?<![\w./-])bre[w][ \t]+tap[ \t]+(?!homebrew/)[\w.-]{1,60}/[\w.-]{1,100}", re.IGNORECASE)
-# Scoop (issue #3): the buckets Scoop itself knows ("scoop bucket known"), and a bucket added from anywhere else,
-# by a name Scoop does not know or by an address outside the ScoopInstaller organisation, is a third-party one:
-# what "scoop install x" installs after it may come from there, and so does "scoop install <bucket>/<app>".
-_SCOOP_KNOWN = frozenset(("main", "extras", "versions", "nirsoft", "sysinternals", "php", "nerd-fonts", "nonportable",
-                          "java", "games"))
-_SCOOP_BUCKET = re.compile(r"(?<![\w./-])scoo[p][ \t]+bucket[ \t]+add[ \t]+[\"']?([\w.-]{1,60})[\"']?"
-                           r"(?:[ \t]+[\"']?([^\s\"'`;&|]{1,300}))?", re.IGNORECASE)
-# (written so that the self-scan reads no address in it)
-_SCOOP_OFFICIAL = re.compile(r"https:/{2}github[.]com/ScoopInstaller/[\w-]{1,60}(?:[.]git)?/?\Z", re.IGNORECASE)
-_MAX_BUCKETS = 200  # bucket commands looked at; past that the next one counts as a third-party bucket
-
-
-def _third_party_bucket(t):
-    """Where the text first adds a third-party Scoop bucket (len(t) when it never does)."""
-    for k, m in enumerate(_SCOOP_BUCKET.finditer(t)):
-        name, url = m.group(1).lower(), m.group(2)
-        if k >= _MAX_BUCKETS or (url is None and name not in _SCOOP_KNOWN) or (
-                url is not None and not _SCOOP_OFFICIAL.match(url)):
-            return m.start()
-    return len(t)
+# A third-party tap added earlier in the text: what "brew install x" then installs comes from it.  Scoop (issue #3):
+# a bucket Scoop does not know, by its name or by an address outside the ScoopInstaller organisation, is a
+# third-party one: what "scoop install x" installs after it may come from there, and so does
+# "scoop install <bucket>/<app>".  Both live in indexes.py, which also reports the tap or bucket line itself (issue
+# #24, UAS-PKG-020).
+_BREW_TAP = indexes.BREW_TAP
+_SCOOP_KNOWN = indexes.SCOOP_KNOWN
+_third_party_bucket = indexes.third_party_bucket
 # npm's initializers: "npm create x" / "npm init x" (and the yarn, pnpm, bun forms) run the package create-x.
 _NOT_AN_INITIALIZER = frozenset(("creates", "create", "generates", "asks", "prompts", "scaffolds", "writes", "makes",
                                  "starts", "sets", "command", "commands"))
@@ -643,8 +615,8 @@ def _package_hits(t, regions):
             if bucket < m.start():
                 for s in specs:
                     s["custom"] = True  # what is installed after it may come from that bucket
-        if any(s["ecosystem"] in ("pypi", "npm") for s in specs):
-            if env is None:  # where the text first points pip, uv or npm at another index (once per text)
+        if any(s["ecosystem"] in ("pypi", "npm", "conda", "rubygems", "choco", "winget") for s in specs):
+            if env is None:  # where the text first points a package manager at another index (once per text)
                 env = _index_env(t)
             for s in specs:
                 if env.get(s["ecosystem"], len(t)) < m.start():
