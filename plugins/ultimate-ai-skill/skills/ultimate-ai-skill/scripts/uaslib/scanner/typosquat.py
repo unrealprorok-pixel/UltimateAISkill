@@ -170,6 +170,9 @@ def _owners(value) -> set:
     return {str(o).strip().lower() for o in items}
 
 
+owners_of = _owners  # the folded owner names of a popular name or brand (meta's swapped-name check, issue #14)
+
+
 def _finding(rule, name, pop, owners, text):
     who = "/".join(sorted(owners)) or "unknown"
     return Finding(rule, Severity.HIGH, "typosquat",

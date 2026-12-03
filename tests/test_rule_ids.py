@@ -84,6 +84,9 @@ class RuleIdUniquenessTest(unittest.TestCase):
         self.assertEqual(set(found["UAS-SECRET-001"]), {"critical"})
         self.assertEqual(set(found["UAS-PERSIST-006"]), {"medium"})
         self.assertEqual(set(found["UAS-HIDDEN-008"]), {"medium"})
+        # issue #14: another owner's popular name under another folder; issue #9: English forms of a popular name
+        self.assertEqual(set(found["UAS-TYPO-006"]), {"medium"})
+        self.assertEqual(set(found["UAS-TYPO-004"]), {"medium"})
 
     def test_every_rule_id_has_one_severity(self):
         found = collect()
