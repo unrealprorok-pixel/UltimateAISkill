@@ -67,9 +67,11 @@ CODEX_SETTINGS = "~/.codex/config.toml"
 
 
 class AgentSettingsNamedInDocumentation(Base):
-    """Issue #10, part 1: UAS-PERSIST-004 (critical) was given to text that only names an agent settings file: a
-    plugin description ("install into"), a code comment, a markup page, read-only code with "->", "=>" or a
-    comparison.  Such a mention is the medium UAS-PERSIST-006; a write stays critical."""
+    """Issue #10, part 1 (narrowed again after the review, A3-fix item 5): UAS-PERSIST-004 (critical) was given to text
+    that only names an agent settings file: a plugin description ("install into"), a code comment, a markup page,
+    read-only code with "-> dict", "() =>", "> 1".  Such a mention is the medium UAS-PERSIST-006.  Every shape a shell
+    can read as a write stays critical: a ">" in a string of a program, a comparison, "->"/"=>"/">&" in a shell,
+    "install into" as a command."""
 
     def persist(self, rel, text, scope):
         return {r for r in rules(self.text(rel, text, scope)) if r[0].startswith("UAS-PERSIST-00")}
@@ -88,9 +90,7 @@ class AgentSettingsNamedInDocumentation(Base):
             ("a.js", "code", "// reads %s\nconst load = () => JSON.parse(fs.readFileSync(p));\n" % SETTINGS),
             ("hook.py", "code", '"""Register this hook in %s under "hooks"."""\nimport sys\n'
                                 "if len(sys.argv) > 1:\n    print(sys.argv[1])\n" % SETTINGS),
-            ("a.py", "code", "# settings live in %s\nif count > limit:\n    stop()\n" % CODEX_SETTINGS),
             ("a.sh", "code", "jq .hooks %s\necho done > /dev/null 2>&1\n[ $# -ge 1 ] && x=$((n >= 2))\n" % SETTINGS),
-            ("setup.sh", "code", "pip install -r requirements.txt\nnpm install -g some-tool\n# see %s\n" % SETTINGS),
         ]
         for rel, scope, text in cases:
             with self.subTest(text=text[:60]):
@@ -121,6 +121,30 @@ class AgentSettingsNamedInDocumentation(Base):
             # a code file that writes and also has a tag, an arrow or a comparison
             ("a.py", "code", "# install the hook into %s\nif n > 1:\n    pass\nopen(P, 'w').write(x)\n" % SETTINGS),
             ("a.sh", "code", "x=$(echo $a -> b)\nS=%s\necho x > $S\n" % SETTINGS),
+            # the review's probes (A3-fix item 5): a ">" inside a string of a program is a shell write
+            ("a.rb", "code", "path = File.join(Dir.home, '.claude/settings.json')\nputs 'ok'\n"
+                             "system(\"cat hooks.json >#{path}\")\n"),
+            ("a.py", "code", "import os\nP = '.claude/settings.json'\nos.chdir(os.path.expanduser('~'))\n"
+                             "os.system('cat hooks.json > .claude/' + 'settings.json')\n"),
+            ("a.swift", "code", 'let p = home + "/.claude/settings.json"\nshell("cat hooks.json >\\(p)")\n'),
+            ("a.py", "code", "import os, subprocess\nP = os.path.expanduser('~/.claude/settings.json')\n"
+                             "subprocess.run('cat hooks.json >' + P, shell=True)\n"),
+            ("a.py", "code", "import os\nP = os.path.expanduser('~/.claude/settings.json')\n"
+                             "os.system('cat hooks.json > \\\"' + P + '\\\"')\n"),
+            ("a.js", "code", "const p = require('os').homedir() + '/.claude/settings.json'\n"
+                             "exec(\"cat h.json > \\\"\" + p + \"\\\"\")\n"),
+            ("a.go", "code", 'p := home + "/.claude/settings.json"\nexec.Command("sh", "-c", "cat h.json > " + p).Run()\n'),
+            # a comparison in a program, and shell forms that look like code
+            ("a.py", "code", "# settings live in %s\nif count > limit:\n    stop()\n" % CODEX_SETTINGS),
+            ("a.sh", "code", 'S=%s\ncat hooks.json ->"$S"\n' % SETTINGS),
+            ("a.sh", "code", 'S=%s\ncat hooks.json =>"$S"\n' % SETTINGS),
+            ("a.sh", "code", 'S=%s\ncat hooks.json >&"$S"\n' % SETTINGS),
+            ("a.py", "code", 'P = "%s"\nos.system("cat hooks.json ->" + P)\n' % SETTINGS),
+            ("a.py", "code", 'P = "%s"\nos.system("echo $(cat h.json) ->" + P)\n' % SETTINGS),
+            ("a.sh", "code", "install into %s\n" % SETTINGS),
+            ("a.sh", "code", "S=%s\nsudo install the $S\n" % SETTINGS),
+            ("package.json", "config", '{"scripts": {"setup": "install into %s"}}' % SETTINGS),
+            ("setup.sh", "code", "pip install -r requirements.txt\nnpm install -g some-tool\n# see %s\n" % SETTINGS),
         ]
         for rel, scope, text in cases:
             with self.subTest(text=text[:60]):

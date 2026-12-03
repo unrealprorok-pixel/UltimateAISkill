@@ -409,8 +409,8 @@ Some 🟡 findings name a thing without confirming the dangerous action (issues 
 caution, not as an attack:
 
 - `UAS-PERSIST-006` (`persistence`): an agent settings file named in a code comment, a plugin description
-  or a markup page with no write next to it (RU: «файл настроек агента только упомянут»); a write stays
-  🔴 (`UAS-PERSIST-004`).
+  or a markup page with nothing a shell could read as a write next to it (RU: «файл настроек агента только
+  упомянут»); a write stays 🔴 (`UAS-PERSIST-004`).
 - `UAS-HIDDEN-008` (`hidden_text`): also a Russian name with a field in 1C code (`<name>.ID`), which looks
   like a host name but is not in a link, an address or a download command (RU: «имя поля в коде 1С,
   похожее на адрес сайта»).

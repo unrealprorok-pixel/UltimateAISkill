@@ -1761,53 +1761,76 @@ def _settings_write_proximity(text, rel="", markup=False):
 
 # ---- issue #10: write words that are also ordinary text or code ----------------------------------------------
 # UAS-PERSIST-004 was given to text that only names an agent settings file, because two of its write words are
-# ordinary words too.  "install" followed by a preposition, an article or a pronoun is prose ("hooks you can install
-# into <settings file>").  A ">" is no file write as "->", "=>", "<>", ">=", ">&", before /dev/null or a number, at
-# the end of a markup tag in a markup file, and, in a program file of a language without redirections (Python,
-# JavaScript, ...), anywhere but inside a string (where it is followed by a quote, "{", "$", "%", "~" or "/").  A
-# settings path next to only such words is named, not written: the medium mention (UAS-PERSIST-006), never silence.
-# On the line of the path, the markup shape is the complete "<tag>path</tag>" one of H1 (_markup_around).
+# ordinary words too.  Narrowed again in the A3 review (item 5): a word is ordinary only where no shell can read it
+# as a write to that file --
+# * a ">" whose target cannot be the file: a number, /dev/null, $null, nul, "&" and a file descriptor, and ">=" or
+#   ">>=" (the file written is then named "=...");
+# * a ">" that ends a markup tag in a markup file (the H1 shape: it may be a write we cannot tell, so medium);
+# * "->" or "=>" right after a closing bracket in a program file of a language without redirections (a Python return
+#   annotation, a JavaScript arrow), unless "$(", "<(", ">(" or a backtick stands before it on its line: in a shell
+#   "(...) ->" is a syntax error, while "x ->file", "x =>file" and ">&file" are writes;
+# * "install" before a preposition, an article or a pronoun on a comment line, or inside the value of a descriptive
+#   key of a JSON object ("description", "summary", ...): nothing runs it there ("install into <file>" as a command
+#   copies a file named "into").
+# Anything else -- a comparison in a program, any ">" inside a string, "install into" as a command -- is a write.  A
+# settings path next to ordinary words only is named, not written: the medium mention (UAS-PERSIST-006), never
+# silence.  On the line of the path, the markup shape is the complete "<tag>path</tag>" one of H1 (_markup_around).
 _SETTINGS_MENTION = _BY_ID["UAS-PERSIST-006"]
 _NO_REDIRECT_EXT = (".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".rb", ".go", ".rs", ".java", ".cs", ".c", ".cpp",
                     ".h", ".lua", ".swift", ".kts", ".groovy", ".r", ".jl", ".bsl", ".os") + MARKUP_EXT
 _INSTALL_PROSE = re.compile(
     r"install\s{1,3}(?:into|in|to|onto|it|them|this|these|that|those|the|a|an|your|our|my|their|its|by|from|under"
-    r"|inside|as|with|for|globally|locally|manually|automatically|here|there|all|any|both|each|one)(?![\w./\\~$%-])")
-# "pip install x", "npm install -g x": a package manager installs a package, it writes no file of ours
-_INSTALLER_BEFORE = re.compile(r"(?:pip3?|npm|pnpm|yarn|bun|brew|apt|apt-get|gem|cargo|go|uv|pipx|conda|choco|winget"
-                               r"|scoop)\s{1,3}\Z")
-_GT_TARGET = re.compile(r">{1,2}[ \t]{0,3}(?:(?P<null>/dev/null\b|\$null\b|(?i:nul)\b|\d+(?![\w./\\-]))"
-                        r"|(?P<str>[\"'`{$%~/]))?")
+    r"|inside|as|with|for|globally|locally|manually|automatically|here|there|all|any|both|each|one)(?![\w./\~$%-])")
+_COMMENT_LINE = re.compile(r"[ \t]{0,40}(?:#|//|/\*|--[ \t]|;)")
+_DESCRIPTIVE_KEY = re.compile(r"[\"'](?:description|summary|title|about|help|hint|note|notes|comment|_comment|usage"
+                              r"|label|message|text)[\"'][ \t]{0,3}:[ \t]{0,3}\Z", re.IGNORECASE)
+_NOT_THE_FILE = re.compile(r">{1,2}(?:[ \t]{0,3}(?:/dev/null\b|\$null\b|(?i:nul)\b|\d+(?![\w./\-]))"
+                           r"|&\d+(?![\w./\-])|=)")
+_ARROW_AFTER_BRACKET = re.compile(r"\)[ \t]{0,3}[-=]\Z")
+_SHELL_BEFORE = re.compile(r"\$\(|<\(|>\(|`")
+_LINE_LOOK = 2000  # characters of a line read before a word; a longer line counts as a write (fail closed)
 _MAX_WRITE_WORDS = 2000  # write words looked at in one reach; more: counted as a write (fail closed)
 _SKIP_SLACK = 200  # a skipped path may be longer than the one checked (a path joined from quoted parts)
 
 
+_TAG_OR_CLOSE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]{0,40}(?:[\s/][^<>]{0,500})?\Z")
+
+
 def _tag_end(text, gt):
-    """Does the ">" at ``gt`` end a markup tag opened on its line ("<code>", "<p class=x>"; not "<<", "<in.txt")?"""
+    """Does the ">" at ``gt`` end a markup tag opened on its line ("<code>", "</p>", "<p class=x>"; not "<<",
+    "<in.txt")?"""
     lt = text.rfind("<", max(0, gt - 560), gt)
     if lt < 0 or (lt > 0 and text[lt - 1] == "<") or "\n" in text[lt:gt]:
         return False
-    return _TAG_OPEN.match(text, lt, gt) is not None
+    return _TAG_OR_CLOSE.match(text, lt, gt) is not None
+
+
+def _install_prose(text, s):
+    """Is the "install" at ``s`` prose that nothing runs: before a preposition, an article or a pronoun, on a comment
+    line or inside the value of a descriptive JSON key?"""
+    if _INSTALL_PROSE.match(text, s) is None:
+        return False
+    ls = text.rfind("\n", 0, s) + 1
+    if s - ls > _LINE_LOOK:
+        return False
+    if _COMMENT_LINE.match(text, ls):
+        return True
+    q = max(text.rfind('"', ls, s), text.rfind("'", ls, s))  # the quote that opens the value holding the word
+    return q >= 0 and _DESCRIPTIVE_KEY.search(text, max(ls, q - 40), q) is not None
 
 
 def _plain_write_word(text, s, markup, lang):
     """Is the write word of _WRITE_VERB at ``s`` ordinary text or code (see above)?"""
     if text.startswith("install", s):
-        return (_INSTALL_PROSE.match(text, s) is not None
-                or _INSTALLER_BEFORE.search(text, max(0, s - 12), s) is not None)
+        return _install_prose(text, s)
     if text[s] != ">":
         return False
-    if s and text[s - 1] in "-=<":
+    if _NOT_THE_FILE.match(text, s) or (markup and _tag_end(text, s)):
         return True
-    j = s + 2 if text.startswith(">>", s) else s + 1
-    if text[j:j + 1] in ("=", "&"):
-        return True
-    target = _GT_TARGET.match(text, s)
-    if target.group("null"):
-        return True
-    if markup and _tag_end(text, s):
-        return True
-    return lang and not target.group("str")
+    if lang and s and text[s - 1] in "-=" and _ARROW_AFTER_BRACKET.search(text, max(0, s - 6), s):
+        ls = text.rfind("\n", 0, s) + 1
+        return s - ls <= _LINE_LOOK and _SHELL_BEFORE.search(text, ls, s) is None
+    return False
 
 
 def _write_in_reach(text, lo, hi, markup, lang):
@@ -1821,11 +1844,11 @@ def _write_in_reach(text, lo, hi, markup, lang):
 
 
 def _settings_write_hit(text, s, e, markup=False):
-    """A UAS-PERSIST-004 match on one line: the medium mention for "install" in prose and, in a markup file, for the
-    path inside "<tag>path</tag>"; True (a write) otherwise."""
+    """A UAS-PERSIST-004 match on one line: the medium mention for "install" in prose that nothing runs and, in a markup
+    file, for the path inside "<tag>path</tag>"; True (a write) otherwise."""
     if text[s] == ">" and markup and _markup_around(text, s, e):
         return _SETTINGS_MENTION
-    if text.startswith("install", s) and _INSTALL_PROSE.match(text, s):
+    if text.startswith("install", s) and _install_prose(text, s):
         return _SETTINGS_MENTION
     return True
 
