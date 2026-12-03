@@ -76,6 +76,15 @@ def collect():
 
 
 class RuleIdUniquenessTest(unittest.TestCase):
+    def test_false_alarm_rules_are_medium(self):
+        found = collect()
+        # issue #10: the SSH client's settings file is no key; a mention of agent settings or a Russian 1C field name
+        # goes down to the medium rules that already exist
+        self.assertEqual(set(found["UAS-SECRET-008"]), {"medium"})
+        self.assertEqual(set(found["UAS-SECRET-001"]), {"critical"})
+        self.assertEqual(set(found["UAS-PERSIST-006"]), {"medium"})
+        self.assertEqual(set(found["UAS-HIDDEN-008"]), {"medium"})
+
     def test_every_rule_id_has_one_severity(self):
         found = collect()
         self.assertGreater(len(found), 50, "the collector found too few rule ids")

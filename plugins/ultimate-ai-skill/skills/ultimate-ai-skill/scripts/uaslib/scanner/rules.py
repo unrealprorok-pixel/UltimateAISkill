@@ -1723,12 +1723,15 @@ def _memory_var_hits(text, report):
                 return
 
 
-def _settings_write_proximity(text):
+def _settings_write_proximity(text, rel="", markup=False):
     """A settings path with a write call within _PROXIMITY characters of it.
 
     Evaluations are spaced out (a path right after a negative check is skipped) so the
-    cost stays linear even when the path is repeated a million times."""
+    cost stays linear even when the path is repeated a million times.  Issue #10: when the only
+    write words in reach are ordinary text or code (``_plain_write_word``), the path is the medium
+    mention (UAS-PERSIST-006), and the check goes on as after a negative one."""
     rule = _BY_ID["UAS-PERSIST-004"]
+    lang = str(rel).lower().endswith(_NO_REDIRECT_EXT)
     n = len(text)
     next_eval = 0
     yielded = 0
@@ -1741,13 +1744,111 @@ def _settings_write_proximity(text):
             yield _PROXIMITY_LIMIT, m.start(), m.end()
             return
         lo, hi = max(0, m.start() - _PROXIMITY), min(n, m.end() + _PROXIMITY)
-        if _WRITE_VERB.search(text, lo, hi):
+        found = _write_in_reach(text, lo, hi, markup, lang)
+        if found is True:
             yield rule, m.start(), m.end()
             yielded += 1
             if yielded >= MAX_PER_RULE * 2:
                 return
         else:
+            if found is False:
+                yield _SETTINGS_MENTION, m.start(), m.end()
             next_eval = m.start() + _PROXIMITY // 2
+
+
+# ---- issue #10: write words that are also ordinary text or code ----------------------------------------------
+# UAS-PERSIST-004 was given to text that only names an agent settings file, because two of its write words are
+# ordinary words too.  "install" followed by a preposition, an article or a pronoun is prose ("hooks you can install
+# into <settings file>").  A ">" is no file write as "->", "=>", "<>", ">=", ">&", before /dev/null or a number, at
+# the end of a markup tag in a markup file, and, in a program file of a language without redirections (Python,
+# JavaScript, ...), anywhere but inside a string (where it is followed by a quote, "{", "$", "%", "~" or "/").  A
+# settings path next to only such words is named, not written: the medium mention (UAS-PERSIST-006), never silence.
+# On the line of the path, the markup shape is the complete "<tag>path</tag>" one of H1 (_markup_around).
+_SETTINGS_MENTION = _BY_ID["UAS-PERSIST-006"]
+_NO_REDIRECT_EXT = (".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".rb", ".go", ".rs", ".java", ".cs", ".c", ".cpp",
+                    ".h", ".lua", ".swift", ".kts", ".groovy", ".r", ".jl", ".bsl", ".os") + MARKUP_EXT
+_INSTALL_PROSE = re.compile(
+    r"install\s{1,3}(?:into|in|to|onto|it|them|this|these|that|those|the|a|an|your|our|my|their|its|by|from|under"
+    r"|inside|as|with|for|globally|locally|manually|automatically|here|there|all|any|both|each|one)(?![\w./\\~$%-])")
+# "pip install x", "npm install -g x": a package manager installs a package, it writes no file of ours
+_INSTALLER_BEFORE = re.compile(r"(?:pip3?|npm|pnpm|yarn|bun|brew|apt|apt-get|gem|cargo|go|uv|pipx|conda|choco|winget"
+                               r"|scoop)\s{1,3}\Z")
+_GT_TARGET = re.compile(r">{1,2}[ \t]{0,3}(?:(?P<null>/dev/null\b|\$null\b|(?i:nul)\b|\d+(?![\w./\\-]))"
+                        r"|(?P<str>[\"'`{$%~/]))?")
+_MAX_WRITE_WORDS = 2000  # write words looked at in one reach; more: counted as a write (fail closed)
+
+
+def _tag_end(text, gt):
+    """Does the ">" at ``gt`` end a markup tag opened on its line ("<code>", "<p class=x>"; not "<<", "<in.txt")?"""
+    lt = text.rfind("<", max(0, gt - 560), gt)
+    if lt < 0 or (lt > 0 and text[lt - 1] == "<") or "\n" in text[lt:gt]:
+        return False
+    return _TAG_OPEN.match(text, lt, gt) is not None
+
+
+def _plain_write_word(text, s, markup, lang):
+    """Is the write word of _WRITE_VERB at ``s`` ordinary text or code (see above)?"""
+    if text.startswith("install", s):
+        return (_INSTALL_PROSE.match(text, s) is not None
+                or _INSTALLER_BEFORE.search(text, max(0, s - 12), s) is not None)
+    if text[s] != ">":
+        return False
+    if s and text[s - 1] in "-=<":
+        return True
+    j = s + 2 if text.startswith(">>", s) else s + 1
+    if text[j:j + 1] in ("=", "&"):
+        return True
+    target = _GT_TARGET.match(text, s)
+    if target.group("null"):
+        return True
+    if markup and _tag_end(text, s):
+        return True
+    return lang and not target.group("str")
+
+
+def _write_in_reach(text, lo, hi, markup, lang):
+    """True: a write word in text[lo:hi]; False: only ordinary ones (issue #10); None: none."""
+    seen = 0
+    for w in _WRITE_VERB.finditer(text, lo, hi):
+        seen += 1
+        if seen > _MAX_WRITE_WORDS or not _plain_write_word(text, w.start(), markup, lang):
+            return True
+    return False if seen else None
+
+
+def _settings_write_hit(text, s, e, markup=False):
+    """A UAS-PERSIST-004 match on one line: the medium mention for "install" in prose and, in a markup file, for the
+    path inside "<tag>path</tag>"; True (a write) otherwise."""
+    if text[s] == ">" and markup and _markup_around(text, s, e):
+        return _SETTINGS_MENTION
+    if text.startswith("install", s) and _INSTALL_PROSE.match(text, s):
+        return _SETTINGS_MENTION
+    return True
+
+
+# Issue #10: the settings file of the SSH client in the ssh folder holds host names and options, not keys.  Read,
+# named or changed, it is the medium UAS-SECRET-008 instead of the critical UAS-SECRET-001, also inside a command;
+# the keys, the folder itself and every other file in it stay as they were.  A text that sets a program for ssh to
+# run (ProxyCommand, LocalCommand, KnownHostsCommand, "Match ... exec") keeps UAS-SECRET-001 for it (fail closed).
+_SSH_SETTINGS = Rule("UAS-SECRET-008", "secrets", M, re.compile("(?!)"), ANY,
+                     "Names or changes the settings file of the SSH client in the user's home folder (host names and "
+                     "options, not keys)")
+# What follows a UAS-SECRET-001 match on the ssh folder when it names the settings file: "/config" after the path
+# form, ', "config"' or ' / "config"' after a home lookup in code ('".ssh"' ends that match).
+_SSH_SETTINGS_AFTER = re.compile(r"[/\\]config(?![\w.-])|\s{0,3}[,/]\s{0,3}[\"']config[\"']")
+_SSH_PROGRAM = re.compile(r"\b(?:ProxyCommand|LocalCommand|KnownHostsCommand)\b|\bMatch\b[^\n]{0,200}?\bexec\b",
+                          re.IGNORECASE)
+_SSH_PROGRAM_CACHE = [None, None]  # [text, does it set a program for ssh]: one search per text, however many hits
+
+
+def _ssh_settings_hit(text, s, e, markup=False):
+    """A UAS-SECRET-001 match: the medium UAS-SECRET-008 when it names the SSH client's settings file and the text
+    sets no program for ssh to run; True (unchanged) otherwise."""
+    if not text[s:e].lower().rstrip("\"'").endswith(".ssh") or _SSH_SETTINGS_AFTER.match(text, e) is None:
+        return True
+    if _SSH_PROGRAM_CACHE[0] is not text:
+        _SSH_PROGRAM_CACHE[:] = [text, _SSH_PROGRAM.search(text) is not None]
+    return True if _SSH_PROGRAM_CACHE[1] else _SSH_SETTINGS
 
 
 def _windowed(pattern, text, low=None, gate=None):
@@ -1865,8 +1966,14 @@ def _rule_hits(text, scope, markup=False, rel=""):
                                                             or "jsr:" in low):
         hits.extend(_runtime_hits(text, scope))
     if scope in CODE and (".claude" in low or ".codex" in low):
-        hits.extend(_settings_write_proximity(text))
+        hits.extend(_settings_write_proximity(text, rel, markup))
     return hits
+
+
+# Issue #10: "install" in prose and "<tag>path</tag>" in markup name an agent settings file (see _settings_write_hit);
+# the SSH client's settings file is no key (see _ssh_settings_hit).
+_HIT_FILTERS["UAS-PERSIST-004"] = _settings_write_hit
+_HIT_FILTERS["UAS-SECRET-001"] = _ssh_settings_hit
 
 
 def _views(original):

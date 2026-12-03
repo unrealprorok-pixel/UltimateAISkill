@@ -824,9 +824,30 @@ def _fetch_arg(before):
     return not any(w.isalpha() and not w.isascii() for w in _ARG_SPLIT.split(gap))
 
 
+def _russian_field(host, mode):
+    """Issue #10: a bare dotted name (``mode`` "bare": not in a link, an e-mail address or after "www.", with no
+    path or port, not a download argument) whose labels before a field-like top-level domain are Russian words
+    (Russian letters, digits, "_"): a field of a 1C object ("cash desk" + ".ID", spelled with Russian letters that
+    look Latin) far more often than a host.  It is the medium UAS-HIDDEN-008, never silence; letters of other
+    Cyrillic alphabets or of Greek, a hyphen, a Latin part, any other top-level domain or any other place keep it
+    high."""
+    if mode != "bare":
+        return False
+    labels = host.strip(".").split(".")
+    if len(labels) < 2 or labels[-1].lower() not in _FIELD_TLDS:
+        return False
+    return all(label and all(c in _RUSSIAN or c.isdigit() or c == "_" for c in label)
+               and any(c in _RUSSIAN for c in label) for label in labels[:-1])
+
+
 def _host_spans(hosts):
-    return [(a, b) for a, b, h, mode in hosts
-            if (not h.isascii() or "xn--" in h.lower()) and _deceptive_host(h, mode)]
+    """(high, medium) spans of the deceptive host names; a Russian name with a field (``_russian_field``) is
+    medium."""
+    high, medium = [], []
+    for a, b, h, mode in hosts:
+        if (not h.isascii() or "xn--" in h.lower()) and _deceptive_host(h, mode):
+            (medium if _russian_field(h, mode) else high).append((a, b))
+    return high, medium
 
 
 def _in_host(hosts, starts, s, e):
@@ -837,7 +858,7 @@ def _in_host(hosts, starts, s, e):
 def _mixed_findings(rel, text):
     hosts = _host_tokens(text)
     starts = [h[0] for h in hosts]
-    high, medium = _host_spans(hosts), []
+    high, medium = _host_spans(hosts)
     words, stopped = _mixed_scan(text)
     for s, e, _fixed, quiet in words:
         if not quiet:  # identifiers and abbreviations are folded for the rules, not reported

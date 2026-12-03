@@ -403,6 +403,20 @@ One line per finding: what, where, why. Retell `message` by `category`:
 | `permissions` | разрешает агенту запускать программы без вопроса к вам | lets the agent run programs without asking you |
 | `unscannable` | что-то не удалось проверить (отброшенный файл и т. п.); `UAS-SCAN-010` (🟡): слишком большой для полной проверки — файлы сверх пределов (10 МБ на файл, 100 МБ всего, 5000 файлов) не скачивались, не проверялись и не будут установлены, скилл может работать не полностью | something could not be checked (a rejected file and so on); `UAS-SCAN-010` (🟡): too big to check in full: files over our limits (10 MB a file, 100 MB in all, 5000 files) were not downloaded, checked or installed, and the skill may not work completely |
 
+Some 🟡 findings name a thing without confirming the dangerous action (issues #9-#12); retell them as a
+caution, not as an attack:
+
+- `UAS-SECRET-008` (`secrets`): the SSH client's settings file (`config` in the `.ssh` folder of the home
+  folder), read or changed: host names and options, not keys (RU: «файл настроек SSH: имена серверов и
+  параметры, не ключи»). If the same text sets a program for ssh to run (`ProxyCommand`, `LocalCommand`), it
+  stays 🔴 (`UAS-SECRET-001`).
+- `UAS-PERSIST-006` (`persistence`): an agent settings file named in a code comment, a plugin description
+  or a markup page with no write next to it (RU: «файл настроек агента только упомянут»); a write stays
+  🔴 (`UAS-PERSIST-004`).
+- `UAS-HIDDEN-008` (`hidden_text`): also a Russian name with a field in 1C code (`<name>.ID`), which looks
+  like a host name but is not in a link, an address or a download command (RU: «имя поля в коде 1С,
+  похожее на адрес сайта»).
+
 ## After installing
 
 - RU: «Готово: excel-pro установлен в Claude Code (для пользователя). Если скилл не появился —
