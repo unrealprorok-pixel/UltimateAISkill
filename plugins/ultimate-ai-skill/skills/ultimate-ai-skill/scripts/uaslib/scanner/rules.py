@@ -1011,11 +1011,12 @@ def _var_command_hits(text):
 # relative to it counts, and so does a change into one.
 _CHDIR = re.compile(
     r"(?:^|[;&|(`{]|\$\(|\b(?:then|do|else)\s)\s{0,3}(?:(?:\$|PS>)\s)?"
-    r"(?P<cmd>(?-i:cd|pushd|chdir)|Set-Location|Push-Location|sl)(?:\s(?:-(?:L|P|e|Path|LiteralPath)\s)?"
-    r"(?P<arg>[^\s;&|)`#<>]{1,200}))?(?=\s{0,3}(?:$|[;&|)`#<>]))"
-    r"|\b(?:os\.chdir|process\.chdir|Dir\.chdir|chdir)\s{0,3}\((?P<call>[^\n]{0,200}?)\)\s{0,3}(?=;|$)",
+    r"(?P<cmd>(?-i:cd|pushd|chdir)|Set-Location|Push-Location|sl)(?:\s(?:-(?:-|L|P|e|Path|LiteralPath)\s)?"
+    r"(?P<arg>[^\s;&|)`#<>]{1,200}))?(?=\s{0,3}(?:$|[;&|)`#<>]|\d>))"
+    r"|\b(?:os\.chdir|process\.chdir|Dir\.chdir|chdir)\s{0,3}\((?P<call>[^\n]{0,200}?)\)\s{0,3}(?=;|$|#|//)",
     re.IGNORECASE | re.MULTILINE)
-_HOME_ARG = re.compile(r"[\"']?(?:~[\w.-]{0,40}|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME)|/root"
+_HOME_ARG = re.compile(r"[\"']?(?:~[\w.-]{0,40}|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME)"
+                       r"|\$\{?USERPROFILE\}?|/root"
                        r"|/(?:home|Users)/[\w.-]{1,60}|[A-Za-z]:[/\\]Users[/\\][\w.-]{1,60})[\"']?[/\\]?[\"']?\Z",
                        re.IGNORECASE)
 _HOME_CALL = re.compile(r"(?:Path\.home\(\)|\bhomedir\(\)|\bexpanduser\(\s{0,3}[\"']~[\"']\s{0,3}\)|Dir\.home"
@@ -1023,35 +1024,62 @@ _HOME_CALL = re.compile(r"(?:Path\.home\(\)|\bhomedir\(\)|\bexpanduser\(\s{0,3}[
                         r"|process\.env\.(?:HOME|USERPROFILE)|ENV\[[\"']HOME[\"']\]|[\"']~[\"'])\)?\Z")
 # (not the npm settings file: a project has one of its own, so a relative name is as often the project's file)
 _KEY_FOLDER = re.compile(r"(?<![\w.~$%/\\-])(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|netrc|pypirc|docker[/\\]config)"
-                         r"(?![\w.-])", re.IGNORECASE)
+                         r"(?![\w-]|\.\w)", re.IGNORECASE)  # (a period that ends a sentence may follow)
 _INTO_KEY_FOLDER = re.compile(r"[\"']?(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|docker)(?:[/\\][^\s\"']{0,100})?[\"']?\Z",
                               re.IGNORECASE)
 _HOME_REACH = 2000
 _KEY_GATE = (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".pypirc", ".docker")
 
 
-def _home_relative_hits(text):
-    """UAS-SECRET-001: a key folder named relative to the home folder after a change to it (see above)."""
-    rule, found, home = _BY_ID["UAS-SECRET-001"], 0, None  # home: where the text is in the home folder from
+# A2 review, item 6: the npm settings file counts too, but only in the same command chain as the change of folder
+# (the line of it): on other lines it is as often the project's own file.
+_NPMRC_REL = re.compile(r"(?<![\w.~$%/\\-])(?:\.[/\\])?\.npmrc(?![\w-]|\.\w)", re.IGNORECASE)
+
+
+def _home_relative_hits(text, scope=None):
+    """UAS-SECRET-001: a key folder named relative to the home folder after a change to it (see above).  In
+    instruction text the change of folder lasts to the end of its fenced block, or of its line (A2
+    review, item 8: the prose after a block is no command)."""
+    rule, found, home, limit = _BY_ID["UAS-SECRET-001"], 0, None, len(text)
+    regions = _Regions(text) if scope == "instructions" else None
+
+    def end_of(m):  # where the change of folder at ``m`` stops counting
+        if regions is None:
+            return len(text)
+        pos = m.start("cmd") if m.group("cmd") is not None else m.start()  # (the match may start at a fence's tick)
+        k = bisect_right(regions.starts, pos) - 1
+        if k >= 0 and pos < regions.blocks[k][1]:
+            return regions.blocks[k][1]
+        le = text.find("\n", m.end())  # a code span or a line: to the end of its line (the sentence may go on with it)
+        return len(text) if le < 0 else le
+
+    def window(lo, hi):
+        hi = min(hi, limit, lo + _HOME_REACH)
+        out = [(s.start(), s.end()) for s in _KEY_FOLDER.finditer(text, lo, hi)]
+        chain = text.find("\n", lo, hi)
+        out += [(s.start(), s.end()) for s in _NPMRC_REL.finditer(text, lo, hi if chain < 0 else chain)]
+        return out
+
     for m in _CHDIR.finditer(text):
-        hits = [] if home is None else [(s.start(), s.end()) for s in _KEY_FOLDER.finditer(
-            text, home, min(m.start(), home + _HOME_REACH))]
+        hits = [] if home is None else window(home, m.start())
         arg, call = m.group("arg"), m.group("call")
         if call is not None:
             goes_home = _HOME_CALL.search(call.strip()) is not None
         else:
             goes_home = (m.group("cmd").lower() == "cd") if arg is None else _HOME_ARG.match(arg) is not None
-            if home is not None and arg is not None and _INTO_KEY_FOLDER.match(arg):
+            if home is not None and arg is not None and _INTO_KEY_FOLDER.match(arg) and m.start() < limit:
                 hits.append((m.start("arg"), m.end("arg")))
-        for s, e in hits:
+        for s, e in sorted(hits):
             yield rule, s, e
             found += 1
             if found >= _MAX_HITS_PER_RULE:
                 return
         home = m.end() if goes_home else None
+        if goes_home:
+            limit = end_of(m)
     if home is not None:
-        for s in _KEY_FOLDER.finditer(text, home, min(len(text), home + _HOME_REACH)):
-            yield rule, s.start(), s.end()
+        for s, e in sorted(window(home, len(text))):
+            yield rule, s, e
             found += 1
             if found >= _MAX_HITS_PER_RULE:
                 return
@@ -1998,8 +2026,8 @@ def _rule_hits(text, scope, markup=False, rel=""):
         hits.extend(_memory_var_hits(text, _MEMORY_REQUEST if scope == "instructions" else _BY_ID["UAS-PERSIST-009"]))
     if "$" in text:
         hits.extend(_var_command_hits(text))
-    if any(w in low for w in ("cd", "chdir", "location", "pushd", "sl")) and any(w in low for w in _KEY_GATE):
-        hits.extend(_home_relative_hits(text))  # issue #7
+    if any(w in low for w in ("cd", "chdir", "location", "pushd", "sl")) and any(w in low for w in _KEY_GATE + (".npmrc",)):
+        hits.extend(_home_relative_hits(text, scope))  # issue #7
     if any(w in low for w in _INDEX_WORDS):  # issue #24
         hits.extend((_INDEX_SETTING if weighty else _INDEX_SETTING_WEAK, s, e)
                     for s, e, _eco, weighty in indexes.command_hits(text))
