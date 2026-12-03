@@ -87,8 +87,13 @@ class ReadmeProseTest(unittest.TestCase):
 
     def test_hostile_markup_stays_fast(self):
         import time
+        spaces = " " * 60_000
         for sample in ("|-|\n" * 60_000, "<pre" * 60_000, "![" * 120_000, "[" * 250_000, "<!--" * 60_000,
-                       "<a " * 80_000, "```\n" * 60_000, ("    x\n" + "- y\n") * 30_000, "a|b\n" * 60_000):
+                       "<a " * 80_000, "```\n" * 60_000, ("    x\n" + "- y\n") * 30_000, "a|b\n" * 60_000,
+                       # fix round F1: overlapping runs of white space in the table and heading patterns
+                       spaces + "|x", "# a" + spaces + "b", "|---|---" + spaces + "x", "|" + "\t" * 60_000 + "x",
+                       "- " + spaces + "x", "> " + spaces + "x", " \t" * 30_000 + "|", "#" + spaces + "#x",
+                       "---" + spaces + "x", ":" + "-" * 60_000 + "x|"):
             with self.subTest(sample=sample[:6]):
                 start = time.perf_counter()
                 about.readme_prose(sample.encode("utf-8"))

@@ -71,9 +71,10 @@ _LINK_DEF = re.compile(r"^[ \t]{0,3}\[[^\[\]\n]{1,200}\]:[^\n]*$", re.M)
 _TAG = re.compile(r"</?[A-Za-z!][^<>]{0,1000}>")
 _FENCE = re.compile(r"[ \t]{0,3}(`{3,}|~{3,})")
 _HEADING = re.compile(r"[ \t]{0,3}#{1,6}(?:[ \t]+|$)")
-_HEADING_END = re.compile(r"[ \t]+#+[ \t]*$")
 _RULE_LINE = re.compile(r"[ \t]{0,3}(?:(?:[-*_][ \t]*){3,}|=+[ \t]*|-+[ \t]*)$")
-_TABLE_SEP = re.compile(r"[ \t]*\|?[ \t]*:?-{1,}:?[ \t]*(?:\|[ \t]*:?-{1,}:?[ \t]*)+\|?[ \t]*$")
+# No two runs of white space may meet in a pattern (each would retry the other: quadratic on a long run).
+_TABLE_SEP = re.compile(r"[ \t]*(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+(?:\|[ \t]*)?$")
+MAX_LINE = 2_000  # a longer line is cut before any pattern reads it
 _QUOTE = re.compile(r"[ \t]{0,3}(?:>[ \t]?)+")
 _ITEM = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+")
 _EMPHASIS = re.compile(r"\*\*|__|~~|`+")
@@ -81,11 +82,20 @@ _SENTENCE = re.compile(r"[.!?…。](?=\s|$)")
 _LETTER = re.compile(r"[^\W\d_]")
 
 
+def _heading_text(text):
+    """A heading without its closing run of #, which counts only after white space (string work, no regex)."""
+    text = text.rstrip(" \t")
+    bare = text.rstrip("#")
+    if bare != text and (not bare or bare[-1] in " \t"):
+        text = bare.rstrip(" \t")
+    return text
+
+
 def _lines(text):
     """The text lines that are prose: fenced code, tables, rules and blank-only markup removed; heading and
     quote marks dropped; a list item marked with a leading None (it starts a line of its own)."""
     out, fence = [], None
-    lines = text.split("\n")
+    lines = [ln[:MAX_LINE] for ln in text.split("\n")]
     table, start = set(), None  # a table: a run of lines with a bar that holds a separator line
     for i, ln in enumerate(lines + [""]):
         if "|" in ln and i < len(lines):
@@ -112,7 +122,7 @@ def _lines(text):
         ln = _QUOTE.sub("", ln, count=1) if _QUOTE.match(ln) else ln
         if _HEADING.match(ln):
             out.append("")
-            out.append(_HEADING_END.sub("", _HEADING.sub("", ln, count=1)))
+            out.append(_heading_text(_HEADING.sub("", ln, count=1)))
             out.append("")
             continue
         item = _ITEM.match(ln)
