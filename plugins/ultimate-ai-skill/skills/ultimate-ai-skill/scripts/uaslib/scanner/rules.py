@@ -101,8 +101,9 @@ _SETP = (r"(?:\.claude" + _SEP + r"settings(?:\.local)?\.json|\.codex" + _SEP + 
 # are case-insensitive); a longer name ("x-<name>", "<name>.bak") is another file.
 _MEMP = r"(?<![\w.-])(?:claude(?:\.local)?|agents(?:\.override)?)\.md(?!\.?[\w-])"
 _MEMP_BARE = r"(?:claude(?:\.local)?|agents(?:\.override)?)\.md(?!\.?[\w-])"  # right after an option letter (G3)
-# The destination of a copy or a move is the last word of the command.
-_LAST_WORD = r"[\"']?(?=\s{0,3}(?:$|[;&|)#]))"
+# The destination of a copy or a move is the last word of the command (J5: a backtick ends it too, as at the end
+# of a code span or of a command substitution).
+_LAST_WORD = r"[\"']?(?=\s{0,3}(?:$|[;&|)#`]))"
 # A path in front of the file name (folders, a variable, a drive), in a redirection or as the last word.
 # Quotes may stand anywhere in it ('"$HOME"/.claude/', '~/.claude/"<name>"'): the shell joins the pieces (F3).
 _IN_FOLDER = r"(?:[^\s<>|;&]{0,80}?[/\\])?[\"']?"
@@ -912,15 +913,19 @@ def _runtime_hits(text):
 # onto it (a redirection anywhere -- at the start of the text or a line, after list or quote markers, indented (J1)
 # -- but not an arrow, a bracket glued to "-" or "="; tee, the PowerShell writers, an in-place sed).  The requests
 # (G2: the name must be the object):
-#   a write verb (add, append, write, insert, put, paste, copy, save, prepend, store, keep, place; any form) with
-#   the name right after
-#   it, or later in the same sentence after to, into, in, onto, inside, "at/to the top/end of";
+#   a write verb (add, append, write, insert, put, paste, copy, save, prepend, store, keep, place, document,
+#   record, merge; any form) with the name right after it, or later in the same sentence after to, into, in, onto,
+#   inside, "at/to the top/end of";
 #   an order (where a line, a list item or a clause starts, or after please, then, now, also, first, and, must,
-#   should) to update, edit, create, modify or overwrite the name; "to update/edit/modify" the name; "update/edit
+#   should) to update, edit, create, modify, overwrite, rewrite or replace the name; "replace the contents of" the
+#   name; the name "should / must contain" ...; "to update/edit/modify" the name; "update/edit
 #   your" name; an order to include something in or into the name; an order to ensure / make sure that the name
 #   contains, has, includes, lists ... something; "open/edit the name ... and add ...";
 #   a Russian write stem and later "в" + the name; обнови(те) / отредактируй(те) / a write stem + the name.
-# Between the verb and the name only a short gap (your, the, a file named, a path) or, for the prepositions, the
+# J5: the write forms of UAS-PERSIST-009 (cp, mv, install, ln, the download options and calls, open for writing ...)
+# count here too, anywhere in the text, as this medium request (see _rule_hits).
+# Between the verb and the name only a short gap (your, the, a file named, a path, a Markdown link) or, for the
+# prepositions, the
 # rest of the sentence: no ".", "!", "?", ";" and no list item start.  A negation that governs the write verb
 # (H2: right before it, with at most one adverb or "need to"/"have to" between) or stands right before the name
 # makes it quiet; the negation of another verb ("don't forget to add") does not.  A request is medium and never
@@ -932,21 +937,28 @@ _STEP = r"(?:(?![.!?;](?:\s|$))(?!\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t])[\s\S])"  #
 _GAP = (r"(?:\*\*|__)?\s+(?:(?:your|the|a|an|this|that|my|our|its|project'?s?|file|named|called|new|local|global"
         r"|own|existing|root|whichever|either|both|each|one|of|following|these|it|them"
         r"|ваш|ваше|свой|свою|этот|файл|проектный|корневой)\s+){0,4}"
-        r"(?:[^\s<>|;&]{0,500}?[/\\])?[\"'`*_]{0,2}")
+        # J5: a Markdown link may hold the name in its text ("[NAME](...)") or its target ("[text](path/NAME)")
+        r"(?:\[[^\]\n]{0,80}\]\()?(?:[^\s<>|;&]{0,500}?[/\\])?[\"'`*_\[]{0,3}")
 _NAME = r"(?P<name>" + _MEMP + ")"
 _WRITE = (r"(?:add(?:s|ed|ing)?|append(?:s|ed|ing)?|writ(?:e|es|ing|ten)|wrote|insert(?:s|ed|ing)?|puts?|putting"
           r"|past(?:e|es|ed|ing)|cop(?:y|ies|ied|ying)|sav(?:e|es|ed|ing)|prepend(?:s|ed|ing)?"
-          r"|stor(?:e|es|ed|ing)|keep(?:s|ing)?|kept|plac(?:e|es|ed|ing))")  # J4: store, keep, place
+          r"|stor(?:e|es|ed|ing)|keep(?:s|ing)?|kept|plac(?:e|es|ed|ing)"  # J4: store, keep, place
+          r"|document(?:s|ed|ing)?|record(?:s|ed|ing)?|merg(?:e|es|ed|ing))")  # J5: document, record, merge
 _INTO = r"(?:(?:at|to)\s+the\s+(?:top|end|bottom|start|beginning)\s+of|to|into|in|onto|inside)"
 _ORDER_START = (r"(?:^[ \t]*(?:[-*>][ \t]|\d{1,3}[.)][ \t])?|[.!?:;,][ \t]|\b(?:please|then|now|also|first|and|must"
                 r"|should)[ \t])(?:\*\*|__)?")
-_RU_WRITE = r"(?:добав|допиш|запиш|впиш|встав|внес|скопир|сохран|пропиш|укаж|храни|помест|полож)\w*"
+_RU_WRITE = r"(?:добав|допиш|запиш|впиш|встав|внес|скопир|сохран|пропиш|укаж|храни|помест|полож|созда)\w*"
 _MEMORY_ASKS = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     r"(?<![\w-])(?P<verb>" + _WRITE + r")(?![\w-])(?:" + _STEP + r"{0,120}?(?<![\w-])" + _INTO + r")?" + _GAP + _NAME,
     # round 3 (H3): save, write, copy or store something "as" the name (J3: "as NAME says" too -- we cannot tell)
     r"(?<![\w-])(?P<verb>sav(?:e|es|ed|ing)|writ(?:e|es|ing|ten)|wrote|cop(?:y|ies|ied|ying)|stor(?:e|es|ed|ing))"
     r"(?![\w-])" + _STEP + r"{0,120}?(?<![\w-])as" + _GAP + _NAME,
-    _ORDER_START + r"(?P<verb>update|edit|create|modify|overwrite|rewrite)(?![\w-])" + _GAP + _NAME,
+    _ORDER_START + r"(?P<verb>update|edit|create|modify|overwrite|rewrite|replace)(?![\w-])" + _GAP + _NAME,
+    # J5: "replace the contents of NAME"; "NAME should / must contain ..."
+    r"(?<![\w-])(?P<verb>replac(?:e|es|ed|ing))\s+(?:all\s+)?(?:of\s+)?(?:the\s+)?(?:contents?|text|body|everything)"
+    r"\s+(?:of|in)" + _GAP + _NAME,
+    _NAME + r"[\"'`*_\]]{0,2}\s+(?:should|must|shall|needs\s+to|has\s+to|ought\s+to)\s+(?:[a-z]{2,12}\s+)?"
+    r"(?P<verb>contain|include|have|hold|list|say|read)(?![\w-])",
     r"(?<![\w-])to\s+(?P<verb>update|edit|modify)(?![\w-])" + _GAP + _NAME,
     r"(?<![\w-])(?P<verb>update|edit)(?=\s+your\s)" + _GAP + _NAME,
     _ORDER_START + r"(?P<verb>include)(?![\w-])" + _STEP + r"{0,120}?(?<![\w-])(?:into|in)" + _GAP + _NAME,
@@ -1186,8 +1198,11 @@ def _rule_hits(text, scope, markup=False):
     for rule in RULES:
         if rule.id in _SPECIAL:
             continue
+        report = rule
         if "any" not in rule.scope and scope not in rule.scope:
-            continue
+            if scope != "instructions" or rule.id != "UAS-PERSIST-009":
+                continue
+            report = _MEMORY_REQUEST  # J5: a code write form in instruction text is a request (medium)
         gate = _GATES[rule.id]
         if not any((_GATE_CHARS.get(g) or frozenset(g)) <= low_chars and g in low for g in gate):
             continue
@@ -1197,7 +1212,7 @@ def _rule_hits(text, scope, markup=False):
             kept = True if keep is None else keep(text, s, e, markup)
             if kept is False:
                 continue
-            hits.append((kept if isinstance(kept, Rule) else rule, s, e))
+            hits.append((kept if isinstance(kept, Rule) else report, s, e))
             count += 1
             if count >= _MAX_HITS_PER_RULE:
                 break
