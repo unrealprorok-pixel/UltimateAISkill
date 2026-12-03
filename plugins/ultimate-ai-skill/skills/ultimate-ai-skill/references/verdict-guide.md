@@ -338,6 +338,8 @@ A repository that our source list names as a community marketplace or a curated 
 of other people's skills: its stars and its owner's age are not the record of one skill's author.
 There `author` carries `aggregator: true`, the state is never `established`, and the own-tool runner
 is 🔴. RU: «репозиторий — подборка чужих скиллов, его популярность ничего не говорит об этом авторе».
+A marketplace of one author's own skills, marked `single_author` in that list, is no collection: there
+the author can be established.
 
 ### 🟡 or 🔴 from other services' ratings
 

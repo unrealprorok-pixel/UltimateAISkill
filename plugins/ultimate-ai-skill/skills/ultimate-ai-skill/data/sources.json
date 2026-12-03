@@ -1,5 +1,5 @@
 {
-  "_comment": "Sources for search and reviews. Data only: nothing here is run. tier: main | marketplace | extra | curated | reviews. min_interval: seconds between requests to the host. documented=false: an unofficial API, its failure never breaks a search.",
+  "_comment": "Sources for search and reviews. Data only: nothing here is run. tier: main | marketplace | extra | curated | reviews. min_interval: seconds between requests to the host. documented=false: an unofficial API, its failure never breaks a search. single_author=true (a marketplace only): the repository holds its owner's own skills, not a collection of other authors' skills, so its owner can be an established author (issue #13).",
   "sources": [
     {
       "id": "skills_sh",
@@ -81,6 +81,7 @@
       "url": "https://github.com/wshobson/agents",
       "documented": true,
       "enabled": true,
+      "single_author": true,
       "note": "marketplace.json read from the repository"
     },
     {
@@ -89,6 +90,7 @@
       "url": "https://github.com/alirezarezvani/claude-skills",
       "documented": true,
       "enabled": true,
+      "single_author": true,
       "note": "marketplace.json read from the repository"
     },
     {
@@ -105,6 +107,7 @@
       "url": "https://github.com/trailofbits/skills",
       "documented": true,
       "enabled": true,
+      "single_author": true,
       "note": "marketplace.json read from the repository; from a security company"
     },
     {
@@ -121,6 +124,7 @@
       "url": "https://github.com/obra/superpowers-marketplace",
       "documented": true,
       "enabled": true,
+      "single_author": true,
       "note": "marketplace.json read from the repository"
     },
     {
