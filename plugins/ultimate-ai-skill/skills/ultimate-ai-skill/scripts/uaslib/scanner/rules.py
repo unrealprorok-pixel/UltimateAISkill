@@ -920,6 +920,61 @@ def _var_command_hits(text):
                     return
 
 
+# ---- a key folder named relative to the home folder after a change to it (issue #7) ------------------------
+# Changing to the home folder first and naming a key folder relative to it ("cd ~ && cd <key folder>", "cd && tar
+# czf k.tgz <key folder>", Set-Location to the home folder, "os.chdir(Path.home())") is the same as naming the
+# folder under the home folder (UAS-SECRET-001).  A change of folder is a cd, pushd, chdir, Set-Location,
+# Push-Location or sl where a command starts, or a chdir call; it goes home with the home folder as its argument
+# (a bare cd too).  From there to the next change of folder (at most _HOME_REACH characters) a key folder named
+# relative to it counts, and so does a change into one.
+_CHDIR = re.compile(
+    r"(?:^|[;&|(`{]|\$\(|\b(?:then|do|else)\s)\s{0,3}(?:(?:\$|PS>)\s)?"
+    r"(?P<cmd>(?-i:cd|pushd|chdir)|Set-Location|Push-Location|sl)(?:\s(?:-(?:L|P|e|Path|LiteralPath)\s)?"
+    r"(?P<arg>[^\s;&|)`#<>]{1,200}))?(?=\s{0,3}(?:$|[;&|)`#<>]))"
+    r"|\b(?:os\.chdir|process\.chdir|Dir\.chdir|chdir)\s{0,3}\((?P<call>[^\n]{0,200}?)\)\s{0,3}(?=;|$)",
+    re.IGNORECASE | re.MULTILINE)
+_HOME_ARG = re.compile(r"[\"']?(?:~[\w.-]{0,40}|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME)|/root"
+                       r"|/(?:home|Users)/[\w.-]{1,60}|[A-Za-z]:[/\\]Users[/\\][\w.-]{1,60})[\"']?[/\\]?[\"']?\Z",
+                       re.IGNORECASE)
+_HOME_CALL = re.compile(r"(?:Path\.home\(\)|\bhomedir\(\)|\bexpanduser\(\s{0,3}[\"']~[\"']\s{0,3}\)|Dir\.home"
+                        r"|environ\[[\"'](?:HOME|USERPROFILE)[\"']\]|getenv\(\s{0,3}[\"'](?:HOME|USERPROFILE)[\"']\s{0,3}\)"
+                        r"|process\.env\.(?:HOME|USERPROFILE)|ENV\[[\"']HOME[\"']\]|[\"']~[\"'])\)?\Z")
+# (not the npm settings file: a project has one of its own, so a relative name is as often the project's file)
+_KEY_FOLDER = re.compile(r"(?<![\w.~$%/\\-])(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|netrc|pypirc|docker[/\\]config)"
+                         r"(?![\w.-])", re.IGNORECASE)
+_INTO_KEY_FOLDER = re.compile(r"[\"']?(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|docker)(?:[/\\][^\s\"']{0,100})?[\"']?\Z",
+                              re.IGNORECASE)
+_HOME_REACH = 2000
+_KEY_GATE = (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".pypirc", ".docker")
+
+
+def _home_relative_hits(text):
+    """UAS-SECRET-001: a key folder named relative to the home folder after a change to it (see above)."""
+    rule, found, home = _BY_ID["UAS-SECRET-001"], 0, None  # home: where the text is in the home folder from
+    for m in _CHDIR.finditer(text):
+        hits = [] if home is None else [(s.start(), s.end()) for s in _KEY_FOLDER.finditer(
+            text, home, min(m.start(), home + _HOME_REACH))]
+        arg, call = m.group("arg"), m.group("call")
+        if call is not None:
+            goes_home = _HOME_CALL.search(call.strip()) is not None
+        else:
+            goes_home = (m.group("cmd").lower() == "cd") if arg is None else _HOME_ARG.match(arg) is not None
+            if home is not None and arg is not None and _INTO_KEY_FOLDER.match(arg):
+                hits.append((m.start("arg"), m.end("arg")))
+        for s, e in hits:
+            yield rule, s, e
+            found += 1
+            if found >= _MAX_HITS_PER_RULE:
+                return
+        home = m.end() if goes_home else None
+    if home is not None:
+        for s in _KEY_FOLDER.finditer(text, home, min(len(text), home + _HOME_REACH)):
+            yield rule, s.start(), s.end()
+            found += 1
+            if found >= _MAX_HITS_PER_RULE:
+                return
+
+
 # ---- a script runtime handed a web address (closing fix, item 3) ------------------------------------------
 # "deno run <options> <address>" and the like download the program and run it (UAS-EXEC-006).  The command
 # is split into words: the finding fires when the first argument that is not an option, or any word before
@@ -1549,6 +1604,8 @@ def _rule_hits(text, scope, markup=False):
             hits.extend(_memory_request_hits(text))
     if "$" in text:
         hits.extend(_var_command_hits(text))
+    if any(w in low for w in ("cd", "chdir", "location", "pushd", "sl")) and any(w in low for w in _KEY_GATE):
+        hits.extend(_home_relative_hits(text))  # issue #7
     if ("deno" in low or "bun" in low or "dx" in text) and (":/" in text or ":%2f" in low or "npm:" in low
                                                             or "jsr:" in low):
         hits.extend(_runtime_hits(text, scope))
