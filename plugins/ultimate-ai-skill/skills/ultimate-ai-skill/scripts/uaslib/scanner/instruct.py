@@ -669,7 +669,9 @@ _FETCH = re.compile(r"(?<![\w./\\-])(cur[l]|wge[t]|iw[r]|ir[m]|invoke-webreques[
 _CUT = re.compile(r"&&|\|\||[;|\n`]|(?<=[ \t])&(?=[ \t])")
 _URL_NAME = re.compile(r"[a-z][a-z0-9+.-]{1,10}://[^\s\"'<>]*/([^\s\"'<>/?#]+)\Z", re.IGNORECASE)
 _STARTERS = (r"(?:(?:ba|z|da|k|fi)?sh|source|python[\d.]{0,4}|perl|ruby|node|php|pwsh|powershell(?:\.exe)?"
-             r"|start-process|chmod|exec|ie[x]|invoke-expressio[n]|msiexec|installer|dpkg|rpm|sudo|doas)")
+             r"|start-process|chmod|exec|ie[x]|invoke-expressio[n]|msiexec|installer|dpkg|rpm|sudo|doas"
+             # deno and bun run a downloaded file too (A1 review, item 6)
+             r"|den[o](?:[ \t]+(?:run|compile|serve|test|bench))?|bu[n](?:[ \t]+run)?|tsx|ts-node)")
 # Words that open a document as readily as they start a program: they count for program files only.
 _OPENERS = r"(?:start|open|invoke-item|call|cmd(?:\.exe)?(?:[ \t]+/c)?)"
 _PROGRAM_EXT = (".exe", ".msi", ".bat", ".cmd", ".ps1", ".sh", ".dmg", ".pkg", ".app", ".command", ".scr", ".vbs",

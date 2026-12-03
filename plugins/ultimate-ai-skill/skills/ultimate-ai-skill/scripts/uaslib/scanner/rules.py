@@ -74,13 +74,14 @@ _WRAPPER = (r"(?:(?:sudo|doas|nohup|exec|command|(?:/usr/bin/)?env)\s"
 _PIPE_TARGET = (
     _WRAPPER + r"[\"']?(?:/(?:usr/)?(?:local/)?bin/)?"  # a quoted program word is the same program
     r"(?:" + _SHELL_WORD + r"|ie[x]\b|Invoke-Expressio[n]\b"
-    # deno or bun told to read the program from standard input (a lone "-" after "run" and its options; #23)
+    # deno or bun told to read the program from standard input (a lone "-" or /dev/stdin after "run" and its
+    # options; #23 and the A1 review, item 6)
     r"|(?:den[o]|bu[n])(?:\.exe)?(?:\s{1,3}run)?(?:\s{1,3}-{1,2}[\w-]{1,24}(?:=[^\s|;&]{0,24})?){0,4}"
-    r"\s{1,3}-(?=[\s|;&)>#\"'`]|$)"
+    r"\s{1,3}(?:-|/dev/stdin)(?=[\s|;&)>#\"'`]|$)"
     r"|(?:python[23]?|perl|ruby|node|den[o])"
-    # an interpreter must end the command: a lone "-", a quote or backtick right after the
+    # an interpreter must end the command: a lone "-" or /dev/stdin, a quote or backtick right after the
     # name, the end of the line or a separator, or a space and then a closing quote
-    r"(?:\s{1,20}-(?=[\s|;&)>#\"'`]|$)|(?=[\"'`]|\s{0,3}(?:$|[|;&)>#]|[\"'`](?:\s|$|[|;&)])))))"
+    r"(?:\s{1,20}(?:-|/dev/stdin)(?=[\s|;&)>#\"'`]|$)|(?=[\"'`]|\s{0,3}(?:$|[|;&)>#]|[\"'`](?:\s|$|[|;&)])))))"
 )
 _FETCH = r"\b(?:curl|wget)\b"
 # One path separator.  The normalizer folds separator runs (also "/./") into one
@@ -1235,6 +1236,12 @@ _RUNTIME_PROSE = Rule("UAS-EXEC-010", "remote_exec", M, re.compile("(?!)"), froz
                       "Names a script runtime with a web address in a sentence: it may tell the agent to run the "
                       "program at that address")
 _PROMPT_LINE = re.compile(r"[ \t]*(?:\$|PS>|>>>|%|#)[ \t]")
+# A1 review, item 6: code that deno or bun evaluate ("deno eval '...'", "bun -e '...'", "--eval", "--print") and
+# that imports a module from a web address runs it as well; read up to _EVAL_READ characters of its line.
+_EVAL_FORM = re.compile(r"[\"']?[ \t](?:eval\b|(?:-[\w-]{1,30}[ \t]){0,4}(?:-e|-p|--eval|--print)(?=[ \t=]))",
+                        re.IGNORECASE)
+_EVAL_IMPORT = re.compile(r"\bimport\b[^\n]{0,200}?(?!file:)[a-z][a-z0-9+.-]{1,15}:(?:/|%2f)", re.IGNORECASE)
+_EVAL_READ = 400
 _PROSE_BACK = 2000  # characters looked back for the start of the line; further: code (fail closed)
 
 
@@ -1254,8 +1261,8 @@ def _remote_word(w, remote_vars):
     """Is the word an address, a "$( ... )" with an address in it, or a variable the text assigns an address?"""
     if _REMOTE_WORD.match(w) is not None:
         return True
-    if _SUBST_OPEN in w and _REMOTE_WORD.search(w) is not None:
-        return True
+    if (_SUBST_OPEN in w or w.startswith("${")) and _REMOTE_WORD.search(w) is not None:
+        return True  # an address in "$( ... )" or in a variable's default value ("${U:-<address>}"; item 6)
     if "$" in w or "%" in w:
         v = _VAR_WORD.match(w)
         return v is not None and (v.group(1) or v.group(2)).lower() in remote_vars()
@@ -1293,6 +1300,15 @@ def _runtime_hits(text, scope=None):
             nxt = found_next.start()
         if term < m.end():
             term = _command_end(text, m.end(), in_code)
+        ev = _EVAL_FORM.match(text, m.end())
+        if ev is not None and m.group(1).lower() in ("deno", "bun") and not in_address(text, m.start()):
+            le = text.find("\n", ev.end(), ev.end() + _EVAL_READ)
+            if _EVAL_IMPORT.search(text, ev.end(), ev.end() + _EVAL_READ if le < 0 else le):
+                if found >= _MAX_HITS_PER_RULE:
+                    return
+                yield rule, m.start(), ev.end()
+                found += 1
+                continue
         if nxt >= term:
             continue  # nothing this command could fetch before it ends
         count += 1

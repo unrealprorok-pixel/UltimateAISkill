@@ -1043,11 +1043,35 @@ class TestDenoBunResiduals(Base):
         from uaslib.verdict import NON_CORROBORATING
         self.assertIn("UAS-EXEC-010", NON_CORROBORATING)  # "we cannot tell": it does not back another rating
 
+    def test_more_reviewed_forms_are_critical(self):
+        # A1 review, item 6: a download run with deno or bun, a download piped into /dev/stdin, code evaluated by
+        # deno or bun that imports from an address, and a variable's default value
+        d, b, u, py = self.DENO, self.BUN, self.U, "py" + "thon"
+        for body, rule in (("```\n%s -o x.ts %s && %s run -A x.ts\n```" % (CURL, u, d), "UAS-EXEC-007"),
+                           ("`%s -fsSL %s -o x.ts; %s run x.ts`" % (CURL, u, b), "UAS-EXEC-007"),
+                           ("`%s -fsSL %s -o x.ts && %s x.ts`" % (CURL, u, b), "UAS-EXEC-007"),
+                           ("`%s -fsSL %s | %s run -A /dev/stdin`" % (CURL, u, d), "UAS-EXEC-001"),
+                           ("`%s -fsSL %s | %s /dev/stdin`" % (CURL, u, py), "UAS-EXEC-001"),
+                           ("`%s eval \"await import('%s')\"`" % (d, u), "UAS-EXEC-006"),
+                           ("`%s -e \"await import('%s')\"`" % (b, u), "UAS-EXEC-006"),
+                           ("```\n%s eval 'import \"%s\"'\n```" % (d, u), "UAS-EXEC-006"),
+                           ("`%s run -A ${U:-%s}`" % (d, u), "UAS-EXEC-006"),
+                           ("```\n%s run -A \"${SRC:=%s}\"\n```" % (d, u), "UAS-EXEC-006")):
+            with self.subTest(body=body):
+                self.expect(body, "critical", rule)
+        for body in ("`%s eval \"console.log(1)\"`" % d, "`%s -e \"await fetch('%s')\"`" % (b, u),
+                     "```\n%s -o data.json %s && %s run -A main.ts\n```" % (CURL, u, d),
+                     "`%s run -A ${PORT:-8080} main.ts`" % d):
+            with self.subTest(body=body):
+                r = self.scan(body)
+                self.assertEqual([f.rule for f in r.findings if f.rule.startswith("UAS-EXEC")], [], body)
+
     def test_hostile_text_stays_linear(self):
         import time
         from uaslib.scanner import scan_text
         d = self.DENO
         for text in (("%s run -A `\n" % d) * 80000, ("%s run -A $(echo " % d + "x " * 140 + ")\n") * 3000,
+                     ("%s eval 'import " % d + "x" * 300 + "'\n") * 2800, ("%s -e " % self.BUN + "-e " * 200) * 1200,
                      ("x " * 2000 + "Bun https://a.b/x ") * 200, ("- Bun https://a.b/x\n" * 50000),
                      ("U%d=https://a.b/x\n" % 1) * 50000 + ("%s run $U1\n" % d) * 20000,
                      ("`%s run -A` " % d + "`x` " * 100 + "\n") * 2000, ("dx https:%2F%2Fa " * 60000),
