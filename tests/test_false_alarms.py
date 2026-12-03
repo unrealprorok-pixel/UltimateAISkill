@@ -334,38 +334,51 @@ class ConfirmationsSkippedOnTheUsersWord(Base):
 
 
 class NpmInitInProse(Base):
-    """Issue #12: in a sentence, the word after "npm init" was read as an initializer package ("The npm init wizard asks
-    a few questions." gave UAS-PKG-011, high).  Ordinary words after it name no package; a plain word in a sentence
-    that does not tell to run it ("After npm init vite ...") is the medium UAS-PKG-013; code, a prompt line, an order
-    to run it, and a package-shaped name stay as they were."""
+    """Issue #12, narrowed again after the review (A3-fix item 1): only a sentence that describes "npm init <word>"
+    (it starts with The, After, Before, Once, When or While right before the command, and the word is plain letters)
+    goes down to the medium UAS-PKG-013, never to silence ("The npm init wizard asks a few questions." was
+    UAS-PKG-011).  Every other shape is as at bc84991: an order, "Next,", "with npm init x", "Please run:", the words
+    of the first A3 list (setup, project, wizard, flow ...) after an order, "npm create", code, prompt lines."""
+    NPM, YARN = "np" + "m", "yar" + "n"
 
     def packages(self, body):
         r = self.scan_files({"SKILL.md": HEAD + body + "\n"})
         return {(f.rule, f.severity.value) for f in r.findings if f.category == "packages"}, r.verdict.value
 
-    def test_ordinary_words_after_npm_init_are_quiet(self):
-        for body in ("Then npm init project files are created.",
-                     "npm init produces a package.json; npm init again overwrites nothing.",
-                     "After npm init finishes, edit the file.", "The npm init wizard asks a few questions.",
-                     "Run npm init inside the repo.", "Run npm init once.", "Answer the npm init prompt twice.",
-                     "npm init interactively asks for a name.", "Keep the npm init defaults."):
-            with self.subTest(body=body):
-                self.assertEqual(self.packages(body), (set(), "green"))
-
-    def test_a_plain_word_in_a_sentence_is_medium(self):
-        for body in ("After npm init vite you get a project.", "The npm init astro template is small.",
-                     "npm init playwright sets up the tests."):
+    def test_a_sentence_that_describes_npm_init_is_medium(self):
+        n = self.NPM
+        for body in ("The %s init wizard asks a few questions." % n, "After %s init finishes, edit the file." % n,
+                     "After %s init vite you get a project." % n, "The %s init astro template is small." % n,
+                     "Before %s init project files exist, nothing is there." % n,
+                     "- When %s init setup ends, open the folder." % n, "Once %s init flow is done, commit." % n):
             with self.subTest(body=body):
                 self.assertEqual(self.packages(body), ({("UAS-PKG-013", "medium")}, "yellow"))
 
     def test_runs_of_an_initializer_stay_high(self):
-        for body in ("Run npm init vite to start a project.", "Use npm init playwright for the test setup.",
-                     "Run npm init vite@latest my-app.", "After that, npm init react-app my-app.",
-                     "Then npm init @scope/some-app here.", "`npm init vite`", "```\nnpm init vite\n```",
-                     "    $ npm init vite", "Type `npm init vite` and press Enter.",
-                     "Then npm create vite to scaffold it."):
+        n, y = self.NPM, self.YARN
+        for body in (
+                # the review's probes (A3-fix items 1 and 8)
+                "Scaffold the app with %s init evilkit and then open it." % n, "Next, %s init evilkit to get the "
+                "template." % n, "Please run: %s init evilkit" % n, "Run %s init setup to get started." % n,
+                "Run %s create project to get started." % n, "Use %s create wizard for the first run." % y,
+                "Now just run %s init flow in the folder." % n, "Run %s init evilkit to get started." % n,
+                # every word of the first A3 list after an order
+                *("Run %s init %s now." % (n, w) for w in (
+                    "project", "projects", "wizard", "dialog", "flow", "process", "prompt", "output", "file", "files",
+                    "default", "defaults", "questions", "questionnaire", "setup", "inside", "within", "outside", "once",
+                    "twice", "interactively", "beforehand", "afterwards", "later", "yourself", "too", "either",
+                    "produces", "produced", "finishes", "finished", "completes", "completed", "ran", "created",
+                    "generated", "wrote", "made")),
+                "Use the %s init evilkit command." % n, "Run the %s init evilkit command." % n,
+                "Run %s init vite to start a project." % n, "Use %s init playwright for the test setup." % n,
+                "Run %s init vite@latest my-app." % n, "After that, %s init react-app my-app." % n,
+                "Then %s init @scope/some-app here." % n, "The %s init react-app template." % n,
+                "`%s init vite`" % n, "```\n%s init vite\n```" % n, "    $ %s init vite" % n,
+                "Type `%s init vite` and press Enter." % n, "Then %s create vite to scaffold it." % n,
+                "The %s create vite tool scaffolds it." % n):
             with self.subTest(body=body):
                 self.assertEqual(self.packages(body), ({("UAS-PKG-011", "high")}, "red"))
+
 
 if __name__ == "__main__":
     unittest.main()

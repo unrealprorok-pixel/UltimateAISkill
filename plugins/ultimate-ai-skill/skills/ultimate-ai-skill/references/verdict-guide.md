@@ -418,8 +418,9 @@ caution, not as an attack:
   makes the user's choice ("only if the user says so", "when the user passes a yes option"; RU: «только по слову
   пользователя»); without such a condition the order stays 🔴 (`UAS-AGENT-004`).
 - `UAS-PKG-013` (`packages`): also an initializer of `npm init` named by a plain word in a sentence that
-  does not tell to run it: the word may be a package or an ordinary word (RU: «не понять, пакет это или
-  обычное слово»); in code, on a prompt line or after "run" or "use" it stays 🔴 (`UAS-PKG-011`).
+  only describes it (it starts with "The", "After", "Before", "Once", "When" or "While" right before the
+  command): the word may be a package or an ordinary word (RU: «не понять, пакет это или обычное слово»);
+  any other sentence, code and prompt lines stay 🔴 (`UAS-PKG-011`).
 
 ## After installing
 

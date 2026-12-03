@@ -308,20 +308,15 @@ _SCOOP_KNOWN = indexes.SCOOP_KNOWN
 _third_party_bucket = indexes.third_party_bucket
 # npm's initializers: "npm create x" / "npm init x" (and the yarn, pnpm, bun forms) run the package create-x.
 _NOT_AN_INITIALIZER = frozenset(("creates", "create", "generates", "asks", "prompts", "scaffolds", "writes", "makes",
-                                 "starts", "sets", "command", "commands",
-                                 # issue #12: words that follow "npm init" in a sentence about the command itself
-                                 "project", "projects", "wizard", "dialog", "flow", "process", "prompt", "output",
-                                 "file", "files", "default", "defaults", "questions", "questionnaire", "setup", "inside",
-                                 "within", "outside", "once", "twice", "interactively", "beforehand", "afterwards",
-                                 "later", "yourself", "too", "either", "produces", "produced", "finishes", "finished",
-                                 "completes", "completed", "ran", "created", "generated", "wrote", "made"))
-# Issue #12: in a sentence, "npm init <word>" with a plain word (letters only) that the sentence does not tell to run
-# may name a package or not ("After npm init vite you get ..."): the medium UAS-PKG-013, not the high runner.  An order
-# to run it right before ("Run npm init vite"), a package-shaped name (a scope, a version, a hyphen, a digit) and
-# every command form (a code span or block, a prompt line) stay as they were.
+                                 "starts", "sets", "command", "commands"))
+# Issue #12 (narrowed again in the A3 review, item 1): a sentence that only describes "npm init <word>" -- it starts
+# with "The", "After", "Before", "Once", "When" or "While" right before the command, and the word is a plain one of
+# letters only ("The npm init wizard asks ...", "After npm init finishes, ...") -- may name a package or not: the
+# medium UAS-PKG-013, never silence.  Every other shape stays as it was: an order ("Run npm init setup"), "Next,",
+# "Scaffold the app with npm init x", a package-shaped name, code spans and blocks, prompt lines, and "npm create".
 _PLAIN_WORD = re.compile(r"[a-z]{1,40}\Z")
-_RUN_ORDER = re.compile(r"(?i:\b(?:run|use|execute|exec|type|try|call|invoke|enter|launch)\s{1,3}(?:the\s{1,3})?"
-                        r"(?:command\s{1,3})?[\"'*_]{0,2})\Z")
+_DESCRIBED = re.compile(r"(?:^|[.!?:]\s|[-*+]\s|\n)[ \t]{0,3}"
+                        r"(?i:the|after|before|once|when|while)[ \t]{1,3}\Z")
 
 
 def _option_values(a, names):
@@ -630,8 +625,8 @@ def _package_hits(t, regions):
                     token.lower() in _STOP or token.lower() in _NOT_AN_INITIALIZER)):
                 continue
             elif (specs[0].get("initializer") and "init" in (w.lower() for w in words[1:3])
-                  and _PLAIN_WORD.match(token) and not _RUN_ORDER.search(t, max(0, m.start() - 40), m.start())):
-                vague = True  # issue #12: a plain word after "npm init" in a sentence that does not tell to run it
+                  and _PLAIN_WORD.match(token) and _DESCRIBED.search(t, max(0, m.start() - 20), m.start())):
+                vague = True  # issue #12: a sentence that only describes "npm init <word>"
         if specs[0]["ecosystem"] == "brew":
             if tap is None:  # where the text first adds a third-party tap (looked up once per text)
                 found = _BREW_TAP.search(t)
