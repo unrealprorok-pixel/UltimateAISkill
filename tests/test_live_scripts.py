@@ -102,6 +102,8 @@ class PopularScriptsTest(unittest.TestCase):
 
     def corpus(self, refresh, *, sitemap=None, fail=(), files_failed=False):
         """``corpus_names`` over fake sources: the skills.sh sitemap and one marketplace."""
+        saved = list(sys.path)
+        self.addCleanup(lambda: sys.path.__setitem__(slice(None), saved))  # put back as it was
         sys.path.insert(0, str(Path(refresh.SKILL) / "scripts"))
         from unittest import mock
         from uaslib.search import providers_mkt as mk, providers_skills_sh as sh, registry
