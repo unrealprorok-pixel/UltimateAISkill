@@ -118,6 +118,26 @@ def slow_test(fn):
                            "slow hostile-input timing test, skipped because %s=1" % SKIP_SLOW_ENV)(fn)
 
 
+@contextlib.contextmanager
+def temp_uas_home():
+    """A temporary UAS_HOME (and UAS_USER_HOME) for the block: nothing of the real home is read or written."""
+    import tempfile
+    from unittest import mock
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / "user").mkdir()
+        with mock.patch.dict(os.environ, {"UAS_HOME": str(Path(td) / "home"), "UAS_USER_HOME": str(Path(td) / "user")}):
+            yield Path(td)
+
+
+def skills_sh_listed(owner, repo, skill, installs):
+    """Record a skills.sh install count as the list leaves it (the skills.sh cache of the current UAS_HOME):
+    the place the quick check and the deep check take an author's installs from (issue #15)."""
+    from uaslib.search.providers_skills_sh import DescriptionCache
+    cache = DescriptionCache()
+    cache.set_installs(("%s/%s/%s" % (owner, repo, skill)).lower(), installs)
+    cache.save()
+
+
 # Issue #21: the install ledger's lock is re-entrant within one thread (for any Ledger of the same file), so
 # a test that needs it taken by "someone else" takes it in another thread.
 @contextlib.contextmanager
