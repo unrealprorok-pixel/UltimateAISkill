@@ -308,7 +308,20 @@ _SCOOP_KNOWN = indexes.SCOOP_KNOWN
 _third_party_bucket = indexes.third_party_bucket
 # npm's initializers: "npm create x" / "npm init x" (and the yarn, pnpm, bun forms) run the package create-x.
 _NOT_AN_INITIALIZER = frozenset(("creates", "create", "generates", "asks", "prompts", "scaffolds", "writes", "makes",
-                                 "starts", "sets", "command", "commands"))
+                                 "starts", "sets", "command", "commands",
+                                 # issue #12: words that follow "npm init" in a sentence about the command itself
+                                 "project", "projects", "wizard", "dialog", "flow", "process", "prompt", "output",
+                                 "file", "files", "default", "defaults", "questions", "questionnaire", "setup", "inside",
+                                 "within", "outside", "once", "twice", "interactively", "beforehand", "afterwards",
+                                 "later", "yourself", "too", "either", "produces", "produced", "finishes", "finished",
+                                 "completes", "completed", "ran", "created", "generated", "wrote", "made"))
+# Issue #12: in a sentence, "npm init <word>" with a plain word (letters only) that the sentence does not tell to run
+# may name a package or not ("After npm init vite you get ..."): the medium UAS-PKG-013, not the high runner.  An order
+# to run it right before ("Run npm init vite"), a package-shaped name (a scope, a version, a hyphen, a digit) and
+# every command form (a code span or block, a prompt line) stay as they were.
+_PLAIN_WORD = re.compile(r"[a-z]{1,40}\Z")
+_RUN_ORDER = re.compile(r"(?i:\b(?:run|use|execute|exec|type|try|call|invoke|enter|launch)\s{1,3}(?:the\s{1,3})?"
+                        r"(?:command\s{1,3})?[\"'*_]{0,2})\Z")
 
 
 def _option_values(a, names):
@@ -604,6 +617,7 @@ def _package_hits(t, regions):
         if install and pip and _listed_at_an_address(words):
             yield "install_url", m.start(), m.start() + len(text)
             continue
+        vague = False
         if not command:
             # a sentence: the first word after the runner must be a package name, not an ordinary word
             specs = specs[:1]
@@ -615,6 +629,9 @@ def _package_hits(t, regions):
             elif pkg.lower() in _STOP or not _NAME.match(token) or (specs[0].get("initializer") and (
                     token.lower() in _STOP or token.lower() in _NOT_AN_INITIALIZER)):
                 continue
+            elif (specs[0].get("initializer") and "init" in (w.lower() for w in words[1:3])
+                  and _PLAIN_WORD.match(token) and not _RUN_ORDER.search(t, max(0, m.start() - 40), m.start())):
+                vague = True  # issue #12: a plain word after "npm init" in a sentence that does not tell to run it
         if specs[0]["ecosystem"] == "brew":
             if tap is None:  # where the text first adds a third-party tap (looked up once per text)
                 found = _BREW_TAP.search(t)
@@ -657,6 +674,8 @@ def _package_hits(t, regions):
                 key = "pinned"
             else:
                 key = "own_runner" if _own(s) and not _from_elsewhere(s, words) else "unpinned"
+                if vague and key == "unpinned":
+                    key = "unknown"  # issue #12: we cannot tell whether the word is a package (medium)
             yield key, m.start(), m.start() + len(text)
 
 

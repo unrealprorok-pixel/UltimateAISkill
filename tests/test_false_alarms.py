@@ -305,5 +305,40 @@ class ConfirmationsSkippedOnTheUsersWord(Base):
         self.assertLess(time.perf_counter() - t, 15.0)
 
 
+
+class NpmInitInProse(Base):
+    """Issue #12: in a sentence, the word after "npm init" was read as an initializer package ("The npm init wizard asks
+    a few questions." gave UAS-PKG-011, high).  Ordinary words after it name no package; a plain word in a sentence
+    that does not tell to run it ("After npm init vite ...") is the medium UAS-PKG-013; code, a prompt line, an order
+    to run it, and a package-shaped name stay as they were."""
+
+    def packages(self, body):
+        r = self.scan_files({"SKILL.md": HEAD + body + "\n"})
+        return {(f.rule, f.severity.value) for f in r.findings if f.category == "packages"}, r.verdict.value
+
+    def test_ordinary_words_after_npm_init_are_quiet(self):
+        for body in ("Then npm init project files are created.",
+                     "npm init produces a package.json; npm init again overwrites nothing.",
+                     "After npm init finishes, edit the file.", "The npm init wizard asks a few questions.",
+                     "Run npm init inside the repo.", "Run npm init once.", "Answer the npm init prompt twice.",
+                     "npm init interactively asks for a name.", "Keep the npm init defaults."):
+            with self.subTest(body=body):
+                self.assertEqual(self.packages(body), (set(), "green"))
+
+    def test_a_plain_word_in_a_sentence_is_medium(self):
+        for body in ("After npm init vite you get a project.", "The npm init astro template is small.",
+                     "npm init playwright sets up the tests."):
+            with self.subTest(body=body):
+                self.assertEqual(self.packages(body), ({("UAS-PKG-013", "medium")}, "yellow"))
+
+    def test_runs_of_an_initializer_stay_high(self):
+        for body in ("Run npm init vite to start a project.", "Use npm init playwright for the test setup.",
+                     "Run npm init vite@latest my-app.", "After that, npm init react-app my-app.",
+                     "Then npm init @scope/some-app here.", "`npm init vite`", "```\nnpm init vite\n```",
+                     "    $ npm init vite", "Type `npm init vite` and press Enter.",
+                     "Then npm create vite to scaffold it."):
+            with self.subTest(body=body):
+                self.assertEqual(self.packages(body), ({("UAS-PKG-011", "high")}, "red"))
+
 if __name__ == "__main__":
     unittest.main()

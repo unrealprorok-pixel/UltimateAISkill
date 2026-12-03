@@ -611,6 +611,12 @@ claudemarketplaces, buildwithclaude, aitmpl и шесть awesome-списков
   after с user и глаголом его слова — says, asks, passes, confirms, approves… — или с ключом `--yes`,
   `--force`, `-y`), — средняя `UAS-AGENT-008`, а не высокая `UAS-AGENT-004` (#11). Условие в другом
   предложении, «unless the user objects», «if the user is away», «if you …» оставляют её высокой.
+- `npm init` в предложении (#12): обычные слова после него (project, wizard, inside, once, finishes,
+  produces и т. п.) пакета не называют — находки нет; простое слово из одних букв, которое предложение не
+  велит запустить («After npm init vite you get …»), — средняя `UAS-PKG-013` (не понять, пакет это или
+  слово). Приказ запустить прямо перед ним (run, use, execute, type, try, call, invoke, enter, launch),
+  имя в форме пакета (область, версия, дефис, цифра), кодовая вставка, блок кода и строка с приглашением —
+  по-прежнему высокая `UAS-PKG-011`.
 
 **Против обхода.** Исследования 2026 года (Trail of Bits, Adversa, Unit 42)
 показали конкретные приёмы, которыми обходили все существующие сканеры.
