@@ -59,7 +59,7 @@ A skill that lets the agent run commands without asking you (`allowed-tools`) ne
 
 Nothing is left as a bare colour: for every 🟡 and 🔴 the plugin explains why and warns you, in fixed words that the agent may not shorten or soften.
 
-🔴 is given only on weighty grounds: a new author with no history who ships something that runs, an installer or updater whose code can be swapped at any time, suspicious code or instructions. A popular skill from an established author that runs its own tool without a fixed version gets 🟡 with an honest warning. Even with 🔴 the decision is yours: if you have seen the reasons and say "install it anyway", it is installed, and your decision is written to the ledger.
+🔴 is given only on weighty grounds: a new author with no history who ships something that runs, an installer or updater whose code can be swapped at any time, suspicious code or instructions, code that puts permanent instructions into the agent's memory files (`CLAUDE.md`, `AGENTS.md`) by itself. When only the skill's text asks for it, that is 🟡. A popular skill from an established author that runs its own tool without a fixed version gets 🟡 with an honest warning. Even with 🔴 the decision is yours: if you have seen the reasons and say "install it anyway", it is installed, and your decision is written to the ledger.
 
 The agent can only raise the risk, never lower it: if the scanner says 🔴, no reasoning by the agent overrides it. A 🔴 can be overridden only by an explicit phrase from the user ("install anyway") after the reasons are shown again, and the override is recorded in the ledger. If a 🔴 is caused only by packages without a pinned version, the agent offers to pin the version.
 

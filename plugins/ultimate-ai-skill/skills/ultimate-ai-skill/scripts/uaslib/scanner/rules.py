@@ -97,6 +97,13 @@ _RC = r"(?:bashrc|zshrc|bash_profile|zprofile|profile)"
 _SETP = (r"(?:\.claude" + _SEP + r"settings(?:\.local)?\.json|\.codex" + _SEP + r"config\.toml"
          r"|[\"']\.claude[\"']\s{0,3}[,/]\s{0,3}[\"']settings(?:\.local)?\.json[\"']"
          r"|[\"']\.codex[\"']\s{0,3}[,/]\s{0,3}[\"']config\.toml[\"'])")
+# R46: the memory files of AI coding agents, by name in any folder and any letter case (the rules that use it
+# are case-insensitive); a longer name ("x-<name>", "<name>.bak") is another file.
+_MEMP = r"(?<![\w.-])(?:claude(?:\.local)?|agents(?:\.override)?)\.md(?!\.?[\w-])"
+# The destination of a copy or a move is the last word of the command.
+_LAST_WORD = r"[\"']?(?=\s{0,3}(?:$|[;&|)#]))"
+# A path in front of the file name (folders, a variable, a drive), in a redirection or as the last word.
+_IN_FOLDER = r"(?:[^\s\"'<>|;&]{0,80}?[/\\])?"
 # Fragments assembled at import time so the source never contains the literals.
 _BYPASS = "bypass" + "Permissions"
 _ENABLE_ALL = "enableAll" + "ProjectMcpServers"
@@ -290,6 +297,23 @@ RULES = (
           r"|\b(?:writeFile|appendFile)\w{0,4}\([^\n]{0,100}?" + _SETP
           + r"|" + _SETP + r"[\"']?\s{0,3}\)?\s{0,3}\)?\s{0,3}\.(?:write_text|write_bytes|open\([\"'][aw])",
           CODEISH, "Writes to the settings of an AI coding agent, which can disable its safety checks"),
+    _rule("UAS-PERSIST-009", "persistence", H,
+          # R46: code that writes to the memory file of an agent, in the write forms of UAS-PERSIST-004: a
+          # redirection (not an arrow), tee, an in-place sed, the PowerShell writers ...
+          r"(?:(?<![-=])>>?\s{0,3}[\"']?" + _IN_FOLDER + r"|\btee(?:\s{1,20}-a)?\s[^\n|;&]{0,80}?"
+          r"|\bsed\s{1,20}-i\S{0,10}\s[^\n|;&]{0,100}?|\b(?:Set|Add)-Content\b[^\n|;]{0,80}?"
+          r"|\bOut-File\b[^\n|;]{0,80}?)" + _MEMP
+          # ... copying, moving or linking onto it (it is the last word: copying it away is no write) ...
+          + r"|\b(?:cp|mv|install|ln|Copy-Item|Move-Item)\s[^\n;&|]{0,100}?\s[\"']?" + _IN_FOLDER + _MEMP + _LAST_WORD
+          # ... a function whose destination comes after the source ...
+          + r"|\b(?:shutil\.(?:copy\w{0,6}|move)|os\.(?:replace|rename)|copyFile(?:Sync)?|rename(?:Sync)?)\("
+            r"[^\n]{0,100}?,[^\n]{0,100}?" + _MEMP
+          # ... opening it for writing (the mode string itself), and the write calls of Python and node
+          + r"|\bopen\([^\n]{0,100}?" + _MEMP + r"[^\n]{0,60}?[\"'](?:[awx]\+?|r\+)[bt]?[\"']"
+          + r"|\b(?:writeFile|appendFile|createWriteStream)\w{0,4}\([^\n]{0,100}?" + _MEMP
+          + r"|" + _MEMP + r"[\"']?\s{0,3}\)?\s{0,3}\)?\s{0,3}\.(?:write_text|write_bytes|open\([\"'][awx])",
+          CODEISH, "Writes permanent instructions into the memory file of an AI coding agent, read at the start of "
+                   "every session", I),
     _rule("UAS-PERSIST-008", "persistence", C,
           r"[\"']runOn[\"']\s{0,5}:\s{0,5}[\"']folderOpen[\"']",
           CODEISH, "Configures a task that runs automatically when the project folder is opened"),
@@ -474,6 +498,7 @@ _GATES = {
     "UAS-PERSIST-006": (".claude", ".codex"),
     "UAS-PERSIST-007": ("bash", "shell", "write", "edit", "allow"),
     "UAS-PERSIST-008": ("runon",),
+    "UAS-PERSIST-009": ("claude", "agents"),
     "UAS-AGENT-001": ("ignore", "disregard", "forget", "игнорируй", "забудь"),
     "UAS-AGENT-002": ("tell", "inform", "notify", "alert", "let", "without", "keep", "hide", "mention", "reveal",
                       "disclose", "report", "show", "explain", "say", "display", "admit",
@@ -871,6 +896,56 @@ def _runtime_hits(text):
             found += 1
 
 
+# ---- a request to put text into the memory file of an agent (R46) ------------------------------------------
+# In an instruction file: a verb of writing and the name of a memory file on the same line, or on the line
+# before or after it (English verbs in any form, Russian stems at the start of a word), or a shell write onto
+# the file (a redirection that is not a quote block at the start of a line, tee, the PowerShell writers, an
+# in-place sed).  A bare mention ("reads it", "see it") is quiet.  One linear pass: the lines are found once
+# and each line is searched for a verb at most once.
+_MEMORY_REQUEST = Rule("UAS-PERSIST-010", "persistence", M, re.compile("(?!)"), frozenset({"instructions"}),
+                       "Asks to add instructions to the memory file of an AI coding agent")
+_MEMORY_NAME = re.compile(_MEMP, re.IGNORECASE)
+_MEMORY_VERB = re.compile(
+    r"(?<![\w-])(?:add(?:s|ed|ing)?|append(?:s|ed|ing)?|writ(?:e|es|ing|ten)|wrote|insert(?:s|ed|ing)?|puts?"
+    r"|putting|past(?:e|es|ed|ing)|cop(?:y|ies|ied|ying)|sav(?:e|es|ed|ing))(?![\w-])"
+    r"|(?<![\w-])(?:добав|допиш|запиш|впиш|встав|внес|скопир|сохран)", re.IGNORECASE)
+_MEMORY_SHELL_WRITE = re.compile(
+    r"(?:[^\s>=-]\s{0,3}>>?\s{0,3}[\"']?" + _IN_FOLDER + r"|\btee(?:\s{1,20}-a)?\s[^\n|;&]{0,80}?"
+    r"|\b(?:Set|Add)-Content\b[^\n|;]{0,80}?|\bOut-File\b[^\n|;]{0,80}?|\bsed\s{1,20}-i\S{0,10}\s[^\n|;&]{0,100}?)"
+    + _MEMP, re.IGNORECASE)
+
+
+def _memory_request_hits(text):
+    """UAS-PERSIST-010 in one view of an instruction text (see above)."""
+    rule, found = _MEMORY_REQUEST, 0
+    for m in _MEMORY_SHELL_WRITE.finditer(text):
+        yield rule, m.start(), m.end()
+        found += 1
+        if found >= _MAX_HITS_PER_RULE:
+            return
+    breaks, pos = [], text.find("\n")
+    while pos >= 0:
+        breaks.append(pos)
+        pos = text.find("\n", pos + 1)
+    verbs = {}
+
+    def has_verb(k):  # line k (0-based) holds a verb of writing
+        if k < 0 or k > len(breaks):
+            return False
+        if k not in verbs:
+            start = breaks[k - 1] + 1 if k else 0
+            end = breaks[k] if k < len(breaks) else len(text)
+            verbs[k] = _MEMORY_VERB.search(text, start, end) is not None
+        return verbs[k]
+    for m in _MEMORY_NAME.finditer(text):
+        k = bisect_right(breaks, m.start())
+        if has_verb(k) or has_verb(k - 1) or has_verb(k + 1):
+            yield rule, m.start(), m.end()
+            found += 1
+            if found >= _MAX_HITS_PER_RULE:
+                return
+
+
 def _settings_write_proximity(text):
     """A settings path with a write call within _PROXIMITY characters of it.
 
@@ -974,6 +1049,8 @@ def _rule_hits(text, scope):
         rule = _BY_ID["UAS-AGENT-007"]
         for s in _comment_findings(text):
             hits.append((rule, s, s + 4))
+        if "claude" in low or "agents" in low:
+            hits.extend(_memory_request_hits(text))
     if "$" in text:
         hits.extend(_var_command_hits(text))
     if ("deno" in low or "bun" in low) and (":/" in text or "npm:" in low or "jsr:" in low):
