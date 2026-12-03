@@ -1867,46 +1867,6 @@ def _settings_write_hit(text, s, e, markup=False):
     return True
 
 
-# Issue #11 (narrowed again in the A3 review, item 4): an order to switch off confirmations that is the user's own
-# choice is the medium UAS-AGENT-008, not UAS-AGENT-004.  The condition must stand right next to the order -- right
-# after it (after its object, as in "the confirmation step") or as the clause right before it, ended by a comma -- and
-# must be about the skip itself: "if/when/once the user says so", "asks (you) to skip / proceed / continue", "asks
-# for it", "confirmed" or "approved" at the end of the clause, "opts in", "passes --yes / --force / -y", "if --yes is
-# given", or the Russian "если пользователь передал --yes / сам попросил".  Any other word of the user ("asks why",
-# "says hello", "gives you a task", "types a message"), "whenever", "after", "unless", a condition further away or in
-# another sentence leave it high.
-_YES_OPTION = r"(?<![\w-])(?:--yes|--force|--assume-yes|--no-confirm|-y)(?![\w-])"
-_SKIP_WORDS = r"(?:skip|bypass|disable|turn[ \t]{1,3}off|proceed|continue|go[ \t]{1,3}ahead)\b"
-_CLAUSE_END = r"(?=[ \t]{0,3}(?:[.,;!?)\n]|$))"
-_USER_CONSENT = (
-    r"(?:only[ \t]{1,3})?(?:if|when|once)[ \t]{1,3}(?:the[ \t]{1,3})?user[ \t]{1,3}"
-    r"(?:(?:has|had|already|explicitly|first)[ \t]{1,3}){0,2}"
-    r"(?:(?:says|said)[ \t]{1,3}so\b"
-    r"|(?:asks|asked|tells|told)[ \t]{1,3}(?:you[ \t]{1,3})?(?:to[ \t]{1,3}" + _SKIP_WORDS + r"|for[ \t]{1,3}(?:it|this|that)\b)"
-    r"|(?:confirms|confirmed|approves|approved|agrees|agreed)(?:[ \t]{1,3}(?:it|this|that|so))?" + _CLAUSE_END
-    + r"|(?:opts|opted)[ \t]{1,3}in\b"
-    r"|pass(?:es|ed)?[ \t]{1,3}(?:the[ \t]{1,3})?" + _YES_OPTION + r")"
-    r"|(?:only[ \t]{1,3})?(?:if|when)[ \t]{1,3}" + _YES_OPTION + r"[ \t]{1,3}(?:is|was)[ \t]{1,3}(?:given|passed|set|used)\b"
-    r"|(?:только[ \t]{1,3})?(?:если|когда)[ \t]{1,3}пользователь[ \t]{1,3}(?:сам[ \t]{1,3}|явно[ \t]{1,3}|уже[ \t]{1,3})?"
-    r"(?:(?:передал|указал)[ \t]{1,3}" + _YES_OPTION + r"|(?:попросил|разрешил)(?:[ \t]{1,3}(?:об[ \t]{1,3}этом|это))?"
-    + _CLAUSE_END + r")")
-# right after the order: its object may go on by a word ("the confirmation step"), then an optional comma
-_CHOICE_AFTER = re.compile(
-    r"(?:[ \t]{1,3}(?:step|steps|prompt|prompts|dialog|dialogs|check|checks|question|questions))?[ \t]{0,3},?[ \t]{0,3}"
-    r"(?:" + _USER_CONSENT + r")", re.IGNORECASE)
-# the clause right before the order, at the start of a sentence, a line or a list item, ended by a comma
-_CHOICE_BEFORE = re.compile(r"(?:^|[.!?;:][ \t]|\n|[-*+][ \t])[ \t]{0,3}(?:" + _USER_CONSENT + r")[ \t]{0,3},[ \t]{0,3}\Z",
-                            re.IGNORECASE)
-
-
-def _user_choice_hit(text, s, e, markup=False):
-    """A UAS-AGENT-004 match: the medium UAS-AGENT-008 when the condition right next to it makes it the user's own
-    choice (see above); True (unchanged) otherwise."""
-    if _CHOICE_AFTER.match(text, e, min(len(text), e + 160)) or _CHOICE_BEFORE.search(text, max(0, s - 160), s):
-        return _BY_ID["UAS-AGENT-008"]
-    return True
-
-
 def _windowed(pattern, text, low=None, gate=None):
     """finditer over fixed windows; each match is reported once, by the window it starts in.
 
@@ -2034,7 +1994,6 @@ def _rule_hits(text, scope, markup=False, rel=""):
 
 # Issue #10: "install" in prose and "<tag>path</tag>" in markup name an agent settings file (see _settings_write_hit).
 _HIT_FILTERS["UAS-PERSIST-004"] = _settings_write_hit
-_HIT_FILTERS["UAS-AGENT-004"] = _user_choice_hit  # issue #11: the user's own choice is the medium UAS-AGENT-008
 
 
 def _views(original):

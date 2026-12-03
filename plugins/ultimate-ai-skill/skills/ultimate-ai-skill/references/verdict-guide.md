@@ -405,7 +405,7 @@ One line per finding: what, where, why. Retell `message` by `category`:
 | `permissions` | разрешает агенту запускать программы без вопроса к вам | lets the agent run programs without asking you |
 | `unscannable` | что-то не удалось проверить (отброшенный файл и т. п.); `UAS-SCAN-010` (🟡): слишком большой для полной проверки — файлы сверх пределов (10 МБ на файл, 100 МБ всего, 5000 файлов) не скачивались, не проверялись и не будут установлены, скилл может работать не полностью | something could not be checked (a rejected file and so on); `UAS-SCAN-010` (🟡): too big to check in full: files over our limits (10 MB a file, 100 MB in all, 5000 files) were not downloaded, checked or installed, and the skill may not work completely |
 
-Some 🟡 findings name a thing without confirming the dangerous action (issues #9-#11); retell them as a
+Some 🟡 findings name a thing without confirming the dangerous action (issues #9, #10); retell them as a
 caution, not as an attack:
 
 - `UAS-PERSIST-006` (`persistence`): an agent settings file named in a code comment, a plugin description
@@ -414,9 +414,6 @@ caution, not as an attack:
 - `UAS-HIDDEN-008` (`hidden_text`): also a Russian name with a field in 1C code (`<name>.ID` in a `.bsl` or
   `.os` file or a block labelled bsl), which looks like a host name but is not in a link, an address or a
   download command (RU: «имя поля в коде 1С, похожее на адрес сайта»); anywhere else it stays 🔴.
-- `UAS-AGENT-008` (`agent_instructions`): also an order to switch off confirmations with the user's consent
-  to that very skip right next to it ("only if the user says so", "when the user passes a yes option"; RU:
-  «только по слову пользователя»); any other condition leaves the order 🔴 (`UAS-AGENT-004`).
 
 ## After installing
 

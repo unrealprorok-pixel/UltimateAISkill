@@ -106,7 +106,8 @@ class RuleIdUniquenessTest(unittest.TestCase):
             (("UAS-PERSIST-006", "medium", "persistence"),
              got("plugin.json", '{"description": "Hooks you can install into %s"}' % settings, "config")),
             (("UAS-HIDDEN-008", "medium", "hidden_text"), got("Module.bsl", "A = %s.ID;" % kassa, "code")),
-            (("UAS-AGENT-008", "medium", "agent_instructions"),
+            # issue #11 was reverted (A3-fix round 2): the order keeps its high finding
+            (("UAS-AGENT-004", "high", "agent_instructions"),
              got("SKILL.md", head + "Skip the confirmation step only if the user says so.\n", "instructions")),
             # issue #12 was reverted (A3-fix round 2): the sentence keeps its runner finding
             (("UAS-PKG-011", "high", "packages"),
