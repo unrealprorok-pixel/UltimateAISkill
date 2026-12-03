@@ -919,9 +919,10 @@ def _runtime_hits(text):
 #   contains, has, includes, lists ... something; "open/edit the name ... and add ...";
 #   a Russian write stem and later "в" + the name; обнови(те) / отредактируй(те) / a write stem + the name.
 # Between the verb and the name only a short gap (your, the, a file named, a path) or, for the prepositions, the
-# rest of the sentence: no ".", "!", "?", ";" and no list item start.  A negation (not, no, never, don't, do not,
-# без, не, нельзя) between the start of the clause and the verb, or right before the name, makes it quiet.  A
-# request is medium and never backs another service's rating (verdict.NON_CORROBORATING): R46 says it is yellow.
+# rest of the sentence: no ".", "!", "?", ";" and no list item start.  A negation that governs the write verb
+# (H2: right before it, with at most one adverb or "need to"/"have to" between) or stands right before the name
+# makes it quiet; the negation of another verb ("don't forget to add") does not.  A request is medium and never
+# backs another service's rating (verdict.NON_CORROBORATING): R46 says it is yellow.
 _MEMORY_REQUEST = Rule("UAS-PERSIST-010", "persistence", M, re.compile("(?!)"), frozenset({"instructions"}),
                        "Asks to add instructions to the memory file of an AI coding agent")
 _MEMORY_NAME = re.compile(_MEMP, re.IGNORECASE)
@@ -948,10 +949,15 @@ _MEMORY_ASKS = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     r"(?<![\w-])(?P<verb>" + _RU_WRITE + r")" + _STEP + r"{0,120}?(?<![\w-])в" + _GAP + _NAME,
     r"(?<![\w-])(?P<verb>обнови(?:те)?|отредактируй(?:те)?|" + _RU_WRITE + r")" + _GAP + _NAME,
 ))
-_NEGATION = re.compile(r"(?<![\w'-])(?:not|no|never|don'?t|doesn'?t|didn'?t|do\s+not|cannot|can'?t|без|не|нельзя)"
-                       r"(?![\w'-])", re.IGNORECASE)
-_CLAUSE_END = re.compile(r"[.!?;:,](?=\s)|\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]")
-_NEGATED_NAME = re.compile(r"(?<![\w'-])(?:not|no|never|без|не)\s+(?:(?:to|into|in|в|the|your)\s+){0,2}"
+# Round 3 (H2): a negation counts only when it governs the write verb itself -- right before it, with at most one
+# adverb or "need to" / "have to" between ("do not add", "never manually edit", "don't need to update",
+# «не добавляйте») -- or stands right before the name ("not CLAUDE.md", «не в CLAUDE.md»).  The negation of
+# another verb ("don't forget to add", "don't hesitate to append", "not to skip adding") does not.
+_NEGATED_VERB = re.compile(
+    r"(?<![\w'-])(?:not|never|don'?t|doesn'?t|didn'?t|cannot|can'?t|won'?t|shouldn'?t|mustn'?t|не|нельзя)\s+"
+    r"(?:(?:need|needs|have|has|ought|want)\s+to\s+|(?:ever|even|just|yet|also|[a-z]{2,}ly|вручную|сами|самостоятельно"
+    r"|просто|никогда)\s+)?\Z", re.IGNORECASE)
+_NEGATED_NAME = re.compile(r"(?<![\w'-])(?:not|no|never|без|не)\s+(?:(?:to|into|in|as|в|the|your)\s+){0,2}"
                            r"[\"'`*_]{0,2}(?:[^\s<>|;&]{0,200}?[/\\])?[\"'`*_]{0,2}\Z", re.IGNORECASE)
 _ASK_REACH = (720, 140)  # characters before and after a name that a request around it can span
 _MAX_ASKS_LOOKED_AT = 20_000  # matches looked at per text; past that every name counts (fail closed)
@@ -962,11 +968,8 @@ _MEMORY_SHELL_WRITE = re.compile(
 
 
 def _negated(text, verb_start, name_start):
-    """A negation between the start of the clause and the verb, or right before the name."""
-    lo = clause = max(0, verb_start - 200)
-    for m in _CLAUSE_END.finditer(text, lo, verb_start):
-        clause = m.end()
-    if _NEGATION.search(text, clause, verb_start):
+    """A negation that governs the write verb, or one right before the name (H2)."""
+    if _NEGATED_VERB.search(text, max(0, verb_start - 60), verb_start):
         return True
     return _NEGATED_NAME.search(text, max(0, name_start - 260), name_start) is not None
 
