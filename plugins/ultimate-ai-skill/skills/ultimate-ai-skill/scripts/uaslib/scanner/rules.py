@@ -1975,6 +1975,52 @@ def _memory_vars(text):
     return {n: seen[n] for n in mem}, over
 
 
+# A-fix3, item 4: what before a definition on its line shows that it is in a comment
+_COMMENT_OR_STRING = re.compile(r"#|//|/\*|^[ \t]*\*|<#|--[ \t]")
+_BRACE_STOP = re.compile(r"[{}\"'`/]")
+_QUOTED = {q: re.compile(r"(?:\\.|[^%s\\\n])*%s" % (q, q)) for q in "\"'"}
+_TEMPLATE = re.compile(r"(?:\\.|[^`\\])*`")
+
+
+def _body_close(raw, open_at, limit):
+    """Where the braced body that opens at ``open_at`` closes (after its "}"), reading up to ``limit``; braces in
+    strings and comments do not count (A-fix3, item 4: "return '{' + p;").  -1: it does not close there.  Every
+    character is read once or twice."""
+    depth, pos = 0, open_at
+    while True:
+        b = _BRACE_STOP.search(raw, pos, limit)
+        if b is None:
+            return -1
+        ch, pos = b.group(0), b.end()
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return pos
+        elif ch == "/":
+            nxt = raw[pos:pos + 1]
+            if nxt == "/":
+                nl = raw.find("\n", pos, limit)
+                if nl < 0:
+                    return -1
+                pos = nl + 1
+            elif nxt == "*":
+                close = raw.find("*/", pos + 1, limit)
+                if close < 0:
+                    return -1
+                pos = close + 2
+        else:  # a string: to its end on the line (a template literal may go over lines), or the line end
+            q = (_TEMPLATE if ch == "`" else _QUOTED[ch]).match(raw, pos, limit)
+            if q is not None:
+                pos = q.end()
+            elif ch != "`":
+                nl = raw.find("\n", pos, limit)
+                pos = limit if nl < 0 else nl + 1
+            else:
+                return -1
+
+
 def _scope_end(raw, m, budget):
     """Where the body of the function whose parameters _PARAMS matched at ``m`` ends in ``raw`` (the text before
     the whitespace is folded: a Python body is its deeper indented lines), at most _SCOPE_READ characters on; with
@@ -2019,14 +2065,9 @@ def _scope_end(raw, m, budget):
         open_at = raw.find("{", close, close + 200)
         if open_at < 0:
             return close
-    depth = 0
-    for b in re.finditer(r"[{}]", raw[open_at:open_at + _SCOPE_READ]):
-        depth += 1 if b.group(0) == "{" else -1
-        if depth == 0:
-            budget[0] -= b.end()
-            return open_at + b.end()
-    budget[0] -= _SCOPE_READ
-    return min(len(raw), open_at + _SCOPE_READ)
+    end = _body_close(raw, open_at, min(len(raw), open_at + _SCOPE_READ))
+    budget[0] -= (end if end >= 0 else open_at + _SCOPE_READ) - open_at
+    return end if end >= 0 else m.start()  # (A-fix3, item 4: an unclosed body binds nothing)
 
 
 def _param_scopes(raw, to_norm, names):
@@ -2038,6 +2079,11 @@ def _param_scopes(raw, to_norm, names):
         hit = [pm.group(1).lower() for pm in _PARAM_NAME.finditer(plist) if pm.group(1).lower() in names]
         if not hit:
             continue
+        ls = raw.rfind("\n", max(0, m.start() - 400), m.start()) + 1
+        before = raw[ls:m.start()]
+        if (_COMMENT_OR_STRING.search(before) or before.count("'") % 2 or before.count('"') % 2 or before.count("`") % 2
+                or raw[m.start():m.start() + 3].lower() == "def" and before.strip() not in ("", "async")):
+            continue  # A-fix3, item 4: a definition in a comment or a string, or a "def" that does not start its line
         span = (to_norm(m.start()), to_norm(_scope_end(raw, m, budget)))
         for name in hit:
             scopes.setdefault(name, []).append(span)
