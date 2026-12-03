@@ -414,9 +414,9 @@ caution, not as an attack:
 - `UAS-HIDDEN-008` (`hidden_text`): also a Russian name with a field in 1C code (`<name>.ID`), which looks
   like a host name but is not in a link, an address or a download command (RU: «имя поля в коде 1С,
   похожее на адрес сайта»).
-- `UAS-AGENT-008` (`agent_instructions`): also an order to switch off confirmations that its own sentence
-  makes the user's choice ("only if the user says so", "when the user passes a yes option"; RU: «только по слову
-  пользователя»); without such a condition the order stays 🔴 (`UAS-AGENT-004`).
+- `UAS-AGENT-008` (`agent_instructions`): also an order to switch off confirmations with the user's consent
+  to that very skip right next to it ("only if the user says so", "when the user passes a yes option"; RU:
+  «только по слову пользователя»); any other condition leaves the order 🔴 (`UAS-AGENT-004`).
 - `UAS-PKG-013` (`packages`): also an initializer of `npm init` named by a plain word in a sentence that
   only describes it (it starts with "The", "After", "Before", "Once", "When" or "While" right before the
   command): the word may be a package or an ordinary word (RU: «не понять, пакет это или обычное слово»);

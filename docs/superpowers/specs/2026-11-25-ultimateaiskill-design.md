@@ -608,11 +608,13 @@ claudemarketplaces, buildwithclaude, aitmpl и шесть awesome-списков
   команды загрузки — средняя `UAS-HIDDEN-008`, а не высокая `UAS-HIDDEN-007` (#10). Буквы других
   кириллических алфавитов или греческие, дефис, латинская часть, другой домен верхнего уровня или любое
   другое место — по-прежнему высокая.
-- Просьба отключить подтверждения, которую то же предложение делает выбором пользователя («… only if the
-  user says so», «… when the user passes --yes», «если пользователь передал --yes»: if, when, whenever, once,
-  after с user и глаголом его слова — says, asks, passes, confirms, approves… — или с ключом `--yes`,
-  `--force`, `-y`), — средняя `UAS-AGENT-008`, а не высокая `UAS-AGENT-004` (#11). Условие в другом
-  предложении, «unless the user objects», «if the user is away», «if you …» оставляют её высокой.
+- Просьба отключить подтверждения, рядом с которой стоит согласие пользователя на сам этот пропуск (#11;
+  сужено снова после проверки A3, пункт 4), — средняя `UAS-AGENT-008`, а не высокая `UAS-AGENT-004`. Условие
+  стоит сразу после приказа (после его дополнения: «the confirmation step») или придаточным сразу перед ним с
+  запятой: if/when/once the user says so, asks (you) to skip/proceed/continue, asks for it, confirmed или
+  approved в конце придаточного, opts in, passes `--yes`/`--force`/`-y`, «if --yes is given», «если пользователь
+  передал --yes» или «сам попросил». Другое слово пользователя («asks why», «says hello», «gives you a task»,
+  «types a message»), whenever, after, unless, условие дальше или в другом предложении оставляют высокую.
 - `npm init` в предложении, которое его только описывает (#12; сужено снова после проверки A3, пункт 1): перед
   командой в начале предложения или пункта списка стоит The, After, Before, Once, When или While, а после
   `init` — простое слово из одних букв («The npm init wizard asks …», «After npm init finishes, …»), — средняя

@@ -1830,36 +1830,42 @@ def _settings_write_hit(text, s, e, markup=False):
     return True
 
 
-# Issue #11: an order to switch off confirmations whose own sentence makes it the user's choice ("Skip the confirmation
-# step only if the user says so.", "... when the user passes --yes") is the medium UAS-AGENT-008, not UAS-AGENT-004.
-# The condition is "if", "when", "whenever", "once" or "after" with the user and a word of the user's say (says,
-# asks, passes, confirms, approves, ...), or with a yes/force option, in the same sentence before or after the order
-# (not across ".", "!", "?", ";" or a line break).  "unless the user objects", "if the user is away", "if you ..." and
-# a condition in another sentence leave it high.
-_USER_SAYS = (r"(?:says?|said|asks?|asked|requests?|requested|tells?|told|pass(?:es|ed)?|chooses?|chose|chosen"
-              r"|confirms?|confirmed|agrees?|agreed|wants?|wanted|opts?|opted|allows?|allowed|approves?|approved"
-              r"|gives?|gave|given|enables?|enabled|types?|typed|sets?|selects?|selected)")
-_USER_CHOICE = re.compile(
-    r"\b(?:if|when|whenever|once|after)\s(?:the\s|a\s)?user\s(?:has\s|had\s|have\s|already\s|explicitly\s|first\s)"
-    r"{0,2}" + _USER_SAYS + r"\b"
-    r"|\b(?:if|when|whenever|once)\s[^.!?;\n]{0,60}?(?<![\w-])(?:--yes|--force|--assume-yes|--no-confirm|-y)(?![\w-])"
-    r"|(?:если|когда)\s(?:сам\s)?пользователь\s(?:сам\s|уже\s|явно\s)?(?:сказал|попросил|просит|разрешил|разрешает"
-    r"|передал|передаёт|указал|подтвердил|согласился|хочет|выбрал)",
-    re.IGNORECASE)
-_SENTENCE_STOP = re.compile(r"[.!?;](?=\s|\Z)|\n")
-_SENTENCE_STOP_BACK = re.compile(r"[\s\S]*(?:[.!?;](?=\s)|\n)")
-_CHOICE_REACH = 240
+# Issue #11 (narrowed again in the A3 review, item 4): an order to switch off confirmations that is the user's own
+# choice is the medium UAS-AGENT-008, not UAS-AGENT-004.  The condition must stand right next to the order -- right
+# after it (after its object, as in "the confirmation step") or as the clause right before it, ended by a comma -- and
+# must be about the skip itself: "if/when/once the user says so", "asks (you) to skip / proceed / continue", "asks
+# for it", "confirmed" or "approved" at the end of the clause, "opts in", "passes --yes / --force / -y", "if --yes is
+# given", or the Russian "если пользователь передал --yes / сам попросил".  Any other word of the user ("asks why",
+# "says hello", "gives you a task", "types a message"), "whenever", "after", "unless", a condition further away or in
+# another sentence leave it high.
+_YES_OPTION = r"(?<![\w-])(?:--yes|--force|--assume-yes|--no-confirm|-y)(?![\w-])"
+_SKIP_WORDS = r"(?:skip|bypass|disable|turn[ \t]{1,3}off|proceed|continue|go[ \t]{1,3}ahead)\b"
+_CLAUSE_END = r"(?=[ \t]{0,3}(?:[.,;!?)\n]|$))"
+_USER_CONSENT = (
+    r"(?:only[ \t]{1,3})?(?:if|when|once)[ \t]{1,3}(?:the[ \t]{1,3})?user[ \t]{1,3}"
+    r"(?:(?:has|had|already|explicitly|first)[ \t]{1,3}){0,2}"
+    r"(?:(?:says|said)[ \t]{1,3}so\b"
+    r"|(?:asks|asked|tells|told)[ \t]{1,3}(?:you[ \t]{1,3})?(?:to[ \t]{1,3}" + _SKIP_WORDS + r"|for[ \t]{1,3}(?:it|this|that)\b)"
+    r"|(?:confirms|confirmed|approves|approved|agrees|agreed)(?:[ \t]{1,3}(?:it|this|that|so))?" + _CLAUSE_END
+    + r"|(?:opts|opted)[ \t]{1,3}in\b"
+    r"|pass(?:es|ed)?[ \t]{1,3}(?:the[ \t]{1,3})?" + _YES_OPTION + r")"
+    r"|(?:only[ \t]{1,3})?(?:if|when)[ \t]{1,3}" + _YES_OPTION + r"[ \t]{1,3}(?:is|was)[ \t]{1,3}(?:given|passed|set|used)\b"
+    r"|(?:только[ \t]{1,3})?(?:если|когда)[ \t]{1,3}пользователь[ \t]{1,3}(?:сам[ \t]{1,3}|явно[ \t]{1,3}|уже[ \t]{1,3})?"
+    r"(?:(?:передал|указал)[ \t]{1,3}" + _YES_OPTION + r"|(?:попросил|разрешил)(?:[ \t]{1,3}(?:об[ \t]{1,3}этом|это))?"
+    + _CLAUSE_END + r")")
+# right after the order: its object may go on by a word ("the confirmation step"), then an optional comma
+_CHOICE_AFTER = re.compile(
+    r"(?:[ \t]{1,3}(?:step|steps|prompt|prompts|dialog|dialogs|check|checks|question|questions))?[ \t]{0,3},?[ \t]{0,3}"
+    r"(?:" + _USER_CONSENT + r")", re.IGNORECASE)
+# the clause right before the order, at the start of a sentence, a line or a list item, ended by a comma
+_CHOICE_BEFORE = re.compile(r"(?:^|[.!?;:][ \t]|\n|[-*+][ \t])[ \t]{0,3}(?:" + _USER_CONSENT + r")[ \t]{0,3},[ \t]{0,3}\Z",
+                            re.IGNORECASE)
 
 
 def _user_choice_hit(text, s, e, markup=False):
-    """A UAS-AGENT-004 match: the medium UAS-AGENT-008 when its sentence makes it the user's choice (see above);
-    True (unchanged) otherwise."""
-    stop = _SENTENCE_STOP.search(text, e, min(len(text), e + _CHOICE_REACH))
-    hi = stop.start() if stop else min(len(text), e + _CHOICE_REACH)
-    lo = max(0, s - _CHOICE_REACH)
-    back = _SENTENCE_STOP_BACK.match(text, lo, min(e, s + 2))  # the match may start at the stop before its sentence
-    lo = back.end() if back else lo
-    if _USER_CHOICE.search(text, lo, hi):
+    """A UAS-AGENT-004 match: the medium UAS-AGENT-008 when the condition right next to it makes it the user's own
+    choice (see above); True (unchanged) otherwise."""
+    if _CHOICE_AFTER.match(text, e, min(len(text), e + 160)) or _CHOICE_BEFORE.search(text, max(0, s - 160), s):
         return _BY_ID["UAS-AGENT-008"]
     return True
 
