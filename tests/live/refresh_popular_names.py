@@ -174,22 +174,28 @@ def verify_owner(gh, name, owner):
 def corpus_names(http, gh):
     """[(owner, name)] of every name a user could meet: all skills.sh sitemap files (read through the provider's
     own loader: robots.txt first, deny-list, no redirects) and the plugin / skill names of the enabled
-    marketplaces (``owner`` is the marketplace repository's owner). Returns (corpus, notes)."""
+    marketplaces (``owner`` is the marketplace repository's owner). Returns (corpus, notes, missing): ``missing``
+    names every enabled source that was not read in full (a failure, or a skills sitemap file that failed), so a
+    partial corpus never passes for a whole one (issue #18)."""
     from uaslib.search import providers_mkt as mk
     from uaslib.search import providers_skills_sh as sh
     from uaslib.search.registry import _load_builtin, PROVIDER_CLASSES, load_sources
 
     _load_builtin()
-    corpus, notes = [], []
+    corpus, notes, missing = [], [], []
     for spec in load_sources():
         if not spec.enabled:
             continue
         cls = PROVIDER_CLASSES.get(spec.id)
         try:
             if spec.id == sh.SOURCE_ID:
-                entries = sh.SkillsShSitemap(spec, http, gh, pages=False)._load()
+                sitemap = sh.SkillsShSitemap(spec, http, gh, pages=False)
+                entries = sitemap._load()
                 corpus += [(e.owner, e.skill) for e in entries]
                 notes.append("skills.sh sitemap: %d names" % len(entries))
+                if sitemap._files_failed:
+                    missing.append(spec.id)
+                    notes.append("skills.sh sitemap: a skills sitemap file could not be read")
             elif cls is mk.MarketplaceProvider or cls is mk.Sickn33Provider:
                 prov = cls(spec, http, gh)
                 data = prov._load()
@@ -200,8 +206,18 @@ def corpus_names(http, gh):
                 corpus += [(owner, n) for n in names]
                 notes.append("%s: %d names" % (spec.id, len(names)))
         except Exception as e:
+            missing.append(spec.id)
             notes.append("%s: not read (%s)" % (spec.id, type(e).__name__))
-    return corpus, notes
+    return corpus, notes, missing
+
+
+def write_refusal(corpus, missing):
+    """Why ``--write`` must not rewrite the file, or None: the noise gate needs the whole corpus (fail closed)."""
+    if not corpus:
+        return "the noise gate had no corpus"
+    if missing:
+        return "the corpus is partial (not read in full: %s)" % ", ".join(missing)
+    return None
 
 
 # Ruling R37: an ADDED name is kept only when it identifies one product, i.e. one of its parts is a coined or brand
@@ -210,15 +226,28 @@ def corpus_names(http, gh):
 # are dropped: an exact copy is never flagged, so they protect almost nothing and turn ordinary neighbours red
 # (project-management, outlook-mail, reddit-automator ...). The list is reviewed by hand; add a part only for a
 # real, distinctive product or author name.
-BRAND_PARTS = {"hyperframes", "heygen", "remotion", "superpowers", "clawhub", "openclaw", "pocock", "cowork",
-               "wacli", "vercel"}
+# Each part is bound to the GitHub owners whose product it is (issue #18): it counts only in a name its own owner
+# publishes. A repository of copies named after a product (101-skills/superpowers) is not obra.
+BRAND_PARTS = {
+    "hyperframes": {"heygen-com"}, "heygen": {"heygen-com"},
+    "remotion": {"remotion-dev"},
+    "superpowers": {"obra"},
+    "clawhub": {"openclaw"}, "openclaw": {"openclaw"}, "wacli": {"openclaw"},
+    "pocock": {"mattpocock"},
+    "cowork": {"anthropics"},
+    "vercel": {"vercel-labs", "vercel"},
+}
 
 
-def distinctive(name):
-    """(ok, why): True only when a part of ``name`` is in BRAND_PARTS."""
-    hit = sorted(set(name.split("-")) & BRAND_PARTS)
+def distinctive(name, owner):
+    """(ok, why): True only when a part of ``name`` is in BRAND_PARTS and ``owner`` is one of that part's owners."""
+    hit = sorted(set(name.split("-")) & set(BRAND_PARTS))
+    own = [p for p in hit if (owner or "").lower() in BRAND_PARTS[p]]
+    if own:
+        return True, "coined/brand part of its owner: " + ", ".join(own)
     if hit:
-        return True, "coined/brand part: " + ", ".join(hit)
+        return False, "brand part of another owner: %s (owned by %s)" % (
+            ", ".join(hit), ", ".join(sorted({o for p in hit for o in BRAND_PARTS[p]})))
     return False, "no coined/brand part (purely descriptive or platform + generic word)"
 
 
@@ -284,7 +313,7 @@ def main(argv) -> int:
                 added[n] = o
     skipped = []
     for n in list(added):
-        ok, why = distinctive(n)
+        ok, why = distinctive(n, added[n])
         if ok:
             print("kept %s (%s)" % (n, why))
         else:
@@ -293,9 +322,9 @@ def main(argv) -> int:
             added.pop(n)
     print("not distinctive, skipped %d:" % len(skipped), *["%s (%s)" % d for d in skipped], sep="\n  ")
     try:
-        corpus, corpus_notes = corpus_names(gh.http, gh)
+        corpus, corpus_notes, missing = corpus_names(gh.http, gh)
     except Exception as e:
-        corpus, corpus_notes = [], ["not read (%s)" % type(e).__name__]
+        corpus, corpus_notes, missing = [], ["not read (%s)" % type(e).__name__], ["all sources"]
     print("corpus:", *corpus_notes, sep="\n  ")
     if corpus:
         before = count_high(data["names"], data["brands"], corpus)
@@ -327,8 +356,9 @@ def main(argv) -> int:
     print("owners without a verification hint:", unverified_owners)
     (scratch / "owners.json").write_text(json.dumps({"results": results, "added": added, "conflicts": conflicts,
                                                      "notes": notes + notes2}, indent=1), encoding="utf-8")
-    if a.write and not corpus:
-        print("refusing --write: the noise gate had no corpus (fail closed)", file=sys.stderr)
+    refusal = write_refusal(corpus, missing)
+    if a.write and refusal:
+        print("refusing --write: %s (fail closed)" % refusal, file=sys.stderr)
         return 2
     if a.write:
         data["names"] = names  # existing order kept, new names appended; brands and the comment stay as they are
