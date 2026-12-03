@@ -409,9 +409,15 @@ class RedirectTest(unittest.TestCase):
     def test_same_host_keeps_auth(self):
         self.assertTrue(self.auth(self.redirect("https://api.github.com/repositories/1")))
 
-    def test_same_host_other_port_or_userinfo_drops_auth(self):
+    def test_same_host_other_port_drops_auth_and_userinfo_is_refused(self):
         self.assertEqual(self.auth(self.redirect("https://api.github.com:8443/x")), [])
-        self.assertEqual(self.auth(self.redirect("https://u@api.github.com/x")), [])
+        # issue #22 (review): a redirect target with userinfo is not followed at all (it used to lose the token)
+        from unittest import mock
+        fp = mock.Mock()
+        with self.assertRaises(HttpError):
+            uhttp._SafeRedirect().redirect_request(urllib.request.Request("https://api.github.com/x"), fp, 302,
+                                                   "Found", {}, "https://u@api.github.com/x")
+        fp.close.assert_called_once()
 
 
 if __name__ == "__main__":
