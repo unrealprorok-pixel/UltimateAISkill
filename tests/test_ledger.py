@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import SCRIPTS
+from tests.helpers import SCRIPTS, ledger_lock_code, ledger_locked_elsewhere
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import ledger as ledger_mod  # noqa: E402
@@ -292,7 +292,7 @@ class LedgerLockTest(_Base):
         return proc
 
     def test_a_second_holder_waits_then_gives_up(self):
-        with Ledger(self.path).locked():
+        with ledger_locked_elsewhere(self.path):
             start = time.monotonic()
             with self.assertRaises(InstallError) as e:
                 with Ledger(self.path, lock_wait=0.3).locked():
@@ -302,24 +302,47 @@ class LedgerLockTest(_Base):
         with Ledger(self.path, lock_wait=0).locked():  # free again once the first one is done
             pass
 
-    def test_the_lock_is_reentrant_for_the_same_ledger(self):
-        L = Ledger(self.path, lock_wait=0.2)
+    def test_the_lock_is_reentrant_within_a_thread_for_any_ledger_of_the_file(self):
+        # review: a second Ledger of the same file in the same thread re-enters instead of waiting 60 s
+        L = Ledger(self.path, lock_wait=0)
         with L.locked():
             with L.locked():
-                L.upsert(self.entry())
-            L.remove("xl")
-            with self.assertRaises(InstallError):
-                with Ledger(self.path, lock_wait=0).locked():
-                    pass
+                Ledger(self.path, lock_wait=0).upsert(self.entry())
+            with Ledger(Path(str(self.path.parent) + os.sep + "." + os.sep + self.path.name), lock_wait=0).locked():
+                Ledger(self.path, lock_wait=0).remove("xl")
+            self.assertEqual(ledger_lock_code(self.path), "ledger_busy")  # other threads still wait
+        self.assertIsNone(ledger_lock_code(self.path))
         self.assertEqual(L.entries(), [])
+        self.assertEqual(ledger_mod._HOLDERS, {})
 
     def test_upsert_and_remove_take_the_lock(self):
-        with Ledger(self.path).locked():
-            for call in (lambda L: L.upsert(self.entry()), lambda L: L.remove("xl")):
+        Ledger(self.path).upsert(self.entry())
+        before = self.path.read_bytes()
+        with ledger_locked_elsewhere(self.path):
+            for call in (lambda L: L.upsert(self.entry("other")), lambda L: L.remove("xl")):
                 with self.assertRaises(InstallError) as e:
                     call(Ledger(self.path, lock_wait=0))
                 self.assertEqual(e.exception.code, "ledger_busy")
-        self.assertFalse(self.path.exists())
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_remove_with_nothing_recorded_creates_nothing(self):
+        Ledger(self.path).remove("xl")
+        self.assertFalse(self.path.parent.exists())
+
+    def test_a_lock_file_that_cannot_be_opened_is_refused_clearly(self):
+        # review: not a raw PermissionError ("the install failed and was undone")
+        lock = self.path.with_name("installed.json.lock")
+        lock.mkdir(parents=True)  # a folder where the lock file goes
+        with self.assertRaises(InstallError) as e:
+            Ledger(self.path).upsert(self.entry())
+        self.assertEqual(e.exception.code, "ledger_unavailable")
+        self.assertIn("installed.json.lock", e.exception.message)
+        lock.rmdir()
+        with mock.patch.object(ledger_mod.Path, "mkdir", side_effect=PermissionError(13, "read-only")):
+            with self.assertRaises(InstallError) as e:
+                Ledger(self.tmp / "read-only" / "installed.json").upsert(self.entry())
+        self.assertEqual(e.exception.code, "ledger_unavailable")
+        self.assertEqual(ledger_mod._HOLDERS, {})
 
     def test_a_leftover_lock_file_does_not_block(self):
         lock = self.path.with_name("installed.json.lock")

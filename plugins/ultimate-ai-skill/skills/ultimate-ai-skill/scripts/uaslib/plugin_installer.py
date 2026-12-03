@@ -26,8 +26,8 @@ from .install_checks import (check_ours, checked_quarantine, hash_or_none, named
                              real_dest, red_override, stored_verdict, unsafe)
 from .installer import IncompleteUndo, InstallError, PartialUninstall, _now, _rollback, _Step, _swap_in
 from .procrun import batch_safe, is_batch
-from .ledger import (APP_DIRS, LOCAL_MARKETPLACE, Ledger, LedgerEntry, holding_lock, official_marketplace_of,
-                     plugins_dir, valid_name)
+from .ledger import (APP_DIRS, LOCAL_MARKETPLACE, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove,
+                     official_marketplace_of, plugins_dir, valid_name)
 from .models import Verdict
 from .safefs import is_link, plain_tree, remove_tree, rename, resolved, same_path, sibling
 from .verdict import apply_raise
@@ -657,7 +657,7 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
 
 
 # ---- uninstall ------------------------------------------------------------------------------------
-@holding_lock
+@holding_lock_to_remove
 def uninstall_plugin(name: str, *, runner, ledger: Ledger) -> dict:
     """Remove ``name`` from every app it was installed for (``claude plugin uninstall`` / ``codex plugin
     remove``), then its copy from the local marketplace (link-safe), the manifests' entry and the ledger

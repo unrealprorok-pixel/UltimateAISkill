@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import (SCRIPTS, FakeRunner, load_cli, make_dir_link, make_tree, remove_dir_link,
-                           run_cli, run_cli_inproc)
+from tests.helpers import (SCRIPTS, FakeRunner, ledger_lock_code, ledger_locked_elsewhere, load_cli, make_dir_link,
+                           make_tree, remove_dir_link, run_cli, run_cli_inproc)
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import installer, paths, quarantine, safefs  # noqa: E402
@@ -905,10 +905,7 @@ class LedgerLockHeldTest(_Base):
         real, seen = getattr(module, name), []
 
         def wrapped(*a, **kw):
-            with self.assertRaises(InstallError) as e:
-                with Ledger(self.L.path, lock_wait=0).locked():
-                    pass
-            seen.append(e.exception.code)
+            seen.append(ledger_lock_code(self.L.path))  # another thread cannot take it
             return real(*a, **kw)
 
         patcher = mock.patch.object(module, name, wrapped)
@@ -923,16 +920,24 @@ class LedgerLockHeldTest(_Base):
         seen = self.probe_while(installer, "check_parents")
         uninstall_skill("xl", ledger=self.L)
         self.assertEqual(seen, ["ledger_busy", "ledger_busy"])
-        with Ledger(self.L.path, lock_wait=0).locked():  # released afterwards
-            pass
+        self.assertIsNone(ledger_lock_code(self.L.path))  # released afterwards
 
     def test_a_busy_ledger_refuses_before_anything_is_copied(self):
         qid = self.make_q()
-        with Ledger(self.L.path).locked():
+        with ledger_locked_elsewhere(self.L.path):
             self.L.lock_wait = 0.2
             self.refused("ledger_busy", self.install, qid)
         self.assertFalse((self.home / ".claude/skills/xl").exists())
         self.assertIsNone(self.L.get("xl"))
+
+    def test_uninstalling_with_nothing_recorded_creates_nothing(self):
+        # review: neither the uas home nor the lock file appears for a name that is not installed
+        self.assertFalse(self.uas.exists())
+        for name, code in (("xl", "not_installed"), ("../x", "invalid_name")):
+            with self.subTest(name=name):
+                self.refused(code, installer.uninstall, name, runner=FakeRunner(), ledger=self.L)
+                self.refused(code, uninstall_skill, name, ledger=self.L)
+        self.assertFalse(self.uas.exists())
 
 
 if __name__ == "__main__":

@@ -1,9 +1,11 @@
+import contextlib
 import io
 import json
 import os
 import subprocess
 import sys
 import tarfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
@@ -114,6 +116,53 @@ def slow_test(fn):
     fn.slow_test = True
     return unittest.skipIf(os.environ.get(SKIP_SLOW_ENV) == "1",
                            "slow hostile-input timing test, skipped because %s=1" % SKIP_SLOW_ENV)(fn)
+
+
+# Issue #21: the install ledger's lock is re-entrant within one thread (for any Ledger of the same file), so
+# a test that needs it taken by "someone else" takes it in another thread.
+@contextlib.contextmanager
+def ledger_locked_elsewhere(path):
+    """The lock of the install ledger at ``path``, held by another thread until the block ends."""
+    from uaslib.ledger import Ledger
+    taken, done, errors = threading.Event(), threading.Event(), []
+
+    def hold():
+        try:
+            with Ledger(path).locked():
+                taken.set()
+                done.wait(60)
+        except BaseException as e:  # reported in the test's own thread
+            errors.append(e)
+            taken.set()
+
+    thread = threading.Thread(target=hold, daemon=True)
+    thread.start()
+    taken.wait(60)
+    if errors:
+        raise errors[0]
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join(60)
+
+
+def ledger_lock_code(path):
+    """The InstallError code another thread gets when it tries the ledger's lock without waiting (None: free)."""
+    from uaslib.ledger import InstallError, Ledger
+    out = []
+
+    def probe():
+        try:
+            with Ledger(path, lock_wait=0).locked():
+                out.append(None)
+        except InstallError as e:
+            out.append(e.code)
+
+    thread = threading.Thread(target=probe)
+    thread.start()
+    thread.join(60)
+    return out[0]
 
 
 def make_zip(files, *, encrypted=(), compression=zipfile.ZIP_DEFLATED):

@@ -21,6 +21,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -50,6 +51,10 @@ LOCK_WAIT_SECONDS = 60.0  # a plugin install runs the apps' own commands while i
 _LOCK_POLL_SECONDS = 0.1
 # a lock someone else holds: EACCES (Windows, some POSIX), EAGAIN / EWOULDBLOCK, EDEADLK (Windows' EDEADLOCK)
 _BUSY = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK}
+# (lock file, thread) -> [its open file or None, depth]: the lock is re-entrant within one thread for every
+# Ledger of the same file (a second Ledger object does not wait for the first); other threads, and other
+# processes, wait for it
+_HOLDERS: dict = {}
 
 
 class InstallError(Exception):
@@ -253,7 +258,7 @@ def _unlock_file(fh) -> None:
 
 
 def holding_lock(fn):
-    """Run ``fn``, an install or a removal given ``ledger=``, with that ledger's lock held throughout."""
+    """Run ``fn``, an install given ``ledger=``, with that ledger's lock held throughout."""
     @functools.wraps(fn)
     def run(*args, ledger, **kw):
         with ledger.locked():
@@ -261,33 +266,56 @@ def holding_lock(fn):
     return run
 
 
+def holding_lock_to_remove(fn):
+    """As ``holding_lock``, for a removal ``fn(name, ..., ledger=)``. With no ledger file nothing is recorded,
+    so nothing is locked or created: an invalid name is refused by ``fn`` itself, any other is not installed."""
+    @functools.wraps(fn)
+    def run(name, *args, ledger, **kw):
+        if not os.path.lexists(ledger.path):
+            if not valid_name(name):
+                return fn(name, *args, ledger=ledger, **kw)  # refuses the name before it reads anything
+            raise InstallError("not_installed", "%s is not in the install ledger" % name)
+        with ledger.locked():
+            return fn(name, *args, ledger=ledger, **kw)
+    return run
+
+
 class Ledger:
     def __init__(self, path: Path, *, lock_wait: float = LOCK_WAIT_SECONDS):
         self.path = Path(path)
         self.lock_wait = lock_wait
-        self._held = 0  # how deep this object is inside locked()
 
     @property
     def lock_path(self) -> Path:
         return self.path.with_name(self.path.name + ".lock")
 
+    def _holder_key(self):
+        try:
+            where = os.path.realpath(self.lock_path)
+        except (OSError, ValueError):
+            where = os.path.abspath(self.lock_path)
+        return os.path.normcase(where), threading.get_ident()
+
     @contextlib.contextmanager
     def locked(self):
-        """Hold the ledger's lock (see the module notes); re-entered freely by the same object. Waiting
-        ends after ``lock_wait`` seconds with ``InstallError("ledger_busy")``."""
-        if self._held:
-            self._held += 1
+        """Hold the ledger's lock (see the module notes). Re-entered freely within one thread, by this or any
+        other Ledger of the same file; another thread or process waits at most ``lock_wait`` seconds, then
+        gets ``InstallError("ledger_busy")``."""
+        key = self._holder_key()
+        held = _HOLDERS.get(key)
+        if held is not None:
+            held[1] += 1
             try:
                 yield
             finally:
-                self._held -= 1
+                held[1] -= 1
             return
         fh = self._acquire()
-        self._held = 1
+        _HOLDERS[key] = [fh, 1]
         try:
             yield
         finally:
-            self._held = 0
+            del _HOLDERS[key]
             if fh is not None:
                 _unlock_file(fh)
 
@@ -297,8 +325,12 @@ class Ledger:
         if is_link(lock):
             raise InstallError("unsafe_path", "The lock file of the install ledger %s is a link; it is not "
                                "used" % lock)
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        fh = open(lock, "a+b")  # never truncated, never written: only locked
+        try:
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            fh = open(lock, "a+b")  # never truncated, never written: only locked
+        except OSError as e:  # a read-only folder, a folder in its place, ...: nothing has been done yet
+            raise InstallError("ledger_unavailable", "The lock file of the install ledger %s cannot be opened "
+                               "(%s); nothing was changed" % (lock, type(e).__name__)) from None
         deadline = time.monotonic() + max(0.0, float(self.lock_wait))
         try:
             while True:
@@ -391,6 +423,8 @@ class Ledger:
             self._save(entries)
 
     def remove(self, name: str) -> None:
+        if not os.path.lexists(self.path):  # nothing recorded: nothing to lock or to create
+            return
         with self.locked():
             entries = self._load()
             kept = [e for e in entries if e.name != name]
