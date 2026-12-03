@@ -322,7 +322,9 @@ ready phrase to copy.
 
 `author` in `meta`, `fetch` and `scan`: `login`, `age_days`, `stars`, `installs`, `state`. The state is
 measured, never taken from the candidate's text; unknown data gives `neither`, and a local folder has
-no author.
+no author. `installs` is the skill's skills.sh count only, the same in a list's quick check, `meta` and
+`fetch`: the count the list read from its skills.sh page that day, otherwise the page itself. Another
+catalog's count (downloads, stars) never stands in for it, so a list's `installs` can be larger.
 
 | state | when | effect |
 |---|---|---|

@@ -168,15 +168,35 @@ def site_allows(rules, path) -> bool:
     return not denied(path) and robots_allows(rules, path)
 
 
-def skill_installs(http, owner: str, repo: str, skill: str) -> "int | None":
-    """The install count on the public page of one skill, or None (not listed, not allowed by robots.txt,
-    any failure). One page request after the live robots.txt check; never raises."""
+def skill_installs(http, owner: str, repo: str, skill: str, *, cache=None, pages=None) -> "int | None":
+    """The skills.sh install count of one skill, the same for the list's quick check, ``meta`` and the deep
+    check (issue #15), in this order: a fresh count in the skills.sh cache (``DescriptionCache``: what the
+    list read from the skill's page, or an earlier lookup); otherwise, with ``http``, the skill's public page
+    -- only when page reads are on (``skills_sh_pages``, or ``pages``), not stopped for the day after a
+    refusal, and allowed by the live robots.txt -- and the count it gives is kept in that cache for the
+    next one. None when not listed, not allowed, or on any failure; never raises."""
     try:
         url = page_url(owner, repo, skill)
+        key = ("%s/%s/%s" % (owner, repo, skill)).lower()
+        cache = cache if cache is not None else DescriptionCache()
+        fresh, count = cache.installs(key)
+        if fresh:
+            return count
+        if http is None or not (_pages_switch() if pages is None else pages) or cache.pages_blocked():
+            return None
         if not site_allows(robots_rules(http), _site_path(url)):
             return None
-        text = skills_sh_get(http, url, max_bytes=PAGE_MAX_BYTES).decode("utf-8", errors="replace")
-        return parse_skill_page(text, url)[0]
+        try:
+            text = skills_sh_get(http, url, use_cache=False, max_bytes=PAGE_MAX_BYTES).decode("utf-8", errors="replace")
+        except HttpError as err:
+            if isinstance(err, RateLimited) or err.status in (403, 429):  # the site said stop: for everyone, a day
+                cache.block_pages()
+                cache.save()
+            return None
+        count = parse_skill_page(text, url)[0]
+        cache.set_installs(key, count)
+        cache.save()
+        return count
     except Exception:
         return None
 
