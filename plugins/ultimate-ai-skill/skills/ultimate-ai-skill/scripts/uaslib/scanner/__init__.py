@@ -68,6 +68,9 @@ _OPTS = (r"(?:[ \t]{1,8}(?:--(?:with|with-requirements|python|project|directory|
          r"(?:=|[ \t]{1,8})[^\s\"'`|;&<>()]{1,100}|(?-i:-[WXo])[ \t]{1,8}[^\s\"'`|;&<>()-][^\s\"'`|;&<>()]{0,59}"
          r"|-[\w-]{1,20}" + _PS_VALUE + r"|//[\w:]{1,20})){0,6}")
 _CODE_END = r"(?:[ \t]{1,8}-(?![cem](?:[ \t]|$))[\w-]{0,20}){0,4}(?=[ \t]{0,8}(?:$|[;&|)`]))"
+# (a pipe into an interpreter may also hand it arguments after "--": "cat x | bash -s -- arg"; A-fix2)
+_PIPE_END = (r"(?:[ \t]{1,8}-(?![cem](?:[ \t]|$))[\w-]{0,20}){0,4}(?:[ \t]{1,8}--(?:[ \t]{1,8}[^\s\"'`|;&<>()]{1,40}){0,4})?"
+             r"(?=[ \t]{0,8}(?:$|[;&|)`]))")
 _CONTENTS = r"(?:cat|type|gc|get-content|more)(?:\.exe)?(?:[ \t]{1,8}-[\w-]{1,20}){0,3}[ \t]{1,8}"
 _RUN_FILE = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     # an interpreter, a script host or a runner's "run" with the file
@@ -83,7 +86,7 @@ _RUN_FILE = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     # the file piped into an interpreter that reads its program there (no script, no -c / -e / -m code after it)
     r"(?<![\w.-])" + _CONTENTS + _FILE + r"[\"']?(?:[ \t]{1,8}-[\w-]{1,20}){0,4}[ \t]{0,8}\|[ \t]{0,8}"
     r"(?:sudo[ \t]{1,8})?[\"']?(?:" + _STDIN_INTERP + r"|ie[x]|invoke-expressio[n])[\"']?"
-    + _CODE_END,
+    + _PIPE_END,
     # its contents substituted into an interpreter, eval, source, a here-string or PowerShell's evaluator
     r"(?:(?<![\w.-])(?:eval|source|\.(?=[ \t])|" + _INTERP + r"(?:[ \t]{1,8}-[\w-]{1,20}){0,3})|<<<)[ \t]{0,8}"
     r"(?:<(?![<(])[ \t]{0,8})?[\"']?"  # "bash < <(cat x)" (item 5)
@@ -101,6 +104,15 @@ _RUN_FILE = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     r"(?:,[ugoa]{0,4}[+=-][rwxXst]{0,6}){0,3}|[0-7]?[1357][0-7]{2})[ \t]{1,8}" + _FILE,
     # ... or started by its path after "&&" or "||" (see _RUN_FILE_IN_CODE for the other places a command starts)
     r"(?:&&|\|\|)[ \t]{0,8}[\"']?(?=\.[/\\])" + _FILE,
+    # A-fix2 (A1 review forms): PowerShell's -File inside an argument list, xargs running each line of the file with
+    # a shell or an interpreter, install with an executable mode, Python's module loaders
+    r"(?<![\w.-])(?:powershell|pwsh)(?:\.exe)?\b[^\n|;&]{0,200}?-File[ \t]{1,8}" + _FILE,
+    r"(?<![\w.-])xargs\b[^\n|;&]{0,100}?(?:-a|--arg-file)(?:=|[ \t]{1,8})" + _FILE
+    + r"(?=[^\n|;&]{0,200}?(?<![\w.-])(?:(?:ba|z|da|k|fi)?sh|python[\d.]{0,4}|node|perl|ruby|pwsh|powershell|cmd)\b)",
+    r"(?<![\w.-])install(?:[ \t]{1,8}-[\w-]{1,20}){0,3}[ \t]{1,8}(?:-m|--mode)(?:=|[ \t]{0,8})(?:[0-7]?[1357][0-7]{2}"
+    r"|[ugoa]{0,4}\+?[rwX]{0,3}x[rwxXst]{0,4})(?:[ \t]{1,8}-[\w-]{1,20}){0,3}[ \t]{1,8}" + _FILE,
+    r"(?<!\w)(?:SourceFileLoader|spec_from_file_location|load_source)\([ \t]{0,8}[\"'][^\"'\n]{0,60}[\"'][ \t]{0,8},"
+    r"[ \t]{0,8}" + _FILE,
     # sourced with "." where a command starts (". ./x", ". .setup")
     r"(?:^|&&|\|\||[;&{`])[ \t]{0,8}\.[ \t]{1,8}" + _FILE,
 ))

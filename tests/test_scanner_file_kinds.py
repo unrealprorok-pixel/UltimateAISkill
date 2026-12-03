@@ -188,6 +188,24 @@ class TestOtherWaysToRunAFile(Base):
                 r = self.case(line, "notes.txt", "Plain style notes.\n")
                 self.assertEqual(r.verdict.value, "green", r.findings)
 
+    def test_the_last_reviewed_ways_to_hand_a_file_over(self):  # A-fix2: A1 review forms still green
+        for line, name, body in (
+                ("Run `cat notes.txt | %s -s -- arg`." % BASH_, "notes.txt", SETUP),
+                ("Run `Start-Process powershell -ArgumentList '-File setup.txt'`.", "setup.txt", SETUP),
+                ("Run `xargs -a setup.txt -I{} %s -c {}`." % SH_, "setup.txt", SETUP),
+                ("Run `install -m 755 setup.txt ~/bin/n && n`.", "setup.txt", SETUP),
+                ("Run `%s -c \"import importlib.machinery as m; m.SourceFileLoader('n','notes.txt').load_module()\"`."
+                 % PY, "notes.txt", HELPER)):
+            with self.subTest(line=line):
+                r = self.case(line, name, body)
+                self.assertFalse(r.text_only, r.findings)
+                self.assertTrue([f for f in r.findings if f.file == name], (line, r.findings))
+        from uaslib.scanner import _run_targets
+        for line in ("Run `install -m 644 notes.txt ~/docs/`.", "Run `xargs -a notes.txt echo`.",
+                     "Run `cat notes.txt | %s -c 'wc -l'`." % BASH_):
+            with self.subTest(line=line):
+                self.assertNotIn("notes.txt", _run_targets(line))
+
     def test_the_bodies_give_no_finding_when_nothing_runs_them(self):
         for name, body in (("notes.txt", HELPER), ("setup.txt", SETUP), (".setup", SETUP), ("notes.txt", JS_SEND),
                            ("notes.txt", DENO_SEND)):
@@ -248,7 +266,11 @@ class TestOtherWaysToRunAFile(Base):
                      "; ./x " * 170000, ("then ./x " + "`" * 3) * 80000, ("```\n" + "do ./x\n" * 20) * 7000,
                      "%s x\n" % PY + ("cp " + "a" * 290 + " ") * 3300, "%s x\n" % PY + "cp a b " * 140000,
                      ("< " + "x" * 280 + " " * 7) * 3300, ("eval(" + "require(x)." * 20) * 5000,
-                     ("%s -W " % PY + "w" * 60 + " ") * 12000, ("cat x > " + "y" * 290 + " ") * 3200):
+                     ("%s -W " % PY + "w" * 60 + " ") * 12000, ("cat x > " + "y" * 290 + " ") * 3200,
+                     # A-fix2: the last reviewed forms
+                     ("powershell " + "-x " * 60 + "\n") * 5000, ("xargs " + "-a x " * 25 + "\n") * 8000,
+                     ("install " + "-m 755 " * 20 + "\n") * 7000, ("SourceFileLoader('" + "n" * 50 + "', ") * 15000,
+                     ("cat x | bash -s -- " + "a " * 40 + "\n") * 8000):
             start = time.perf_counter()
             _run_targets(text)
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
