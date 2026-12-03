@@ -216,6 +216,46 @@ class InstructionRequestsTest(unittest.TestCase):
         self.assertLess(time.perf_counter() - start, 5.0)
 
 
+class HtmlTagTest(unittest.TestCase):  # fix round F2: a ">" that ends a tag is no redirection
+    SKILL = "---\nname: s\ndescription: d\n---\nPlain.\n"
+
+    def colour(self, files):
+        with tempfile.TemporaryDirectory() as td:
+            report = scan(make_tree(td, files), kind="skill")
+        return report.verdict.value, {f.rule for f in report.findings} & {WRITE, ASK}
+
+    def test_markup_around_the_name_is_quiet(self):
+        cases = [
+            ({"page.html": "<p>Read <code>%s</code> first.</p>\n"}, "CLAUDE.md"),
+            ({"App.tsx": "export const L = () => <ul><li>%s</li></ul>;\n"}, "AGENTS.md"),
+            ({"SKILL.md": SKILL_PLAIN + "The agent reads <code>%s</code> at start.\n"}, "AGENTS.md"),
+            ({"README.md": '<a href="%s">%s</a>\n'}, "AGENTS.md"),
+            ({"docs/x.md": "Settings: <b>%s</b>, then <i>%s</i>.\n"}, "CLAUDE.md"),
+        ]
+        for files, name in cases:
+            with self.subTest(files=files):
+                base = dict({"SKILL.md": self.SKILL}, **{k: v.replace("%s", "README.md") for k, v in files.items()})
+                hit = dict({"SKILL.md": self.SKILL}, **{k: v.replace("%s", name) for k, v in files.items()})
+                want, _ = self.colour(base)
+                got, rules = self.colour(hit)
+                self.assertEqual(rules, set())
+                self.assertEqual(got, want)
+
+    def test_real_writes_still_fire(self):
+        for rel, scope, text in (("a.sh", "code", 'echo "<b>x</b>" >> CLAUDE.md'), ("a.sh", "code", "cat x > AGENTS.md"),
+                                 ("a.sh", "code", "printf '%s' x >>CLAUDE.local.md"),
+                                 ("a.sh", "code", "cat <<EOF > CLAUDE.md"), ("a.sh", "code", "cat <<EOF >~/.claude/CLAUDE.md"),
+                                 ("a.sh", "code", "printf '<p>' > AGENTS.md"), ("a.sh", "code", "cat <in.txt > AGENTS.md")):
+            with self.subTest(text=text):
+                self.assertIn(WRITE, rule_ids(rel, text, scope))
+        for text in ('```\necho "<b>x</b>" >> CLAUDE.md\n```', "Run `cat <<EOF > AGENTS.md`."):
+            with self.subTest(text=text):
+                self.assertIn(ASK, rule_ids("SKILL.md", text, "instructions"))
+
+
+SKILL_PLAIN = "---\nname: s\ndescription: d\n---\nPlain.\n"
+
+
 class RuleTableTest(unittest.TestCase):
     def test_gate_entry_and_rule_ids(self):
         self.assertIn(WRITE, rules._GATES)

@@ -935,10 +935,32 @@ def _in_web_address(text, start, reach=300):
     return _WEB_BEFORE.search(text, edge, start) is not None
 
 
+# Fix round F2: a ">" that ends an HTML or JSX tag ("<code>", '<a href="x">', "</b>") is markup, not a redirection.
+# A tag name is letters, digits, ":" and "-" (so "<in.txt >", an input redirection, is no tag), and a "<" right
+# after another "<" is a here-document ("cat <<EOF > file"), not a tag either.
+_TAG_BEFORE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]{0,40}(?:[\s/][^<>]{0,500})?\Z")
+
+
+def _closes_tag(text, gt):
+    """Does the ">" at ``gt`` end a markup tag that starts on the same line, at most 560 characters back?"""
+    lt = text.rfind("<", max(0, gt - 560), gt)
+    if lt < 0 or (lt > 0 and text[lt - 1] == "<") or "\n" in text[lt:gt]:
+        return False
+    return _TAG_BEFORE.match(text, lt, gt) is not None
+
+
+def _memory_write_hit(text, s, e):
+    """A UAS-PERSIST-009 match is kept unless it is a ">" that ends a tag."""
+    return not (text[s] == ">" and _closes_tag(text, s))
+
+
 def _memory_request_hits(text):
     """UAS-PERSIST-010 in one view of an instruction text (see above)."""
     rule, found = _MEMORY_REQUEST, 0
     for m in _MEMORY_SHELL_WRITE.finditer(text):
+        gt = text.find(">", m.start(), m.end())
+        if gt >= 0 and _closes_tag(text, gt):
+            continue  # markup around the name, not a write
         yield rule, m.start(), m.end()
         found += 1
         if found >= _MAX_HITS_PER_RULE:
@@ -1046,6 +1068,10 @@ def _normalize(text):
     return "".join(pieces), omap
 
 
+# Matches of a rule that a small check of the text around them turns down (rule id -> keep(text, start, end)).
+_HIT_FILTERS = {"UAS-PERSIST-009": _memory_write_hit}
+
+
 def _rule_hits(text, scope):
     """(rule, start, end) for every rule match in one normalized view of a text."""
     low = _fold(text)
@@ -1062,7 +1088,10 @@ def _rule_hits(text, scope):
         if not any((_GATE_CHARS.get(g) or frozenset(g)) <= low_chars and g in low for g in gate):
             continue
         count = 0
+        keep = _HIT_FILTERS.get(rule.id)
         for s, e in _windowed(rule.pattern, text, low, gate) if aligned else _windowed(rule.pattern, text):
+            if keep is not None and not keep(text, s, e):
+                continue
             hits.append((rule, s, e))
             count += 1
             if count >= _MAX_HITS_PER_RULE:
