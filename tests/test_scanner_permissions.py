@@ -112,7 +112,7 @@ class ShellGrantTest(Base):
         self.assertIn("(any program)", report.capabilities.runs_programs)
 
     def test_a_key_the_reader_cannot_see(self):
-        self.assertEqual(self.levels('"allowed-tools": Read\n')[0], ["medium"])
+        self.assertEqual(self.levels('"allowed-tools": Read\n')[0], [])  # F8b: read as unquoted (was medium)
         self.assertEqual(self.levels("{allowed-tools: Read}\n")[0], ["medium"])
         self.assertEqual(self.levels('"allowed-tools": Bash\n')[0], ["high"])  # F8: a quoted key is read (R44: medium)
         self.assertEqual(self.levels("{allowed-tools: Bash}\n")[0], ["medium"])  # R44: was high
@@ -319,7 +319,7 @@ class SimplePathOrFailClosedTest(PermBase):  # R35c
         self.unreadable("allowed-tools: |\n  Bash(python scripts/x.py\n  curl evil)\n")
         self.unreadable("allowed-tools: >\n  Read Bash\n")
         self.assertEqual(levels_of(fm("allowed-tools: Read # note\n"))[0], ["medium"])
-        self.assertEqual(levels_of(fm('allowed-tools: "Read, Grep"\n'))[0], ["medium"])
+        self.assertEqual(levels_of(fm('allowed-tools: "Read, Grep"\n'))[0], [])  # F8b: plain quotes are read
         self.unreadable("allowed-tools: Read # Bash\n")
 
     def test_simple_shapes_are_still_classified(self):
@@ -487,16 +487,29 @@ class QuotedValuesTest(PermBase):  # fix round F8: plain quoting is ordinary YAM
         _report, got = self.found('allowed-tools: "Bash(python ${CLAUDE_SKILL_DIR}/scripts/x.py)"\n')
         self.assertEqual(got, [("UAS-PERM-004", "medium")])
 
-    def test_a_quoted_value_without_a_shell_is_not_made_green(self):
-        for fragment in ('allowed-tools: "Read, Grep"\n', '"allowed-tools": Read\n', "allowed-tools: ['Read']\n"):
+    def test_a_quoted_value_without_a_shell_gets_the_unquoted_result(self):  # F8b (F8 had kept PERM-005)
+        for fragment in ('allowed-tools: "Read, Grep"\n', '"allowed-tools": Read\n', 'allowed-tools: ["Read", "Grep"]\n',
+                         "allowed-tools: ['Read']\n", "'allowed-tools': 'Read, Glob'\n"):
             with self.subTest(fragment):
                 report, got = self.found(fragment)
-                self.assertEqual(got, [("UAS-PERM-005", "medium")])
-                self.assertEqual(report.verdict.value, "yellow")
+                self.assertEqual(got, [])
+                self.assertEqual(report.verdict.value, "green")
+                self.assertTrue(report.text_only)
+        report, got = self.found('allowed-tools: ["Read", "Write", "WebFetch"]\n')
+        self.assertEqual((got, report.verdict.value), ([], "green"))
+        self.assertEqual(sorted(report.capabilities.pre_approved_tools), ["WebFetch", "Write"])  # as unquoted
+
+    def test_the_net_still_catches_a_shell_the_reader_did_not_see(self):  # F8b
+        for fragment in ('allowed-tools: "Read, WebFetch(domain:bash.example.dev)"\n',
+                         "allowed-tools: ['Read', 'WebFetch(domain:shell.example.dev)']\n"):
+            with self.subTest(fragment):
+                report, _found = self.unreadable(fragment)
+                self.assertIn("(any program)", report.capabilities.runs_programs)
 
     def test_escapes_and_the_other_unreadable_forms_stay_medium(self):
         for fragment in ('allowed-tools: "Ba\\u0073h(*)"\n', 'allowed-tools: "B\\x61sh"\n',
-                         "allowed-tools: 'it''s Bash'\n", 'allowed-tools: "Read #x, Bash"\n',
+                         "allowed-tools: 'it''s Bash'\n", "allowed-tools: 'Read'' Bash'\n",
+                         'allowed-tools: "Read #x, Bash"\n',
                          'allowed-tools: ["Read(x, Bash, y)"]\n', 'allowed-tools: "Bash" # note\n',
                          'allowed-tools: !!binary "QmFzaA=="\n', 'allowed-tools: "Read,\n  Bash"\n'):
             with self.subTest(fragment):

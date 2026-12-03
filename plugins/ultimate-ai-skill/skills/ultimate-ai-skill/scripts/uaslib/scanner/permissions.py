@@ -18,7 +18,8 @@ read here (the caller skips files reached as agents).
 Simple path or fail closed (R35c): a grant is classified in detail only when the value has a shape the reader
 fully understands (a one-line plain scalar, a one-line flow list, or a block list of one-line plain items, each
 item its own entry; fix round F8: a plainly quoted scalar, item or key -- double quotes with no backslash, single
-quotes with no '' -- is read as its unquoted form, but a quoted value that grants no shell keeps UAS-PERM-005).
+quotes with no '' -- is read as its unquoted form and gets exactly its result, green included (F8b); the R35d
+net below still applies).
 Anything else (quotes with escapes, continuation lines, comments, block scalars, braces, aliases, odd keys), a
 YAML tag other than ``!!str`` (the value is then not the text that is written there), a merge key that may
 bring the key in from an anchor, and the consistency net (R35d: the raw value names a shell
@@ -409,15 +410,15 @@ def check(inv, rel, text, at_line=None):
     if _TAG.search(region_text):  # the value is not the text that is written there: unknown, never green
         return _emit(inv, rel, line, "unread", regions[0][1].replace("\n", " "), _TAG_MSG, shell=True)
     whole = head if merge or _ALIAS.search(region_text) else None  # the value may come from elsewhere
-    items, quoted = None, False
+    items = None
     key = first.split(":", 1)[0].strip()
     key_body = _quoted(key)  # F8: a plainly quoted key is the key (our front-matter reader leaves it out of meta)
     one_key = len(keys) == 1 or (key_body is not None and not keys)
     if whole is None and len(regions) == 1 and one_key and _KEY_LINE.match(first) and not _KEY_FLOW.search(first) \
             and (key if key_body is None else key_body).lower().replace("_", "-") == "allowed-tools":
-        value, quoted = _simple_value(regions[0][1].split("\n"))
+        # F8b: a plainly quoted value that is read in full gets exactly the result of its unquoted form
+        value, _quotes = _simple_value(regions[0][1].split("\n"))
         items = parse_tools(value) if value is not None else None
-        quoted = quoted or key_body is not None
     if items is None:
         return _raw_check(inv, rel, line, regions, whole)
     granted = False
@@ -433,7 +434,3 @@ def check(inv, rel, text, at_line=None):
         inv.progs.add(program or "(any program)")
     if not granted and _SHELL_WORD.search(region_text):  # R35d: the reader and YAML must never disagree to green
         _emit(inv, rel, line, "unread", regions[0][1].replace("\n", " "), _NET_MSG, shell=True)
-    elif not granted and quoted:
-        # F8: quotes are read so that a shell grant gets its own finding; a quoted value with no shell grant keeps
-        # the result it had before this round (unreadable, medium): this round turns nothing green
-        _emit(inv, rel, line, "unread", regions[0][1].replace("\n", " "))
