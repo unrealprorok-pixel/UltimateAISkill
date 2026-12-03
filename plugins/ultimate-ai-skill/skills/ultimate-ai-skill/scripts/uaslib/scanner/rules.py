@@ -955,8 +955,8 @@ def _in_web_address(text, start, reach=300):
     return _WEB_BEFORE.search(text, edge, start) is not None
 
 
-# Fix round F2, narrowed in round 2 (G1): a name in markup ("<code>CLAUDE.md</code>", '<a href="x">AGENTS.md</a>')
-# is no redirection.  Only in a markup file or instruction text (never in a script), and only for the complete shape:
+# Fix round F2, narrowed in round 2 (G1): a memory-file name in markup (a "code" or "li" element, a link) is no
+# redirection.  Only in a markup file or instruction text (never in a script), and only for the complete shape:
 # a single ">" (not ">>", "&>" or " 2>") that ends an opening tag started on the same line at most 560 characters
 # back, and the name followed (at most 3 characters later, same line) by the closing tag of the same name.  A tag
 # name is letters, digits, ":" and "-" ("<in.txt >" is an input redirection), and "<<" is a here-document.
