@@ -510,8 +510,13 @@ class MetaFetchChecksTest(_Base):
         self.assert_like_fetch({"s/SKILL.md": SKILL % "xl", "s/A.md": "x", "s/a.md": "y"}, sub="s",
                                want_reason="collision")
 
-    def test_oversize_file(self):
-        self.assert_like_fetch({"SKILL.md": SKILL % "xl", "big.md": "x" * 11_000_000}, want_reason="oversize")
+    def test_oversize_file(self):  # R45: too big is yellow (UAS-SCAN-010, medium), was red (UAS-SCAN-001)
+        res = self.assert_like_fetch({"SKILL.md": SKILL % "xl", "big.md": "x" * 11_000_000})
+        self.assertEqual(res["mark"], "yellow", res["reason"])
+        self.assertEqual([(f.rule, f.evidence) for f in res["findings"] if f.category == "unscannable"],
+                         [("UAS-SCAN-010", "oversize")])
+        self.assertEqual(self.fetched_verdict({"SKILL.md": SKILL % "xl", "big.md": "x" * 11_000_000}),
+                         ("yellow", ["oversize"]))
 
     def test_similar_but_distinct_names_stay_green(self):
         res = self.assert_like_fetch({"SKILL.md": SKILL % "xl", "README.md": "r", "readme.txt": "t"})

@@ -34,15 +34,17 @@ REJECT_MESSAGES = {
     "link": "A link was rejected and could not be inspected",
     "windows_name": "A file with a reserved or unsafe Windows name was rejected and could not be inspected",
     "special": "A special file was rejected and could not be inspected",
-    "oversize": "A file over the size limit was rejected and could not be inspected",
-    "too_many_files": "Too many files: some were rejected and could not be inspected",
-    "total_size": "Total size limit exceeded: some files were rejected and could not be inspected",
     "traversal": "A path escaping the package folder was rejected and could not be inspected",
     "collision": "A file whose name clashes with another file or folder (names that differ only in case "
                  "count as the same) was rejected and could not be inspected",
     "bad_path": "A file whose path cannot be stored safely on this system was rejected and could not be "
                 "inspected",
 }
+# R45: a file rejected only for its size or for the count of files was never downloaded, so it is neither
+# checked nor installed: medium (UAS-SCAN-010), one finding per file.  Every other reason stays high.
+SIZE_REASONS = frozenset(("oversize", "total_size", "too_many_files"))
+TOO_BIG_MESSAGE = ("Too big to check in full: files over our limits were not downloaded, checked or installed; the "
+                   "skill may not work completely")
 
 _MCP_NAMES = {".mcp.json", "mcp.json"}
 
@@ -174,8 +176,13 @@ def _path_findings(rel, kind):
 
 
 def rejected_finding(name, reason):
-    """The finding for an entry the quarantine rejected (or, in the quick check, will reject)."""
+    """The finding for an entry the quarantine rejected (or, in the quick check, will reject).  A size or count
+    limit gives the medium UAS-SCAN-010 (R45: the file is not in the copy that is installed); any other reason,
+    known or not, the high UAS-SCAN-001."""
     name, reason = str(name), str(reason)
+    if reason in SIZE_REASONS:
+        return Finding("UAS-SCAN-010", Severity.MEDIUM, "unscannable", TOO_BIG_MESSAGE,
+                       file=name.replace("\\", "/") or None, evidence=reason[:EVIDENCE_MAX])
     return Finding("UAS-SCAN-001", Severity.HIGH, "unscannable",
                    REJECT_MESSAGES.get(reason, "A file was rejected during unpacking and could not be inspected"),
                    file=name.replace("\\", "/") or None, evidence=reason[:EVIDENCE_MAX])

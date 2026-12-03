@@ -36,7 +36,8 @@ from .http import HttpError, RateLimited
 from .models import Finding, Severity
 from .official import is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
-from .scanner import instruct, instruction_findings, manifests, name_findings, rejected_finding, typosquat
+from .scanner import (SIZE_REASONS, instruct, instruction_findings, manifests, name_findings, rejected_finding,
+                      typosquat)
 from .scanner.evasion import reveal
 from .explain import explanation, inventory_runs, message, plain_evidence, where
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
@@ -660,11 +661,11 @@ def _file_findings(entries, sub, files, kind) -> list:
     out = [f for rel, e in files if e.mode != LINK_MODE for f in name_findings(rel, kind)]
     rejected = fetch_rejections(entries, sub)
     out += [rejected_finding(r["name"], r["reason"]) for r in rejected[:MAX_REJECT_FINDINGS]]
-    if len(rejected) > MAX_REJECT_FINDINGS:
-        rest = rejected[MAX_REJECT_FINDINGS]
-        out.append(replace(rejected_finding(rest["name"], rest["reason"]),
-                           evidence="%s; %d more files will be rejected" % (rest["reason"],
-                                                                           len(rejected) - MAX_REJECT_FINDINGS)))
+    rest = rejected[MAX_REJECT_FINDINGS:]
+    if rest:  # one finding for the rest: medium (R45) only when every one of them is a size or count limit
+        first = next((r for r in rest if r["reason"] not in SIZE_REASONS), rest[0])
+        out.append(replace(rejected_finding(first["name"], first["reason"]),
+                           evidence="%s; %d more files will be rejected" % (first["reason"], len(rest))))
     return out
 
 

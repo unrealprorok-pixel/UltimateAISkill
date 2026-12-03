@@ -84,6 +84,9 @@ class RuleIdUniquenessTest(unittest.TestCase):
                    if len(sev) > 1 and rid not in ALLOWED_REUSE}
         self.assertEqual(clashes, {}, "one rule id with several severities")
         self.assertEqual(set(found["UAS-SCAN-006"]), {"high"})
+        # R45: too big to check in full is medium; every other rejected file stays high
+        self.assertEqual(set(found["UAS-SCAN-010"]), {"medium"})
+        self.assertEqual(set(found["UAS-SCAN-001"]), {"high"})
 
 
 if __name__ == "__main__":

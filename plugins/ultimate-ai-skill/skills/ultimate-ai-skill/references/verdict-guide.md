@@ -345,7 +345,7 @@ One line per finding: what, where, why. Retell `message` by `category`:
 | `repojacking` | репозиторий переименован или сменил владельца | the repository was renamed or changed owners |
 | `third_party` | чужой аудит безопасности отметил риск | another service's security audit flagged it |
 | `permissions` | разрешает агенту запускать программы без вопроса к вам | lets the agent run programs without asking you |
-| `unscannable` | что-то не удалось проверить (отброшенный, слишком большой файл и т. п.) | something could not be checked (a rejected or oversized file and so on) |
+| `unscannable` | что-то не удалось проверить (отброшенный файл и т. п.); `UAS-SCAN-010` (🟡): слишком большой для полной проверки — файлы сверх пределов (10 МБ на файл, 100 МБ всего, 5000 файлов) не скачивались, не проверялись и не будут установлены, скилл может работать не полностью | something could not be checked (a rejected file and so on); `UAS-SCAN-010` (🟡): too big to check in full: files over our limits (10 MB a file, 100 MB in all, 5000 files) were not downloaded, checked or installed, and the skill may not work completely |
 
 ## After installing
 

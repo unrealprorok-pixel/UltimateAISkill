@@ -53,7 +53,7 @@ Verdicts:
 | ✔ | official source, no scan |
 | 🟢 | text instructions only, no findings above low |
 | 🟡 | has executable code or medium findings, read the reasons. Executable code from an unofficial author never gets 🟢. A "dangerous" rating from one other service (for example Snyk) also gives 🟡 |
-| 🔴 | a critical or high finding, or something could not be checked: do not install. Other services' ratings give 🔴 when two services agree, or one service and a finding of ours about behaviour do (a mention of an ordinary site does not count), or a service plainly calls the skill malicious |
+| 🔴 | a critical or high finding, or something could not be checked: do not install. A skill that is only too big (files over 10 MB, or over 100 MB in all) gets 🟡: the extra files are not checked and not installed, but the skill may not work completely. Other services' ratings give 🔴 when two services agree, or one service and a finding of ours about behaviour do (a mention of an ordinary site does not count), or a service plainly calls the skill malicious |
 
 A skill that lets the agent run commands without asking you (`allowed-tools`) never gets 🟢. An unrestricted grant, or one for a shell, an interpreter, a downloader or a package runner (`curl`, `npx`, `sh`, `python -c`), gives 🔴. A list of permissions written in an unusual way that we could not read reliably gives 🟡: it is unclear which commands it may run without asking you.
 
