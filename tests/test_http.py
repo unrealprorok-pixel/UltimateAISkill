@@ -343,6 +343,34 @@ class HttpsOnlyTest(unittest.TestCase):
                         self.http.get_bytes(url, **kw)
         self.assertEqual(opened, [])
 
+    def test_an_address_with_userinfo_is_refused_before_any_request(self):
+        # issue #22: a name or password before the host is never sent anywhere, on https or plain http
+        opened = []
+        local = Http(cache_dir=Path(self.tmp.name) / "cache", user_agent="UltimateAISkill/0.1.0 (+x)",
+                     github_token=None, min_interval={}, plain_http_hosts=("127.0.0.1",))
+        urls = ("https://user@example.com/x", "https://user:pw@example.com/x", "https://:@example.com/x",
+                "https://@example.com/x", "https://user@api.github.com/repos/a/b", "HTTPS://u@Example.com/x",
+                "https://a@b@example.com/x", "https://user%40x@example.com/x")
+        for h in (self.http, local):
+            with mock.patch.object(h._opener, "open", side_effect=lambda *a, **k: opened.append(a)), \
+                    mock.patch.object(h._opener_no_redirect, "open", side_effect=lambda *a, **k: opened.append(a)):
+                for url in urls + ("http://u@127.0.0.1:8080/x", "http://u:p@127.0.0.1/x"):
+                    for kw in ({}, {"use_cache": False}, {"follow_redirects": False}):
+                        with self.subTest(url=url, kw=kw), self.assertRaises(HttpError):
+                            h.get_bytes(url, **kw)
+        self.assertEqual(opened, [])
+
+    def test_a_cached_answer_for_an_address_with_userinfo_is_not_served(self):
+        url = "https://user@example.com/x"
+        self.http._cache_write(url, b"poisoned")
+        with self.assertRaises(HttpError):
+            self.http.get_bytes(url)
+
+    def test_a_plain_address_and_a_port_still_pass(self):
+        for url in ("https://example.com/x", "https://example.com:8443/x?a=b@c", "https://example.com/a@b"):
+            with self.subTest(url=url):
+                self.http._require_https(url)  # no exception: "@" in the path or query is not userinfo
+
     def test_a_cached_answer_of_another_scheme_is_not_served(self):
         url = "http://example.com/x"
         self.http._cache_write(url, b"poisoned")

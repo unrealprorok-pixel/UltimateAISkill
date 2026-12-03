@@ -197,7 +197,8 @@ class Http:
                   follow_redirects: bool = True) -> bytes:
         """The body of ``url`` (from the day cache when ``use_cache``). ``follow_redirects=False``: a 30x
         answer raises ``HttpError`` with its status instead of being followed.  Only https addresses are
-        asked: any other scheme (http, file, ftp, ...) is refused before anything is read."""
+        asked: any other scheme (http, file, ftp, ...), and an address with a user name or password before
+        the host, is refused before anything is read."""
         self._require_https(url)
         if use_cache:
             cached = self._cache_read(url, max_bytes)
@@ -249,6 +250,8 @@ class Http:
             scheme, host = parts.scheme.lower(), (parts.hostname or "").lower()
         except (ValueError, AttributeError, TypeError):
             raise HttpError("not a web address", None, str(url)[:200]) from None
+        if "@" in parts.netloc:  # a name or password before the host: never sent, whatever the scheme
+            raise HttpError("refusing an address with a user name or password", None, str(url)[:200])
         if scheme == "https" and host:
             return
         if scheme == "http" and host in self.plain_http_hosts:
