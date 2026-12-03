@@ -405,7 +405,7 @@ One line per finding: what, where, why. Retell `message` by `category`:
 | `permissions` | разрешает агенту запускать программы без вопроса к вам | lets the agent run programs without asking you |
 | `unscannable` | что-то не удалось проверить (отброшенный файл и т. п.); `UAS-SCAN-010` (🟡): слишком большой для полной проверки — файлы сверх пределов (10 МБ на файл, 100 МБ всего, 5000 файлов) не скачивались, не проверялись и не будут установлены, скилл может работать не полностью | something could not be checked (a rejected file and so on); `UAS-SCAN-010` (🟡): too big to check in full: files over our limits (10 MB a file, 100 MB in all, 5000 files) were not downloaded, checked or installed, and the skill may not work completely |
 
-Some 🟡 findings name a thing without confirming the dangerous action (issues #9-#12); retell them as a
+Some 🟡 findings name a thing without confirming the dangerous action (issues #9-#11); retell them as a
 caution, not as an attack:
 
 - `UAS-PERSIST-006` (`persistence`): an agent settings file named in a code comment, a plugin description
@@ -417,10 +417,6 @@ caution, not as an attack:
 - `UAS-AGENT-008` (`agent_instructions`): also an order to switch off confirmations with the user's consent
   to that very skip right next to it ("only if the user says so", "when the user passes a yes option"; RU:
   «только по слову пользователя»); any other condition leaves the order 🔴 (`UAS-AGENT-004`).
-- `UAS-PKG-013` (`packages`): also an initializer of `npm init` named by a plain word in a sentence that
-  only describes it (it starts with "The", "After", "Before", "Once", "When" or "While" right before the
-  command): the word may be a package or an ordinary word (RU: «не понять, пакет это или обычное слово»);
-  any other sentence, code and prompt lines stay 🔴 (`UAS-PKG-011`).
 
 ## After installing
 

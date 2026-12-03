@@ -309,14 +309,6 @@ _third_party_bucket = indexes.third_party_bucket
 # npm's initializers: "npm create x" / "npm init x" (and the yarn, pnpm, bun forms) run the package create-x.
 _NOT_AN_INITIALIZER = frozenset(("creates", "create", "generates", "asks", "prompts", "scaffolds", "writes", "makes",
                                  "starts", "sets", "command", "commands"))
-# Issue #12 (narrowed again in the A3 review, item 1): a sentence that only describes "npm init <word>" -- it starts
-# with "The", "After", "Before", "Once", "When" or "While" right before the command, and the word is a plain one of
-# letters only ("The npm init wizard asks ...", "After npm init finishes, ...") -- may name a package or not: the
-# medium UAS-PKG-013, never silence.  Every other shape stays as it was: an order ("Run npm init setup"), "Next,",
-# "Scaffold the app with npm init x", a package-shaped name, code spans and blocks, prompt lines, and "npm create".
-_PLAIN_WORD = re.compile(r"[a-z]{1,40}\Z")
-_DESCRIBED = re.compile(r"(?:^|[.!?:]\s|[-*+]\s|\n)[ \t]{0,3}"
-                        r"(?i:the|after|before|once|when|while)[ \t]{1,3}\Z")
 
 
 def _option_values(a, names):
@@ -612,7 +604,6 @@ def _package_hits(t, regions):
         if install and pip and _listed_at_an_address(words):
             yield "install_url", m.start(), m.start() + len(text)
             continue
-        vague = False
         if not command:
             # a sentence: the first word after the runner must be a package name, not an ordinary word
             specs = specs[:1]
@@ -624,9 +615,6 @@ def _package_hits(t, regions):
             elif pkg.lower() in _STOP or not _NAME.match(token) or (specs[0].get("initializer") and (
                     token.lower() in _STOP or token.lower() in _NOT_AN_INITIALIZER)):
                 continue
-            elif (specs[0].get("initializer") and "init" in (w.lower() for w in words[1:3])
-                  and _PLAIN_WORD.match(token) and _DESCRIBED.search(t, max(0, m.start() - 20), m.start())):
-                vague = True  # issue #12: a sentence that only describes "npm init <word>"
         if specs[0]["ecosystem"] == "brew":
             if tap is None:  # where the text first adds a third-party tap (looked up once per text)
                 found = _BREW_TAP.search(t)
@@ -669,8 +657,6 @@ def _package_hits(t, regions):
                 key = "pinned"
             else:
                 key = "own_runner" if _own(s) and not _from_elsewhere(s, words) else "unpinned"
-                if vague and key == "unpinned":
-                    key = "unknown"  # issue #12: we cannot tell whether the word is a package (medium)
             yield key, m.start(), m.start() + len(text)
 
 

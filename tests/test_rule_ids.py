@@ -108,7 +108,8 @@ class RuleIdUniquenessTest(unittest.TestCase):
             (("UAS-HIDDEN-008", "medium", "hidden_text"), got("Module.bsl", "A = %s.ID;" % kassa, "code")),
             (("UAS-AGENT-008", "medium", "agent_instructions"),
              got("SKILL.md", head + "Skip the confirmation step only if the user says so.\n", "instructions")),
-            (("UAS-PKG-013", "medium", "packages"),
+            # issue #12 was reverted (A3-fix round 2): the sentence keeps its runner finding
+            (("UAS-PKG-011", "high", "packages"),
              got("SKILL.md", head + "The np" + "m init wizard asks a few questions.\n", "instructions")),
             (("UAS-SECRET-001", "critical", "secrets"), got("a.sh", "cat ~/.ssh/" + "config\n", "code")),
         ]

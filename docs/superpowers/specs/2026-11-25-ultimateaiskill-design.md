@@ -618,12 +618,9 @@ claudemarketplaces, buildwithclaude, aitmpl и шесть awesome-списков
   approved в конце придаточного, opts in, passes `--yes`/`--force`/`-y`, «if --yes is given», «если пользователь
   передал --yes» или «сам попросил». Другое слово пользователя («asks why», «says hello», «gives you a task»,
   «types a message»), whenever, after, unless, условие дальше или в другом предложении оставляют высокую.
-- `npm init` в предложении, которое его только описывает (#12; сужено снова после проверки A3, пункт 1): перед
-  командой в начале предложения или пункта списка стоит The, After, Before, Once, When или While, а после
-  `init` — простое слово из одних букв («The npm init wizard asks …», «After npm init finishes, …»), — средняя
-  `UAS-PKG-013` (не понять, пакет это или слово), не тишина. Всё остальное — как раньше, высокая `UAS-PKG-011`:
-  приказ («Run npm init setup»), «Next, npm init x», «Scaffold the app with npm init x», «Please run: npm init x»,
-  имя в форме пакета, `npm create`, кодовая вставка, блок кода, строка с приглашением.
+- `npm init` в предложении (#12): сужение отменено после повторной проверки A3 (пункты 1 и 8) — любое
+  предложение с `npm init <слово>` или `npm create <слово>` читается как до A3 (высокая `UAS-PKG-011`); ложная
+  тревога на описательных предложениях («The npm init wizard asks …») остаётся.
 
 **Против обхода.** Исследования 2026 года (Trail of Bits, Adversa, Unit 42)
 показали конкретные приёмы, которыми обходили все существующие сканеры.
