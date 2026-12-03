@@ -1,5 +1,6 @@
-"""A-fix2: the reviewers' attack probes stay caught.  tests/review_probes.py holds the table (every probe of the A1, A2,
-A1-fix and A2-fix reviews that is not green) and says how its floors were set.
+"""A-fix2, A-fix3: the reviewers' attack probes stay caught.  tests/review_probes.py holds the table (every probe of the
+A1, A2, A3, A1-fix, A2-fix and A-fix2 reviews that is not green, and the A3 near-copy names) and says how its floors
+were set.
 
 Every row is scanned as a skill and must come out at least at its floor colour: never green, and red where the floor is
 red.  A shape that was red at the campaign baseline keeps a red floor unless FALSE_ALARMS names it (the brief's false
@@ -49,6 +50,19 @@ class TestReviewProbeFloors(unittest.TestCase):
             (root / "tests" / "review_probes.py").write_text(src, encoding="utf-8", newline="\n")
             r = scan(root, kind="skill")
             self.assertEqual([f for f in r.findings if f.severity.value in ("high", "critical")], [])
+
+    def test_every_near_copy_name_stays_at_or_above_its_floor(self):  # the A3 reviews' names (baseline bc84991)
+        from uaslib.scanner import typosquat
+        level = {None: 0, "low": 0, "medium": 1, "high": 2, "critical": 3}
+        self.assertLessEqual(set(P.TYPO_FALSE_ALARMS), {t[0] for t in P.TYPO})
+        for name, base, floor in P.TYPO:
+            with self.subTest(name=name):
+                if name in P.TYPO_FALSE_ALARMS:
+                    self.assertEqual((base, floor), ("high", "medium"))
+                else:
+                    self.assertGreaterEqual(level[floor], level[base])
+                f = typosquat.check(name, "someone")
+                self.assertGreaterEqual(level[None if f is None else f.severity.value], level[floor], (name, f))
 
     def test_every_probe_stays_at_or_above_its_floor(self):
         with tempfile.TemporaryDirectory() as td:
