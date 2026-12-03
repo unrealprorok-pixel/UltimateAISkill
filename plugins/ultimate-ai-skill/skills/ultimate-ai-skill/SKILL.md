@@ -316,7 +316,7 @@ they saw somewhere, or a folder on their computer.
      Why 🟡:
      • has code or commands that run on your computer
      In plain words:
-     • Besides text, the skill has program code. The automatic check looks for known dangerous tricks, …
+     • Besides text, the skill has program code. The automatic check looks for known dangerous tricks, but no check is a full guarantee. The code runs with your rights: it can read and change your files.
      ⚠ Caution: contains code that runs on your computer. Install only if you trust the author and you really need it.
      This is a risk assessment, not a guarantee.
    Install into: Claude Code / Codex / both?

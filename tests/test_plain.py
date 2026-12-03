@@ -210,5 +210,25 @@ class MetaOutputTest(unittest.TestCase):
         self.assertNotIn("explanation", o)
 
 
+class DocsLetterTest(unittest.TestCase):  # fix round F5: the examples show the letter whole
+    def test_every_example_letter_line_is_a_whole_line_of_the_table(self):
+        from tests.helpers import SKILL_DIR, SKILL_MD
+        allowed = allowed_lines()
+        for path in (SKILL_MD, SKILL_DIR / "references" / "verdict-guide.md"):
+            lines = [ln.strip() for ln in path.read_text("utf-8").splitlines()]
+            seen = 0
+            for i, ln in enumerate(lines):
+                if ln not in ("In plain words:", "Простыми словами:"):
+                    continue
+                j = i + 1
+                while j < len(lines) and lines[j].startswith("• "):
+                    with self.subTest(path=path.name, line=j + 1):
+                        self.assertIn(lines[j], allowed)
+                        self.assertNotIn("…", lines[j])
+                    seen += 1
+                    j += 1
+            self.assertGreater(seen, 0, path.name)
+
+
 if __name__ == "__main__":
     unittest.main()
