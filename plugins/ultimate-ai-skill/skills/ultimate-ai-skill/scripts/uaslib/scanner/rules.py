@@ -732,12 +732,30 @@ _ADDRESS_START = re.compile(r"(?:https?|ftps?|sftp|wss?|ssh|git|svn|hg|git\+(?:h
                             r":/{1,2}[^/\s]+/", re.IGNORECASE)
 _TOKEN_EDGE = re.compile(r"[\s`\"'()<>\[\]{};&|,]")
 _RUNTIME_SPAN, _RUNTIME_LINES, _RUNTIME_WORDS, _RUNTIME_MAX = 400, 8, 64, 5000
+# Follow-up 24: a token that looks like an address but stands where a command starts is a program path (a
+# folder named "https:" can hold a link to the runtime; "//" collapses to "/").  Where a command starts: after a
+# shell operator, "$(" or "<(", a backtick or "{", after a word that runs the next one, or at the start of a line
+# (after list or quote marks).  A quote right before the token is looked through.
+_COMMAND_LEAD = re.compile(r"(?:[;&|`{]|[$<]\(|(?<![\w.-])(?:then|do|else|elif|exec|sudo|doas|env|nohup|time|command"
+                           r"|builtin|eval|xargs|nice|timeout|!))[ \t]*[\"']?$")
+_LINE_LEAD = re.compile(r"[ \t]*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)?(?:>[ \t]*)*[\"']?")
+
+
+def _at_command_start(text, edge, lo):
+    """Does the token that starts at ``edge`` stand where a command starts?  Looks back at most to ``lo``."""
+    if _COMMAND_LEAD.search(text, max(lo, edge - 12), edge):
+        return True
+    nl = text.rfind("\n", lo, edge)
+    if nl < 0 and lo > 0:
+        return False  # the start of the line is out of reach
+    return _LINE_LEAD.fullmatch(text, nl + 1, edge) is not None
 
 
 def in_address(text, start, reach=300):
     """Does the word at ``start`` stand inside a web address ("https://host/x/deno")?  Only when "/" is right
-    before it and its token, found up to ``reach`` characters back, starts with scheme://host/.  A token
-    longer than that is not looked at: the word counts as a command (fail closed)."""
+    before it and its token, found up to ``reach`` characters back, starts with scheme://host/ and does not
+    stand where a command starts.  A token longer than that is not looked at: the word counts as a command
+    (fail closed)."""
     if start == 0 or text[start - 1] != "/":
         return False
     lo = max(0, start - reach)
@@ -748,7 +766,9 @@ def in_address(text, start, reach=300):
         if lo > 0:
             return False  # the start of the token is out of reach
         edge = 0
-    return _ADDRESS_START.match(text, edge, start) is not None
+    if _ADDRESS_START.match(text, edge, start) is None:
+        return False
+    return not _at_command_start(text, edge, lo)
 _DENO_SUBCOMMANDS = frozenset((
     "add", "approve-scripts", "audit", "bench", "bundle", "cache", "check", "clean", "compile", "completions",
     "coverage", "deploy", "doc", "eval", "fmt", "help", "i", "info", "init", "install", "jupyter", "lint", "lsp",
