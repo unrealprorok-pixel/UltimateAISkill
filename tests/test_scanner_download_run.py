@@ -653,6 +653,19 @@ class TestInstallScope(Base):
                 f = next(f for f in self.only(body, "medium", "UAS-PKG-016").findings if f.rule == "UAS-PKG-016")
                 self.assertIn("conda", f.message)
 
+    def test_an_install_from_an_environment_file_and_continued_lines(self):  # A-fix2: review leftovers
+        # installing what a local file lists is the medium "packages we could not determine", as "pip install -r"
+        for body in ("`micromamba install -f environment.yml`", "`conda install --file requirements.txt`"):
+            with self.subTest(body=body):
+                self.only(body, "medium", "UAS-PKG-013")
+        # a command continued over lines in a code block is one command
+        for body in ("```\nconda create -n env \\\n  -c someone tool\n```",
+                     "```\nconda install -n env \\\n  -c someone tool\n```",
+                     "```powershell\nconda install -n env `\n  -c someone tool\n```"):
+            with self.subTest(body=body):
+                self.only(body, "high", "UAS-PKG-017")
+        self.only("```\n%s \\\n  some-tool\n```" % ("np" + "x"), "high", "UAS-PKG-011")
+
     def test_conda_family_create_installs_like_install(self):
         # issue #3: "create" of conda, mamba and micromamba installs the packages it names
         for body in ("`mamba create -n env -c someone some-tool`", "`conda create -n env -c someone some-tool`",

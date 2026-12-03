@@ -336,7 +336,7 @@ def _conda_channels(a):
     return out
 
 
-def _system_install(prog, a):
+def _system_install(prog, a, head="install"):
     """"<manager> install <names>": packages of the system's package manager."""
     eco = "apt" if prog in ("apt", "apt-get") else "conda" if prog in _CONDA_FAMILY else prog
     custom = False
@@ -375,6 +375,8 @@ def _system_install(prog, a):
             s = manifests._unknown(eco, None)
             s["custom"] = True
             out.append(s)
+        elif files and head == "install" and not out:  # A-fix2: installs what the file lists (as "pip install -r")
+            out.append(manifests._unknown(eco, None))
     return out
 
 
@@ -468,7 +470,7 @@ def _specs(words):
         return (_system_install(prog, a[1:]) if head in ("install", "reinstall", "upgrade") else None), True
     if prog in ("winget", "apt-get", "apt", "choco", "scoop") or prog in _CONDA_FAMILY:
         installs = head == "install" or (head == "create" and prog in _CONDA_FAMILY)  # issue #3: conda create
-        return (_system_install(prog, a[1:]) if installs else None), True
+        return (_system_install(prog, a[1:], head) if installs else None), True
     if head == "create" and prog in ("npm", "pnpm", "yarn", "bun") or head in ("init", "innit") and prog == "npm":
         return _initializer(a[1:]), False
     if prog in ("npm", "pnpm", "bun") and head in _NPM_ADD:
@@ -566,8 +568,27 @@ def _segment(t, regions, m):
         close = t.find("`", m.start(), le)
         return t[m.start():le if close < 0 else close], True
     if regions.code_start(m.start()) is not None or _LINE_LEAD.match(before):
-        return t[m.start():le], True  # a fenced or indented code block, or a line with a prompt
+        return _continued(t, m.start(), le), True  # a fenced or indented code block, or a line with a prompt
     return t[m.start():le], False
+
+
+_CONTINUES = ("\\", "`", "^")  # a line of code that ends in one of these goes on in the next one
+
+
+def _continued(t, start, le):
+    """The command from ``start`` to ``le`` and, while its line ends in a continuation mark, the next lines (at most
+    3, _SEGMENT characters in all), with each mark and its line break read as a space (A-fix2: "conda create -n env
+    \\" and "-c someone tool" on the next line is one command)."""
+    text = t[start:le]
+    for _ in range(3):
+        body = text.rstrip(" \t\r")
+        if not body.endswith(_CONTINUES) or le >= len(t) or t[le] != "\n" or len(text) >= _SEGMENT:
+            break
+        nxt = t.find("\n", le + 1, le + 1 + _SEGMENT)
+        nxt = min(len(t), le + 1 + _SEGMENT) if nxt < 0 else nxt
+        text = body[:-1] + " " + t[le + 1:nxt]
+        le = nxt
+    return text[:_SEGMENT * 2]
 
 
 def _package_hits(t, regions):
