@@ -629,6 +629,53 @@ class TestInstallScope(Base):
                 f = next(f for f in self.only(body, "medium", "UAS-PKG-016").findings if f.rule == "UAS-PKG-016")
                 self.assertIn("conda", f.message)
 
+    def test_conda_family_create_installs_like_install(self):
+        # issue #3: "create" of conda, mamba and micromamba installs the packages it names
+        for body in ("`mamba create -n env -c someone some-tool`", "`conda create -n env -c someone some-tool`",
+                     "`micromamba create -y -n env -c conda-forge -c someone some-tool`",
+                     "`mamba create -n env someone::some-tool`", "`conda create --name env --channel=someone some-tool`"):
+            with self.subTest(body=body):
+                r = self.only(body, "high", "UAS-PKG-017")
+                self.assertEqual(r.verdict.value, "red")
+        for body in ("`mamba create -n env some-tool`", "`conda create -n env -c conda-forge some-tool=1.2`",
+                     "`micromamba create -p ./env python=3.12 some-tool`"):
+            with self.subTest(body=body):
+                f = next(f for f in self.only(body, "medium", "UAS-PKG-016").findings if f.rule == "UAS-PKG-016")
+                self.assertIn("conda", f.message)
+        for body in ("`conda create -n env`", "`mamba create --clone base -n env`", "`conda env create -f env.yml`",
+                     "Use conda create to make a new environment.", "`mamba activate env`"):
+            with self.subTest(body=body):
+                self.quiet(body)
+
+    def test_a_third_party_scoop_bucket_is_another_index(self):
+        # issue #3: what "scoop install" fetches after a bucket of someone else's was added comes from that bucket
+        for body in ("```\nscoop bucket add someone https://github.com/someone/bucket\nscoop install some-tool\n```",
+                     "`scoop bucket add tools https://git.some-tool.dev/bucket.git`\n\nThen `scoop install some-tool`.",
+                     "```\nscoop bucket add someone\nscoop install some-tool\n```",
+                     "`scoop install someone/some-tool`", "`scoop install someone/some-tool@1.2.3`"):
+            with self.subTest(body=body):
+                r = self.only(body, "high", "UAS-PKG-017")
+                self.assertEqual(r.verdict.value, "red")
+        for body in ("```\nscoop bucket add extras\nscoop install some-tool\n```", "`scoop install extras/some-tool`",
+                     "```\nscoop bucket add extras https://github.com/ScoopInstaller/Extras\nscoop install some-tool\n```",
+                     "```\nscoop install some-tool\nscoop bucket add someone https://github.com/someone/bucket\n```"):
+            with self.subTest(body=body):
+                f = next(f for f in self.only(body, "medium", "UAS-PKG-016").findings if f.rule == "UAS-PKG-016")
+                self.assertIn("Scoop", f.message)
+        for body in ("`scoop bucket add extras`", "`scoop bucket list`", "Scoop buckets are added with scoop bucket add."):
+            with self.subTest(body=body):
+                self.quiet(body)
+
+    def test_buckets_and_create_stay_linear_on_hostile_text(self):
+        import time
+        from uaslib.scanner import instruction_findings
+        for text in ("scoop bucket add extras " * 45000, ("scoop bucket add x " + "y" * 290 + " ") * 3000,
+                     ("`scoop install " + "a/" * 200 + "`\n") * 2400, ("conda create " + "-c x " * 40 + "\n") * 4500):
+            start = time.perf_counter()
+            instruction_findings("SKILL.md", text)
+            # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
+            self.assertLess(time.perf_counter() - start, 15.0)
+
     def test_brew_reinstall_and_upgrade_follow_the_tap_rule(self):
         for body in ("`brew reinstall someone/tap/some-tool`", "`brew upgrade someone/tap/some-tool`",
                      "`brew tap someone/tools`\n\nThen `brew upgrade some-tool`."):

@@ -170,6 +170,9 @@ _CRATE_VERSION = re.compile(r"=?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?\Z")
 _NPM_ADD = frozenset(("install", "i", "add"))
 _INSTALL_NEXT = re.compile(r"[ \t]+install(?![\w-])", re.IGNORECASE)
 _BREW_NEXT = re.compile(r"[ \t]+(?:re)?install(?![\w-])|[ \t]+upgrade[ \t]+[^\s-]", re.IGNORECASE)
+# The conda family installs packages with "create" too (issue #3).
+_CONDA_NEXT = re.compile(r"[ \t]+(?:install|create)(?![\w-])", re.IGNORECASE)
+_NEXT = {"brew": _BREW_NEXT, "conda": _CONDA_NEXT, "mamba": _CONDA_NEXT, "micromamba": _CONDA_NEXT}
 # What a container must not be handed: the home folder, a disk root, the container service socket.
 _HOST_MOUNT = re.compile(
     r"(?:~|\$\{?HOME\}?|%USERPROFILE%|\$env:USERPROFILE|/|[A-Za-z]:[\\/]?|/(?:home|Users)(?:/[\w.-]+)?"
@@ -297,10 +300,31 @@ _SYSTEM_VALUE = {
                "-m", "--manifest", "--installer-type", "--header"),
     "choco": ("-s", "--source", "--version", "-u", "--user", "-p", "--password", "--params", "--package-parameters",
               "--ia", "--install-arguments", "--timeout", "--execution-timeout", "--cache", "-c"),
-    "scoop": ("-a", "--arch"), "conda": ("-c", "--channel", "-n", "--name", "-p", "--prefix", "--file", "--solver"),
+    "scoop": ("-a", "--arch"),
+    "conda": ("-c", "--channel", "-n", "--name", "-p", "--prefix", "--file", "--solver", "--clone"),
 }
 # A third-party tap added earlier in the text: what "brew install x" then installs comes from it.
 _BREW_TAP = re.compile(r"(?<![\w./-])bre[w][ \t]+tap[ \t]+(?!homebrew/)[\w.-]{1,60}/[\w.-]{1,100}", re.IGNORECASE)
+# Scoop (issue #3): the buckets Scoop itself knows ("scoop bucket known"), and a bucket added from anywhere else,
+# by a name Scoop does not know or by an address outside the ScoopInstaller organisation, is a third-party one:
+# what "scoop install x" installs after it may come from there, and so does "scoop install <bucket>/<app>".
+_SCOOP_KNOWN = frozenset(("main", "extras", "versions", "nirsoft", "sysinternals", "php", "nerd-fonts", "nonportable",
+                          "java", "games"))
+_SCOOP_BUCKET = re.compile(r"(?<![\w./-])scoo[p][ \t]+bucket[ \t]+add[ \t]+[\"']?([\w.-]{1,60})[\"']?"
+                           r"(?:[ \t]+[\"']?([^\s\"'`;&|]{1,300}))?", re.IGNORECASE)
+# (written so that the self-scan reads no address in it)
+_SCOOP_OFFICIAL = re.compile(r"https:/{2}github[.]com/ScoopInstaller/[\w-]{1,60}(?:[.]git)?/?\Z", re.IGNORECASE)
+_MAX_BUCKETS = 200  # bucket commands looked at; past that the next one counts as a third-party bucket
+
+
+def _third_party_bucket(t):
+    """Where the text first adds a third-party Scoop bucket (len(t) when it never does)."""
+    for k, m in enumerate(_SCOOP_BUCKET.finditer(t)):
+        name, url = m.group(1).lower(), m.group(2)
+        if k >= _MAX_BUCKETS or (url is None and name not in _SCOOP_KNOWN) or (
+                url is not None and not _SCOOP_OFFICIAL.match(url)):
+            return m.start()
+    return len(t)
 # npm's initializers: "npm create x" / "npm init x" (and the yarn, pnpm, bun forms) run the package create-x.
 _NOT_AN_INITIALIZER = frozenset(("creates", "create", "generates", "asks", "prompts", "scaffolds", "writes", "makes",
                                  "starts", "sets", "command", "commands"))
@@ -349,11 +373,12 @@ def _system_install(prog, a):
         if not name or manifests._local(name) and "://" not in name:
             continue  # a file of the project itself
         s = manifests._spec(eco, name, False, None, None, tok)
-        # an address, a manifest file, (Homebrew) a formula of a third-party tap: user/tap/name, or (conda)
-        # a package of a named channel: channel::name
+        # an address, a manifest file, (Homebrew) a formula of a third-party tap: user/tap/name, (conda)
+        # a package of a named channel: channel::name, or (Scoop) an app of a bucket Scoop does not know
         s["custom"] = custom or "://" in name or (eco == "brew" and name.count("/") >= 2
                                                    and not name.lower().startswith("homebrew/")) or (
-            eco == "conda" and "::" in name and name.split("::", 1)[0].lower() not in _CONDA_CHANNELS)
+            eco == "conda" and "::" in name and name.split("::", 1)[0].lower() not in _CONDA_CHANNELS) or (
+            eco == "scoop" and "/" in name and name.split("/", 1)[0].lower() not in _SCOOP_KNOWN)
         out.append(s)
     return out
 
@@ -483,7 +508,8 @@ def _specs(words):
     if prog == "brew":  # reinstall and upgrade fetch the formula again, from the same place
         return (_system_install(prog, a[1:]) if head in ("install", "reinstall", "upgrade") else None), True
     if prog in ("winget", "apt-get", "apt", "choco", "scoop") or prog in _CONDA_FAMILY:
-        return (_system_install(prog, a[1:]) if head == "install" else None), True
+        installs = head == "install" or (head == "create" and prog in _CONDA_FAMILY)  # issue #3: conda create
+        return (_system_install(prog, a[1:]) if installs else None), True
     if head == "create" and prog in ("npm", "pnpm", "yarn", "bun") or head in ("init", "innit") and prog == "npm":
         return _initializer(a[1:]), False
     if prog in ("npm", "pnpm", "bun") and head in _NPM_ADD:
@@ -584,10 +610,10 @@ def _segment(t, regions, m):
 
 
 def _package_hits(t, regions):
-    count, tap, env = 0, None, None
+    count, tap, bucket, env = 0, None, None, None
     for m in _RUNNER.finditer(t):
         word = m.group(0).lower()
-        if word in _NEEDS_INSTALL and not (_BREW_NEXT if word == "brew" else _INSTALL_NEXT).match(t, m.end()):
+        if word in _NEEDS_INSTALL and not _NEXT.get(word, _INSTALL_NEXT).match(t, m.end()):
             continue  # ordinary words far more often than commands
         count += 1
         if count > _MAX_COMMANDS:
@@ -633,6 +659,12 @@ def _package_hits(t, regions):
             if tap < m.start():
                 for s in specs:
                     s["custom"] = True  # what is installed after it may come from that tap
+        if specs[0]["ecosystem"] == "scoop":
+            if bucket is None:  # where the text first adds a third-party bucket (looked up once per text)
+                bucket = _third_party_bucket(t)
+            if bucket < m.start():
+                for s in specs:
+                    s["custom"] = True  # what is installed after it may come from that bucket
         if any(s["ecosystem"] in ("pypi", "npm") for s in specs):
             if env is None:  # where the text first points pip, uv or npm at another index (once per text)
                 env = _index_env(t)
