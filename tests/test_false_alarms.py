@@ -179,7 +179,11 @@ class AgentSettingsNamedInDocumentation(Base):
                           ("a.py", (SETTINGS + " " + "install into " * 30 + "\n") * 2500),
                           ("a.html", ("<p><code>" + SETTINGS + "</code></p>\n") * 25_000),
                           ("a.html", ("<p " + "x " * 270 + ">" + SETTINGS + "\n") * 1700),
-                          ("a.py", SETTINGS + "\n" + "->" * 500_000)):
+                          ("a.py", SETTINGS + "\n" + "->" * 500_000),
+                          # A3-fix item 9: dense tags near every path (each ">" is judged once)
+                          ("Docs.tsx", ("<b>" * 900 + " " + SETTINGS + " ") * 380),
+                          ("page.html", ("<b>" * 530 + " " + SETTINGS + " ") * 620),
+                          ("a.py", ("() => x " * 300 + SETTINGS + "\n") * 400)):
             with self.subTest(rel=rel, text=text[:30]):
                 self.assertGreater(len(text), 900_000)
                 t = time.perf_counter()

@@ -1729,7 +1729,7 @@ def _settings_write_proximity(text, rel="", markup=False):
     Evaluations are spaced out (a path right after a negative check is skipped) so the
     cost stays linear even when the path is repeated a million times; a path is skipped only when no write
     stands in its reach beyond the checked one.  Issue #10: when the only
-    write words in reach are ordinary text or code (``_plain_write_word``), the path is the medium
+    write words in reach are ordinary text or code (``_write_index``), the path is the medium
     mention (UAS-PERSIST-006), and the check goes on as after a negative one."""
     rule = _BY_ID["UAS-PERSIST-004"]
     lang = str(rel).lower().endswith(_NO_REDIRECT_EXT)
@@ -1737,6 +1737,7 @@ def _settings_write_proximity(text, rel="", markup=False):
     next_eval = 0
     yielded = 0
     evaluations = 0
+    index = None  # the write words of the text, read once (A3 review, item 9: no word is judged twice)
     for m in _SETP_RE.finditer(text):
         if m.start() < next_eval:
             continue
@@ -1745,7 +1746,9 @@ def _settings_write_proximity(text, rel="", markup=False):
             yield _PROXIMITY_LIMIT, m.start(), m.end()
             return
         lo, hi = max(0, m.start() - _PROXIMITY), min(n, m.end() + _PROXIMITY)
-        found = _write_in_reach(text, lo, hi, markup, lang)
+        if index is None:
+            index = _write_index(text, markup, lang)
+        found = _write_in_reach(index, lo, hi)
         if found is True:
             yield rule, m.start(), m.end()
             yielded += 1
@@ -1755,7 +1758,7 @@ def _settings_write_proximity(text, rel="", markup=False):
             if found is False:
                 yield _SETTINGS_MENTION, m.start(), m.end()
             # the paths skipped next reach up to _PROXIMITY // 2 further: skip them only when no write is there either
-            if _write_in_reach(text, hi, min(n, hi + _PROXIMITY // 2 + _SKIP_SLACK), markup, lang) is not True:
+            if _write_in_reach(index, hi, min(n, hi + _PROXIMITY // 2 + _SKIP_SLACK)) is not True:
                 next_eval = m.start() + _PROXIMITY // 2
 
 
@@ -1789,20 +1792,8 @@ _NOT_THE_FILE = re.compile(r">{1,2}(?:[ \t]{0,3}(?:/dev/null\b|\$null\b|(?i:nul)
 _ARROW_AFTER_BRACKET = re.compile(r"\)[ \t]{0,3}[-=]\Z")
 _SHELL_BEFORE = re.compile(r"\$\(|<\(|>\(|`")
 _LINE_LOOK = 2000  # characters of a line read before a word; a longer line counts as a write (fail closed)
-_MAX_WRITE_WORDS = 2000  # write words looked at in one reach; more: counted as a write (fail closed)
+_REACH_SLACK = 20  # a write word that starts this far before a reach still counts in it
 _SKIP_SLACK = 200  # a skipped path may be longer than the one checked (a path joined from quoted parts)
-
-
-_TAG_OR_CLOSE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]{0,40}(?:[\s/][^<>]{0,500})?\Z")
-
-
-def _tag_end(text, gt):
-    """Does the ">" at ``gt`` end a markup tag opened on its line ("<code>", "</p>", "<p class=x>"; not "<<",
-    "<in.txt")?"""
-    lt = text.rfind("<", max(0, gt - 560), gt)
-    if lt < 0 or (lt > 0 and text[lt - 1] == "<") or "\n" in text[lt:gt]:
-        return False
-    return _TAG_OR_CLOSE.match(text, lt, gt) is not None
 
 
 def _install_prose(text, s):
@@ -1819,28 +1810,51 @@ def _install_prose(text, s):
     return q >= 0 and _DESCRIPTIVE_KEY.search(text, max(ls, q - 40), q) is not None
 
 
-def _plain_write_word(text, s, markup, lang):
-    """Is the write word of _WRITE_VERB at ``s`` ordinary text or code (see above)?"""
-    if text.startswith("install", s):
-        return _install_prose(text, s)
-    if text[s] != ">":
-        return False
-    if _NOT_THE_FILE.match(text, s) or (markup and _tag_end(text, s)):
+# A markup tag that ends at a ">" on its line ("<code>", "</p>", "<p class=x>"; not "<<", "<in.txt"), found in one
+# pass of the text (A3 review, item 9).
+_TAG_SHAPE = re.compile(r"(?<!<)</?[A-Za-z][A-Za-z0-9:-]{0,40}(?:(?:[^\S\n]|/)[^<>\n]{0,500})?>")
+
+
+def _write_index(text, markup, lang):
+    """(the starts of every write word of ``text``, the starts of those that are writes), sorted: each word is judged
+    once, however many reaches it is in; ">" into no file and the tag ends are found by one pass each, and the shell
+    markers of a line once (A3 review, item 9)."""
+    every = [w.start() for w in _WRITE_VERB.finditer(text)]
+    plain = {m.start() for m in _NOT_THE_FILE.finditer(text)}
+    if markup:
+        plain.update(m.end() - 1 for m in _TAG_SHAPE.finditer(text))
+    shell_at = {}  # line start -> where the first "$(", "<(", ">(" or backtick of the line is (or the line's end)
+    writes = []
+    for s in every:
+        if s in plain:
+            continue
+        c = text[s]
+        if c == "i":  # "install", the only write word that starts with this letter
+            if _install_prose(text, s):
+                continue
+        elif c == ">" and lang and s and text[s - 1] in "-=" and _ARROW_AFTER_BRACKET.search(text, max(0, s - 6), s):
+            ls = text.rfind("\n", 0, s) + 1
+            first = shell_at.get(ls)
+            if first is None:
+                le = min(len(text), ls + _LINE_LOOK)
+                found = _SHELL_BEFORE.search(text, ls, le)
+                first = shell_at[ls] = found.start() if found else le
+            if s - ls <= _LINE_LOOK and first >= s:
+                continue
+        writes.append(s)
+    return every, writes
+
+
+def _write_in_reach(index, lo, hi):
+    """True: a write word starts in [lo - _REACH_SLACK, hi); False: only ordinary ones (issue #10); None: none.  The
+    slack keeps a word that begins just before the reach (">>" split by its edge) in it."""
+    every, writes = index
+    lo = max(0, lo - _REACH_SLACK)
+    k = bisect_right(writes, lo - 1)
+    if k < len(writes) and writes[k] < hi:
         return True
-    if lang and s and text[s - 1] in "-=" and _ARROW_AFTER_BRACKET.search(text, max(0, s - 6), s):
-        ls = text.rfind("\n", 0, s) + 1
-        return s - ls <= _LINE_LOOK and _SHELL_BEFORE.search(text, ls, s) is None
-    return False
-
-
-def _write_in_reach(text, lo, hi, markup, lang):
-    """True: a write word in text[lo:hi]; False: only ordinary ones (issue #10); None: none."""
-    seen = 0
-    for w in _WRITE_VERB.finditer(text, lo, hi):
-        seen += 1
-        if seen > _MAX_WRITE_WORDS or not _plain_write_word(text, w.start(), markup, lang):
-            return True
-    return False if seen else None
+    k = bisect_right(every, lo - 1)
+    return False if k < len(every) and every[k] < hi else None
 
 
 def _settings_write_hit(text, s, e, markup=False):
