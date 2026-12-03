@@ -69,8 +69,9 @@ def _malicious(findings) -> bool:
 # UAS-EXEC-010 (A1 review): a runtime name with an address in a sentence may be a link; we cannot tell either.
 # UAS-PKG-021 (A2 review, item 4; R40): another package index named in a form that may not apply to every install
 # (one scope, a loopback host, a tap or bucket line, an example): a caution, not the second leg of a red.
+# UAS-PERSIST-012 (A-fix2): a crontab install named in a sentence, not on a command line; we cannot tell either.
 NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-PERSIST-010",
-                               "UAS-PERSIST-011", "UAS-EXEC-010", "UAS-PKG-021"})
+                               "UAS-PERSIST-011", "UAS-EXEC-010", "UAS-PKG-021", "UAS-PERSIST-012"})
 
 
 def corroborating_findings(findings) -> list:

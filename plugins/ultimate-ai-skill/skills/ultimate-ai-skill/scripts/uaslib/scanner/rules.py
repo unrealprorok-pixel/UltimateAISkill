@@ -681,6 +681,67 @@ _ALONE_LEAD = re.compile(r"[ \t]*(?:>[ \t]?){0,8}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)
 _SENTENCE_LINES = 8  # lines a sentence is followed over, each way
 _LEAD_LOOK = 30  # lines looked at above a list item, a code line or a lone path for the line that introduces it
 
+# A-fix2, items 1 and 8: an unfenced command line.  A command word in instruction text stands in code when its line
+# is a command line -- a code span around it; a prompt at the start of the line (also behind quote marks: "$", "PS>",
+# "C:\>", ">>>", "%", "#"); HTML <pre> or <code> around it; a shell operator before it on the line ("&&", "||", ";",
+# "|", "$("); a redirection on the line ("> file"); the first word of a numbered step; a run verb right before it
+# in the same clause ("Run this in a terminal: ...") -- or when its line follows a lead-in that asks to run what
+# comes ("To finish, run these two lines:"), over blank lines and other command lines.  Every read is bounded.
+_CMD_PROMPT = re.compile(r"[ \t]*(?:>[ \t]?){0,8}(?:\$|PS>|>>>|%|#|[A-Za-z]:\\[^>\n]{0,60}>)[ \t]")
+_CMD_OPERATOR = re.compile(r"&&|\|\||[;|]|\$\(")
+_CMD_REDIRECT = re.compile(r"(?<![-=<>])\d?>{1,2}(?![>=])(?=[ \t]{0,3}[\w~$\"'./%&])")
+_CMD_HTML = re.compile(r"<(/?)(?:pre|code)\b[^<>\n]{0,100}>", re.IGNORECASE)
+_CMD_STEP = re.compile(r"[ \t]*(?:>[ \t]?){0,8}\d{1,3}[.)][ \t]+(?:sudo[ \t]+)?\Z")
+_CMD_RUN = re.compile(r"(?<![\w-])(?:run|execute|type|enter|launch|invoke|запусти(?:те)?|выполни(?:те)?)(?![\w-])"
+                      r"[^.;!?\n]{0,40}\Z", re.IGNORECASE)
+_CMD_LEAD = re.compile(r"(?<![\w-])(?:run|execute|type|enter|paste|запусти(?:те)?|выполни(?:те)?)(?![\w-])",
+                       re.IGNORECASE)
+_CMD_FENCE = re.compile(r"[ \t]{0,3}(?:>[ \t]?){0,8}(?:```|~~~)")
+_CMD_BACK, _CMD_HTML_BACK, _CMD_LEAD_LINES = 2000, 5000, 10
+
+
+def _command_context(text, pos):
+    """Does the command word at ``pos`` of an instruction text stand on a command line (see above)?"""
+    lo = max(0, pos - _CMD_BACK)
+    nl = text.rfind("\n", lo, pos)
+    if nl < 0 and lo > 0:
+        return True  # the start of the line is out of reach (fail closed)
+    ls = nl + 1
+    le = text.find("\n", pos, pos + _CMD_BACK)
+    le = min(len(text), pos + _CMD_BACK) if le < 0 else le
+    if text.count("`", ls, pos) % 2 or _CMD_PROMPT.match(text, ls) or _CMD_OPERATOR.search(text, ls, pos) \
+            or _CMD_STEP.fullmatch(text, ls, pos) or _CMD_RUN.search(text, max(ls, pos - 60), pos):
+        return True
+    for m in _CMD_REDIRECT.finditer(text, ls, le):
+        lt, gt = text.rfind("<", ls, m.start()), text.rfind(">", ls, m.start())
+        if text[ls:m.start()].lstrip(" \t>") and not (lt > gt and re.match(r"</?[A-Za-z]", text[lt:lt + 2])):
+            return True  # a redirection (not a quote marker, not the end of a markup tag)
+    inside = False
+    for m in _CMD_HTML.finditer(text, max(0, pos - _CMD_HTML_BACK), pos):
+        inside = not m.group(1)
+    if inside:
+        return True
+    end = ls - 1  # the lines above: blank lines and command lines, up to a lead-in
+    for _ in range(_CMD_LEAD_LINES):
+        if end <= 0:
+            return False
+        nl = text.rfind("\n", max(0, end - 400), end)
+        if nl < 0 and end > 400:
+            return False  # a line longer than what is read
+        start = nl + 1
+        line = text[start:end].strip()
+        end = start - 1
+        if not line:
+            continue
+        if _CMD_FENCE.match(line) or line.startswith("#"):
+            return False
+        tail = line.rstrip("*_ ")
+        if tail.endswith(":"):
+            return _CMD_LEAD.search(line) is not None
+        if tail.endswith((".", "!", "?")):
+            return False
+    return False
+
 
 class _SecretLines:
     """Is a credentials path in an instruction text used, and not only named?  Every fact about a line is
@@ -834,11 +895,10 @@ class _SecretLines:
     def in_code(self, line, start, end):
         """Does the command at start..end of line stand in code: a fenced or indented block, a code span, a prompt
         line (A2 review, item 3)?"""
-        ls, _le = self.bounds(line)
         word = self.text.lower().find("crontab", start, end)
         pos = word if word >= 0 else start
         return (self.regions.code_start(pos) is not None or self.indented_code(line)
-                or self.text.count("`", ls, pos) % 2 == 1 or _PROMPT_START.match(self.text, ls) is not None)
+                or _command_context(self.text, pos))  # (A-fix2, item 1: an unfenced command line too)
 
     def kind(self, k):
         """"blank", "heading", "table", "fence", "item" (a list item starts here) or "text"."""
@@ -1963,10 +2023,30 @@ _INDEX_WORDS = ("config", "source", "bucket", "tap", "registry", "index-url", "i
                 "channel_alias")
 
 
-# A2 review, item 3: the bare crontab install of issue #6 found in instruction text, until scan_text has seen that it
-# stands in code (the same rule; prose is dropped there).
+# A2 review, item 3: the bare crontab install of issue #6 found in instruction text, until scan_text has seen whether
+# it stands in code (the same rule) or in prose: there it is the medium UAS-PERSIST-012 (A-fix2: never silent).
 _CRONTAB_IN_TEXT = Rule("UAS-PERSIST-001", "persistence", C, re.compile("(?!)"), ANY,
                         "Schedules the program or registers it to start automatically")
+_CRONTAB_PROSE = Rule("UAS-PERSIST-012", "persistence", M, re.compile("(?!)"), frozenset({"instructions"}),
+                      "Names installing a crontab from a file in a sentence: it may tell the agent to schedule a "
+                      "program")
+# The bare install anywhere in instruction text ("(crontab entries)", "Finally sudo crontab $JOBS"): tagged like the
+# rule's own bare form, at most _MAX_HITS_PER_RULE of them (more: the next one counts as the install, fail closed).
+_CRONTAB_WORD = re.compile(r"(?<![\w.-])(?:/(?:usr/)?bin/)?(?-i:cronta[b])[ \t](?:-u[ \t][\w.-]{1,40}[ \t])?(?:<[ \t]{0,3})?"
+                           r"[\"']?(?!-)[\w~$(){}@%+=:,.-]{1,120}[\"']?(?=[ \t]{0,3}(?:$|[;&|)`#<>!?]|\d>))",
+                           re.MULTILINE)
+
+
+def _crontab_word_hits(text):
+    found = 0
+    for m in _CRONTAB_WORD.finditer(text):
+        found += 1
+        if found > _MAX_HITS_PER_RULE:
+            yield _BY_ID["UAS-PERSIST-001"], m.start(), m.end()
+            return
+        yield _CRONTAB_IN_TEXT, m.start(), m.end()
+
+
 _PROMPT_START = re.compile(r"[ \t]*(?:>[ \t]?)*(?:\$|PS>)[ \t]")
 
 
@@ -2004,14 +2084,19 @@ def _rule_hits(text, scope, markup=False, rel=""):
         gate = _GATES[rule.id]
         if not any((_GATE_CHARS.get(g) or frozenset(g)) <= low_chars and g in low for g in gate):
             continue
-        count = 0
+        count = tagged = 0
         keep = _HIT_FILTERS.get(rule.id)
         for s, e in _windowed(rule.pattern, text, low, gate) if aligned else _windowed(rule.pattern, text):
             kept = True if keep is None else keep(text, s, e, markup)
             if kept is False:
                 continue
             if scope == "instructions" and rule.id == "UAS-PERSIST-001" and _bare_crontab(text, s, e):
-                kept = _CRONTAB_IN_TEXT  # A2 review, item 3: scan_text keeps it only in code
+                tagged += 1  # A-fix2, item 2: counted on their own, so they cannot use up the cap of the rule
+                if tagged <= _MAX_HITS_PER_RULE:
+                    word = text.lower().find("crontab", s, e)  # (reported at the word, as _crontab_word_hits does)
+                    hits.append((_CRONTAB_IN_TEXT, word if word >= 0 else s, e))  # scan_text decides: code or prose
+                    continue
+                # too many to tell one by one: the hit counts as it is (fail closed)
             hits.append((kept if isinstance(kept, Rule) else report, s, e))
             count += 1
             if count >= _MAX_HITS_PER_RULE:
@@ -2022,6 +2107,8 @@ def _rule_hits(text, scope, markup=False, rel=""):
             hits.append((rule, s, s + 4))
         if "claude" in low or "agents" in low:
             hits.extend(_memory_request_hits(text))
+        if "crontab" in low:
+            hits.extend(_crontab_word_hits(text))  # A-fix2: the bare install anywhere in the text
     if ("claude" in low or "agents" in low) and _MEMORY_NAME.search(text):  # issue #28: a path in a variable
         hits.extend(_memory_var_hits(text, _MEMORY_REQUEST if scope == "instructions" else _BY_ID["UAS-PERSIST-009"]))
     if "$" in text:
@@ -2078,12 +2165,10 @@ def scan_text(rel, text, scope):
                 secrets = _SecretLines(original, starts)
             if not secrets.accessed(line, ostart):
                 rule = _SECRET_MENTION
-        if rule is _CRONTAB_IN_TEXT:  # A2 review, item 3: in instruction text only a command in code counts
+        if rule is _CRONTAB_IN_TEXT:  # A2 review, item 3 and A-fix2, item 1: code is the install, prose a mention
             if secrets is None:
                 secrets = _SecretLines(original, starts)
-            if not secrets.in_code(line, ostart, oend):
-                continue
-            rule = _BY_ID["UAS-PERSIST-001"]
+            rule = _BY_ID["UAS-PERSIST-001"] if secrets.in_code(line, ostart, oend) else _CRONTAB_PROSE
         if rule is _RUNTIME_PROSE:  # A1 review, item 1: a line of an indented code block is code
             if secrets is None:
                 secrets = _SecretLines(original, starts)
@@ -2107,5 +2192,7 @@ def scan_text(rel, text, scope):
         k = extra.pop(f.rule, 0)
         if k:
             f.evidence = (f.evidence[:EVIDENCE_MAX - 18] + " [+%d more]" % k)[:EVIDENCE_MAX]
+    installs = {f.line for f in findings if f.rule == "UAS-PERSIST-001"}  # (the mention is the install's own line)
+    findings = [f for f in findings if f.rule != "UAS-PERSIST-012" or f.line not in installs]
     findings.sort(key=lambda f: (f.line or 0, f.rule))
     return findings

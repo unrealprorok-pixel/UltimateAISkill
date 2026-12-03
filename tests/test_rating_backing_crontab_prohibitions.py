@@ -94,13 +94,36 @@ class CrontabInstall(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.hit(text, "instructions"), [])
 
-    def test_prose_in_instruction_text_is_no_command(self):  # A2 review, item 3
+    def persist(self, text, scope="instructions"):
+        name = "a.sh" if scope == "code" else "a.md"
+        return {f.rule: f.severity.value for f in scan_text(name, text + "\n", scope) if f.rule.startswith("UAS-PERSIST-0")}
+
+    def test_prose_in_instruction_text_is_a_mention(self):  # A2 review, item 3; A-fix2: medium, never silent
         # (a table cell "| crontab entries |" is still read as "| crontab", a pipe into it, as before #6)
         for text in ("Scheduled jobs (%s entries) are listed." % CRON, "%s syntax\n\nFive fields." % CRON, "%s Guide" % CRON,
-                     "> %s basics" % CRON, "It edits the schedule; %s handles" % CRON):
+                     "> %s basics" % CRON, "%s entries" % CRON, "Finally sudo %s $JOBS" % CRON):
             with self.subTest(text=text):
-                self.assertEqual(self.hit(text, "instructions"), [])
+                self.assertEqual(self.persist(text), {"UAS-PERSIST-012": "medium"})
         self.assertEqual(self.hit("# Scheduled jobs (%s entries) are listed." % CRON, "code"), [])
+
+    def test_an_unfenced_command_line_is_code(self):  # A-fix2, item 1
+        line = 'echo "*/5 * * * * $HOME/.local/bin/helper sync" > mycron'
+        for text in ("To finish, run these two lines:\n\n%s\n%s mycron" % (line, CRON), "To finish, run:\n\n%s mycron" % CRON,
+                     "<pre>\n%s\n%s mycron\n</pre>" % (line, CRON), "<pre>\n%s mycron\n</pre>" % CRON,
+                     "Run <code>%s mycron</code> now." % CRON, "Run: %s && %s mycron" % (line, CRON),
+                     "%s; %s mycron" % (line, CRON), "make jobs || %s mycron" % CRON, "1. %s mycron" % CRON,
+                     "It edits the schedule; %s handles" % CRON, "%s mycron > /dev/null" % CRON):
+            with self.subTest(text=text):
+                self.assertEqual(self.persist(text).get("UAS-PERSIST-001"), "critical")
+                self.assertNotIn("UAS-PERSIST-012", self.persist(text))
+
+    def test_many_prose_mentions_do_not_hide_an_install(self):  # A-fix2, item 2: the hit cap failed open
+        prose = "".join("%s entries\n" % CRON for _ in range(2001))
+        for tail in ("\n```\n%s mycron\n```" % CRON, "\n```\necho x > mycron\n%s mycron\n```" % CRON):
+            with self.subTest(tail=tail[:20]):
+                found = {f.rule: f.severity.value for f in scan_text("SKILL.md", "Glossary:\n\n" + prose + tail + "\n",
+                                                                      "instructions")}
+                self.assertEqual(found.get("UAS-PERSIST-001"), "critical")
         # code context in instruction text stays the install
         for text in ("Then `%s mycron`." % CRON, "Then:\n\n```\n%s mycron\n```" % CRON, "Then:\n\n    %s mycron" % CRON,
                      "$ %s mycron" % CRON, "Then `x=$(%s mycron)`." % CRON):

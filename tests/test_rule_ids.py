@@ -101,6 +101,9 @@ class RuleIdUniquenessTest(unittest.TestCase):
         from uaslib.verdict import NON_CORROBORATING
         self.assertIn("UAS-PKG-021", NON_CORROBORATING)
         self.assertNotIn("UAS-PKG-020", NON_CORROBORATING)
+        # A-fix2: a crontab install named in a sentence is medium and never backs a rating either
+        self.assertEqual(set(found["UAS-PERSIST-012"]), {"medium"})
+        self.assertIn("UAS-PERSIST-012", NON_CORROBORATING)
         # A1 review, item 1: a runtime name with an address in prose is medium; the command stays critical
         self.assertEqual(set(found["UAS-EXEC-010"]), {"medium"})
         self.assertEqual(set(found["UAS-EXEC-006"]), {"critical"})
