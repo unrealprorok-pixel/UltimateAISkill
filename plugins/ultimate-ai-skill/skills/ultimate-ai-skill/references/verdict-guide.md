@@ -419,7 +419,7 @@ caution, not as an attack:
   like a host name but is not in a link, an address or a download command (RU: «имя поля в коде 1С,
   похожее на адрес сайта»).
 - `UAS-AGENT-008` (`agent_instructions`): also an order to switch off confirmations that its own sentence
-  makes the user's choice ("only if the user says so", "when the user passes --yes"; RU: «только по слову
+  makes the user's choice ("only if the user says so", "when the user passes a yes option"; RU: «только по слову
   пользователя»); without such a condition the order stays 🔴 (`UAS-AGENT-004`).
 - `UAS-PKG-013` (`packages`): also an initializer of `npm init` named by a plain word in a sentence that
   does not tell to run it: the word may be a package or an ordinary word (RU: «не понять, пакет это или
