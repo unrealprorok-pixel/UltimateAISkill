@@ -268,7 +268,9 @@ class TyposquatTest(unittest.TestCase):
     def test_ascii_lookalikes_stay_near_copies(self):
         names, brands = load_popular()
         for name in ("c0d3-review", "rncp-builder", "vveb-design-guidelines", "hyperframes-c1l", "hyperframes-cIi",
-                     "c0dex", "theme-fact0ry", "wr1ting-plans", "c1aude-codes"):
+                     "c0dex", "theme-fact0ry", "wr1ting-plans", "c1aude-codes",
+                     # second review: "cl" of the popular name read as "d", and more digits
+                     "hyperframes-di", "agent-5d1-dev", "fr0ntend-de5ign"):
             with self.subTest(name=name):
                 f = check(name, "x", names, brands)
                 self.assertIsNotNone(f, name)
