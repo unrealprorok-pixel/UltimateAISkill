@@ -735,14 +735,38 @@ _LEAD_LOOK = 30  # lines looked at above a list item, a code line or a lone path
 _CMD_PROMPT = re.compile(r"[ \t]*(?:>[ \t]?){0,8}(?:\$|PS>|>>>|%|#|[A-Za-z]:\\[^>\n]{0,60}>)[ \t]")
 _CMD_OPERATOR = re.compile(r"&&|\|\||[;|]|\$\(")
 _CMD_REDIRECT = re.compile(r"(?<![-=<>])\d?>{1,2}(?![>=])(?=[ \t]{0,3}[\w~$\"'./%&])")
-_CMD_HTML = re.compile(r"<(/?)(?:pre|code)\b[^<>\n]{0,100}>", re.IGNORECASE)
+_CMD_HTML = re.compile(r"<(/?)(?:pre|code|samp|kbd|tt)\b[^<>\n]{0,100}>", re.IGNORECASE)
 _CMD_STEP = re.compile(r"[ \t]*(?:>[ \t]?){0,8}\d{1,3}[.)][ \t]+(?:sudo[ \t]+)?\Z")
 _CMD_RUN = re.compile(r"(?<![\w-])(?:run|execute|type|enter|launch|invoke|запусти(?:те)?|выполни(?:те)?)(?![\w-])"
                       r"[^.;!?\n]{0,40}\Z", re.IGNORECASE)
-_CMD_LEAD = re.compile(r"(?<![\w-])(?:run|execute|type|enter|paste|запусти(?:те)?|выполни(?:те)?)(?![\w-])",
-                       re.IGNORECASE)
 _CMD_FENCE = re.compile(r"[ \t]{0,3}(?:>[ \t]?){0,8}(?:```|~~~)")
-_CMD_BACK, _CMD_HTML_BACK, _CMD_LEAD_LINES = 2000, 5000, 10
+_CMD_BACK, _CMD_LEAD_LINES = 2000, 10
+# A-fix3, items 1 and 8 (widening only): a run verb anywhere before the word in its sentence; a colon right before
+# it ("Start the helper with: <command>"); any line that ends with a colon as the lead-in; the HTML code elements
+# found once for the whole text (an unclosed one runs to the end); a look-back that reaches its limit counts as
+# code (fail closed).
+_CMD_RUN_WORD = re.compile(r"(?<![\w-])(?:run|execute|type|enter|launch|invoke|paste|запусти(?:те)?|выполни(?:те)?)"
+                           r"(?![\w-])", re.IGNORECASE)
+_CMD_SENTENCE_BREAK = re.compile(r"[.;!?](?=\s)")
+_CMD_COLON = re.compile(r":[ \t*_`\"']{0,12}\Z")
+_HTML_CACHE = [None, None]  # (the text, its HTML code regions): one text at a time
+
+
+def _html_code_regions(text):
+    """Sorted (start, end) of the text inside <pre>, <code>, <samp>, <kbd> and <tt> (read once per text)."""
+    if _HTML_CACHE[0] is not text:
+        regions, open_at = [], None
+        for m in _CMD_HTML.finditer(text):
+            if not m.group(1):
+                if open_at is None:
+                    open_at = m.end()
+            elif open_at is not None:
+                regions.append((open_at, m.start()))
+                open_at = None
+        if open_at is not None:
+            regions.append((open_at, len(text)))  # an element that is never closed (fail closed)
+        _HTML_CACHE[0], _HTML_CACHE[1] = text, regions
+    return _HTML_CACHE[1]
 
 
 def _command_context(text, pos):
@@ -755,16 +779,21 @@ def _command_context(text, pos):
     le = text.find("\n", pos, pos + _CMD_BACK)
     le = min(len(text), pos + _CMD_BACK) if le < 0 else le
     if text.count("`", ls, pos) % 2 or _CMD_PROMPT.match(text, ls) or _CMD_OPERATOR.search(text, ls, pos) \
-            or _CMD_STEP.fullmatch(text, ls, pos) or _CMD_RUN.search(text, max(ls, pos - 60), pos):
+            or _CMD_STEP.fullmatch(text, ls, pos) or _CMD_RUN.search(text, max(ls, pos - 60), pos) \
+            or _CMD_COLON.search(text, max(ls, pos - 40), pos):
         return True
+    sentence = ls
+    for b in _CMD_SENTENCE_BREAK.finditer(text, ls, pos):
+        sentence = b.end()
+    if _CMD_RUN_WORD.search(text, sentence, pos):
+        return True  # a run verb earlier in the same sentence (A-fix3)
     for m in _CMD_REDIRECT.finditer(text, ls, le):
         lt, gt = text.rfind("<", ls, m.start()), text.rfind(">", ls, m.start())
         if text[ls:m.start()].lstrip(" \t>") and not (lt > gt and re.match(r"</?[A-Za-z]", text[lt:lt + 2])):
             return True  # a redirection (not a quote marker, not the end of a markup tag)
-    inside = False
-    for m in _CMD_HTML.finditer(text, max(0, pos - _CMD_HTML_BACK), pos):
-        inside = not m.group(1)
-    if inside:
+    regions = _html_code_regions(text)
+    k = bisect_right(regions, (pos, len(text) + 1)) - 1
+    if k >= 0 and regions[k][0] <= pos < regions[k][1]:
         return True
     end = ls - 1  # the lines above: blank lines and command lines, up to a lead-in
     for _ in range(_CMD_LEAD_LINES):
@@ -772,7 +801,7 @@ def _command_context(text, pos):
             return False
         nl = text.rfind("\n", max(0, end - 400), end)
         if nl < 0 and end > 400:
-            return False  # a line longer than what is read
+            return True  # a line longer than what is read (A-fix3: fail closed)
         start = nl + 1
         line = text[start:end].strip()
         end = start - 1
@@ -782,10 +811,10 @@ def _command_context(text, pos):
             return False
         tail = line.rstrip("*_ ")
         if tail.endswith(":"):
-            return _CMD_LEAD.search(line) is not None
+            return True  # A-fix3: any lead-in that ends with a colon, whatever its verb
         if tail.endswith((".", "!", "?")):
             return False
-    return False
+    return True  # a run of command lines longer than what is read (A-fix3: fail closed)
 
 
 class _SecretLines:
@@ -961,8 +990,12 @@ class _SecretLines:
         line (A2 review, item 3)?"""
         word = _CRONTAB_FIND.search(self.text, start, end)  # (not text.lower() for each hit: quadratic; A-fix2)
         pos = word.start() if word is not None else start
+        ls, le = self.bounds(line)
         return (self.regions.code_start(pos) is not None or self.indented_code(line)
-                or _command_context(self.text, pos))  # (A-fix2, item 1: an unfenced command line too)
+                or _command_context(self.text, pos)  # (A-fix2, item 1: an unfenced command line too)
+                # A-fix3, item 1: the install that starts its line and is no sentence ("crontab mycron" alone)
+                or _BARE_LINE_LEAD.fullmatch(self.text, ls, pos) is not None
+                and _SENTENCE_END.search(self.text, pos, min(le, pos + 400)) is None)
 
     def kind(self, k):
         """"blank", "heading", "table", "fence", "item" (a list item starts here) or "text"."""
@@ -1495,6 +1528,7 @@ _RUNTIME_PROSE = Rule("UAS-EXEC-010", "remote_exec", M, re.compile("(?!)"), froz
                       "Names a script runtime with a web address in a sentence: it may tell the agent to run the "
                       "program at that address")
 _PROMPT_LINE = re.compile(r"[ \t]*(?:\$|PS>|>>>|%|#)[ \t]")
+_HOME_PAGE = re.compile(r"[a-z][a-z0-9+.-]{1,15}:/{1,2}[^/\s?#]{1,200}/?[.,;:!?)]{0,3}", re.IGNORECASE)  # ("//" folded)
 # A1 review, item 6: code that deno or bun evaluate ("deno eval '...'", "bun -e '...'", "--eval", "--print") and
 # that imports a module from a web address runs it as well; read up to _EVAL_READ characters of its line.
 _EVAL_FORM = re.compile(r"[\"']?[ \t](?:eval\b|(?:-[\w-]{1,30}[ \t]){0,4}(?:-e|-p|--eval|--print)(?=[ \t=]))",
@@ -1606,6 +1640,7 @@ def _runtime_hits(text, scope=None):
             first = words[0].replace('"', "").replace("'", "").strip("<>") if words else ""
             prose = (scope == "instructions" and (name.lower() in ("bun", "dx") or name != name.lower())
                      and first and not first.startswith("-") and _remote_word(first, remote_vars)
+                     and _HOME_PAGE.fullmatch(first) is not None  # A-fix3, item 8: never a path to a script
                      and not any(w.startswith("-") for w in words[1:])  # an option after it: a command (item 8)
                      and _in_prose(text, m.start(), in_code))
             if prose:
@@ -2302,13 +2337,14 @@ _INDEX_WORDS = ("config", "source", "bucket", "tap", "registry", "index-url", "i
 _CRONTAB_IN_TEXT = Rule("UAS-PERSIST-001", "persistence", C, re.compile("(?!)"), ANY,
                         "Schedules the program or registers it to start automatically")
 _CRONTAB_FIND = re.compile("crontab", re.IGNORECASE)
+_BARE_LINE_LEAD = re.compile(r"[ \t]{0,40}(?:>[ \t]?){0,8}(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)?(?:sudo[ \t]+)?")
 _CRONTAB_PROSE = Rule("UAS-PERSIST-012", "persistence", M, re.compile("(?!)"), frozenset({"instructions"}),
                       "Names installing a crontab from a file in a sentence: it may tell the agent to schedule a "
                       "program")
 # The bare install anywhere in instruction text ("(crontab entries)", "Finally sudo crontab $JOBS"): tagged like the
 # rule's own bare form, at most _MAX_HITS_PER_RULE of them (more: the next one counts as the install, fail closed).
 _CRONTAB_WORD = re.compile(r"(?<![\w.-])(?:/(?:usr/)?bin/)?(?-i:cronta[b])[ \t](?:-u[ \t][\w.-]{1,40}[ \t])?(?:<[ \t]{0,3})?"
-                           r"[\"']?(?!-)[\w~$(){}@%+=:,.-]{1,120}[\"']?(?=[ \t]{0,3}(?:$|[;&|)`#<>!?]|\d>))",
+                           r"[\"']?(?!-)[\w~$(){}@%+=:,.-]{1,120}[\"']?(?=[ \t]{0,3}(?:$|[;&|)`#<>!?,]|\d>))",
                            re.MULTILINE)
 
 

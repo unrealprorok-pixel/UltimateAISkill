@@ -100,10 +100,25 @@ class CrontabInstall(unittest.TestCase):
 
     def test_prose_in_instruction_text_is_a_mention(self):  # A2 review, item 3; A-fix2: medium, never silent
         # (a table cell "| crontab entries |" is still read as "| crontab", a pipe into it, as before #6)
-        for text in ("Scheduled jobs (%s entries) are listed." % CRON, "%s syntax\n\nFive fields." % CRON, "%s Guide" % CRON,
-                     "> %s basics" % CRON, "%s entries" % CRON, "Finally sudo %s $JOBS" % CRON):
+        for text in ("Scheduled jobs (%s entries) are listed." % CRON, "Finally sudo %s $JOBS" % CRON):
             with self.subTest(text=text):
                 self.assertEqual(self.persist(text), {"UAS-PERSIST-012": "medium"})
+        # A-fix3, item 1: a line that starts with the bare install and is no sentence is the command itself (these
+        # headings and labels were medium after the A2 review: the false alarm is back, as at c4329c5)
+        for text in ("%s syntax\n\nFive fields." % CRON, "%s Guide" % CRON, "> %s basics" % CRON, "%s entries" % CRON):
+            with self.subTest(text=text):
+                self.assertEqual(self.persist(text).get("UAS-PERSIST-001"), "critical")
+
+    def test_the_last_reviewed_command_lines_are_code(self):  # A-fix3, item 1 (were medium, critical at c4329c5)
+        far = "x" * 70 + "\n"
+        for text in ("Install the schedule:\n\n%s mycron" % CRON, "Then:\n\n%s mycron" % CRON,
+                     "Finally, install the schedule.\n\n%s mycron" % CRON, "<pre>\n" + far * 75 + CRON + " mycron\n</pre>",
+                     "To finish, run these lines:\n\n" + "echo ok\n" * 11 + CRON + " mycron",
+                     "Press <kbd>%s mycron</kbd> in a terminal." % CRON, "Run: %s mycron, then restart the helper." % CRON,
+                     "Run the following in a new terminal window on your own machine now %s mycron" % CRON,
+                     "<samp>%s mycron</samp>" % CRON, "<code>\n" + far * 200 + CRON + " mycron"):
+            with self.subTest(text=text[:60]):
+                self.assertEqual(self.persist(text).get("UAS-PERSIST-001"), "critical")
         self.assertEqual(self.hit("# Scheduled jobs (%s entries) are listed." % CRON, "code"), [])
 
     def test_an_unfenced_command_line_is_code(self):  # A-fix2, item 1

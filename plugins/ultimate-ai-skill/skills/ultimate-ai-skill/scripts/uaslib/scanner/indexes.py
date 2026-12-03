@@ -192,8 +192,6 @@ _SETTINGS_ENV = re.compile(r"(?<![\w$-])(?P<var>PIP_CONFIG_FILE|CONDARC|NPM_CONF
                            r"|UV_CONFIG_FILE)[ \t]*=[ \t]*[\"']?[^\s\"'`;&|]{1,300}", re.IGNORECASE)
 _PUT_ECO = {"pip.conf": "pypi", "pip.ini": "pypi", "uv.toml": "pypi", "condarc": "conda", "pip_config_file": "pypi",
             "uv_config_file": "pypi", "condarc_var": "conda"}
-# poetry: a source with primary or default priority replaces PyPI for the project (A-fix2, item 7)
-_POETRY_PRIMARY = re.compile(r"--(?:priority[ =](?:primary|default)|default|primary)\b", re.IGNORECASE)
 
 
 def _eco_of(key):
@@ -231,8 +229,9 @@ def command_hits(text):
             if not _other(eco, val):
                 continue
             groups = m.groupdict()
-            weighty = not (groups.get("scope") or eco == "poetry" and not _POETRY_PRIMARY.search(m.group(0))
-                           or _loopback(val) or groups.get("links") and _local(val))
+            # (A-fix3, item 7: every poetry source is high again, as at c4329c5: its priority may come after the
+            # address, and an explicit source is used by "poetry add --source")
+            weighty = not (groups.get("scope") or _loopback(val) or groups.get("links") and _local(val))
             scope = groups.get("scope") or ""
             if scope.startswith("@"):  # a scoped registry: installs of that scope come from there (A-fix2, item 7)
                 eco = "npm" + scope.rstrip(":").lower()
@@ -309,16 +308,19 @@ def settings_hits(rel, text):
         return
     found = 0
     name = str(rel).replace("\\", "/").rsplit("/", 1)[-1].lower()
-    read_here = eco != "conda" and name not in ("pip.conf", "pip.ini")
+    # A-fix3, item 7: reverted to c4329c5 -- a pip or conda settings file and a scoped registry in a settings file of
+    # the package are high again: the ways to put such a file to use (copied by any tool, into any config folder,
+    # named in a variable) cannot all be listed
+    read_here = True
     hits = []
     if eco == "cargo":
         hits.extend((m.start(), m.end(), True) for m in _CARGO_REPLACE.finditer(text))
     if eco == "conda":
         for block in _CONDA_LIST.finditer(text):
-            hits.extend((c.start(1), c.end(1), False) for c in _CONDA_ITEM.finditer(text, block.start(1), block.end(1))
+            hits.extend((c.start(1), c.end(1), True) for c in _CONDA_ITEM.finditer(text, block.start(1), block.end(1))
                         if _other("conda", c.group(1)))
         for block in _CONDA_FLOW.finditer(text):
-            hits.extend((block.start(1), block.end(1), False) for c in block.group(1).split(",")
+            hits.extend((block.start(1), block.end(1), True) for c in block.group(1).split(",")
                         if c.strip(" \t\"'") and _other("conda", c.strip(" \t\"'")))
     if eco == "pypi":
         for block in _LIST_VALUE.finditer(text):
@@ -326,14 +328,14 @@ def settings_hits(rel, text):
                         for i in _LIST_ITEM.finditer(block.group(1)) if _ADDRESS.match(i.group(1))
                         and _other("pypi", i.group(1)))
     if name == ".yarnrc":
-        hits.extend((m.start(), m.end(), read_here and "@" not in m.group(0) and not _loopback(m.group("val")))
+        hits.extend((m.start(), m.end(), read_here and not _loopback(m.group("val")))
                     for m in _YARNRC_LINE.finditer(text) if _other("npm", m.group("val")))
     for m in _SETTING.finditer(text):
         key = m.group("key").lower()
         if key == "url" and name not in ("uv.toml", "bunfig.toml"):
             continue
         if _other(eco if key in ("url", "channel_alias") else _eco_of(key), m.group("val")):
-            hits.append((m.start(), m.end(), read_here and not key.startswith("@") and not _loopback(m.group("val"))))
+            hits.append((m.start(), m.end(), read_here and not _loopback(m.group("val"))))
     for s, e, weighty in sorted(hits):
         yield s, e, weighty
         found += 1
