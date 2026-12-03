@@ -499,8 +499,11 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
     exec_hit = any(f.category in ("remote_exec", "permissions", "packages") for f in findings)
     # Every file must be plain instructions, config or inert media; "other" (unknown) files,
     # code, binaries and archives all disqualify, and so does anything that starts automatically.
-    text_only = (not exec_hit and not caps.autorun
-                 and all(k in ("instructions", "config", "media") for k in file_kinds))
+    plain_files = all(k in ("instructions", "config", "media") for k in file_kinds)
+    text_only = not exec_hit and not caps.autorun and plain_files
+    # what the explanation may call code (fix round F4): files that are not plain text, or something that starts
+    # by itself; a shell grant or a package to download alone keeps the candidate from being text only, not more
+    has_code = bool(caps.autorun) or not plain_files
     # R40; always, also with no author.  A collection of other people's skills never has an established author.
     findings = apply_author(findings, text_only=text_only, author=author,
                             aggregator=bool(origin) and is_aggregator(origin[0], origin[1]))
@@ -512,6 +515,7 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
                                   pre_approved_tools=pre_approved),
         text_only=text_only,
         stats={"files": n_files, "bytes": n_bytes},
+        has_code=has_code,
     )
 
 

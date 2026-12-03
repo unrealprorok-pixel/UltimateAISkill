@@ -367,7 +367,8 @@ def cmd_scan(args) -> None:
                           report.text_only)
     if basis:  # which findings (own and third-party) the verdict rests on
         out["verdict_basis"] = basis
-    why = explain.explanation(verdict, report.findings, text_only=report.text_only, agent_raise=raised)
+    why = explain.explanation(verdict, report.findings, text_only=report.text_only, agent_raise=raised,
+                              has_code=report.has_code)
     if why:  # yellow and red only (R39): why, and the fixed warning for the user
         out["explanation"] = why
     jsonout.emit(out)

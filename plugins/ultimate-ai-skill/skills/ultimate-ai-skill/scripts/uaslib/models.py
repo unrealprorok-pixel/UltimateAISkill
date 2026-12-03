@@ -72,6 +72,9 @@ class ScanReport:
     capabilities: Capabilities
     text_only: bool
     stats: dict  # {"files": int, "bytes": int}
+    # The copy holds code (or binaries, archives, files of unknown type) or something starts by itself; None when
+    # the scan could not tell.  Not the same as ``not text_only``: a shell grant alone is no code (fix round F4).
+    has_code: bool | None = None
 
 
 @dataclass

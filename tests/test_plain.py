@@ -131,7 +131,7 @@ class ExplanationTest(unittest.TestCase):
             self.assertNotIn("explanation", finder._check_result({"mark": mark, "reason": "ok"}))
 
 
-class ScanOutputTest(unittest.TestCase):
+class _ScanBase(unittest.TestCase):
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
         self.addCleanup(self._td.cleanup)
@@ -150,6 +150,8 @@ class ScanOutputTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         return out
 
+
+class ScanOutputTest(_ScanBase):
     def test_plain_in_scan_for_yellow_and_red_only(self):
         g = self.scan({"SKILL.md": HEAD + "Format the text.\n"})
         self.assertEqual(g["verdict"], "green")
@@ -164,6 +166,26 @@ class ScanOutputTest(unittest.TestCase):
         assert_plain_is_ours(self, r["explanation"]["plain"], r["explanation"]["categories"])
         self.assertEqual(r["explanation"]["categories"][0], "agent_memory")
         self.assertNotIn(INJECTION, json.dumps(r["explanation"], ensure_ascii=False))
+
+
+class HasCodeTest(_ScanBase):  # fix round F4
+    GRANT = "---\nname: xl\ndescription: Formats text.\nallowed-tools: \"Read, Bash(git status\"\n---\n\nFormat it.\n"
+
+    def test_a_skill_md_only_skill_with_an_unreadable_grant_has_no_code(self):
+        out = self.scan({"SKILL.md": self.GRANT})
+        self.assertEqual(out["verdict"], "yellow")
+        self.assertFalse(out["text_only"])  # a shell may be granted: still not text only
+        self.assertEqual(out["explanation"]["categories"], ["unclear_permissions"])
+        self.assertNotIn("program code", " ".join(out["explanation"]["plain"]["letter"]["en"]))
+        self.assertNotIn("contains code", out["explanation"]["warning"])
+
+    def test_real_code_or_an_automatic_start_still_says_so(self):
+        out = self.scan({"SKILL.md": self.GRANT, "scripts/a.py": "print(1)\n"})
+        self.assertEqual(out["explanation"]["categories"], ["unclear_permissions", "has_code"])
+        hooks = '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo hi"}]}]}}'
+        out = self.scan({".claude-plugin/plugin.json": '{"name": "xl", "version": "1.0.0"}', "hooks/hooks.json": hooks,
+                         "skills/xl/SKILL.md": self.GRANT})
+        self.assertIn("has_code", out["explanation"]["categories"])
 
 
 class MetaOutputTest(unittest.TestCase):

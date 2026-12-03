@@ -410,11 +410,14 @@ def inventory_runs(inventory) -> bool:
     return bool(_inventory_lines(inventory))
 
 
-def explanation(colour, findings, *, text_only=None, inventory=None, unread=False, agent_raise=None):
+def explanation(colour, findings, *, text_only=None, inventory=None, unread=False, agent_raise=None,
+                has_code=None):
     """``{"why": [...], "warning": "..."}`` for a yellow or red verdict or mark; None for any other.
 
     ``findings``: what the verdict was computed from.  ``text_only``: of a scan report (False: there
-    is executable code).  ``inventory`` and ``unread``: of the quick check.  ``agent_raise``: the
+    is executable code or a grant to run it).  ``has_code``: of a scan report (fix round F4): the kind
+    ``has_code`` is named only when the copy holds code or something starts by itself; None (unknown)
+    falls back to ``text_only``.  ``inventory`` and ``unread``: of the quick check.  ``agent_raise``: the
     verdict the agent asked for, when it did."""
     colour = getattr(colour, "value", colour)
     if colour not in WARNINGS:
@@ -449,7 +452,7 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     ranked = sorted(severe, key=lambda f: -_ORDER[severity_of(f)]) + sorted(rest, key=lambda f: (
         -_ORDER[severity_of(f)], f.rule in _LEAST))
     kinds = [category_of(f) for f in ranked]
-    if text_only is False or inventory_runs(inventory):
+    if has_code is True or (has_code is None and text_only is False) or inventory_runs(inventory):
         kinds.append("has_code")
     if raised == colour and not kinds:
         kinds.append("agent_review")
