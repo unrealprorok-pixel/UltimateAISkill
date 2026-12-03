@@ -93,6 +93,9 @@ class Candidate:
     quick_check: dict | None = None  # result of meta: {"mark","reason"}
     # which search phrase matched which field: [{"query", "field"}] (search.matching.FIELDS), capped
     matched: list = field(default_factory=list)
+    # R48: what the candidate says about itself, from its quick check ({"description", "readme"}); None when it
+    # was not quick-checked. Never taken from a provider.
+    about: dict | None = None
 
 
 def to_jsonable(obj: Any) -> Any:

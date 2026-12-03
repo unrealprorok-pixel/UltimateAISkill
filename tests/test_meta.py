@@ -188,9 +188,11 @@ class MetaInventoryTest(_Base):
         self.assertEqual(res["repo"]["stars"], 5)
         self.assertEqual(res["owner"]["login"], "acme")
         self.assertEqual(res["target"]["sha"], GH_SHA)
-        # only the component a scan would inspect for automatic commands is read: SKILL.md
+        # only the component a scan would inspect for automatic commands is read: SKILL.md; and (R48) the README,
+        # for ``about`` only
         self.assertEqual([u for u in self.http.requests if u.startswith(GH_RAW)],
-                         [GH_RAW + "/acme/xl/" + GH_SHA + "/SKILL.md"])
+                         [GH_RAW + "/acme/xl/" + GH_SHA + "/SKILL.md", GH_RAW + "/acme/xl/" + GH_SHA + "/README.md"])
+        self.assertEqual(res["about"], {"description": "Does a thing.", "readme": "xl"})
 
     def test_meta_code_is_yellow(self):
         files = dict(TEXT_SKILL, **{"scripts/convert.py": BENIGN_SKILL["scripts/convert.py"]})
@@ -783,7 +785,8 @@ class CliMetaTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         # "warnings" appears only when a rating lookup failed (these routes have no rating services)
         self.assertEqual(set(out) - {"warnings"}, {"ok", "target", "official", "official_alternative", "repo",
-                                                    "owner", "inventory", "findings", "mark", "reason", "author"})
+                                                    "owner", "inventory", "findings", "mark", "reason", "author",
+                                                    "about"})  # R48
         self.assertEqual(out["official_alternative"], "xl@claude-plugins-official")
         self.assertEqual(out["mark"], "green")
 

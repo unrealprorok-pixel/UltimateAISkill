@@ -30,7 +30,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import frontmatter
+from . import about, frontmatter
 from .github import LINK_MODE, RAW, TreeTruncated
 from .http import HttpError, RateLimited
 from .models import Finding, Severity
@@ -549,7 +549,8 @@ def _named_files(rel: str, data: bytes, listing) -> tuple:
 
 def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str = "") -> tuple:
     """Mirror into ``root`` the files manifests.inspect reads, with their relative paths, and run it
-    there: (findings, kind as scan() detects it, automatic entries, every component read).
+    there: (findings, kind as scan() detects it, automatic entries, every component read, the bytes of the
+    files read by their relative paths -- R48 takes the root SKILL.md and plugin.json from there).
 
     A manifest or named configuration that cannot be read (error, too large, unsafe path, more than
     MAX_MANIFESTS, too many references) is a high finding; a Markdown component left unread only stops
@@ -605,7 +606,7 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str
     try:
         found, caps = manifests.inspect(root, kind)
     except Exception as exc:  # fail closed: what starts automatically is unknown
-        return findings + [_unread("", type(exc).__name__)], kind, 1, complete
+        return findings + [_unread("", type(exc).__name__)], kind, 1, complete, copied
     seen = {(f.rule, f.file, f.line) for f in found}
     # whose packages are the candidate's own (R38b): the repository we asked about and the folder of the
     # skill, plus the names of the SKILL.md files read here -- the same Origin scan() builds
@@ -622,7 +623,7 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str
             if (f.rule, f.file, f.line) not in seen:
                 seen.add((f.rule, f.file, f.line))
                 found.append(f)
-    return findings + found, kind, len(caps.autorun), complete
+    return findings + found, kind, len(caps.autorun), complete, copied
 
 
 def fetch_rejections(entries, sub: str = "", limits: Limits | None = None) -> list:
@@ -752,7 +753,8 @@ def _target_info(target) -> dict:
 
 def _result(target, **fields) -> dict:
     out = {"target": _target_info(target), "official": False, "official_alternative": None, "repo": None,
-           "owner": None, "inventory": None, "findings": [], "mark": "red", "reason": ""}
+           "owner": None, "inventory": None, "findings": [], "mark": "red", "reason": "",
+           "about": about.empty()}  # R48: official sources are not read
     out.update(fields)
     return out
 
@@ -830,10 +832,13 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         files = [(e.path[len(prefix):], e) for e in entries
                  if e.type == "blob" and e.path.startswith(prefix) and len(e.path) > len(prefix)]
         with tempfile.TemporaryDirectory(prefix="uas-meta-") as tmp:
-            found, kind, autorun, complete = _components(gh, ref.owner, ref.repo, sha, files, Path(tmp), sub)
+            found, kind, autorun, complete, copied = _components(gh, ref.owner, ref.repo, sha, files, Path(tmp),
+                                                                 sub)
             found += fetched_name_findings(tmp, owner=ref.owner, repo=ref.repo, subpath=sub, official_list=lst,
                                            popular=popular, extra_names=[asked])
         out["inventory"] = inventory(files, kind)
+        # R48: what it says about itself (data for the list, never a reason for the mark)
+        out["about"] = about.about(gh, ref.owner, ref.repo, sha, entries, sub, copied, kind)
         out["inventory"].update(autorun=autorun, components_read=complete)
         findings += _file_findings(entries, sub, files, kind) + found
     if third_party_http is not None:

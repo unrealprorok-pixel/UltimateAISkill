@@ -40,7 +40,7 @@ Without authentication the GitHub API allows 60 requests per hour, and a search 
 
 ## How it works
 
-1. **Search.** The agent queries the sources (listed below), drops obvious junk and keeps a few candidates. The order in the list follows meaning first: candidates whose name or description matches the request come before the rest; among equal matches official sources come first, and then reputation decides: installs, stars, freshness, reviews.
+1. **Search.** The agent queries the sources (listed below), drops obvious junk and keeps a few candidates. The order in the list follows meaning first: candidates whose name or description matches the request come before the rest; among equal matches official sources come first, and then reputation decides: installs, stars, freshness, reviews. The agent shows the best 5 (say "more" for the next 5) and writes one or two paragraphs about each in its own words, from the skill's own description and README: what it does and what it is good for.
 2. **Quick check.** For each candidate, without downloading all of its code: what is inside (scripts, hooks, MCP servers), whose repository it is, whether it imitates a well-known name. This is a preliminary mark.
 3. **Quarantine.** The candidate you pick is downloaded into a separate folder. Its code is never run or imported.
 4. **Scan.** A built-in static scanner looks for dangerous commands, data theft, autorun, hidden and encoded text, downloading and running someone else's code, and instructions addressed to the agent. It is plain code with no language model inside, so text cannot talk it round.
@@ -90,10 +90,14 @@ Source policy: only sites whose robots.txt and terms allow it are used. For skil
 ```
 You:   find a skill for working with Excel
 Agent: Found 3 skills for working with Excel:
-       1. xlsx — Anthropic                              ✔ official source
-       2. excel-pro — 1.2k★ GitHub, 8k installs         🟡 has scripts, I will check them before installing
+       1. xlsx — Anthropic — ✔ official source
+          Reads and creates Excel workbooks with formulas, formatting and charts.
+       2. excel-pro — 1.2k★ GitHub, 8k installs — 🟡
+          Builds pivot tables from CSV files and imports data from 1C.
           Reviews: a Habr article (praises the 1C import)
-       3. sheets-magic — created 3 days ago             🔴 MCP server without a fixed version
+          Why 🟡: It contains programs that run on your computer.
+       3. sheets-magic — created 3 days ago — 🔴
+          Why 🔴: At start it downloads a program that its author can swap at any time.
        Which one should I check and install?
 You:   the second one
 Agent: excel-pro (version a1b2c3d) — 🟡 Caution

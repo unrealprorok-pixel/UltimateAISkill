@@ -10,6 +10,7 @@ import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
+from .. import about
 from ..explain import MAX_WHY, WARNINGS, clean_categories, plain, warning
 from ..http import RateLimited
 from ..models import Candidate, RepoRef
@@ -356,6 +357,8 @@ def _quick_checks(ranked, count, fn, warnings) -> None:
         c.quick_check = _check_result(result)
         if c.quick_check is None:
             warnings.append(_warning("quick_check_failed", "The quick check gave no usable result", repo=c.repo))
+            continue
+        c.about = about.clean(result.get("about"))  # R48: the candidate's own words, cleaned again
 
 
 def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_check: int = 0,
