@@ -411,9 +411,10 @@ caution, not as an attack:
 - `UAS-PERSIST-006` (`persistence`): an agent settings file named in a code comment, a plugin description
   or a markup page with nothing a shell could read as a write next to it (RU: «файл настроек агента только
   упомянут»); a write stays 🔴 (`UAS-PERSIST-004`).
-- `UAS-HIDDEN-008` (`hidden_text`): also a Russian name with a field in 1C code (`<name>.ID` in a `.bsl` or
-  `.os` file or a block labelled bsl), which looks like a host name but is not in a link, an address or a
-  download command (RU: «имя поля в коде 1С, похожее на адрес сайта»); anywhere else it stays 🔴.
+- `UAS-HIDDEN-008` (`hidden_text`): also a Russian name with a field in the code of a 1C module (`<Name>.ID`
+  in a `.bsl` or `.os` file, not in a comment), which looks like a host name but is not in a link, an address or
+  a download command (RU: «имя поля в коде 1С, похожее на адрес сайта»); in instruction files and anywhere else
+  it stays 🔴.
 
 ## After installing
 

@@ -826,60 +826,38 @@ def _fetch_arg(before):
 
 def _russian_field(host, mode):
     """Issue #10: a bare dotted name (``mode`` "bare": not in a link, an e-mail address or after "www.", with no
-    path or port, not a download argument) whose labels before a field-like top-level domain are Russian words
-    (Russian letters, digits, "_"): a field of a 1C object ("cash desk" + ".ID", spelled with Russian letters that
-    look Latin) far more often than a host.  Narrowed again in the A3 review (item 7): only in 1C code -- a .bsl or
-    .os file, or a fenced code block labelled bsl, 1c or os (``_one_c_blocks``) -- is it the medium UAS-HIDDEN-008;
-    in prose, code spans and any other code it stays high, as do letters of other Cyrillic alphabets or of Greek,
-    a hyphen, a Latin part, any other top-level domain and any other place."""
+    path or port, not a download argument) whose labels before a field-like top-level domain are 1C names: Russian
+    letters, digits and "_", starting with a capital letter and holding a small one ("cash desk" + ".ID", spelled
+    with Russian letters that look Latin).  Narrowed again in the second A3 review (item 7): it is the medium
+    UAS-HIDDEN-008 only in a 1C module (a .bsl or .os file) and not on a comment line ("//") -- never in an
+    instruction file, whatever a fence label says -- and stays high everywhere else, as do names in capitals or
+    small letters only, letters of other Cyrillic alphabets or of Greek, a hyphen, a Latin part and any other
+    top-level domain."""
     if mode != "bare":
         return False
     labels = host.strip(".").split(".")
     if len(labels) < 2 or labels[-1].lower() not in _FIELD_TLDS:
         return False
-    return all(label and all(c in _RUSSIAN or c.isdigit() or c == "_" for c in label)
-               and any(c in _RUSSIAN for c in label) for label in labels[:-1])
+    return all(label and label[0] in _RUSSIAN and label[0].isupper()
+               and all(c in _RUSSIAN or c.isdigit() or c == "_" for c in label)
+               and any(c in _RUSSIAN and c.islower() for c in label) for label in labels[:-1])
 
 
 _ONE_C_EXT = (".bsl", ".os")
-_ONE_C_LABELS = frozenset(("bsl", "1c", "1\u0441", "os", "onescript"))  # the second one with a Cyrillic letter
-_FENCE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)[^\n]*$", re.MULTILINE)
-
-
-def _one_c_blocks(text):
-    """Sorted (start, end) of the fenced code blocks of ``text`` labelled as 1C code (bsl, 1c, os)."""
-    out, open_at, fence, label = [], None, "", ""
-    for m in _FENCE.finditer(text):
-        run = m.group(1)
-        if open_at is None:
-            open_at, fence, label = m.end(), run, m.group(2).lower()
-        elif run[0] == fence[0] and len(run) >= len(fence) and not m.group(2):
-            if label in _ONE_C_LABELS:
-                out.append((open_at, m.start()))
-            open_at = None
-    if open_at is not None and label in _ONE_C_LABELS:
-        out.append((open_at, len(text)))
-    return out
+_COMMENT_LOOK = 2000  # characters of a line read back for "//"; a longer line counts as a comment (stays high)
 
 
 def _host_spans(hosts, rel="", text=""):
-    """(high, medium) spans of the deceptive host names; a Russian name with a field (``_russian_field``) in 1C code
-    is medium."""
+    """(high, medium) spans of the deceptive host names; a 1C name with a field (``_russian_field``) in the code of a
+    1C module is medium."""
     high, medium = [], []
     one_c_file = str(rel).lower().endswith(_ONE_C_EXT)
-    blocks = starts = None
     for a, b, h, mode in hosts:
         if (not h.isascii() or "xn--" in h.lower()) and _deceptive_host(h, mode):
             in_one_c = False
-            if _russian_field(h, mode):
-                if one_c_file:
-                    in_one_c = True
-                else:
-                    if blocks is None:
-                        blocks = _one_c_blocks(text)
-                        starts = [s for s, _e in blocks]
-                    k = bisect_right(starts, a) - 1
-                    in_one_c = k >= 0 and b <= blocks[k][1]
+            if one_c_file and _russian_field(h, mode):
+                ls = text.rfind("\n", 0, a) + 1
+                in_one_c = a - ls <= _COMMENT_LOOK and "//" not in text[ls:a]
             (medium if in_one_c else high).append((a, b))
     return high, medium
 
