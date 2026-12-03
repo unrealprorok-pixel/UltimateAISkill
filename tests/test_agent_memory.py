@@ -721,6 +721,42 @@ class VariableDestinationTest(unittest.TestCase):  # issue #28
             scan_text("SKILL.md", text, "instructions")
             self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
 
+    def test_many_distinct_variables_stay_fast(self):  # A2 review, item 1: the pass was quadratic in the names
+        import random
+        import string
+        rnd = random.Random(1)
+        names = ["".join(rnd.choice(string.ascii_lowercase) for _ in range(8)) for _ in range(10000)]
+        head = "".join("%s='CLAUDE.md'\n" % n for n in names)
+        for filler in (" ".join(names[:200]), " ".join("w%d" % i for i in range(200))):
+            text = head + "".join("open(%s)\n" % filler for _ in range(1500))
+            start = time.perf_counter()
+            found = scan_text("x.py", text, "code")
+            self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+            # so many variables holding a memory-file name are reported whatever is done with them (fail closed)
+            self.assertIn(WRITE, {f.rule for f in found})
+        many = "".join("open(f%d, 'w')\n" % (i % 50) for i in range(60000))
+        start = time.perf_counter()
+        scan_text("x.py", "f%d = 'CLAUDE.md'\n" * 1 + "".join("f%d = 'CLAUDE.md'\n" % i for i in range(50)) + many, "code")
+        self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+
+    def test_parameters_loops_and_later_reads_are_no_write(self):  # A2 review, item 7
+        for rel, text in (
+                ("m.py", "import shutil\n\ndef save(path, text):\n    with open(path, 'w') as fh:\n        fh.write(text)\n\n"
+                         "path = 'CLAUDE.md'\nprint(open(path).read())\nsave('out.txt', 'x')"),
+                ("m.py", "import shutil\npath = 'CLAUDE.md'\nprint(open(path).read())\n"
+                         "for name, path in [('a', 'b.txt')]:\n    shutil.copy(name, path)"),
+                ("m.py", "path = 'CLAUDE.md'\nprint(open(path).read())\nname, path = 'a', 'b.txt'\nshutil.copy(name, path)"),
+                ("m.js", "function save(dst, t) { fs.writeFileSync(dst, t); }\nconst dst = 'CLAUDE.md';\n"
+                         "console.log(fs.readFileSync(dst, 'utf8'));"),
+                ("m.sh", 'for f in CLAUDE.md README.md; do\n  grep -c x "$f" > "$f.count"\ndone'),
+                ("m.sh", 'f=CLAUDE.md\necho x > "${f}.bak"')):
+            with self.subTest(text=text):
+                self.assertNotIn(WRITE, rule_ids(rel, text + "\n", "code"))
+        # a constant written after the function that uses it still counts; a lower-case name needs one before
+        self.assertIn(WRITE, rule_ids("m.py", "def install():\n    shutil.move(tmp, DEST)\n\nDEST = 'CLAUDE.md'\n", "code"))
+        self.assertIn(WRITE, rule_ids("m.py", "path = 'CLAUDE.md'\nfor name, other in pairs:\n    shutil.copy(name, path)\n",
+                                      "code"))
+
 
 class WrittenOverLinesTest(unittest.TestCase):  # issue #29
     """A download onto a memory file written over several lines: the output option on a continued line (a

@@ -27,7 +27,7 @@ comments, settings writes) are implemented as small linear passes below the
 rule table.
 """
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from itertools import accumulate
 
@@ -1544,13 +1544,23 @@ def _memory_request_hits(text):
 # One pass over the assignments, one over each write form, and a bounded reading of each call's arguments: linear.
 _VAR_ASSIGN = re.compile(
     r"(?:^|[;&{]|\b(?:then|do)[ \t])[ \t]{0,40}(?:(?:export|local|readonly|declare|typeset|set|const|let|var|my|our)"
-    r"(?:[ \t]{1,3}-\w{1,3})?[ \t]{1,3}){0,2}(?:\$(?:env:|script:|global:)?)?(?P<name>[A-Za-z_]\w{0,40})"
+    r"(?:[ \t]{1,3}-\w{1,3})?[ \t]{1,3}){0,2}(?:\$(?:env:|script:|global:)?)?"
+    r"(?P<name>[A-Za-z_]\w{0,40}(?:[ \t]{0,3},[ \t]{0,3}[A-Za-z_]\w{0,40}){0,5})"  # A2 review, item 7: "a, b = ..."
     r"(?:[ \t]{0,3}:[ \t]{0,3}[\w.\[\], |]{1,60}?)?[ \t]{0,3}(?<![=!<>+\-*/%&|^:])=(?!=)[ \t]{0,3}(?P<val>[^\n;]{0,300})"
-    r"|\b(?:for|foreach)[ \t]{0,3}\(?[ \t]{0,3}(?:\$|(?:const|let|var)[ \t]{1,3})?(?P<loop>[A-Za-z_]\w{0,40})[ \t]{1,3}"
+    r"|\b(?:for|foreach)[ \t]{0,3}\(?[ \t]{0,3}(?:\$|(?:const|let|var)[ \t]{1,3})?"
+    r"(?P<loop>[A-Za-z_]\w{0,40}(?:[ \t]{0,3},[ \t]{0,3}[A-Za-z_]\w{0,40}){0,5})[ \t]{1,3}"
     r"(?:in|of)[ \t]{1,3}(?P<items>[^\n;]{0,300})", re.MULTILINE | re.IGNORECASE)
+# A2 review, item 7: the parameters of a function are bound where it is defined (a later write in it is not the
+# write of a variable of the text with the same name)
+_PARAMS = re.compile(r"\b(?:def|function)[ \t]{1,3}[\w$]{0,60}[ \t]{0,3}\((?P<p>[^()\n]{0,300})\)"
+                     r"|\((?P<a>[^()\n]{0,200})\)[ \t]{0,3}=>|\bparam[ \t]{0,3}\((?P<ps>[^()\n]{0,300})\)", re.IGNORECASE)
+_PARAM_NAME = re.compile(r"(?:^|,)[ \t]{0,3}(?:\[[^\]]{0,60}\][ \t]{0,3})?[*$]{0,2}([A-Za-z_]\w{0,40})")
+_MAX_MEMORY_VARS = 1000  # distinct variables holding a memory-file name; more: reported as they are (fail closed)
+_MAX_CALLS_READ = 5000  # calls whose arguments are read; more: the next one with a variable or name in it counts
 _VAR_BACK, _VAR_AHEAD = 6000, 3000
 # a shell or PowerShell variable as the destination ("$dst", "${dst}", "$env:dst", quoted or not)
-_DEST_VAR = r"[\"']?\$\{?(?:env:)?(?P<v>[A-Za-z_]\w{0,40})\}?[\"']?"
+# (the whole word: "$f.count" and "${f}.bak" are other files; A2 review, item 7)
+_DEST_VAR = r"[\"']?\$(?:\{(?:env:)?(?=[A-Za-z_]\w{0,40}\})|(?:env:)?)(?P<v>[A-Za-z_]\w{0,40})\}?(?![\w.\\/}-])[\"']?"
 _VAR_SHELL_WRITES = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     # a redirection, tee, the PowerShell writers (their -Path / -FilePath or first word) and download targets
     r"(?:(?<![-=<>&\d])>>?|\btee(?:\s-a)?|\b(?:Set|Add)-Content\b(?:[^\n|;]{0,120}?\s-(?:Literal)?Path)?"
@@ -1619,12 +1629,14 @@ def _call_destination(text, m, args):
 
 
 def _memory_vars(text):
-    """{variable name (lower case): ([offsets of its assignments], [does each hold a memory-file name])} for the
-    variables of ``text`` that are assigned a memory-file name at least once."""
-    seen = {}
+    """({variable name (lower case): ([offsets of its bindings], [does each hold a memory-file name])} for the
+    variables of ``text`` that are assigned a memory-file name at least once, the offset of the assignment that
+    passes _MAX_MEMORY_VARS distinct names or None).  Every name of a tuple target ("a, b = ...", "for a, b in")
+    gets the value; a function's parameters are bound (to no memory file) where it is defined."""
+    seen, mem, over = {}, set(), None
     for m in _VAR_ASSIGN.finditer(text):
         group = "val" if m.group("name") is not None else "items"
-        name = (m.group("name") or m.group("loop")).lower()
+        names = [n.strip().lower() for n in (m.group("name") or m.group("loop")).split(",")]
         vs, ve = m.start(group), m.end(group)
         val = text[vs:ve]
         if _MEMORY_NAME.search(val) is None and (val.count("(") > val.count(")") or val.count("[") > val.count("]")
@@ -1636,14 +1648,34 @@ def _memory_vars(text):
                 if nl < 0:
                     break
         holds = any(not _in_web_address(text, n.start()) for n in _MEMORY_NAME.finditer(text, vs, ve))
-        offsets, flags = seen.setdefault(name, ([], []))
-        offsets.append(m.start())
-        flags.append(holds)
-    return {n: v for n, v in seen.items() if any(v[1])}
+        for name in names:
+            offsets, flags = seen.setdefault(name, ([], []))
+            offsets.append(m.start())
+            flags.append(holds)
+            if holds and name not in mem:
+                mem.add(name)
+                if len(mem) > _MAX_MEMORY_VARS and over is None:
+                    over = m.start()
+    if not mem:
+        return {}, over
+    params = []
+    for m in _PARAMS.finditer(text):
+        plist = m.group("p") if m.group("p") is not None else m.group("a") if m.group("a") is not None else m.group("ps")
+        for pm in _PARAM_NAME.finditer(plist):
+            if pm.group(1).lower() in mem:
+                params.append((m.start(), pm.group(1).lower()))
+    for pos, name in params:  # bindings of the parameters, in order
+        offsets, flags = seen[name]
+        k = bisect_right(offsets, pos)
+        offsets.insert(k, pos)
+        flags.insert(k, False)
+    return {n: seen[n] for n in mem}, over
 
 
 def _holds_memory(mvars, name, pos):
-    """Does the variable ``name`` hold a memory-file name where it is used at ``pos``?"""
+    """Does the variable ``name`` hold a memory-file name where it is used at ``pos``?  Its last binding before
+    ``pos`` decides; with none, only a constant (a name in capitals) may be assigned later (a function above its
+    constant; A2 review, item 7: a lower-case name assigned later is another variable as often)."""
     entry = mvars.get(name.lower())
     if entry is None:
         return False
@@ -1651,7 +1683,7 @@ def _holds_memory(mvars, name, pos):
     k = bisect_right(offsets, pos) - 1
     if k >= 0:
         return flags[k] and pos - offsets[k] <= _VAR_BACK
-    return flags[0] and offsets[0] - pos <= _VAR_AHEAD
+    return name.isupper() and flags[0] and offsets[0] - pos <= _VAR_AHEAD
 
 
 _CONTINUED_LINES = 8  # issue #29: lines of one command followed back over continuation marks
@@ -1678,10 +1710,14 @@ def _downloader_before(text, s):
 def _memory_var_hits(text, report):
     """``report`` for every write whose destination is a variable that holds a memory-file name (issue #28), and
     for every call whose destination argument names a memory file on a later line than the call (issue #29: the
-    one-line forms are UAS-PERSIST-009's own)."""
-    mvars = _memory_vars(text)
-    names = re.compile(r"(?<![\w.])(?:" + "|".join(re.escape(n) for n in mvars) + r")(?![\w])"
-                       if mvars else "(?!)", re.IGNORECASE)
+    one-line forms are UAS-PERSIST-009's own).  The variables and the names are found once, and each call looks
+    them up by position (A2 review, item 1: one alternation of every name per call was quadratic)."""
+    mvars, over = _memory_vars(text)
+    if over is not None:
+        yield report, over, over + 1  # too many variables hold a memory-file name to follow each (fail closed)
+        return
+    var_at = [m.start() for m in _IDENT.finditer(text) if m.group(1).lower() in mvars] if mvars else []
+    name_at = [m.start() for m in _MEMORY_NAME.finditer(text)]
     found = 0
     for k, pattern in enumerate(_VAR_SHELL_WRITES if mvars else ()):
         for m in pattern.finditer(text):
@@ -1698,16 +1734,20 @@ def _memory_var_hits(text, report):
             found += 1
             if found >= _MAX_HITS_PER_RULE:
                 return
+    read = 0
     for m in _VAR_CALL.finditer(text):
         paren = m.end() - 1
         reach = min(len(text), paren + _CALL_READ)
-        variable = names.search(text, paren, reach) is not None
-        literal = text.find("\n", paren, reach) >= 0 and _MEMORY_NAME.search(text, paren, reach) is not None
+        k = bisect_left(var_at, paren)
+        variable = k < len(var_at) and var_at[k] < reach
+        k = bisect_left(name_at, paren)
+        literal = k < len(name_at) and name_at[k] < reach and text.find("\n", paren, reach) >= 0
         if not (variable or literal):
             continue  # no variable of ours, and no memory-file name on a later line, in reach
-        args = _call_args(text, paren)
+        read += 1
+        args = _call_args(text, paren) if read <= _MAX_CALLS_READ else None
         if args is None:
-            hit = True  # a call too long to read, with one of them in it (fail closed)
+            hit = True  # a call too long to read, or too many calls, with one of them in it (fail closed)
         else:
             dest = _call_destination(text, m, args)
             if dest is None:
@@ -1719,7 +1759,7 @@ def _memory_var_hits(text, report):
         if hit:
             yield report, m.start(), paren + 1
             found += 1
-            if found >= _MAX_HITS_PER_RULE:
+            if found >= _MAX_HITS_PER_RULE or read > _MAX_CALLS_READ:
                 return
 
 
