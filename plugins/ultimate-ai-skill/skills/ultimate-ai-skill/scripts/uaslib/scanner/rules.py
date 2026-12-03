@@ -1727,7 +1727,8 @@ def _settings_write_proximity(text, rel="", markup=False):
     """A settings path with a write call within _PROXIMITY characters of it.
 
     Evaluations are spaced out (a path right after a negative check is skipped) so the
-    cost stays linear even when the path is repeated a million times.  Issue #10: when the only
+    cost stays linear even when the path is repeated a million times; a path is skipped only when no write
+    stands in its reach beyond the checked one.  Issue #10: when the only
     write words in reach are ordinary text or code (``_plain_write_word``), the path is the medium
     mention (UAS-PERSIST-006), and the check goes on as after a negative one."""
     rule = _BY_ID["UAS-PERSIST-004"]
@@ -1753,7 +1754,9 @@ def _settings_write_proximity(text, rel="", markup=False):
         else:
             if found is False:
                 yield _SETTINGS_MENTION, m.start(), m.end()
-            next_eval = m.start() + _PROXIMITY // 2
+            # the paths skipped next reach up to _PROXIMITY // 2 further: skip them only when no write is there either
+            if _write_in_reach(text, hi, min(n, hi + _PROXIMITY // 2 + _SKIP_SLACK), markup, lang) is not True:
+                next_eval = m.start() + _PROXIMITY // 2
 
 
 # ---- issue #10: write words that are also ordinary text or code ----------------------------------------------
@@ -1776,6 +1779,7 @@ _INSTALLER_BEFORE = re.compile(r"(?:pip3?|npm|pnpm|yarn|bun|brew|apt|apt-get|gem
 _GT_TARGET = re.compile(r">{1,2}[ \t]{0,3}(?:(?P<null>/dev/null\b|\$null\b|(?i:nul)\b|\d+(?![\w./\\-]))"
                         r"|(?P<str>[\"'`{$%~/]))?")
 _MAX_WRITE_WORDS = 2000  # write words looked at in one reach; more: counted as a write (fail closed)
+_SKIP_SLACK = 200  # a skipped path may be longer than the one checked (a path joined from quoted parts)
 
 
 def _tag_end(text, gt):

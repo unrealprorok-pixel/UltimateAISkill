@@ -134,6 +134,21 @@ class AgentSettingsNamedInDocumentation(Base):
             with self.subTest(text=text):
                 self.assertIn(("UAS-PERSIST-004", "critical"), self.persist(rel, text, scope))
 
+    def test_a_write_in_reach_of_a_later_mention_is_still_found(self):
+        # the check skips the mentions just after one with no write near it (only ordinary words, or none at all); a
+        # write in reach of such a skipped mention, beyond the reach of the first, must still be found
+        filler = "# filler line without any write word\n"
+        for head in ("def f() -> None:\n    pass\n", "import os\n"):  # an ordinary word near the first, or none
+            for write in ("open(P, 'w').write(x)\n", "P.write_text(s)\n", "shutil.copy('s.json', P)\n"):
+                text = (head + "# config: " + SETTINGS + "\n" + filler * 20 + "P = '" + SETTINGS + "'\n"
+                        + filler * 70 + write + filler * 5)
+                first, second, wpos = text.index(SETTINGS), text.rindex(SETTINGS), text.index(write)
+                with self.subTest(head=head, write=write):
+                    self.assertLess(second - first, 1500)  # the second mention is skipped after the first
+                    self.assertGreater(wpos - first, 3000 + len(SETTINGS))  # out of the first one's reach
+                    self.assertLess(wpos - second, 3000)  # in the second one's reach
+                    self.assertIn(("UAS-PERSIST-004", "critical"), self.persist("a.py", text, "code"))
+
     def test_hostile_input_is_linear(self):
         import time
         for rel, text in (("a.py", ("# see " + SETTINGS + "\n" + "a -> b > c >= d\n" * 20) * 2700),
