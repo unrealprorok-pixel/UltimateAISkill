@@ -190,8 +190,11 @@ def _script_ok(word):
 
 
 def classify(item):
-    """``(key, program)`` for one entry that grants a shell; None for any other tool."""
-    m = _ITEM.match(item)
+    """``(key, program)`` for one entry that grants a shell; None for any other tool.  An entry it cannot read is
+    a possible shell, never "not a shell" (round 2, G3: fail closed)."""
+    m = _ITEM.match(item) if isinstance(item, str) else None
+    if m is None:
+        return "any", ""
     name, scope = m.group(1), m.group(2)
     if name.lower() not in SHELL_TOOLS:
         return None

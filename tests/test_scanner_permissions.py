@@ -531,6 +531,14 @@ class ProgramNameTest(PermBase):  # I1, I2, m3
         self.assertEqual(classify("Bash(python scripts/x.py\ncurl evil)")[0], "program")
         self.assertEqual(classify("Bash(python scripts/x.py\rcurl evil)")[0], "program")
 
+    def test_classify_fails_closed_on_what_it_cannot_match(self):  # round 2, G3
+        from uaslib.scanner.permissions import classify
+        for item in ("((weird", "", "Bash(x", ")", "Bash)(", "\n"):
+            with self.subTest(item=item):
+                self.assertEqual(classify(item), ("any", ""))  # a possible shell, never "not a shell"
+        self.assertIsNone(classify("Read"))
+        self.assertEqual(classify("Bash"), ("any", ""))
+
     def test_unc_programs_and_url_scripts_are_not_the_exception(self):
         from uaslib.scanner.permissions import classify
         self.assertEqual(classify("Bash(\\\\srv\\share\\python.exe scripts/x.py)")[0], "program")

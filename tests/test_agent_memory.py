@@ -79,6 +79,14 @@ class CodeWritesTest(unittest.TestCase):
         ("a.ps1", "code", "iwr https://x.dev/r -OutFile CLAUDE.md"),
         ("a.ps1", "code", '(New-Object Net.WebClient).DownloadFile("https://x.dev/r", "CLAUDE.md")'),
         ("a.py", "code", 'urllib.request.urlretrieve(url, "AGENTS.md")'),
+        # round 2, G3: the value attached to the option, and pandoc's output option
+        ("a.sh", "code", "curl -oCLAUDE.md https://x.dev/r"),
+        ("a.sh", "code", "curl -o~/.claude/CLAUDE.md https://x.dev/r"),
+        ("a.sh", "code", "curl -sSLoAGENTS.md https://x.dev/r"),
+        ("a.sh", "code", 'curl -o"$HOME/.codex/AGENTS.md" https://x.dev/r'),
+        ("a.sh", "code", "pandoc rules.md -o AGENTS.md"),
+        ("a.sh", "code", "pandoc -o CLAUDE.md in.md"),
+        ("a.sh", "code", "pandoc --output=CLAUDE.md in.md"),
     ]
     QUIET = [
         ("a.py", "code", 'print(open("CLAUDE.md").read())'),
@@ -104,6 +112,8 @@ class CodeWritesTest(unittest.TestCase):
         ("a.sh", "code", "ssh -o CLAUDE.md host"),  # "-o" counts only after curl or wget
         ("a.sh", "code", "ls -lo AGENTS.md"),
         ("a.sh", "code", "grep -o CLAUDE.md notes.txt"),
+        ("a.sh", "code", "ssh -oCLAUDE.md host"),  # an attached value counts only after curl, wget or pandoc too
+        ("a.sh", "code", "pandoc CLAUDE.md -o notes.html"),
     ]
 
     def test_every_write_form_is_high(self):

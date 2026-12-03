@@ -100,6 +100,7 @@ _SETP = (r"(?:\.claude" + _SEP + r"settings(?:\.local)?\.json|\.codex" + _SEP + 
 # R46: the memory files of AI coding agents, by name in any folder and any letter case (the rules that use it
 # are case-insensitive); a longer name ("x-<name>", "<name>.bak") is another file.
 _MEMP = r"(?<![\w.-])(?:claude(?:\.local)?|agents(?:\.override)?)\.md(?!\.?[\w-])"
+_MEMP_BARE = r"(?:claude(?:\.local)?|agents(?:\.override)?)\.md(?!\.?[\w-])"  # right after an option letter (G3)
 # The destination of a copy or a move is the last word of the command.
 _LAST_WORD = r"[\"']?(?=\s{0,3}(?:$|[;&|)#]))"
 # A path in front of the file name (folders, a variable, a drive), in a redirection or as the last word.
@@ -315,10 +316,12 @@ RULES = (
           + r"|" + _MEMP + r"[\"']?\s{0,3}\)?\s{0,3}\)?\s{0,3}\.(?:write_text|write_bytes|open\([\"'][awx])"
           # ... and a download saved straight onto it (F3): the output option of the download tools of the shell and
           # of PowerShell, and the download calls of .NET and Python with the file after the address
-          # (anchored at the option, which keeps the rule linear; _memory_write_hit wants curl or wget earlier on
-          # the line for -o and --output; -OutFile and -Destination write the file whatever the cmdlet)
+          # (anchored at the option, which keeps the rule linear; _memory_write_hit wants curl, wget or pandoc
+          # earlier on the line for -o and --output; -OutFile and -Destination write the file whatever the cmdlet);
+          # round 2 (G3): the value may be attached to "-o" ("-oNAME", "-o~/.claude/NAME", '-o"$HOME/…"')
           + r"|\s(?:-[a-np-z]{0,8}o|--output(?:-document)?|-OutFile|-Destination)(?:[=:]|\s{1,3})[\"']?"
           + _IN_FOLDER + _MEMP
+          + r"|\s-[a-np-z]{0,8}o[\"']?(?:[^\s<>|;&]{0,80}?[/\\][\"']?" + _MEMP + r"|" + _MEMP_BARE + r")"
           + r"|\b(?:DownloadFile|urlretrieve)\([^\n]{0,200}?,[^\n]{0,100}?" + _MEMP,
           CODEISH, "Writes permanent instructions into the memory file of an AI coding agent, read at the start of "
                    "every session", I),
@@ -1027,7 +1030,8 @@ def _markup_around(text, gt, name_end):
     return closed is not None and closed.group(1).lower() == opened.group(1).lower()
 
 
-_DOWNLOADER = re.compile(r"(?<![\w.-])(?:curl|wget)(?:\.exe)?(?![\w.-])", re.IGNORECASE)
+# the tools whose "-o" / "--output" names the file they write (G3: pandoc too)
+_DOWNLOADER = re.compile(r"(?<![\w.-])(?:curl|wget|pandoc)(?:\.exe)?(?![\w.-])", re.IGNORECASE)
 _POWERSHELL_TARGET = ("-outfile", "-destination")
 
 
