@@ -618,6 +618,14 @@ _MAX_TICK_RUNS = 20_000  # runs of backticks on one line that are read; more: th
 _LINE_SHAPE = re.compile(r"([ \t]*)((?:[-*+]|\d{1,9}[.)])(?:[ \t]+|(?=[\r\n])|\Z))?")
 _LEAD_READ = 200  # characters of a line read for its indentation and list marker
 _CODE_LOOK = 30  # lines looked at above an indented line; a longer run of indented lines counts as code
+# Issue #5: the end of a sentence (a closing quote, bracket or emphasis mark may follow), and the lines where a new
+# one always starts: a heading, a table row, a fence; a list item starts one too.  Quote markers are looked through.
+_SENTENCE_END = re.compile(r"[.!?](?=[\"')\]*_`]{0,3}(?:\s|\Z))")
+_LINE_KIND = re.compile(r"[ \t]{0,3}(?:>[ \t]?){0,8}(?:(#{1,6}(?:[ \t]|$))|(\|)|(```|~~~))?", re.MULTILINE)
+# What may stand around a path that is alone on its line: list and quote markers, backticks, blanks.
+_ALONE_LEAD = re.compile(r"[ \t]*(?:>[ \t]?){0,8}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?`{0,3}")
+_SENTENCE_LINES = 8  # lines a sentence is followed over, each way
+_LEAD_LOOK = 30  # lines looked at above a list item, a code line or a lone path for the line that introduces it
 
 
 class _SecretLines:
@@ -629,6 +637,7 @@ class _SecretLines:
         self.text, self.starts = text, starts
         self.regions = _Regions(text)
         self.access, self.ticks, self.indent, self.code = {}, {}, {}, {}
+        self.kinds, self.ends, self.parts, self.lead = {}, {}, {}, {}
 
     def bounds(self, k):  # the text span of 1-based line k, or None
         if not 1 <= k <= len(self.starts):
@@ -736,11 +745,146 @@ class _SecretLines:
         if self.indented_code(line) and not self.path_only(ls, le):
             return True  # issue #25: the same for a line of an indented code block
         for n in (line - 1, line, line + 1):
-            if n not in self.access:
-                b = self.bounds(n)
-                self.access[n] = b is not None and _ACCESS_WORD.search(clean(self.text[b[0]:b[1]])[0]) is not None
-            if self.access[n]:
+            if self.line_access(n):
                 return True
+        block = self.regions.code_start(pos) is not None
+        return (not block and self.sentence_goes_on(line, pos)) or self.introduced(line, block)
+
+    # ---- issue #5: a word of access further away than the line before or after ----------------------------
+    def line_access(self, n):
+        if n not in self.access:
+            b = self.bounds(n)
+            self.access[n] = b is not None and _ACCESS_WORD.search(clean(self.text[b[0]:b[1]])[0]) is not None
+        return self.access[n]
+
+    def kind(self, k):
+        """"blank", "heading", "table", "fence", "item" (a list item starts here) or "text"."""
+        got = self.kinds.get(k)
+        if got is None:
+            a, b = self.bounds(k)
+            _indent, blank, item = self.layout(k)
+            m = _LINE_KIND.match(self.text, a, min(b, a + _LEAD_READ))
+            got = ("blank" if blank else "heading" if m.group(1) else "table" if m.group(2) else "fence"
+                   if m.group(3) else "item" if item is not None else "text")
+            self.kinds[k] = got
+        return got
+
+    def sentence_ends(self, k):
+        """The offsets where sentences end on line k (read once)."""
+        got = self.ends.get(k)
+        if got is None:
+            a, b = self.bounds(k)
+            got = self.ends[k] = [m.start() for m in _SENTENCE_END.finditer(self.text, a, b)]
+        return got
+
+    def part_access(self, k, part):
+        """A word of access in a part of line k: "head" (up to its first sentence end), "tail" (after its last
+        sentence end), "last" (its last sentence, the one that ends the line included)."""
+        key = (k, part)
+        got = self.parts.get(key)
+        if got is None:
+            a, b = self.bounds(k)
+            ends = self.sentence_ends(k)
+            if part == "last" and ends and not self.text[ends[-1] + 1:b].strip(" \t\r\n\"')]*_`"):
+                ends = ends[:-1]  # the line ends its sentence: the sentence before that end is the last one
+            if not ends:
+                got = self.line_access(k)
+            else:
+                lo, hi = (a, ends[0]) if part == "head" else (ends[-1] + 1, b)
+                got = _ACCESS_WORD.search(clean(self.text[lo:hi])[0]) is not None
+            self.parts[key] = got
+        return got
+
+    def sentence_goes_on(self, line, pos):
+        """The sentence that holds the path goes on over line breaks (not over a blank line, a heading, a table
+        row, a fence or the start of a list item): a word of access in it counts, at most _SENTENCE_LINES lines
+        away.  The line before and the line after are counted whole already."""
+        if self.kind(line) in ("heading", "table", "fence"):
+            return False
+        ends = self.sentence_ends(line)
+        i = bisect_right(ends, pos)
+        if i == 0 and self.kind(line) == "text":  # the sentence started on a line above
+            for j in range(line - 1, max(0, line - _SENTENCE_LINES - 1), -1):
+                kj = self.kind(j)
+                if kj in ("blank", "heading", "table", "fence"):
+                    break
+                if self.sentence_ends(j):
+                    if j < line - 1 and self.part_access(j, "tail"):
+                        return True
+                    break
+                if j < line - 1 and self.line_access(j):
+                    return True
+                if kj == "item":
+                    break  # the item's first line starts the sentence
+        if i == len(ends):  # the sentence goes on below
+            for j in range(line + 1, min(len(self.starts), line + _SENTENCE_LINES) + 1):
+                if self.kind(j) != "text":
+                    break
+                if self.sentence_ends(j):
+                    if j > line + 1 and self.part_access(j, "head"):
+                        return True
+                    break
+                if j > line + 1 and self.line_access(j):
+                    return True
+        return False
+
+    def alone(self, k):
+        """Does line k hold nothing but the path (with list or quote markers, backticks, quotes)?"""
+        a, b = self.bounds(k)
+        m = _ALONE_LEAD.match(self.text, a, min(b, a + _LEAD_READ))
+        if b - m.end() > 400:
+            return False
+        return _PATH_ONLY.match(self.text[m.end():b].strip().rstrip("`").rstrip()) is not None
+
+    def colon(self, k):
+        """Does line k end with ":" (emphasis marks after it allowed)?  Only its last characters are read."""
+        key = (k, "colon")
+        got = self.parts.get(key)
+        if got is None:
+            a, b = self.bounds(k)
+            got = self.parts[key] = self.text[max(a, b - 200):b].rstrip(" \t\r\n*_").endswith(":")
+        return got
+
+    def introduced(self, line, block):
+        """The line that introduces the path's line counts: for a list item, a line of a code block or a path alone
+        on its line, the nearest line above it (above the opening fence of a fenced block; over blank lines, at
+        most two in a row, and for a list item or a code line over its sibling items and indented lines; at most
+        _LEAD_LOOK lines; the closing fence of another block ends the search) when it ends with ":"
+        -- or, for a path alone on its line, whatever it ends with, unless it is a heading or a table row.  Its
+        last sentence must hold a word of access."""
+        got = self.lead.get(line)
+        if got is not None:
+            return got
+        got = self.lead[line] = self._introduced(line, block)
+        return got
+
+    def _introduced(self, line, block):
+        alone, item = self.alone(line), self.kind(line) == "item"
+        indented = not block and self.indented_code(line)
+        if not (alone or item or block or indented):
+            return False
+        j = line - 1
+        if block:  # above the opening fence of the block
+            k = bisect_right(self.regions.starts, self.starts[line - 1]) - 1
+            j = bisect_right(self.starts, self.regions.blocks[k][0] - 1) - 1
+        blanks = 0
+        while j >= 1 and line - j <= _LEAD_LOOK:
+            kj = self.kind(j)
+            if kj == "blank":
+                blanks += 1
+                if blanks > 2:
+                    return False
+            elif kj == "fence":
+                return False  # the end of another code block
+            elif (item or indented or block) and (kj == "item" or self.layout(j)[0] > 0):
+                blanks = 0  # a sibling item, a line of one, or an indented line
+            else:
+                if kj in ("heading", "table"):
+                    return False
+                if not alone and not self.colon(j):
+                    return False
+                return self.part_access(j, "last")
+            j -= 1
         return False
 
 
