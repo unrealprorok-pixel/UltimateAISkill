@@ -2274,10 +2274,11 @@ def _settings_write_proximity(text, rel="", markup=False):
 # ordinary words too.  Narrowed again in the A3 review (item 5): a word is ordinary only where no shell can read it
 # as a write to that file --
 # * a ">" whose target cannot be the file: a number, /dev/null, $null, nul, "&" and a file descriptor, and ">=" or
-#   ">>=" (the file written is then named "=...");
+#   ">>=" (the file written is then named "=..."; in a program file only outside a string literal of its line);
 # * a ">" that ends a markup tag in a markup file (the H1 shape: it may be a write we cannot tell, so medium);
 # * "->" or "=>" right after a closing bracket in a program file of a language without redirections (a Python return
-#   annotation, a JavaScript arrow), unless "$(", "<(", ">(" or a backtick stands before it on its line: in a shell
+#   annotation, a JavaScript arrow) and outside a string literal, unless "$(", "<(", ">(" or a backtick stands before
+#   it on its line: in a shell
 #   "(...) ->" is a syntax error, while "x ->file", "x =>file" and ">&file" are writes;
 # * "install" before a preposition, an article or a pronoun on a comment line, or inside the value of a descriptive
 #   key of a JSON object ("description", "summary", ...): nothing runs it there ("install into <file>" as a command
@@ -2297,6 +2298,9 @@ _DESCRIPTIVE_KEY = re.compile(r"[\"'](?:description|summary|title|about|help|hin
 _NOT_THE_FILE = re.compile(r">{1,2}(?:[ \t]{0,3}(?:/dev/null\b|\$null\b|(?i:nul)\b|\d+(?![\w./\-]))"
                            r"|&\d+(?![\w./\-])|=)")
 _ARROW_AFTER_BRACKET = re.compile(r"\)[ \t]{0,3}[-=]\Z")
+# Integration of A3 with A-fix3 (widening only): in a program file a ">=", ">>=" or an arrow inside a string literal on
+# its line is a shell string, and a write there (the A3 review's item 5 rule: decide by the string literal)
+_QUOTED_RUN = re.compile(r"([\"'`])(?:\\.|(?!\1)[^\\\n])*\1?")
 _SHELL_BEFORE = re.compile(r"\$\(|<\(|>\(|`")
 _LINE_LOOK = 2000  # characters of a line read before a word; a longer line counts as a write (fail closed)
 _REACH_SLACK = 20  # a write word that starts this far before a reach still counts in it
@@ -2327,14 +2331,32 @@ def _write_index(text, markup, lang):
     once, however many reaches it is in; ">" into no file and the tag ends are found by one pass each, and the shell
     markers of a line once (A3 review, item 9)."""
     every = [w.start() for w in _WRITE_VERB.finditer(text)]
-    plain = {m.start() for m in _NOT_THE_FILE.finditer(text)}
+    plain, plain_eq = set(), set()
+    for m in _NOT_THE_FILE.finditer(text):
+        plain.add(m.start())
+        if text[m.end() - 1] == "=":
+            plain_eq.add(m.start())
+    strings_at = {}  # line start -> sorted (start, end) of its string literals (each line read once)
+
+    def in_string(s):
+        ls = text.rfind("\n", 0, s) + 1
+        if s - ls > _LINE_LOOK:
+            return True  # a line longer than what is read (fail closed)
+        spans = strings_at.get(ls)
+        if spans is None:
+            le = text.find("\n", ls, ls + _LINE_LOOK)
+            le = min(len(text), ls + _LINE_LOOK) if le < 0 else le
+            spans = strings_at[ls] = [(q.start(), q.end()) for q in _QUOTED_RUN.finditer(text, ls, le)]
+        k = bisect_right(spans, (s, len(text) + 1)) - 1
+        return k >= 0 and spans[k][0] < s < spans[k][1]
     if markup:
         plain.update(m.end() - 1 for m in _TAG_SHAPE.finditer(text))
     shell_at = {}  # line start -> where the first "$(", "<(", ">(" or backtick of the line is (or the line's end)
     writes = []
     for s in every:
         if s in plain:
-            continue
+            if not (lang and s in plain_eq and in_string(s)):
+                continue
         c = text[s]
         if c == "i":  # "install", the only write word that starts with this letter
             if _install_prose(text, s):
@@ -2346,7 +2368,7 @@ def _write_index(text, markup, lang):
                 le = min(len(text), ls + _LINE_LOOK)
                 found = _SHELL_BEFORE.search(text, ls, le)
                 first = shell_at[ls] = found.start() if found else le
-            if s - ls <= _LINE_LOOK and first >= s:
+            if s - ls <= _LINE_LOOK and first >= s and not in_string(s):
                 continue
         writes.append(s)
     return every, writes
