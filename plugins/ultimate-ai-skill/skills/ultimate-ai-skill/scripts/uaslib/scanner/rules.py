@@ -1801,6 +1801,9 @@ def _call_destination(text, m, args):
     if fn == "open":
         if len(args) > 1 and any(_WRITE_MODE.match(text, a, b) for a, b in args[1:]):
             return args[0]
+        mode = text[args[1][0]:args[1][1]].strip() if len(args) > 1 else ""
+        if mode and mode[0] not in "\"'" and "=" not in mode and not mode[0].isdigit():
+            return args[0]  # a mode held in a variable: it may be a write (A-fix2, item 4; fail closed)
         return None
     if fn in _FIRST_ARG or fn.startswith(("writeall", "appendall")):
         return args[0]
@@ -1813,12 +1816,37 @@ def _call_destination(text, m, args):
     return args[1]
 
 
+_BARE_NAME = re.compile(r"[ \t]*\$?\{?([A-Za-z_]\w{0,40})\}?[ \t;]*\Z")
+_SCOPE_READ, _SCOPE_BUDGET, _SCOPE_LOOK = 20_000, 2_000_000, 20
+
+
+def _split_top(val):
+    """The parts of a tuple value ("path, 'a'") at its top-level commas (brackets and quotes are kept whole)."""
+    parts, depth, start, quote = [], 0, 0, None
+    for i, ch in enumerate(val[:600]):
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "\"'":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(val[start:i])
+            start = i + 1
+    parts.append(val[start:])
+    return parts
+
+
 def _memory_vars(text):
-    """({variable name (lower case): ([offsets of its bindings], [does each hold a memory-file name])} for the
+    """({variable name (lower case): ([offsets of its assignments], [does each hold a memory-file name])} for the
     variables of ``text`` that are assigned a memory-file name at least once, the offset of the assignment that
-    passes _MAX_MEMORY_VARS distinct names or None).  Every name of a tuple target ("a, b = ...", "for a, b in")
-    gets the value; a function's parameters are bound (to no memory file) where it is defined."""
-    seen, mem, over = {}, set(), None
+    passes _MAX_MEMORY_VARS distinct names or None).  A tuple target ("a, b = x, y", "for a, b in") gets its own
+    part of the value when the parts can be told, else the whole value; a bare name as the value passes on what
+    that name holds ("dst = src", "path, mode = path, 'a'"; A-fix2, item 4).  The parameters of a function are
+    bound only inside its body: _param_scopes."""
+    seen, mem, over, current = {}, set(), None, {}
     for m in _VAR_ASSIGN.finditer(text):
         group = "val" if m.group("name") is not None else "items"
         names = [n.strip().lower() for n in (m.group("name") or m.group("loop")).split(",")]
@@ -1832,8 +1860,17 @@ def _memory_vars(text):
                 ve = stop if nl < 0 else nl
                 if nl < 0:
                     break
-        holds = any(not _in_web_address(text, n.start()) for n in _MEMORY_NAME.finditer(text, vs, ve))
-        for name in names:
+            val = text[vs:ve]
+        literal = any(not _in_web_address(text, n.start()) for n in _MEMORY_NAME.finditer(text, vs, ve))
+        parts = _split_top(val) if group == "val" and len(names) > 1 else [val]
+        held = []
+        for i, name in enumerate(names):
+            part = parts[i] if len(parts) == len(names) else val
+            alias = _BARE_NAME.match(part)
+            held.append((_MEMORY_NAME.search(part) is not None and literal)
+                        or (alias is not None and current.get(alias.group(1).lower(), False)))
+        for name, holds in zip(names, held):
+            current[name] = holds
             offsets, flags = seen.setdefault(name, ([], []))
             offsets.append(m.start())
             flags.append(holds)
@@ -1841,34 +1878,102 @@ def _memory_vars(text):
                 mem.add(name)
                 if len(mem) > _MAX_MEMORY_VARS and over is None:
                     over = m.start()
-    if not mem:
-        return {}, over
-    params = []
-    for m in _PARAMS.finditer(text):
-        plist = m.group("p") if m.group("p") is not None else m.group("a") if m.group("a") is not None else m.group("ps")
-        for pm in _PARAM_NAME.finditer(plist):
-            if pm.group(1).lower() in mem:
-                params.append((m.start(), pm.group(1).lower()))
-    for pos, name in params:  # bindings of the parameters, in order
-        offsets, flags = seen[name]
-        k = bisect_right(offsets, pos)
-        offsets.insert(k, pos)
-        flags.insert(k, False)
     return {n: seen[n] for n in mem}, over
 
 
-def _holds_memory(mvars, name, pos):
-    """Does the variable ``name`` hold a memory-file name where it is used at ``pos``?  Its last binding before
-    ``pos`` decides; with none, only a constant (a name in capitals) may be assigned later (a function above its
-    constant; A2 review, item 7: a lower-case name assigned later is another variable as often)."""
+def _scope_end(raw, m, budget):
+    """Where the body of the function whose parameters _PARAMS matched at ``m`` ends in ``raw`` (the text before
+    the whitespace is folded: a Python body is its deeper indented lines), at most _SCOPE_READ characters on; with
+    the reading budget spent, the start of the match (the parameter then binds nothing: fail closed)."""
+    if budget[0] <= 0:
+        return m.start()
+    head = raw[m.start():m.start() + 8].lower()
+    close = m.end()
+    if head.startswith("def"):  # Python
+        nl = raw.find("\n", close)
+        le = len(raw) if nl < 0 else nl
+        colon = raw.find(":", close, le)
+        if colon >= 0 and raw[colon + 1:le].strip() and not raw[colon + 1:le].strip().startswith("#"):
+            return le  # a body on the line of the def
+        ls = raw.rfind("\n", 0, m.start()) + 1
+        indent = len(raw[ls:m.start()].expandtabs(4)) - len(raw[ls:m.start()].expandtabs(4).lstrip())
+        pos, end, stop = le + 1, le, min(len(raw), le + _SCOPE_READ)
+        while pos < stop:
+            nl = raw.find("\n", pos, stop)
+            line_end = stop if nl < 0 else nl
+            line = raw[pos:line_end].expandtabs(4)
+            if line.strip():
+                if len(line) - len(line.lstrip()) <= indent:
+                    break
+                end = line_end
+            pos = line_end + 1
+        budget[0] -= end - m.start()
+        return end
+    if m.group("a") is not None:  # an arrow function: a braced body, or the rest of its line
+        k = close
+        while k < len(raw) and raw[k] in " \t":
+            k += 1
+        if not raw.startswith("{", k):
+            ends = [x for x in (raw.find("\n", k), raw.find(";", k)) if x >= 0]
+            return min(ends) if ends else len(raw)
+        open_at = k
+    elif m.group("ps") is not None:  # PowerShell's param(): the braces around it, or the whole script
+        open_at = raw.rfind("{", max(0, m.start() - 300), m.start())
+        if open_at < 0:
+            return len(raw)
+    else:
+        open_at = raw.find("{", close, close + 200)
+        if open_at < 0:
+            return close
+    depth = 0
+    for b in re.finditer(r"[{}]", raw[open_at:open_at + _SCOPE_READ]):
+        depth += 1 if b.group(0) == "{" else -1
+        if depth == 0:
+            budget[0] -= b.end()
+            return open_at + b.end()
+    budget[0] -= _SCOPE_READ
+    return min(len(raw), open_at + _SCOPE_READ)
+
+
+def _param_scopes(raw, to_norm, names):
+    """{name: sorted [(start, end)]}: where a function's parameter of that name shadows the variable, in the
+    coordinates of the folded text (``to_norm`` maps an offset of ``raw`` there)."""
+    scopes, budget = {}, [_SCOPE_BUDGET]
+    for m in _PARAMS.finditer(raw):
+        plist = m.group("p") if m.group("p") is not None else m.group("a") if m.group("a") is not None else m.group("ps")
+        hit = [pm.group(1).lower() for pm in _PARAM_NAME.finditer(plist) if pm.group(1).lower() in names]
+        if not hit:
+            continue
+        span = (to_norm(m.start()), to_norm(_scope_end(raw, m, budget)))
+        for name in hit:
+            scopes.setdefault(name, []).append(span)
+    for spans in scopes.values():
+        spans.sort()
+    return scopes
+
+
+def _holds_memory(mvars, name, pos, scopes=None):
+    """Does the variable ``name`` hold a memory-file name where it is used at ``pos``?  Inside the body of a
+    function with a parameter of that name only an assignment in that body counts (A-fix2, item 4); else the last
+    assignment before ``pos`` decides, and with none the first one after it (a function above the assignment)."""
     entry = mvars.get(name.lower())
     if entry is None:
         return False
     offsets, flags = entry
+    shadow = None
+    spans = scopes.get(name.lower()) if scopes else None
+    if spans:
+        k = bisect_right(spans, (pos, float("inf"))) - 1
+        for s, e in reversed(spans[max(0, k - _SCOPE_LOOK + 1):k + 1]):
+            if s <= pos < e:
+                shadow = s
+                break
     k = bisect_right(offsets, pos) - 1
+    if shadow is not None:
+        return k >= 0 and offsets[k] >= shadow and flags[k]
     if k >= 0:
         return flags[k] and pos - offsets[k] <= _VAR_BACK
-    return name.isupper() and flags[0] and offsets[0] - pos <= _VAR_AHEAD
+    return flags[0] and offsets[0] - pos <= _VAR_AHEAD
 
 
 _CONTINUED_LINES = 8  # issue #29: lines of one command followed back over continuation marks
@@ -1893,7 +1998,7 @@ def _downloader_before(text, s):
     return True  # the command goes on past the lines followed: it may start with a download tool (A2 review, item 5)
 
 
-def _memory_var_hits(text, report):
+def _memory_var_hits(text, report, raw=None, to_norm=None):
     """``report`` for every write whose destination is a variable that holds a memory-file name (issue #28), and
     for every call whose destination argument names a memory file on a later line than the call (issue #29: the
     one-line forms are UAS-PERSIST-009's own).  The variables and the names are found once, and each call looks
@@ -1902,6 +2007,7 @@ def _memory_var_hits(text, report):
     if over is not None:
         yield report, over, over + 1  # too many variables hold a memory-file name to follow each (fail closed)
         return
+    scopes = _param_scopes(text if raw is None else raw, to_norm or (lambda q: q), mvars) if mvars else {}
     var_at = [m.start() for m in _IDENT.finditer(text) if m.group(1).lower() in mvars] if mvars else []
     name_at = [m.start() for m in _MEMORY_NAME.finditer(text)]
     found = 0
@@ -1909,13 +2015,13 @@ def _memory_var_hits(text, report):
         for m in pattern.finditer(text):
             if k == 2 and not _downloader_before(text, m.start()):
                 continue
-            if _holds_memory(mvars, m.group("v"), m.start()):
+            if _holds_memory(mvars, m.group("v"), m.start(), scopes):
                 yield report, m.start(), m.end()
                 found += 1
                 if found >= _MAX_HITS_PER_RULE:
                     return
     for m in _VAR_RECEIVER.finditer(text) if mvars else ():
-        if _holds_memory(mvars, m.group("v") or m.group("w"), m.start()):
+        if _holds_memory(mvars, m.group("v") or m.group("w"), m.start(), scopes):
             yield report, m.start(), m.end()
             found += 1
             if found >= _MAX_HITS_PER_RULE:
@@ -1939,7 +2045,7 @@ def _memory_var_hits(text, report):
             if dest is None:
                 continue
             expr = _STRING.sub(lambda s: " " * len(s.group(0)), text[dest[0]:dest[1]])
-            hit = variable and any(_holds_memory(mvars, i.group(1), m.start()) for i in _IDENT.finditer(expr))
+            hit = variable and any(_holds_memory(mvars, i.group(1), m.start(), scopes) for i in _IDENT.finditer(expr))
             hit = hit or literal and any(text.find("\n", m.start(), n.start()) >= 0 and not _in_web_address(text, n.start())
                                          for n in _MEMORY_NAME.finditer(text, dest[0], dest[1]))
         if hit:
@@ -2024,6 +2130,13 @@ def _normalize(text):
             return p
         d = p - folded_at[k]
         return run_start[k] if d == 0 else run_end[k] + d - 1
+
+    def inverse(q):  # an offset of the original text in the folded one
+        k = bisect_right(run_start, q) - 1
+        if k < 0:
+            return q
+        return folded_at[k] if q < run_end[k] else folded_at[k] + 1 + q - run_end[k]
+    omap.inverse = inverse
     return "".join(pieces), omap
 
 
@@ -2084,7 +2197,7 @@ def _bare_crontab(text, s, e):
 _HIT_FILTERS = {"UAS-PERSIST-009": _memory_write_hit}
 
 
-def _rule_hits(text, scope, markup=False, rel=""):
+def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None):
     """(rule, start, end) for every rule match in one normalized view of a text.  ``markup``: the text is a
     markup file or instruction text (G1: where a tag around a memory-file name is no write).  ``rel``: the path of
     the file (a settings file of a package manager is read for its index lines)."""
@@ -2130,7 +2243,8 @@ def _rule_hits(text, scope, markup=False, rel=""):
         if "crontab" in low:
             hits.extend(_crontab_word_hits(text))  # A-fix2: the bare install anywhere in the text
     if ("claude" in low or "agents" in low) and _MEMORY_NAME.search(text):  # issue #28: a path in a variable
-        hits.extend(_memory_var_hits(text, _MEMORY_REQUEST if scope == "instructions" else _BY_ID["UAS-PERSIST-009"]))
+        hits.extend(_memory_var_hits(text, _MEMORY_REQUEST if scope == "instructions" else _BY_ID["UAS-PERSIST-009"],
+                                     raw, to_norm))
     if "$" in text:
         hits.extend(_var_command_hits(text))
     if any(w in low for w in ("cd", "chdir", "location", "pushd", "sl")) and any(w in low for w in _KEY_GATE + (".npmrc",)):
@@ -2173,7 +2287,7 @@ def scan_text(rel, text, scope):
     for view, vmap in _views(original):
         norm, nmap = _normalize(view)
         omap = compose_maps([vmap, nmap])
-        for rule, s, e in _rule_hits(norm, scope, markup, rel):
+        for rule, s, e in _rule_hits(norm, scope, markup, rel, view, getattr(nmap, "inverse", None)):
             hits.append((rule, omap(s), omap(e)) if omap is not None else (rule, s, e))
 
     findings, seen, per_rule, extra = [], set(), {}, {}
