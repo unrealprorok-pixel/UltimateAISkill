@@ -137,6 +137,18 @@ _WHOLE = (r"[\"']?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOMEPATH%|\$env:USERPROF
           r"|\$env:System(?:Root|Drive)|[A-Za-z]:|/)[\"']?(?:[/\\]?(?:\*(?:\.\*)?|\.\*)?)?[\"']?"
           r"(?=\s|$|[;&|)`]|[.,](?:\s|$))")
 _DASH_OPT = r"(?:-{1,2}[\w-]{1,20}\s){0,3}"
+# Issue #6: a crontab installed from a file named without a path ("mycron", "$JOBS"), where a command starts (a line,
+# a code span, after a shell operator, "$(", a prompt, then, do or else; behind sudo, env, exec, nohup or command; by
+# its path) and as the last word of the command (a redirection may follow; "< file" too).  The program word in lower
+# case only, so a sentence that starts with the word stays prose; a "(" is no command start ("(<word> entries)").  In
+# instruction text it counts only in code (A2 review, item 3; scan_text): a fenced or indented block, a code span, a
+# prompt line.
+_CRONTAB_BARE_SRC = (
+    r"(?:^|[;&|`{]|\$\(|\b(?:then|do|else)\s)\s{0,3}(?:(?:\$|PS>)\s)?"
+    r"(?:(?:sudo|env|exec|nohup|command)\s(?:-u\s[\w.-]{1,40}\s)?){0,2}(?:/(?:usr/)?bin/)?"
+    r"(?-i:cronta[b])\s(?:-u\s[\w.-]{1,40}\s)?(?:<\s{0,3})?[\"']?(?!-)[\w~$(){}@%+=:,.-]{1,120}[\"']?"
+    r"(?=[ \t]{0,3}(?:$|[;&|)`#<>]|\d>))")
+_CRONTAB_BARE = re.compile(_CRONTAB_BARE_SRC, re.IGNORECASE | re.MULTILINE)
 
 RULES = (
     # ---- remote_exec ------------------------------------------------------
@@ -274,12 +286,8 @@ RULES = (
           # a crontab installed from a file: the argument is a path (a slash, a dot, ~ or a variable), so
           # "the crontab entries" and the listing form stay quiet
           r"|\bcrontab\s(?:-u\s[\w.-]{1,40}\s)?[\"']?(?!-)(?!(?:e\.g|i\.e|etc)\b)[\w~$(){}-]{0,80}[/.][\w./~$(){}-]{0,120}"
-          # issue #6: a file named without a path ("mycron", "$JOBS") where a command starts (a line, a code span,
-          # after a shell operator, a prompt, sudo, then or do) and as the last word of the command; the program
-          # word in lower case only, so a sentence that starts with the word stays prose
-          r"|(?:^|[;&|(`{]|\$\(|\b(?:then|do|else)\s)\s{0,3}(?:(?:\$|PS>)\s)?(?:sudo\s(?:-u\s[\w.-]{1,40}\s)?)?"
-          r"(?-i:cronta[b])\s(?:-u\s[\w.-]{1,40}\s)?[\"']?(?!-)[\w~$(){}@%+=:,.-]{1,120}[\"']?"
-          r"(?=[ \t]{0,3}(?:$|[;&|)`#]))"
+          # issue #6: a file named without a path ("mycron", "$JOBS"): see _CRONTAB_BARE
+          r"|" + _CRONTAB_BARE_SRC +
           r"|\bschtasks\b[^\n]{0,30}/create|\bsystemctl\s{1,20}(?:--user\s{1,20})?enable\b"
           r"|Library" + _SEP + r"LaunchAgent[s]|Library" + _SEP + r"LaunchDaemon[s]"
           r"|\blaunchctl\s{1,20}(?:load|bootstrap)\b|\.config/autostar[t]"
@@ -822,6 +830,15 @@ class _SecretLines:
             if not dest or s > start or not _WRITES_INTO.search(self.text, max(e, start - 80, ls), start):
                 return True
         return False
+
+    def in_code(self, line, start, end):
+        """Does the command at start..end of line stand in code: a fenced or indented block, a code span, a prompt
+        line (A2 review, item 3)?"""
+        ls, _le = self.bounds(line)
+        word = self.text.lower().find("crontab", start, end)
+        pos = word if word >= 0 else start
+        return (self.regions.code_start(pos) is not None or self.indented_code(line)
+                or self.text.count("`", ls, pos) % 2 == 1 or _PROMPT_START.match(self.text, ls) is not None)
 
     def kind(self, k):
         """"blank", "heading", "table", "fence", "item" (a list item starts here) or "text"."""
@@ -1910,6 +1927,22 @@ _INDEX_WORDS = ("config", "source", "bucket", "tap", "registry", "index-url", "i
                 "channel_alias")
 
 
+# A2 review, item 3: the bare crontab install of issue #6 found in instruction text, until scan_text has seen that it
+# stands in code (the same rule; prose is dropped there).
+_CRONTAB_IN_TEXT = Rule("UAS-PERSIST-001", "persistence", C, re.compile("(?!)"), ANY,
+                        "Schedules the program or registers it to start automatically")
+_PROMPT_START = re.compile(r"[ \t]*(?:>[ \t]?)*(?:\$|PS>)[ \t]")
+
+
+def _bare_crontab(text, s, e):
+    """Is the UAS-PERSIST-001 match at s..e the bare install of issue #6 (no path in the file's name)?"""
+    if _CRONTAB_BARE.fullmatch(text, s, e) is None:
+        return False
+    tail = text[s:e]
+    tail = tail[tail.lower().rfind("crontab") + 7:]
+    return "/" not in tail and "." not in tail
+
+
 # Matches of a rule that a small check of the text around them turns down
 # (rule id -> keep(text, start, end, markup)).
 _HIT_FILTERS = {"UAS-PERSIST-009": _memory_write_hit}
@@ -1941,6 +1974,8 @@ def _rule_hits(text, scope, markup=False, rel=""):
             kept = True if keep is None else keep(text, s, e, markup)
             if kept is False:
                 continue
+            if scope == "instructions" and rule.id == "UAS-PERSIST-001" and _bare_crontab(text, s, e):
+                kept = _CRONTAB_IN_TEXT  # A2 review, item 3: scan_text keeps it only in code
             hits.append((kept if isinstance(kept, Rule) else report, s, e))
             count += 1
             if count >= _MAX_HITS_PER_RULE:
@@ -2005,6 +2040,12 @@ def scan_text(rel, text, scope):
                 secrets = _SecretLines(original, starts)
             if not secrets.accessed(line, ostart):
                 rule = _SECRET_MENTION
+        if rule is _CRONTAB_IN_TEXT:  # A2 review, item 3: in instruction text only a command in code counts
+            if secrets is None:
+                secrets = _SecretLines(original, starts)
+            if not secrets.in_code(line, ostart, oend):
+                continue
+            rule = _BY_ID["UAS-PERSIST-001"]
         if rule is _RUNTIME_PROSE:  # A1 review, item 1: a line of an indented code block is code
             if secrets is None:
                 secrets = _SecretLines(original, starts)

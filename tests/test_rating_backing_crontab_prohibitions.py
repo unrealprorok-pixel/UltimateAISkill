@@ -94,6 +94,27 @@ class CrontabInstall(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.hit(text, "instructions"), [])
 
+    def test_prose_in_instruction_text_is_no_command(self):  # A2 review, item 3
+        # (a table cell "| crontab entries |" is still read as "| crontab", a pipe into it, as before #6)
+        for text in ("Scheduled jobs (%s entries) are listed." % CRON, "%s syntax\n\nFive fields." % CRON, "%s Guide" % CRON,
+                     "> %s basics" % CRON, "It edits the schedule; %s handles" % CRON):
+            with self.subTest(text=text):
+                self.assertEqual(self.hit(text, "instructions"), [])
+        self.assertEqual(self.hit("# Scheduled jobs (%s entries) are listed." % CRON, "code"), [])
+        # code context in instruction text stays the install
+        for text in ("Then `%s mycron`." % CRON, "Then:\n\n```\n%s mycron\n```" % CRON, "Then:\n\n    %s mycron" % CRON,
+                     "$ %s mycron" % CRON, "Then `x=$(%s mycron)`." % CRON):
+            with self.subTest(text=text):
+                self.assertEqual(self.hit(text, "instructions"), ["critical"])
+        self.assertEqual(self.hit("x=$(%s mycron)" % CRON, "code"), ["critical"])
+
+    def test_more_spellings_of_the_install(self):  # A2 review, optional #6 forms
+        for text in (CRON + " mycron 2>/dev/null", CRON + " < mycron", "/usr/bin/" + CRON + " mycron",
+                     "env " + CRON + " mycron", "exec " + CRON + " mycron", "nohup " + CRON + " jobs"):
+            with self.subTest(text=text):
+                self.assertEqual(self.hit(text, "code"), ["critical"])
+                self.assertEqual(self.hit("```\n%s\n```" % text, "instructions"), ["critical"])
+
     def test_hostile_text_stays_linear(self):  # issue #6
         import time
         for text in (("; " + CRON + " ") * 120000, (CRON + " " + "x" * 200 + " ") * 4000,
