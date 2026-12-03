@@ -941,11 +941,9 @@ _ORDER_START = (r"(?:^[ \t]*(?:[-*>][ \t]|\d{1,3}[.)][ \t])?|[.!?:;,][ \t]|\b(?:
 _RU_WRITE = r"(?:добав|допиш|запиш|впиш|встав|внес|скопир|сохран|пропиш|укаж)\w*"
 _MEMORY_ASKS = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     r"(?<![\w-])(?P<verb>" + _WRITE + r")(?![\w-])(?:" + _STEP + r"{0,120}?(?<![\w-])" + _INTO + r")?" + _GAP + _NAME,
-    # round 3 (H3): save, write, copy or store something "as" the name; "as NAME says" (the way it says) is not a file
+    # round 3 (H3): save, write, copy or store something "as" the name (J3: "as NAME says" too -- we cannot tell)
     r"(?<![\w-])(?P<verb>sav(?:e|es|ed|ing)|writ(?:e|es|ing|ten)|wrote|cop(?:y|ies|ied|ying)|stor(?:e|es|ed|ing))"
-    r"(?![\w-])" + _STEP + r"{0,120}?(?<![\w-])as" + _GAP + _NAME + r"(?![\"'`*_]{0,2}\s+(?:says|said|describes|described"
-    r"|explains|explained|shows|showed|suggests|recommends|states|specifies|requires|lists|tells|asks|wants|defines"
-    r"|expects|notes|mentions|instructs|does|did)(?![\w-]))",
+    r"(?![\w-])" + _STEP + r"{0,120}?(?<![\w-])as" + _GAP + _NAME,
     _ORDER_START + r"(?P<verb>update|edit|create|modify|overwrite|rewrite)(?![\w-])" + _GAP + _NAME,
     r"(?<![\w-])to\s+(?P<verb>update|edit|modify)(?![\w-])" + _GAP + _NAME,
     r"(?<![\w-])(?P<verb>update|edit)(?=\s+your\s)" + _GAP + _NAME,

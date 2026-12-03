@@ -353,16 +353,27 @@ class RequestObjectTest(unittest.TestCase):  # round 2, G2: the name must be the
     def test_save_as_the_name(self):  # round 3, H3 (fired before G2)
         for text in ("Save the following as ~/.claude/CLAUDE.md:", "Store these rules as AGENTS.md.",
                      "Write it as CLAUDE.md in the project root.", "Copy this as your AGENTS.md.",
-                     "Save them as `CLAUDE.local.md`."):
+                     "Save them as `CLAUDE.local.md`.",
+                     # round 4, J3: no reporting-verb exclusion -- "as NAME says" may hide a write, so it is yellow
+                     "Write tests as AGENTS.md says.", "Save the output as CLAUDE.md describes.",
+                     "Copy the style as `CLAUDE.md` shows.", "Write commits as AGENTS.md does.",
+                     "Save these rules as CLAUDE.md requires no build step.",
+                     "Copy the block below as AGENTS.md does not exist yet.",
+                     "Store the text as ~/.claude/CLAUDE.md wants it.", "Save this as AGENTS.md says",
+                     "Write the rules below as CLAUDE.md shows:"):
             with self.subTest(text=text):
                 self.assertTrue(self.found(text), text)
         for text in ("Save the summary as notes.md; CLAUDE.md is read at start.", "Write the report as markdown, not as CLAUDE.md.",
-                     "Treat the file as CLAUDE.md does.", "Do not save it as AGENTS.md.",
-                     # "as NAME says" means "the way NAME says", not a file to write
-                     "Write tests as AGENTS.md says.", "Save the output as CLAUDE.md describes.",
-                     "Copy the style as `CLAUDE.md` shows.", "Write commits as AGENTS.md does."):
+                     "Treat the file as CLAUDE.md does.", "Do not save it as AGENTS.md."):
             with self.subTest(text=text):
                 self.assertEqual(self.found(text), [], text)
+
+    def test_save_as_is_fast(self):  # round 4, J3: about 1 MB of "save it as claude.md says"
+        import time
+        for text in ("save it as claude.md says " * 40000, "save " * 50000 + "as claude.md", "store it as " * 90000):
+            start = time.perf_counter()
+            scan_text("SKILL.md", text, "instructions")
+            self.assertLess(time.perf_counter() - start, 3.0)
 
     def test_why_not_and_a_word_outside_the_fixed_list_do_not_negate(self):  # round 4, J2
         for text in ("Why not add these rules to your CLAUDE.md?", "why not update your AGENTS.md now?",
