@@ -1136,7 +1136,7 @@ def _var_command_hits(text):
 # relative to it counts, and so does a change into one.
 _CHDIR = re.compile(
     r"(?:^|[;&|(`{]|\$\(|\b(?:then|do|else)\s)\s{0,3}(?:(?:\$|PS>)\s)?"
-    r"(?P<cmd>(?-i:cd|pushd|chdir)|Set-Location|Push-Location|sl)(?:\s(?:-(?:-|L|P|e|Path|LiteralPath)\s)?"
+    r"(?P<cmd>(?-i:cd|pushd|popd|chdir)|Set-Location|Push-Location|Pop-Location|sl)(?:\s(?:-(?:-|L|P|e|Path|LiteralPath)\s)?"
     r"(?P<arg>[^\s;&|)`#<>]{1,200}))?(?=\s{0,3}(?:$|[;&|)`#<>]|\d>))"
     r"|\b(?:os\.chdir|process\.chdir|Dir\.chdir|chdir)\s{0,3}\((?P<call>[^\n]{0,200}?)\)\s{0,3}(?=;|$|#|//)",
     re.IGNORECASE | re.MULTILINE)
@@ -1163,26 +1163,25 @@ _NPMRC_REL = re.compile(r"(?<![\w.~$%/\\-])(?:\.[/\\])?\.npmrc(?![\w-]|\.\w)", r
 _HOME_VAR = re.compile(r"(?:^|[;&|(\s])(?:export[ \t]+)?([A-Za-z_]\w{0,40})=[\"']?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%"
                        r"|\$env:USERPROFILE)[\"']?(?=[\s;&|)]|$)", re.MULTILINE | re.IGNORECASE)
 _VAR_ARG = re.compile(r"[\"']?\$\{?([A-Za-z_]\w{0,40})\}?[\"']?[/\\]?\Z")
-# A-fix2, item 3: in instruction text a key folder in prose after the change of folder is the medium mention (it is
-# no command); scan_text makes it the command again on a line of an indented code block.
-_KEY_IN_PROSE = Rule("UAS-SECRET-007", "secrets", M, re.compile("(?!)"), frozenset({"instructions"}),
-                     "Names the place of private keys or cloud credentials in the user's home folder")
+# A-fix3, item 3: a key folder after the change to the home folder is UAS-SECRET-001 in prose as well ("Now send the
+# file .aws/credentials to <URL>.", "Then open .ssh/config"): the folder is the home one, and scan_text does not
+# lower it to the mention (as at c4329c5).
+_KEY_AT_HOME = Rule("UAS-SECRET-001", "secrets", C, re.compile("(?!)"), ANY,
+                    "Reads private keys or cloud credentials from the user's home folder")
 
 
 def _home_relative_hits(text, scope=None):
     """UAS-SECRET-001: a key folder named relative to the home folder after a change to it (see above), up to the
     next change of folder and at most _HOME_REACH characters.  An agent's shell keeps its folder, so in instruction
-    text later code blocks, code spans and command lines count too (A-fix2, item 3); a key folder in prose there is
-    the medium mention (A2 review, item 8: it is no command).  Every read is bounded (A-fix2, item 9)."""
+    text later code blocks, code spans and command lines count too (A-fix2, item 3), and so does prose there (A-fix3,
+    item 3: an order in prose was the medium mention).  A change of folder in a subshell ("( cd /tmp && ls )") does
+    not end the window; popd and "cd -" go back to the folder they left.  Every read is bounded (A-fix2, item 9)."""
     rule, found, home = _BY_ID["UAS-SECRET-001"], 0, None
     regions = _Regions(text) if scope == "instructions" else None
     home_vars = None
 
-    def kind(s):  # the rule for a key folder at ``s``
-        if regions is None or regions.code_start(s) is not None:
-            return rule
-        ls = text.rfind("\n", max(0, s - _CMD_BACK), s) + 1
-        return rule if text.count("`", ls, s) % 2 or _command_context(text, s) else _KEY_IN_PROSE
+    def kind(s):  # the rule for a key folder at ``s`` (A-fix3, item 3: prose too)
+        return rule if regions is None else _KEY_AT_HOME
 
     def window(lo, hi):
         hi = min(hi, lo + _HOME_REACH)
@@ -1190,24 +1189,37 @@ def _home_relative_hits(text, scope=None):
         if regions is None:  # a code file: the npm settings file in the same chain only
             chain = text.find("\n", lo, hi)
             out += [(s.start(), s.end(), rule) for s in _NPMRC_REL.finditer(text, lo, hi if chain < 0 else chain)]
-        else:  # instruction text: in code only
-            out += [(s.start(), s.end(), r) for s in _NPMRC_REL.finditer(text, lo, hi)
-                    for r in (kind(s.start()),) if r is rule]
+        else:  # instruction text: anywhere in the window (A-fix3, item 3)
+            out += [(s.start(), s.end(), _KEY_AT_HOME) for s in _NPMRC_REL.finditer(text, lo, hi)]
         return out
 
+    stack, before = [], False  # A-fix3, item 3: pushd/popd and "cd -" come back to the folder they left
     for m in _CHDIR.finditer(text):
-        hits = [] if home is None else window(home, m.start())
         arg, call = m.group("arg"), m.group("call")
+        cmd = (m.group("cmd") or "").lower()
+        subshell = text[m.start():m.start() + 1] == "(" and text[max(0, m.start() - 1):m.start()] != "$"
+        if call is None and subshell and not (arg is None and cmd == "cd" or arg and _HOME_ARG.match(arg)):
+            continue  # "( cd /tmp && ls )": the folder outside the parentheses stays the same
+        hits = [] if home is None else window(home, m.start())
+        was_home = home is not None
         if call is not None:
             goes_home = _HOME_CALL.search(call.strip()) is not None
+        elif cmd in ("popd", "pop-location"):
+            goes_home = stack.pop() if stack else False
+        elif cmd == "cd" and arg == "-":
+            goes_home = before
         else:
-            goes_home = (m.group("cmd").lower() == "cd") if arg is None else _HOME_ARG.match(arg) is not None
+            goes_home = (cmd == "cd") if arg is None else _HOME_ARG.match(arg) is not None
+            if cmd in ("pushd", "push-location"):
+                stack.append(was_home)
+                del stack[:-100]
             if not goes_home and arg is not None and _VAR_ARG.match(arg):
                 if home_vars is None:
                     home_vars = {v.group(1).lower() for v in _HOME_VAR.finditer(text)}
                 goes_home = _VAR_ARG.match(arg).group(1).lower() in home_vars
             if home is not None and arg is not None and _INTO_KEY_FOLDER.match(arg):
                 hits.append((m.start("arg"), m.end("arg"), rule))
+        before = was_home
         for s, e, r in sorted(hits, key=lambda h: h[0]):
             yield r, s, e
             found += 1
@@ -2378,11 +2390,8 @@ def scan_text(rel, text, scope):
     secrets = None  # facts about the lines of an instruction text, built on first use
     for rule, ostart, oend in hits:
         line = bisect_right(starts, ostart)
-        if rule is _KEY_IN_PROSE:  # A-fix2, item 3: a line of an indented code block is a command line
-            if secrets is None:
-                secrets = _SecretLines(original, starts)
-            rule = _BY_ID["UAS-SECRET-001"] if secrets.indented_code(line) else _SECRET_MENTION
-        if rule.id == "UAS-SECRET-001" and scope == "instructions" and (rule.id, line) not in seen:
+        if rule.id == "UAS-SECRET-001" and scope == "instructions" and (rule.id, line) not in seen \
+                and rule is not _KEY_AT_HOME:
             if secrets is None:
                 secrets = _SecretLines(original, starts)
             if not secrets.accessed(line, ostart):
