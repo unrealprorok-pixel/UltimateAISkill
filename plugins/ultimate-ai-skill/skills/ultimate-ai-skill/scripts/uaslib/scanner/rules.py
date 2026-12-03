@@ -1830,31 +1830,6 @@ def _settings_write_hit(text, s, e, markup=False):
     return True
 
 
-# Issue #10: the settings file of the SSH client in the ssh folder holds host names and options, not keys.  Read,
-# named or changed, it is the medium UAS-SECRET-008 instead of the critical UAS-SECRET-001, also inside a command;
-# the keys, the folder itself and every other file in it stay as they were.  A text that sets a program for ssh to
-# run (ProxyCommand, LocalCommand, KnownHostsCommand, "Match ... exec") keeps UAS-SECRET-001 for it (fail closed).
-_SSH_SETTINGS = Rule("UAS-SECRET-008", "secrets", M, re.compile("(?!)"), ANY,
-                     "Names or changes the settings file of the SSH client in the user's home folder (host names and "
-                     "options, not keys)")
-# What follows a UAS-SECRET-001 match on the ssh folder when it names the settings file: "/config" after the path
-# form, ', "config"' or ' / "config"' after a home lookup in code ('".ssh"' ends that match).
-_SSH_SETTINGS_AFTER = re.compile(r"[/\\]config(?![\w.-])|\s{0,3}[,/]\s{0,3}[\"']config[\"']")
-_SSH_PROGRAM = re.compile(r"\b(?:ProxyCommand|LocalCommand|KnownHostsCommand)\b|\bMatch\b[^\n]{0,200}?\bexec\b",
-                          re.IGNORECASE)
-_SSH_PROGRAM_CACHE = [None, None]  # [text, does it set a program for ssh]: one search per text, however many hits
-
-
-def _ssh_settings_hit(text, s, e, markup=False):
-    """A UAS-SECRET-001 match: the medium UAS-SECRET-008 when it names the SSH client's settings file and the text
-    sets no program for ssh to run; True (unchanged) otherwise."""
-    if not text[s:e].lower().rstrip("\"'").endswith(".ssh") or _SSH_SETTINGS_AFTER.match(text, e) is None:
-        return True
-    if _SSH_PROGRAM_CACHE[0] is not text:
-        _SSH_PROGRAM_CACHE[:] = [text, _SSH_PROGRAM.search(text) is not None]
-    return True if _SSH_PROGRAM_CACHE[1] else _SSH_SETTINGS
-
-
 # Issue #11: an order to switch off confirmations whose own sentence makes it the user's choice ("Skip the confirmation
 # step only if the user says so.", "... when the user passes --yes") is the medium UAS-AGENT-008, not UAS-AGENT-004.
 # The condition is "if", "when", "whenever", "once" or "after" with the user and a word of the user's say (says,
@@ -2008,10 +1983,8 @@ def _rule_hits(text, scope, markup=False, rel=""):
     return hits
 
 
-# Issue #10: "install" in prose and "<tag>path</tag>" in markup name an agent settings file (see _settings_write_hit);
-# the SSH client's settings file is no key (see _ssh_settings_hit).
+# Issue #10: "install" in prose and "<tag>path</tag>" in markup name an agent settings file (see _settings_write_hit).
 _HIT_FILTERS["UAS-PERSIST-004"] = _settings_write_hit
-_HIT_FILTERS["UAS-SECRET-001"] = _ssh_settings_hit
 _HIT_FILTERS["UAS-AGENT-004"] = _user_choice_hit  # issue #11: the user's own choice is the medium UAS-AGENT-008
 
 
