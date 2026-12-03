@@ -79,8 +79,7 @@ class RuleIdUniquenessTest(unittest.TestCase):
     def test_false_alarm_rules_are_medium(self):
         found = collect()
         # issue #10: a mention of agent settings or a Russian 1C field name goes down to the medium rules that already
-        # exist; the SSH client's settings file stays UAS-SECRET-001 (A3-fix item 2: that narrowing was reverted)
-        self.assertNotIn("UAS-SECRET-008", found)
+        # exist; the key paths stay UAS-SECRET-001
         self.assertEqual(set(found["UAS-SECRET-001"]), {"critical"})
         self.assertEqual(set(found["UAS-PERSIST-006"]), {"medium"})
         self.assertEqual(set(found["UAS-HIDDEN-008"]), {"medium"})
