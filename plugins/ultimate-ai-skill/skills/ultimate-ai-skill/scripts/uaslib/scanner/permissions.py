@@ -17,9 +17,11 @@ read here (the caller skips files reached as agents).
 
 Simple path or fail closed (R35c): a grant is classified in detail only when the value has a shape the reader
 fully understands (a one-line plain scalar, a one-line flow list, or a block list of one-line plain items, each
-item its own entry).  Anything else (quotes, continuation lines, comments, block scalars, braces, aliases,
-escapes, odd keys), a YAML tag other than ``!!str`` (the value is then not the text that is written there), a
-merge key that may bring the key in from an anchor, and the consistency net (R35d: the raw value names a shell
+item its own entry; fix round F8: a plainly quoted scalar, item or key -- double quotes with no backslash, single
+quotes with no '' -- is read as its unquoted form, but a quoted value that grants no shell keeps UAS-PERM-005).
+Anything else (quotes with escapes, continuation lines, comments, block scalars, braces, aliases, odd keys), a
+YAML tag other than ``!!str`` (the value is then not the text that is written there), a merge key that may
+bring the key in from an anchor, and the consistency net (R35d: the raw value names a shell
 that the detailed path did not find) give UAS-PERM-005, medium (R44): what it grants is unknown.  When a shell
 may be granted, ``runs_programs`` gets "(any program)" and the candidate is not text only, so it is never green.
 """
@@ -266,34 +268,88 @@ def _comma_in_parens(text):
     return False
 
 
+def _quoted(text):
+    """The content of ``text`` when it is one plainly quoted YAML scalar (fix round F8): double quotes with no
+    backslash and no inner double quote, or single quotes with no inner single quote (so no ''); else None."""
+    if len(text) < 2 or text[0] not in "\"'" or text[-1] != text[0]:
+        return None
+    body = text[1:-1]
+    if text[0] in body or (text[0] == '"' and "\\" in body):
+        return None
+    return body
+
+
+def _quoted_item(body):
+    """A quoted entry is read like a plain one: balanced, and no comma inside parentheses."""
+    return body if body is not None and _balanced(body) and not _comma_in_parens(body) else None
+
+
+def _flow_items(inner):
+    """The items of a one-line flow list: plain items (split at every comma, as YAML does) and plainly quoted
+    ones; None for anything else."""
+    items, i, n = [], 0, len(inner)
+    quoted = False
+    while i < n:
+        while i < n and inner[i] in " \t":
+            i += 1
+        if i >= n:
+            break
+        if inner[i] in "\"'":
+            j = inner.find(inner[i], i + 1)
+            body = _quoted_item(_quoted(inner[i:j + 1])) if j > 0 else None
+            if body is None:
+                return None, False
+            k = j + 1
+            while k < n and inner[k] in " \t":
+                k += 1
+            if k < n and inner[k] != ",":
+                return None, False
+            items.append(body)
+            quoted, i = True, k + 1
+            continue
+        j = inner.find(",", i)
+        j = n if j < 0 else j
+        part = inner[i:j].strip()
+        bare = part.replace("${CLAUDE_SKILL_DIR}", "").replace("${CLAUDE_PLUGIN_ROOT}", "")
+        if any(c in bare for c in "[]{}\"'|>#") or _UNPLAIN.search(part) or not _balanced(part):
+            return None, False
+        if part:
+            items.append(part)
+        i = j + 1
+    return items, quoted
+
+
 def _simple_value(region_lines):
-    """The entries as a LIST of strings when the value has one of the simple shapes: a one-line plain scalar, a
-    one-line flow list of plain items (split at every comma, as YAML does), or a block list whose items are
-    one-line plain scalars (each its own entry).  None for anything else, and for a comma inside parentheses."""
+    """(entries as a LIST of strings, whether quotes were read) when the value has one of the simple shapes: a
+    one-line plain or plainly quoted scalar, a one-line flow list of plain or plainly quoted items (plain ones
+    split at every comma, as YAML does), or a block list whose items are one-line plain or plainly quoted scalars
+    (each its own entry).  (None, False) for anything else, and for a comma inside parentheses."""
     first = region_lines[0]
     raw = first.split(":", 1)[1].strip()
     rest = [ln for ln in region_lines[1:] if ln.strip()]
     if raw:
         if rest:
-            return None
+            return None, False
         if raw.startswith("[") and raw.endswith("]"):
-            inner = raw[1:-1].replace("${CLAUDE_SKILL_DIR}", "").replace("${CLAUDE_PLUGIN_ROOT}", "")
-            if any(c in inner for c in "[]{}\"'|>#"):
-                return None
-            parts = [x.strip() for x in raw[1:-1].split(",")]
-            parts = [x for x in parts if x]
-            if any(_UNPLAIN.search(x) or not _balanced(x) for x in parts):
-                return None
-            return parts
-        return [raw] if _plain(raw) and not _comma_in_parens(raw) else None
-    items = []
+            items, quoted = _flow_items(raw[1:-1])
+            return (items, quoted) if items is not None else (None, False)
+        body = _quoted_item(_quoted(raw))
+        if body is not None:
+            return [body], True
+        return ([raw], False) if _plain(raw) and not _comma_in_parens(raw) else (None, False)
+    items, quoted = [], False
     for ln in rest:
         m = re.match(r"[ \t]*-[ \t]+(.+)\Z", ln)
         item = m.group(1).strip() if m else ""
+        body = _quoted_item(_quoted(item)) if m else None
+        if body is not None:
+            items.append(body)
+            quoted = True
+            continue
         if not m or not _plain(item) or _comma_in_parens(item) or not _balanced(item):
-            return None
+            return None, False
         items.append(item)
-    return items or None
+    return (items, quoted) if items else (None, False)
 
 
 # Where a YAML node can start: a line (after block indicators), after a mapping colon, after a flow indicator.
@@ -353,12 +409,15 @@ def check(inv, rel, text, at_line=None):
     if _TAG.search(region_text):  # the value is not the text that is written there: unknown, never green
         return _emit(inv, rel, line, "unread", regions[0][1].replace("\n", " "), _TAG_MSG, shell=True)
     whole = head if merge or _ALIAS.search(region_text) else None  # the value may come from elsewhere
-    items = None
-    if whole is None and len(regions) == 1 and len(keys) == 1 and _KEY_LINE.match(first) \
-            and not _KEY_FLOW.search(first) \
-            and first.split(":", 1)[0].strip().lower().replace("_", "-") == "allowed-tools":
-        value = _simple_value(regions[0][1].split("\n"))
+    items, quoted = None, False
+    key = first.split(":", 1)[0].strip()
+    key_body = _quoted(key)  # F8: a plainly quoted key is the key (our front-matter reader leaves it out of meta)
+    one_key = len(keys) == 1 or (key_body is not None and not keys)
+    if whole is None and len(regions) == 1 and one_key and _KEY_LINE.match(first) and not _KEY_FLOW.search(first) \
+            and (key if key_body is None else key_body).lower().replace("_", "-") == "allowed-tools":
+        value, quoted = _simple_value(regions[0][1].split("\n"))
         items = parse_tools(value) if value is not None else None
+        quoted = quoted or key_body is not None
     if items is None:
         return _raw_check(inv, rel, line, regions, whole)
     granted = False
@@ -374,3 +433,7 @@ def check(inv, rel, text, at_line=None):
         inv.progs.add(program or "(any program)")
     if not granted and _SHELL_WORD.search(region_text):  # R35d: the reader and YAML must never disagree to green
         _emit(inv, rel, line, "unread", regions[0][1].replace("\n", " "), _NET_MSG, shell=True)
+    elif not granted and quoted:
+        # F8: quotes are read so that a shell grant gets its own finding; a quoted value with no shell grant keeps
+        # the result it had before this round (unreadable, medium): this round turns nothing green
+        _emit(inv, rel, line, "unread", regions[0][1].replace("\n", " "))

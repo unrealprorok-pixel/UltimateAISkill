@@ -114,7 +114,7 @@ class ShellGrantTest(Base):
     def test_a_key_the_reader_cannot_see(self):
         self.assertEqual(self.levels('"allowed-tools": Read\n')[0], ["medium"])
         self.assertEqual(self.levels("{allowed-tools: Read}\n")[0], ["medium"])
-        self.assertEqual(self.levels('"allowed-tools": Bash\n')[0], ["medium"])  # R44: was high
+        self.assertEqual(self.levels('"allowed-tools": Bash\n')[0], ["high"])  # F8: a quoted key is read (R44: medium)
         self.assertEqual(self.levels("{allowed-tools: Bash}\n")[0], ["medium"])  # R44: was high
 
     def test_findings_have_rule_ids_in_the_perm_family(self):
@@ -231,8 +231,8 @@ class MultiLineTest(PermBase):  # C1, m1
 
     def test_unreadable_values_that_name_a_shell_are_medium(self):  # R44 (was high)
         for frag in ("allowed-tools: &a Bash\n", "allowed-tools: Bash (x)\n", "allowed-tools: !!str Bash\n",
-                     "allowed-tools: Read\nallowed-tools: Bash\n", '"allowed-tools": Bash\n',
-                     "{allowed-tools: Bash}\n"):
+                     "allowed-tools: Read\nallowed-tools: Bash\n", "{allowed-tools: Bash}\n"):  # F8: the quoted key
+            # '"allowed-tools": Bash' is read as written (QuotedValuesTest)
             with self.subTest(frag):
                 report, _found = self.unreadable(frag)
                 self.assertIn("(any program)", report.capabilities.runs_programs)
@@ -409,8 +409,8 @@ class UnreadableIsCautionTest(PermBase):  # R44
     SHAPES = {
         "folded": "allowed-tools: >\n  Read %s\n",
         "literal block": "allowed-tools: |\n  %s\n",
-        "double-quoted": 'allowed-tools: "Read, %s"\n',
-        "single-quoted": "allowed-tools: 'Read, %s'\n",
+        "double-quoted with an escape": 'allowed-tools: "\\u0052ead, %s"\n',  # F8: plain quotes are read (below)
+        "single-quoted with an escaped quote": "allowed-tools: 'Read, it''s %s'\n",
         "aliased": "x: &a %s\nallowed-tools: [Read, *a]\n",
         "tagged": "allowed-tools: !custom %s\n",
         "continued": "allowed-tools: Read,\n  %s\n",
@@ -443,9 +443,65 @@ class UnreadableIsCautionTest(PermBase):  # R44
                 self.assertEqual([(f.rule, f.severity.value) for f in found], [(rule, "high")])
 
     def test_the_message_says_it_could_not_be_read(self):
-        _report, found = self.unreadable('"allowed-tools": Bash\n')
+        _report, found = self.unreadable("allowed-tools: Read,\n  Bash\n")  # F8: no longer the quoted key
         self.assertIn("could not read", found[0].message)
         self.assertIn("without asking you is unknown", found[0].message)
+
+
+class QuotedValuesTest(PermBase):  # fix round F8: plain quoting is ordinary YAML
+    """A double-quoted value without a backslash, a single-quoted value without '' and a quoted key are read as the
+    unquoted form.  Escapes, tags, merge keys, aliases, block scalars, continuations and the net stay UAS-PERM-005.
+    A quoted value that grants no shell keeps today's UAS-PERM-005 (it must not turn green by this round)."""
+
+    def found(self, fragment):
+        report, found = perm_of(fm(fragment))
+        return report, [(f.rule, f.severity.value) for f in found]
+
+    def test_quoted_shell_grants_are_high_like_the_unquoted_ones(self):
+        cases = {
+            'allowed-tools: "Bash"\n': "UAS-PERM-001", "allowed-tools: 'Bash'\n": "UAS-PERM-001",
+            'allowed-tools: ["Bash"]\n': "UAS-PERM-001", "allowed-tools: ['Read', 'Bash']\n": "UAS-PERM-001",
+            'allowed-tools:\n  - "Bash"\n': "UAS-PERM-001", "allowed-tools:\n  - Read\n  - 'Bash'\n": "UAS-PERM-001",
+            'allowed-tools: "Bash(:*)"\n': "UAS-PERM-001", 'allowed-tools: "Bash(curl:*)"\n': "UAS-PERM-002",
+            'allowed-tools: "Bash(sh:*)"\n': "UAS-PERM-002", "allowed-tools: 'Bash(rm:*)'\n": "UAS-PERM-006",
+            'allowed-tools: ["Read", "Bash(python -c x)"]\n': "UAS-PERM-002",
+            '"allowed-tools": Bash\n': "UAS-PERM-001", "'allowed-tools': Bash\n": "UAS-PERM-001",
+            '"allowed-tools": "Bash(npx:*)"\n': "UAS-PERM-002",
+        }
+        for fragment, rule in cases.items():
+            with self.subTest(fragment):
+                report, got = self.found(fragment)
+                self.assertEqual(got, [(rule, "high")])
+                self.assertEqual(report.verdict.value, "red")
+                self.assertFalse(report.text_only)
+
+    def test_quoted_ordinary_grants_are_read_in_detail(self):
+        for fragment in ('allowed-tools: "Bash(git status:*)"\n', 'allowed-tools: ["Read", "Bash(git status:*)"]\n',
+                         "allowed-tools:\n  - 'Bash(belt *)'\n", 'allowed-tools: "Read, Bash(git add:*)"\n'):
+            with self.subTest(fragment):
+                report, got = self.found(fragment)
+                self.assertEqual(got, [("UAS-PERM-003", "medium")])
+                self.assertEqual(report.verdict.value, "yellow")
+        _report, got = self.found('allowed-tools: "python ${CLAUDE_SKILL_DIR}/scripts/x.py"\n')
+        self.assertEqual(got, [("UAS-PERM-005", "medium")])  # not a list of tools: unreadable, as unquoted
+        _report, got = self.found('allowed-tools: "Bash(python ${CLAUDE_SKILL_DIR}/scripts/x.py)"\n')
+        self.assertEqual(got, [("UAS-PERM-004", "medium")])
+
+    def test_a_quoted_value_without_a_shell_is_not_made_green(self):
+        for fragment in ('allowed-tools: "Read, Grep"\n', '"allowed-tools": Read\n', "allowed-tools: ['Read']\n"):
+            with self.subTest(fragment):
+                report, got = self.found(fragment)
+                self.assertEqual(got, [("UAS-PERM-005", "medium")])
+                self.assertEqual(report.verdict.value, "yellow")
+
+    def test_escapes_and_the_other_unreadable_forms_stay_medium(self):
+        for fragment in ('allowed-tools: "Ba\\u0073h(*)"\n', 'allowed-tools: "B\\x61sh"\n',
+                         "allowed-tools: 'it''s Bash'\n", 'allowed-tools: "Read #x, Bash"\n',
+                         'allowed-tools: ["Read(x, Bash, y)"]\n', 'allowed-tools: "Bash" # note\n',
+                         'allowed-tools: !!binary "QmFzaA=="\n', 'allowed-tools: "Read,\n  Bash"\n'):
+            with self.subTest(fragment):
+                self.unreadable(fragment)
+
 
 
 class ProgramNameTest(PermBase):  # I1, I2, m3
