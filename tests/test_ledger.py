@@ -278,9 +278,17 @@ class LedgerLockTest(_Base):
 
     def holder(self):
         proc = subprocess.Popen([sys.executable, "-B", "-c", _HOLDER, str(SCRIPTS), str(self.path)],
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        self.addCleanup(lambda: proc.poll() is None and (proc.kill(), proc.wait()))
-        self.assertEqual(proc.stdout.readline().strip(), b"locked", proc.stderr.read() if proc.poll() else b"")
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+        def stop():
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            proc.stdin.close()
+            proc.stdout.close()
+
+        self.addCleanup(stop)
+        self.assertEqual(proc.stdout.readline().strip(), b"locked")
         return proc
 
     def test_a_second_holder_waits_then_gives_up(self):
