@@ -197,6 +197,53 @@ class TyposquatTest(unittest.TestCase):
             self.assertEqual((f.rule, f.severity), ("UAS-TYPO-001", Severity.HIGH), name)
         self.assertIsNone(check("claude-helpers", "x", P))
 
+    # issue #9: ordinary English forms of a popular name are a similar name (medium), not a near copy (high)
+    def test_english_forms_of_popular_names_are_medium(self):
+        names, brands = load_popular()
+        cases = {"writing-planner": "writing-plans", "theme-factories": "theme-factory",
+                 "hyperframes-api": "hyperframes-cli", "claude-codes": "codex", "agent-browsing": "agent-browser",
+                 "skill-creating": "skill-creator", "claude-coder": "codex", "my-coded-notes": "codex"}
+        for name, pop in cases.items():
+            with self.subTest(name=name):
+                f = check(name, "x", names, brands)
+                self.assertIsNotNone(f, name)
+                self.assertEqual((f.rule, f.severity, f.category), ("UAS-TYPO-004", Severity.MEDIUM, "typosquat"))
+                self.assertIn("'%s'" % pop, f.message)
+                self.assertEqual(f.evidence, name)
+
+    def test_real_typos_next_to_english_forms_stay_high(self):
+        names, brands = load_popular()
+        for name in ("writing-plams", "writing-plnas", "theme-factroy", "theme-factorie", "hyperframes-cIi",
+                     "hyperframes-cl", "hyperframes-clii", "hyperfranes-cli", "codez-helper", "c0dex", "codexx",
+                     "skill-creatos", "skill-craetor", "agent-browses", "frontend-desig", "frontend-desine",
+                     "cluade-codes", "writing-planz"):
+            with self.subTest(name=name):
+                f = check(name, "x", names, brands)
+                self.assertIsNotNone(f, name)
+                self.assertEqual((f.rule, f.severity), ("UAS-TYPO-001", Severity.HIGH), name)
+
+    def test_english_forms_keep_the_high_findings_of_brands_and_lookalikes(self):
+        names, brands = load_popular()
+        # the ClawHavoc pattern (an exact brand with an ending) and look-alike letters stay high
+        for name in ("clawhubbing", "polymarketing-bot", "clawhubs"):
+            with self.subTest(name=name):
+                f = check(name, "x", names, brands)
+                self.assertEqual((f.rule, f.severity), ("UAS-TYPO-003", Severity.HIGH), name)
+        for name in ("theme-factor" + "і" + "es", "writing-pl" + "а" + "nner", "claude-c" + GRK_O + "des",
+                     "hyperframes-" + "а" + "pi"):
+            with self.subTest(name=name):
+                f = check(name, "x", names, brands)
+                self.assertEqual((f.rule, f.severity), ("UAS-TYPO-002", Severity.HIGH), name)
+        # a one-letter ending swap is similar only for a generic brand word, not for a popular skill name
+        self.assertEqual(check("skill-creatos", "x", names, brands).severity, Severity.HIGH)
+        self.assertEqual(check("codes", "x", {}, {"codex": {"owner": ["openai"], "exact": True}}).severity,
+                         Severity.HIGH)
+
+    def test_the_owner_of_the_popular_name_is_still_exempt(self):
+        names, brands = load_popular()
+        self.assertIsNone(check("writing-planner", "obra", names, brands))
+        self.assertIsNone(check("hyperframes-api", "heygen-com", names, brands))
+
     def test_cache_is_not_poisoned(self):
         names, brands = load_popular()
         with self.assertRaises(TypeError):
