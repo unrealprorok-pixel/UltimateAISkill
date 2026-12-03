@@ -681,8 +681,10 @@ _OPTION_WORD = (r"(?:[ \t]+(?:bypass|unrestricted|remotesigned|allsigned|default
                 r"|maximized)(?![\w-]))?")
 _AT_COMMAND = r"(?:^|&&|\|\||[;|(`\n&]|\bthen[ \t]|\bdo[ \t])[ \t]*(?:sudo[ \t]+)?[\"']?"
 _NAME_END = r"(?=[\"'\s;&|)`]|$)"
-# The arguments of DownloadFile(<address>, <file>): the file is the second one.
-_DOWNLOAD_ARGS = re.compile(r"\(\s*([\"'])[^\"'\n]*\1\s*,\s*(?:([\"'])([^\"'\n]{1,300})\2|([^\s()\"',]{1,300}))")
+# The arguments of DownloadFile(<address>, <file>): the file is the second one; the first may be any expression up
+# to the comma (a variable, "[uri]'...'", a call in brackets: A1 review, item 4).
+_DOWNLOAD_ARGS = re.compile(r"\(\s*(?:[^,()\n]|\([^()\n]{0,200}\)){1,300}?\s*,\s*"
+                            r"(?:(?P<q>[\"'])(?P<lit>[^\"'\n]{1,300})(?P=q)|(?P<bare>[^\s()\"',]{1,300}))")
 
 
 def _after_address(words):
@@ -701,7 +703,7 @@ def _saved_names(tool, words, seg=""):
     tool = tool.lower()
     if tool == "downloadfile":
         m = _DOWNLOAD_ARGS.match(seg)
-        return [(m.group(3) or m.group(4)).strip()] if m else []
+        return [(m.group("lit") or m.group("bare")).strip()] if m else []
     if tool in ("certutil", "bitsadmin"):
         low = [w.lower() for w in words]
         if tool == "certutil" and not ({"-urlcache", "/urlcache"} & set(low)):
@@ -773,9 +775,11 @@ def _started(name, window):
     at_command = [r"\.[\\/]" + re.escape(base)] + ([re.escape(name)] if absolute else []) + (
         [re.escape(base)] if base.lower().endswith(_WINDOWS_RUN_EXT) else [])
     starters = _STARTERS + ("|" + _OPENERS if base.lower().endswith(_PROGRAM_EXT) else "")
-    pattern = (r"(?:(?<![\w.-])(?:" + starters + r")(?![\w-])[\"']?|(?<![\w.])[.&])(?:[ \t]+[-+/][^\s]{0,40}" + _OPTION_WORD
-               + r"){0,4}[ \t]+[\"']?" + any_form + _NAME_END + "|" + _AT_COMMAND + "(?:" + "|".join(at_command) + ")"
-               + _NAME_END)
+    # an option (with a PowerShell word value) or, for cmd's start, a window title in double quotes (A1 review,
+    # item 3: start "" <file>) may stand before the file
+    pattern = (r"(?:(?<![\w.-])(?:" + starters + r")(?![\w-])[\"']?|(?<![\w.])[.&])(?:[ \t]+(?:[-+/][^\s]{0,40}"
+               + _OPTION_WORD + r"|\"[^\"\n]{0,80}\"(?=[ \t]))){0,4}[ \t]+[\"']?" + any_form + _NAME_END + "|"
+               + _AT_COMMAND + "(?:" + "|".join(at_command) + ")" + _NAME_END)
     return re.search(pattern, window, re.IGNORECASE | re.MULTILINE) is not None
 
 
