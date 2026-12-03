@@ -210,6 +210,27 @@ class MetaOutputTest(unittest.TestCase):
         self.assertNotIn("explanation", o)
 
 
+class LimitsTest(unittest.TestCase):  # fix round F7: UAS-SCAN-010 covers the file count too
+    def test_the_too_big_letter_names_every_limit(self):
+        ru, en = explain.PLAIN["too_big"]["ru"][1], explain.PLAIN["too_big"]["en"][1]
+        for want in ("100 МБ", "10 МБ", "5000 файлов"):
+            self.assertIn(want, ru)
+        for want in ("100 MB", "10 MB", "5,000 files"):
+            self.assertIn(want, en)
+        self.assertEqual(ru, "Скилл больше наших пределов проверки (100 МБ всего, 10 МБ на файл или 5000 файлов). "
+                             "Лишние файлы мы не скачивали и не проверяли, поэтому и устанавливать их не будем.")
+        self.assertEqual(en, "The skill exceeds our check limits (100 MB in all, 10 MB per file or 5,000 files). We did "
+                             "not download or check the extra files, so we will not install them either.")
+
+    def test_the_readmes_and_the_verdict_guide_name_the_file_count(self):
+        from tests.helpers import ROOT, SKILL_DIR
+        for path, want in ((ROOT / "README.md", "5000 файлов"), (ROOT / "README.en.md", "5,000 files"),
+                           (SKILL_DIR / "references" / "verdict-guide.md", "5000 файлов"),
+                           (SKILL_DIR / "references" / "verdict-guide.md", "5000 files")):
+            with self.subTest(path=path.name, want=want):
+                self.assertIn(want, path.read_text("utf-8"))
+
+
 class DocsLetterTest(unittest.TestCase):  # fix round F5: the examples show the letter whole
     def test_every_example_letter_line_is_a_whole_line_of_the_table(self):
         from tests.helpers import SKILL_DIR, SKILL_MD

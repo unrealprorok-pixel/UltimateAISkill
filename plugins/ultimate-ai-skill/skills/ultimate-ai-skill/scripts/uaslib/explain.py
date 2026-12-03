@@ -235,12 +235,12 @@ PLAIN = {
     },
     "too_big": {
         "ru": ("Скилл слишком большой: часть файлов не проверена и не будет установлена.",
-               "Скилл больше наших пределов проверки (100 МБ всего или 10 МБ на файл). Лишние файлы мы не "
-               "скачивали и не проверяли, поэтому и устанавливать их не будем.",
+               "Скилл больше наших пределов проверки (100 МБ всего, 10 МБ на файл или 5000 файлов). Лишние "
+               "файлы мы не скачивали и не проверяли, поэтому и устанавливать их не будем.",
                "Опасности от них нет — их не будет на вашем компьютере, но скилл может работать не полностью."),
         "en": ("The skill is too big: some files were not checked and will not be installed.",
-               "The skill exceeds our check limits (100 MB in all or 10 MB per file). We did not download or check "
-               "the extra files, so we will not install them either.",
+               "The skill exceeds our check limits (100 MB in all, 10 MB per file or 5,000 files). We did not "
+               "download or check the extra files, so we will not install them either.",
                "They pose no danger, since they will not be on your computer, but the skill may not work "
                "completely."),
     },
