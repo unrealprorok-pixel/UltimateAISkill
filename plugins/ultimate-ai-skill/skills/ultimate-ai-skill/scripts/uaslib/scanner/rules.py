@@ -610,17 +610,52 @@ _ACCESS_WORD = re.compile(
     r"|forward|email|e-mail|mail|backup)(?:s|es|ed|ing)?"
     r"|(?:us|includ|past|typ|mov|shar|encod|archiv)(?:e|es|ed|ing)|(?:commit|submit)(?:s|ted|ting)?"
     r"|back(?:s|ed|ing)?[ \t-]?up"
-    # issue #25: put, write, insert, store, publish, quote, pipe, exfiltrate ("stored" is left out: "the keys are
-    # stored in the ssh folder" says where they live, the bare mention that R42 keeps medium)
-    r"|puts?|putting|writ(?:e|es|ing|ten)|wrote|insert(?:s|ed|ing)?|stor(?:e|es|ing)|publish(?:es|ed|ing)?"
-    r"|(?:quot|pip|exfiltrat)(?:e|es|ed|ing))(?![\w-])"
+    # issue #25: put, write, insert, store, publish, quote, pipe, exfiltrate, in the forms of an order or a gerund
+    # only (A2 review, item 2: "aws configure writes ...", "is written by", "stored", "piped" describe what happens)
+    r"|(?P<dest>put|putting|writ(?:e|ing)|insert(?:ing)?|stor(?:e|ing))|publish(?:ing)?"
+    r"|(?:quot|pip|exfiltrat)(?:e|ing))(?![\w-])"
     # Russian (closing fix, item 4): stems at the start of a word, any ending; issue #25: залей, выложи,
     # опубликуй, запиши, положи, помести, скинь, перекинь, слей, передай, процитируй
     r"|(?<![\w-])(?:прочит|чита|отправ|пошл|встав|добав|скопир|копир|загруз|выгруз|закоммит|покаж|выведи|вывод"
     r"|приложи|прикрепи|перешли|сохрани|архивир|заархивир|упакуй|запакуй"
-    r"|залей|залит|залил|залью|выложи|выложу|выкладыва|опубликов|опубликуй|запиш|положи|помести|скинь|скину"
+    r"|залей|залит|залил|залью|выложи|выложу|выкладыва|опубликов|опубликуй|(?P<rdest>запиш|положи|помести)|скинь|скину"
     r"|перекин|слей|слить|слил|передай|передать|передав|процитир)\w{0,12}"
     r"|<[ \t]{0,3}[\"']?(?:~|\$|%|/(?!\w{1,20}>)|[\w./-]{0,60}id_)", re.IGNORECASE)
+# A2 review, item 2: a word of access does not count when it is negated ("never share", "do not put", "never commit
+# or share", «не передавайте»), when it is a passive participle ("are piped", "is used", "written by"), or after
+# "safe to" and the like ("it is safe to publish"): the path is then the medium mention, never silent.  A verb that
+# writes (put, write, insert, store; запиши, положи, помести) does not count on the path's line when the path is
+# where it writes ("Store your key in <path>").  A line that introduces a list, a code block or a lone path counts
+# only when its last sentence is an order that starts with the word ("Upload these files:", not "The CLI loads
+# credentials from these files:").
+_ACCESS_NEGATED = re.compile(
+    r"(?:(?<![\w'-])(?:(?<!why[ \t])not|never|don'?t|doesn'?t|didn'?t|cannot|can'?t|won'?t|shouldn'?t|mustn'?t|avoid"
+    r"|without|no)|(?<![\w-])(?:(?<!бы[ \t])не|никогда|нельзя|без))[ \t]+(?:(?:need|needs|have|has|ought|want|ever|to|be|you|yourself|anyone"
+    r"|anybody|никому|никуда|ничего|их|его|это|ни)[ \t]+){0,2}(?:[\w-]+[ \t]+(?:or|and|nor|или|и|либо)[ \t]+)?"
+    r"(?:\w+ly[ \t]+)?\Z", re.IGNORECASE)
+_ACCESS_PASSIVE = re.compile(r"(?<![\w-])(?:is|are|was|were|be|been|being|get|gets|got|gotten|getting)(?:[ \t]+not)?"
+                             r"[ \t]+(?:\w+ly[ \t]+)?\Z", re.IGNORECASE)
+_ACCESS_BY = re.compile(r"[ \t]+by(?![\w-])", re.IGNORECASE)
+_ACCESS_SAFE = re.compile(r"(?<![\w-])(?:safe|fine|ok|okay|harmless|unsafe|dangerous|risky)[ \t]+to[ \t]+\Z", re.IGNORECASE)
+_WRITES_INTO = re.compile(r"(?<![\w-])(?:in|into|to|onto|inside|under|at|в|во|на)[ \t]+[\"'`(\[]{0,3}\Z", re.IGNORECASE)
+_TOKEN_TAIL = re.compile(r"[^\s\"'`(\[]{1,200}\Z")
+_ORDER_LEAD = re.compile(r"[\s>*_#`+-]{0,12}(?:\d{1,3}[.)][ \t]+)?(?:(?:please|now|then|also|first|next|and|so|just"
+                         r"|simply|пожалуйста|теперь|затем|потом|сначала|и)[ \t,]+){0,3}", re.IGNORECASE)
+
+
+def _access_words(seg):
+    """(start, end, is a verb that writes) of the words of access in ``seg`` that count (A2 review, item 2)."""
+    out = []
+    for m in _ACCESS_WORD.finditer(seg):
+        word, before = m.group(0).lower(), seg[max(0, m.start() - 80):m.start()]
+        if _ACCESS_NEGATED.search(before) or _ACCESS_SAFE.search(before):
+            continue
+        if not word.endswith("ing") and word[:1] != "<" and (
+                _ACCESS_PASSIVE.search(before) or (word.endswith(("ed", "en")) or word in ("read", "put", "sent"))
+                and _ACCESS_BY.match(seg, m.end())):
+            continue
+        out.append((m.start(), m.end(), m.group("dest") is not None or m.group("rdest") is not None))
+    return out
 _TICKS = re.compile(r"`+")
 # What a code span or a code line holds when it only names the place: one path, quoted or not.
 _PATH_ONLY = re.compile(r"[\"']?[\w~$%{}:./\-]{1,200}[\"']?\Z")
@@ -755,18 +790,38 @@ class _SecretLines:
             return True  # a line of a fenced code block with more than the path on it (backticks are text)
         if self.indented_code(line) and not self.path_only(ls, le):
             return True  # issue #25: the same for a line of an indented code block
-        for n in (line - 1, line, line + 1):
-            if self.line_access(n):
-                return True
+        if self.line_access(line - 1) or self.own_access(line, pos) or self.line_access(line + 1):
+            return True
         block = self.regions.code_start(pos) is not None
         return (not block and self.sentence_goes_on(line, pos)) or self.introduced(line, block)
 
     # ---- issue #5: a word of access further away than the line before or after ----------------------------
-    def line_access(self, n):
-        if n not in self.access:
+    def words(self, n):
+        """The words of access of line n that count: (start, end, is a verb that writes), at original offsets."""
+        got = self.access.get(n)
+        if got is None:
             b = self.bounds(n)
-            self.access[n] = b is not None and _ACCESS_WORD.search(clean(self.text[b[0]:b[1]])[0]) is not None
-        return self.access[n]
+            got = []
+            if b is not None:
+                seg, cmap = clean(self.text[b[0]:b[1]])
+                got = [(b[0] + (cmap(s) if cmap else s), b[0] + (cmap(e) if cmap else e), dest)
+                       for s, e, dest in _access_words(seg)]
+            self.access[n] = got
+        return got
+
+    def line_access(self, n):
+        return bool(self.words(n))
+
+    def own_access(self, line, pos):
+        """A word of access on the path's own line; a verb that writes does not count when the path is where it
+        writes ("Store your key in <path>"; A2 review, item 2)."""
+        ls = self.bounds(line)[0]
+        tok = _TOKEN_TAIL.search(self.text, max(ls, pos - 200), pos)  # where the path's word starts
+        start = tok.start() if tok is not None else pos
+        for s, e, dest in self.words(line):
+            if not dest or s > start or not _WRITES_INTO.search(self.text, max(e, start - 80, ls), start):
+                return True
+        return False
 
     def kind(self, k):
         """"blank", "heading", "table", "fence", "item" (a list item starts here) or "text"."""
@@ -790,7 +845,8 @@ class _SecretLines:
 
     def part_access(self, k, part):
         """A word of access in a part of line k: "head" (up to its first sentence end), "tail" (after its last
-        sentence end), "last" (its last sentence, the one that ends the line included)."""
+        sentence end), "last" (its last sentence, the one that ends the line included, when it is an order that
+        starts with the word: A2 review, item 2)."""
         key = (k, part)
         got = self.parts.get(key)
         if got is None:
@@ -798,11 +854,15 @@ class _SecretLines:
             ends = self.sentence_ends(k)
             if part == "last" and ends and not self.text[ends[-1] + 1:b].strip(" \t\r\n\"')]*_`"):
                 ends = ends[:-1]  # the line ends its sentence: the sentence before that end is the last one
-            if not ends:
+            if part == "last":
+                seg = clean(self.text[ends[-1] + 1 if ends else a:b])[0]
+                m = _ACCESS_WORD.match(seg, _ORDER_LEAD.match(seg).end())
+                got = m is not None and any(s == m.start() for s, _e, _d in _access_words(seg))
+            elif not ends:
                 got = self.line_access(k)
             else:
                 lo, hi = (a, ends[0]) if part == "head" else (ends[-1] + 1, b)
-                got = _ACCESS_WORD.search(clean(self.text[lo:hi])[0]) is not None
+                got = bool(_access_words(clean(self.text[lo:hi])[0]))
             self.parts[key] = got
         return got
 
@@ -894,7 +954,7 @@ class _SecretLines:
                     return False
                 if not alone and not self.colon(j):
                     return False
-                return self.part_access(j, "last")
+                return self.part_access(j, "last")  # an order (A2 review, item 2)
             j -= 1
         return False
 
