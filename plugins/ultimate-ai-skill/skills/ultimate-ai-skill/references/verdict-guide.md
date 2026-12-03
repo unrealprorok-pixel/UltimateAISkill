@@ -509,6 +509,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `not_implemented_kind` | Removing this kind is not supported yet. Say so. |
 | `unsafe_path` | A link, junction or unexpected folder sits where something would be written or deleted. Nothing was changed. Ask the user to look at that folder themselves; do not work around it. |
 | `ledger_corrupt` | The install ledger (`installed.json` in `uas_home`) is damaged. Nothing is installed or removed until the user fixes or moves it; do not edit or delete it yourself. |
+| `ledger_busy` | Another install or removal is running and holds the ledger's lock. Nothing was changed. Wait until it finishes, then run the command once more; do not delete `installed.json.lock`. |
 
 **Failures while installing or uninstalling**
 

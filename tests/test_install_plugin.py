@@ -1312,5 +1312,34 @@ class CliTest(_Base):
         self.assertEqual((code, out["error"]["code"]), (1, "uninstall_partial"))
 
 
+class PluginLedgerLockTest(_Base):
+    """Issue #21: a plugin install or removal holds the ledger's lock throughout (the local marketplace's
+    manifests are rebuilt from the ledger too)."""
+
+    def test_install_and_uninstall_hold_the_lock(self):
+        real, seen = plugin_installer._listed, []
+
+        def wrapped(ledger):
+            with self.assertRaises(InstallError) as e:
+                with Ledger(self.L.path, lock_wait=0).locked():
+                    pass
+            seen.append(e.exception.code)
+            return real(ledger)
+
+        with mock.patch.object(plugin_installer, "_listed", wrapped):
+            self.install(self.make_q())
+            uninstall_plugin("xl", runner=FakeRunner(found=BOTH_CLIS), ledger=self.L)
+        self.assertEqual(seen, ["ledger_busy", "ledger_busy"])
+        self.assertIsNone(self.L.get("xl"))
+
+    def test_a_busy_ledger_refuses_before_anything_is_copied(self):
+        qid = self.make_q()
+        with Ledger(self.L.path).locked():
+            self.L.lock_wait = 0.2
+            self.refused("ledger_busy", self.install, qid)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.runner.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

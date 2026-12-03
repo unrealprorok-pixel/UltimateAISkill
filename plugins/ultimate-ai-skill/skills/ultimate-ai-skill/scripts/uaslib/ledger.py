@@ -6,11 +6,22 @@ own folder in the skills folder of its app and scope -- compared with every link
 app and skills folders may be the user's own links (ruling R25a) -- or, for a plugin, not its folder
 in the local marketplace (ruling R26.4), is ``ledger_corrupt``: it is reported and never
 overwritten.  Writes are atomic (a temporary file in the same folder, then ``os.replace``).
+
+Parallel runs (issue #21): an install or a removal holds the ledger's lock (``Ledger.locked``) from the
+first read to the last write, so two of them never interleave and lose each other's entries. The lock
+is the operating system's lock on ``<ledger>.lock`` (``msvcrt.locking`` on Windows, ``fcntl.flock``
+elsewhere): the system frees it when its process ends, so a run that died never leaves it taken, and a
+second run waits at most ``LOCK_WAIT_SECONDS`` before it is refused with ``ledger_busy``. Where the
+file system has no locks, the ledger works as before, without one.
 """
+import contextlib
+import errno
+import functools
 import json
 import os
 import re
 import secrets
+import time
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
@@ -35,6 +46,10 @@ LOCAL_MARKETPLACE = "ultimateaiskill-local"  # its name in both apps; a constant
 # could not run, so the app may still have it (an uninstall retries it)
 PLUGIN_STATUSES = ("installed", "manual_pending", "removal_pending")
 _PLUGIN_TARGET_KEYS = {"app", "scope", "project_dir", "marketplace", "path", "real_path", "status", "installed_at"}
+LOCK_WAIT_SECONDS = 60.0  # a plugin install runs the apps' own commands while it holds the lock
+_LOCK_POLL_SECONDS = 0.1
+# a lock someone else holds: EACCES (Windows, some POSIX), EAGAIN / EWOULDBLOCK, EDEADLK (Windows' EDEADLOCK)
+_BUSY = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK}
 
 
 class InstallError(Exception):
@@ -211,9 +226,97 @@ def _parse(d) -> "tuple[LedgerEntry | None, str | None]":
     return LedgerEntry(**json.loads(json.dumps(d))), None  # a deep copy
 
 
+def _lock_file(fh) -> None:
+    """Take the system lock on the open file ``fh`` without waiting; OSError when it is not free."""
+    if os.name == "nt":
+        import msvcrt
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)  # byte 0, which may lie past the end of the file
+    else:
+        import fcntl
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock_file(fh) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass  # closing the file frees it as well
+    finally:
+        fh.close()
+
+
+def holding_lock(fn):
+    """Run ``fn``, an install or a removal given ``ledger=``, with that ledger's lock held throughout."""
+    @functools.wraps(fn)
+    def run(*args, ledger, **kw):
+        with ledger.locked():
+            return fn(*args, ledger=ledger, **kw)
+    return run
+
+
 class Ledger:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, lock_wait: float = LOCK_WAIT_SECONDS):
         self.path = Path(path)
+        self.lock_wait = lock_wait
+        self._held = 0  # how deep this object is inside locked()
+
+    @property
+    def lock_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".lock")
+
+    @contextlib.contextmanager
+    def locked(self):
+        """Hold the ledger's lock (see the module notes); re-entered freely by the same object. Waiting
+        ends after ``lock_wait`` seconds with ``InstallError("ledger_busy")``."""
+        if self._held:
+            self._held += 1
+            try:
+                yield
+            finally:
+                self._held -= 1
+            return
+        fh = self._acquire()
+        self._held = 1
+        try:
+            yield
+        finally:
+            self._held = 0
+            if fh is not None:
+                _unlock_file(fh)
+
+    def _acquire(self):
+        """The open lock file, locked; None when the file system has no locks."""
+        lock = self.lock_path
+        if is_link(lock):
+            raise InstallError("unsafe_path", "The lock file of the install ledger %s is a link; it is not "
+                               "used" % lock)
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(lock, "a+b")  # never truncated, never written: only locked
+        deadline = time.monotonic() + max(0.0, float(self.lock_wait))
+        try:
+            while True:
+                try:
+                    _lock_file(fh)
+                    return fh
+                except OSError as e:
+                    if e.errno not in _BUSY:  # no locks on this file system: as before, without one
+                        fh.close()
+                        return None
+                if time.monotonic() >= deadline:
+                    raise InstallError("ledger_busy", "Another UltimateAISkill install or removal is running "
+                                       "(the install ledger %s is locked); try again when it has finished"
+                                       % self.path)
+                time.sleep(_LOCK_POLL_SECONDS)
+        except BaseException:
+            fh.close()
+            raise
 
     def _refuse_link(self) -> None:
         if is_link(self.path):
@@ -279,15 +382,17 @@ class Ledger:
         checked, why = _parse_entry(asdict(e))
         if why:
             raise _corrupt(self.path, "the new entry is invalid: %s" % why)
-        entries = self._load()
-        if any(x.name == e.name for x in entries):
-            entries = [checked if x.name == e.name else x for x in entries]
-        else:
-            entries.append(checked)
-        self._save(entries)
+        with self.locked():  # read and write as one step
+            entries = self._load()
+            if any(x.name == e.name for x in entries):
+                entries = [checked if x.name == e.name else x for x in entries]
+            else:
+                entries.append(checked)
+            self._save(entries)
 
     def remove(self, name: str) -> None:
-        entries = self._load()
-        kept = [e for e in entries if e.name != name]
-        if len(kept) != len(entries):
-            self._save(kept)
+        with self.locked():
+            entries = self._load()
+            kept = [e for e in entries if e.name != name]
+            if len(kept) != len(entries):
+                self._save(kept)

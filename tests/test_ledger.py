@@ -1,7 +1,11 @@
+import errno
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -102,7 +106,8 @@ class LedgerBasicsTest(_Base):
             with self.assertRaises(OSError):
                 L.upsert(self.entry("second"))
         self.assertEqual(self.path.read_bytes(), before)
-        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ["installed.json"])
+        # no temporary file is left; the lock file (issue #21) stays, empty
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ["installed.json", "installed.json.lock"])
 
     def test_paths_with_spaces_and_cyrillic(self):
         home = self.tmp / "Иван Петров"
@@ -253,6 +258,123 @@ class LedgerLinkedFoldersTest(_Base):
         t = {"app": "claude", "scope": "user", "path": str(elsewhere / ".claude" / "skills" / "xl"),
              "real_path": str(victim / "skills" / "xl"), "installed_at": "2026-12-01T00:00:00Z"}
         self.assert_corrupt({"version": 1, "entries": [self.raw_entry(targets=[t])]})
+
+
+_HOLDER = r"""
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+from uaslib.ledger import Ledger
+lock = Ledger(sys.argv[2]).locked()
+lock.__enter__()
+print("locked", flush=True)
+sys.stdin.read()  # held until the test closes stdin or kills this process
+os._exit(0)  # never released by our code: only the system frees it
+"""
+
+
+class LedgerLockTest(_Base):
+    """Issue #21: an install or removal holds the ledger's lock, so parallel runs do not lose each
+    other's entries; a lock left by a run that died never blocks, and waiting has an end."""
+
+    def holder(self):
+        proc = subprocess.Popen([sys.executable, "-B", "-c", _HOLDER, str(SCRIPTS), str(self.path)],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(lambda: proc.poll() is None and (proc.kill(), proc.wait()))
+        self.assertEqual(proc.stdout.readline().strip(), b"locked", proc.stderr.read() if proc.poll() else b"")
+        return proc
+
+    def test_a_second_holder_waits_then_gives_up(self):
+        with Ledger(self.path).locked():
+            start = time.monotonic()
+            with self.assertRaises(InstallError) as e:
+                with Ledger(self.path, lock_wait=0.3).locked():
+                    pass
+            self.assertGreaterEqual(time.monotonic() - start, 0.25)
+        self.assertEqual(e.exception.code, "ledger_busy")
+        with Ledger(self.path, lock_wait=0).locked():  # free again once the first one is done
+            pass
+
+    def test_the_lock_is_reentrant_for_the_same_ledger(self):
+        L = Ledger(self.path, lock_wait=0.2)
+        with L.locked():
+            with L.locked():
+                L.upsert(self.entry())
+            L.remove("xl")
+            with self.assertRaises(InstallError):
+                with Ledger(self.path, lock_wait=0).locked():
+                    pass
+        self.assertEqual(L.entries(), [])
+
+    def test_upsert_and_remove_take_the_lock(self):
+        with Ledger(self.path).locked():
+            for call in (lambda L: L.upsert(self.entry()), lambda L: L.remove("xl")):
+                with self.assertRaises(InstallError) as e:
+                    call(Ledger(self.path, lock_wait=0))
+                self.assertEqual(e.exception.code, "ledger_busy")
+        self.assertFalse(self.path.exists())
+
+    def test_a_leftover_lock_file_does_not_block(self):
+        lock = self.path.with_name("installed.json.lock")
+        lock.parent.mkdir(parents=True)
+        lock.write_text("12345 2026-01-01T00:00:00Z\n", encoding="utf-8")  # left behind by an old run
+        L = Ledger(self.path, lock_wait=0)
+        with L.locked():
+            pass
+        L.upsert(self.entry())
+        self.assertEqual([e.name for e in L.entries()], ["xl"])
+
+    def test_a_live_holder_in_another_process_blocks_and_a_killed_one_does_not(self):
+        proc = self.holder()
+        with self.assertRaises(InstallError) as e:
+            Ledger(self.path, lock_wait=0.3).upsert(self.entry())
+        self.assertEqual(e.exception.code, "ledger_busy")
+        self.assertFalse(self.path.exists())
+        proc.kill()  # the holder dies without releasing anything
+        proc.wait()
+        Ledger(self.path, lock_wait=10).upsert(self.entry())
+        self.assertEqual([x.name for x in Ledger(self.path).entries()], ["xl"])
+
+    def test_parallel_upserts_keep_every_entry(self):
+        # without the lock the second writer reads the ledger before the first one saves, and its save
+        # drops the first one's entry
+        real_save, loaded = Ledger._save, threading.Event()
+
+        def slow_save(ledger, entries):
+            loaded.set()
+            time.sleep(0.3)
+            return real_save(ledger, entries)
+
+        def second():
+            loaded.wait(5)
+            Ledger(self.path).upsert(self.entry("second"))
+
+        with mock.patch.object(Ledger, "_save", slow_save):
+            t = threading.Thread(target=second)
+            t.start()
+            Ledger(self.path).upsert(self.entry("first"))
+            t.join(10)
+        self.assertEqual(sorted(e.name for e in Ledger(self.path).entries()), ["first", "second"])
+
+    def test_a_lock_file_that_is_a_link_is_refused(self):
+        self.path.parent.mkdir(parents=True)
+        lock = self.path.with_name("installed.json.lock")
+        target = self.tmp / "elsewhere.txt"
+        target.write_text("keep", encoding="utf-8")
+        try:
+            os.symlink(str(target), str(lock))
+        except (OSError, NotImplementedError) as e:
+            self.skipTest("cannot create a file symlink here: %s" % e)
+        with self.assertRaises(InstallError) as e:
+            with Ledger(self.path).locked():
+                pass
+        self.assertEqual(e.exception.code, "unsafe_path")
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+
+    def test_a_file_system_without_locks_works_as_before(self):
+        with mock.patch.object(ledger_mod, "_lock_file", side_effect=OSError(errno.ENOLCK, "no locks")):
+            L = Ledger(self.path, lock_wait=0)
+            L.upsert(self.entry())
+            self.assertEqual([e.name for e in L.entries()], ["xl"])
 
 
 class LedgerLoadEdgeTest(_Base):
