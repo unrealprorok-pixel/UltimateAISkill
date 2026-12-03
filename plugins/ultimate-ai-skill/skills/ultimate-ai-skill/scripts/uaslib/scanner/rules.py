@@ -1949,13 +1949,19 @@ def _rule_hits(text, scope, markup=False, rel=""):
         gate = _GATES[rule.id]
         if not any((_GATE_CHARS.get(g) or frozenset(g)) <= low_chars and g in low for g in gate):
             continue
-        count = 0
+        count = demoted = 0
         keep = _HIT_FILTERS.get(rule.id)
         for s, e in _windowed(rule.pattern, text, low, gate) if aligned else _windowed(rule.pattern, text):
-            kept = True if keep is None else keep(text, s, e, markup)
+            # A3 review, item 3: a hit that a filter turns into another rule has a count of its own, so such hits never
+            # use up the cap of the rule; past that count the filter is not asked and every hit is the rule (fail closed)
+            kept = True if keep is None or demoted >= _MAX_HITS_PER_RULE else keep(text, s, e, markup)
             if kept is False:
                 continue
-            hits.append((kept if isinstance(kept, Rule) else report, s, e))
+            if isinstance(kept, Rule):
+                hits.append((kept, s, e))
+                demoted += 1
+                continue
+            hits.append((report, s, e))
             count += 1
             if count >= _MAX_HITS_PER_RULE:
                 break
