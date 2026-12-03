@@ -97,7 +97,8 @@ class ReadmeProseTest(unittest.TestCase):
             with self.subTest(sample=sample[:6]):
                 start = time.perf_counter()
                 about.readme_prose(sample.encode("utf-8"))
-                self.assertLess(time.perf_counter() - start, 2.0)
+                # fixed code takes milliseconds; the quadratic shapes of round F1 took 11-25 s; CI runners are slower
+                self.assertLess(time.perf_counter() - start, 5.0)
 
     def test_html_entities_are_their_characters(self):  # live run: claude-code-templates
         text = about.readme_prose("Title\n\n&nbsp;&nbsp;&nbsp;\n\nBrowse &nbsp;&middot;&nbsp; Docs &amp; more &lt;3\n"

@@ -362,9 +362,12 @@ class RollbackTest(_Base):
         qid2 = self.make_q({"SKILL.md": skill_md(body="Version two.")})
         real = os.rename
         dests = []
+        # real paths: a temporary folder may be spelled differently (an 8.3 short name on Windows, /var → /private/var
+        # on macOS) from the path the installer resolves
+        codex_dest = os.path.normcase(os.path.realpath(self.home / ".agents" / "skills" / "xl"))
 
         def fail_on_codex(src, dst):  # moving the new copy into the Codex folder fails (a file in use)
-            if Path(dst) == self.home / ".agents" / "skills" / "xl" and ".uas-new-" in Path(src).name:
+            if os.path.normcase(os.path.realpath(dst)) == codex_dest and ".uas-new-" in Path(src).name:
                 dests.append(dst)
                 raise PermissionError("in use")
             return real(src, dst)

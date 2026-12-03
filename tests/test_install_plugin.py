@@ -742,7 +742,9 @@ class RunnerTest(unittest.TestCase):
 
     def test_runs_in_the_given_folder(self):
         code, out, _err = Runner().run([sys.executable, "-c", "import os; print(os.getcwd())"], cwd=self.tmp)
-        self.assertEqual((code, os.path.normcase(out.strip())), (0, os.path.normcase(str(self.tmp))))
+        # real paths: on macOS the temporary folder /var/... is /private/var/... for the child process
+        self.assertEqual((code, os.path.normcase(os.path.realpath(out.strip()))),
+                         (0, os.path.normcase(os.path.realpath(self.tmp))))
 
     def test_batch_file_with_unsafe_argument_is_never_started(self):
         cmd = self.tmp / "tool.cmd"
