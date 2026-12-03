@@ -67,14 +67,15 @@ _OPTS = (r"(?:[ \t]{1,8}(?:--(?:with|with-requirements|python|project|directory|
 _CONTENTS = r"(?:cat|type|gc|get-content|more)(?:\.exe)?(?:[ \t]{1,8}-[\w-]{1,20}){0,3}[ \t]{1,8}"
 _RUN_FILE = tuple(re.compile(p, re.IGNORECASE | re.MULTILINE) for p in (
     # an interpreter, a script host or a runner's "run" with the file
-    r"(?<![\w.-])(?:(?:uv|deno|bun|poetry|pdm|hatch|rye)(?:\.exe)?[ \t]{1,8}run|source|" + _INTERP + r")"
+    # (a quoted program word, "python" or '/usr/bin/bash', is the same program)
+    r"(?<![\w.-])(?:(?:uv|deno|bun|poetry|pdm|hatch|rye)(?:\.exe)?[\"']?[ \t]{1,8}run|source|" + _INTERP + r")[\"']?"
     + _OPTS + r"[ \t]{1,8}" + _FILE,
     # the file on standard input of an interpreter that takes only options ("python - < x", "bash -s -- a < x")
-    r"(?<![\w.-])" + _STDIN_INTERP + r"(?:[ \t]{1,8}-[\w-]{0,20}){0,4}"
+    r"(?<![\w.-])" + _STDIN_INTERP + r"[\"']?(?:[ \t]{1,8}-[\w-]{0,20}){0,4}"
     r"(?:[ \t]{1,8}--(?:[ \t]{1,8}[^\s\"'`|;&<>()]{1,40}){0,4})?[ \t]{0,8}<(?![<(])[ \t]{0,8}" + _FILE,
     # the file piped into an interpreter that reads its program there (no script, no -c / -e / -m code after it)
     r"(?<![\w.-])" + _CONTENTS + _FILE + r"[\"']?(?:[ \t]{1,8}-[\w-]{1,20}){0,4}[ \t]{0,8}\|[ \t]{0,8}"
-    r"(?:sudo[ \t]{1,8})?(?:" + _STDIN_INTERP + r"|ie[x]|invoke-expressio[n])"
+    r"(?:sudo[ \t]{1,8})?[\"']?(?:" + _STDIN_INTERP + r"|ie[x]|invoke-expressio[n])[\"']?"
     r"(?:[ \t]{1,8}-(?![cem](?:[ \t]|$))[\w-]{0,20}){0,4}(?=[ \t]{0,8}(?:$|[;&|)`]))",
     # its contents substituted into an interpreter, eval, source, a here-string or PowerShell's evaluator
     r"(?:(?<![\w.-])(?:eval|source|\.(?=[ \t])|" + _INTERP + r"(?:[ \t]{1,8}-[\w-]{1,20}){0,3})|<<<)[ \t]{0,8}[\"']?"

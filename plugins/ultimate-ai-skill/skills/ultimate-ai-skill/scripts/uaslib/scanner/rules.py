@@ -71,7 +71,7 @@ _SHELL_WORD = r"(?:ba|z|da|k|fi|c)?sh\b"
 _WRAPPER = (r"(?:(?:sudo|doas|nohup|exec|command|(?:/usr/bin/)?env)\s"
             r"(?:-{1,2}[\w-]{1,20}(?:[=\s][\w./:-]{1,20})?\s|\w{1,20}=\S{0,30}\s){0,3}){0,2}")
 _PIPE_TARGET = (
-    _WRAPPER + r"(?:/(?:usr/)?(?:local/)?bin/)?"
+    _WRAPPER + r"[\"']?(?:/(?:usr/)?(?:local/)?bin/)?"  # a quoted program word is the same program
     r"(?:" + _SHELL_WORD + r"|ie[x]\b|Invoke-Expressio[n]\b"
     r"|(?:python[23]?|perl|ruby|node)"
     # an interpreter must end the command: a lone "-", a quote or backtick right after the
@@ -918,7 +918,10 @@ def _runtime_hits(text):
             return
         if in_address(text, m.start()):
             continue  # a path inside a web address, not a program
-        words, end, unfinished = _command_words(text, m.end())
+        start = m.end()
+        if text[start:start + 1] in ("\"", "'"):
+            start += 1  # the closing quote of a quoted program word ("deno", '/usr/bin/bun'): the shell drops it
+        words, end, unfinished = _command_words(text, start)
         program = remote = False
         for w, role in runtime_words(m.group(1), words):
             remote = remote or _REMOTE_WORD.match(w) is not None

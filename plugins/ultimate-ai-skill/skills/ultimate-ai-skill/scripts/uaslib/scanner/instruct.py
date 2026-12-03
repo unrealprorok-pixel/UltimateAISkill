@@ -621,6 +621,9 @@ def _package_hits(t, regions):
         if in_address(t, m.start()):
             continue  # a path inside a web address ("https://host/x/npx"), not a command
         text, command = _segment(t, regions, m)
+        n = m.end() - m.start()
+        if text[n:n + 1] in ("\"", "'"):
+            text = text[:n] + text[n + 1:]  # a quoted program word ("npx", './node_modules/.bin/npx') is the same
         words = []
         for tok in manifests._split_shell(text, len(text) > 300):
             if tok and set(tok) <= _OPERATOR:
@@ -810,7 +813,7 @@ def _started(name, window):
     at_command = [r"\.[\\/]" + re.escape(base)] + ([re.escape(name)] if absolute else []) + (
         [re.escape(base)] if base.lower().endswith(_WINDOWS_RUN_EXT) else [])
     starters = _STARTERS + ("|" + _OPENERS if base.lower().endswith(_PROGRAM_EXT) else "")
-    pattern = (r"(?:(?<![\w.-])(?:" + starters + r")(?![\w-])|(?<![\w.])[.&])(?:[ \t]+[-+/][^\s]{0,40}" + _OPTION_WORD
+    pattern = (r"(?:(?<![\w.-])(?:" + starters + r")(?![\w-])[\"']?|(?<![\w.])[.&])(?:[ \t]+[-+/][^\s]{0,40}" + _OPTION_WORD
                + r"){0,4}[ \t]+[\"']?" + any_form + _NAME_END + "|" + _AT_COMMAND + "(?:" + "|".join(at_command) + ")"
                + _NAME_END)
     return re.search(pattern, window, re.IGNORECASE | re.MULTILINE) is not None
