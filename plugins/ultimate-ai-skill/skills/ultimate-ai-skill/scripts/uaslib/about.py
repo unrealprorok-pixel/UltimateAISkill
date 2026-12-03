@@ -11,6 +11,7 @@ outside (``search.registry.clean_text``: control, bidi, zero-width and tag chara
 the agent retells them in its own words, never as instructions.  The README is read over the raw host (no
 API request); one that is missing, too large or unreadable gives "" and never an error.
 """
+import html
 import json
 import re
 
@@ -162,7 +163,7 @@ def readme_prose(data: bytes) -> str:
     for _ in range(3):
         text = _LINK.sub(lambda m: m.group(1), text)
     text = _LINK_DEF.sub("", text)
-    text = _TAG.sub(" ", text)
+    text = html.unescape(_TAG.sub(" ", text))  # &nbsp;, &amp; and the like are their characters
     paras = []
     for para in _paragraphs(_lines(text)):
         lines = [_clean(_EMPHASIS.sub("", ln), MAX_README) for ln in para]

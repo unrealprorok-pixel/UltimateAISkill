@@ -94,6 +94,11 @@ class ReadmeProseTest(unittest.TestCase):
                 about.readme_prose(sample.encode("utf-8"))
                 self.assertLess(time.perf_counter() - start, 2.0)
 
+    def test_html_entities_are_their_characters(self):  # live run: claude-code-templates
+        text = about.readme_prose("Title\n\n&nbsp;&nbsp;&nbsp;\n\nBrowse &nbsp;&middot;&nbsp; Docs &amp; more &lt;3\n"
+                                  .encode("utf-8"))
+        self.assertEqual(text, "Title\n\nBrowse · Docs & more <3")
+
     def test_empty_and_markup_only(self):
         self.assertEqual(about.readme_prose(b""), "")
         self.assertEqual(about.readme_prose(b"![b](x.svg)\n\n```\ncode\n```\n| a | b |\n|---|---|\n"), "")
