@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import unittest
 import zipfile
 from pathlib import Path
 
@@ -98,6 +99,21 @@ def check_fast(testcase, fn, baseline, label=""):
         elapsed = min(elapsed, best_time(fn, runs=2))
     testcase.assertLess(elapsed, limit, "%s took %.2f s; limit %.2f s (%d x baseline %.3f s)"
                         % (label, elapsed, limit, PERF_FACTOR, baseline))
+
+
+# Issue #26: a hostile-input timing test that scans dozens of 1 MB samples takes 10-30 s. Such a test is
+# marked with ``slow_test``: it stays in the one-command suite (CI runs it, and so does a plain local
+# run), and a developer may skip it for a quick local run with UAS_SKIP_SLOW_TESTS=1. Its inputs keep
+# their full size on purpose: several scanner budgets switch to their fallback path only near 1 MB, so a
+# smaller input would no longer check those paths.
+SKIP_SLOW_ENV = "UAS_SKIP_SLOW_TESTS"
+
+
+def slow_test(fn):
+    """Mark ``fn`` as a slow timing test: run by default, skipped when UAS_SKIP_SLOW_TESTS is 1."""
+    fn.slow_test = True
+    return unittest.skipIf(os.environ.get(SKIP_SLOW_ENV) == "1",
+                           "slow hostile-input timing test, skipped because %s=1" % SKIP_SLOW_ENV)(fn)
 
 
 def make_zip(files, *, encrypted=(), compression=zipfile.ZIP_DEFLATED):

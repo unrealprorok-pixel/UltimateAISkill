@@ -8,7 +8,7 @@ import zlib
 from pathlib import Path
 
 from tests.helpers import (BENIGN_SKILL, DANGER, PERF_CEILING, PLUGIN, SCRIPTS, benign_megabyte, best_time,
-                           check_fast, make_docx, make_tar, make_tree, make_zip)
+                           check_fast, make_docx, make_tar, make_tree, make_zip, slow_test)
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import _scan_bytes, scan, scan_text  # noqa: E402
@@ -361,6 +361,7 @@ class TestPerformanceAndSelfScan(Base):
         benign = benign_megabyte().encode("utf-8")
         cls.baseline = best_time(lambda: _scan_bytes("SKILL.md", benign, "instructions", len(benign)))
 
+    @slow_test  # issue #26: dozens of 1 MB samples
     def test_adversarial_inputs_are_fast(self):
         import random
         rng = random.Random(3)

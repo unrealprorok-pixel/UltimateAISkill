@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import CURL_WORD, PLUGIN, SCRIPTS, benign_megabyte, best_time, check_fast, make_tree
+from tests.helpers import CURL_WORD, PLUGIN, SCRIPTS, benign_megabyte, best_time, check_fast, make_tree, slow_test
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import scanner  # noqa: E402
@@ -952,6 +952,7 @@ class TestPerformance(Base):
                                                                len(text)))
         cls.baseline = best_time(cls.measure)
 
+    @slow_test  # issue #26: dozens of 1 MB samples
     def test_large_inputs_stay_linear(self):
         hooks = {"hooks": {"E%d" % i: [{"hooks": [{"type": "command", "command": "npx -y tool%d@latest x" % i}]}]
                            for i in range(10_000)}}

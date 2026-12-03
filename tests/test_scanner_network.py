@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from tests.helpers import (ALLOWED_HOSTS, BENIGN_SKILL, CURL_WORD, NET, PLUGIN, SCRIPTS, SKILL_DIR, benign_megabyte, best_time,
-                           check_fast, make_tree, make_zip)
+                           check_fast, make_tree, make_zip, slow_test)
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import _scan_bytes, scan  # noqa: E402
@@ -607,6 +607,7 @@ class TestPerformance(Base):
             type(self).baseline = best_time(self.measure, runs=2)
             check_fast(self, fn, self.baseline, label)
 
+    @slow_test  # issue #26: dozens of 1 MB samples
     def test_adversarial_inputs_are_fast(self):
         samples = {
             "scheme_repeats": ("http://" * 150_000, "a.py"),
