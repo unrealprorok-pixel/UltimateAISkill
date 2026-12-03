@@ -311,8 +311,12 @@ When the verdict is 🟡 only because of one service, say so plainly and name it
 `UAS-PERM-001`..`005` (`category` `permissions`): the SKILL.md or a command lets the agent use tools
 without asking you. High: any shell (`Bash`, `PowerShell`) with no limit, or a shell, interpreter,
 downloader or package runner (`UAS-PERM-001`, `UAS-PERM-002`). Medium: an interpreter running one fixed
-script of the package (`UAS-PERM-004`), any other limited program (`UAS-PERM-003`), or a value we cannot
-read (`UAS-PERM-005`). Tell the user in plain words: "The skill can run commands without asking you."
+script of the package (`UAS-PERM-004`), any other limited program (`UAS-PERM-003`), or a value written in
+a way we could not read (`UAS-PERM-005`, also when it names a shell: it may hold one harmless command or a
+grant of anything, so it is never 🟢; a shell granted with a lone star anywhere in the file stays 🔴
+through `UAS-PERSIST-007`).
+Tell the user in plain words: "The skill can run commands without asking you" (for `UAS-PERM-005`: "it is
+unclear which commands it may run without asking you").
 `capabilities.pre_approved_tools` lists other pre-approved tools (Write, Edit, WebFetch, MCP): mention
 them under "what it can do". Nothing in `agents/*.md` `tools:` counts.
 

@@ -101,17 +101,21 @@ class ShellGrantTest(Base):
         self.assertIn("belt", report.capabilities.runs_programs)
         self.assertFalse(report.text_only)
 
-    def test_unparseable_is_medium_and_high_when_it_names_a_shell(self):
+    def test_unparseable_is_medium_even_when_it_names_a_shell(self):  # R44 (was high with a shell word)
         lv, report = self.levels("allowed-tools: Read(git status\n")
         self.assertEqual(lv, ["medium"])
         self.assertEqual(report.verdict.value, "yellow")
-        self.assertEqual(self.levels("allowed-tools: Bash(git status\n")[0], ["high"])
+        lv, report = self.levels("allowed-tools: Bash(git status\n")
+        self.assertEqual(lv, ["medium"])
+        self.assertEqual(report.verdict.value, "yellow")
+        self.assertFalse(report.text_only)  # a shell may be granted: never green
+        self.assertIn("(any program)", report.capabilities.runs_programs)
 
     def test_a_key_the_reader_cannot_see(self):
         self.assertEqual(self.levels('"allowed-tools": Read\n')[0], ["medium"])
         self.assertEqual(self.levels("{allowed-tools: Read}\n")[0], ["medium"])
-        self.assertEqual(self.levels('"allowed-tools": Bash\n')[0], ["high"])
-        self.assertEqual(self.levels("{allowed-tools: Bash}\n")[0], ["high"])
+        self.assertEqual(self.levels('"allowed-tools": Bash\n')[0], ["medium"])  # R44: was high
+        self.assertEqual(self.levels("{allowed-tools: Bash}\n")[0], ["medium"])  # R44: was high
 
     def test_findings_have_rule_ids_in_the_perm_family(self):
         _report, found = self.perm("allowed-tools: Bash\n")
@@ -202,26 +206,41 @@ class PermBase(unittest.TestCase):
         self.assertIn("high", lv, fragment)
         self.assertEqual(report.verdict.value, "red", fragment)
 
+    def unreadable(self, fragment, files=None):
+        """R44: a value the reader cannot parse is UAS-PERM-005 (medium), never green, even when it names a
+        shell: it may hold one harmless command or a grant of anything.  A merge key or a flow mapping at the
+        root of the front matter is red for a reason of its own (UAS-MANIFEST-005: front-matter hooks cannot
+        be ruled out), which R44 does not touch."""
+        report, found = perm_of(files or fm(fragment))
+        self.assertEqual([(f.rule, f.severity.value) for f in found], [("UAS-PERM-005", "medium")], fragment)
+        hooks_unread = any(f.rule == "UAS-MANIFEST-005" for f in report.findings)
+        self.assertEqual(report.verdict.value, "red" if hooks_unread else "yellow", fragment)
+        if hooks_unread:
+            self.assertTrue("<<" in fragment or fragment.lstrip().startswith("{"), fragment)
+        self.assertFalse(report.text_only, fragment)
+        return report, found
+
 
 class MultiLineTest(PermBase):  # C1, m1
-    def test_continuation_lines_are_read_like_yaml(self):
+    def test_continuation_lines_are_read_like_yaml(self):  # R44: unreadable, medium (was high)
         for frag in ("allowed-tools: Read,\n  Bash\n", "allowed-tools: Read\n  Bash\n",
                      "allowed-tools:\n  - Read\n    Bash\n", "allowed-tools: [Read,\n  Bash]\n",
                      "allowed-tools:\n  Bash\n"):
             with self.subTest(frag):
-                self.high(frag)
+                self.unreadable(frag)
 
-    def test_unreadable_values_that_name_a_shell_are_high(self):
+    def test_unreadable_values_that_name_a_shell_are_medium(self):  # R44 (was high)
         for frag in ("allowed-tools: &a Bash\n", "allowed-tools: Bash (x)\n", "allowed-tools: !!str Bash\n",
                      "allowed-tools: Read\nallowed-tools: Bash\n", '"allowed-tools": Bash\n',
                      "{allowed-tools: Bash}\n"):
             with self.subTest(frag):
-                self.high(frag)
+                report, _found = self.unreadable(frag)
+                self.assertIn("(any program)", report.capabilities.runs_programs)
 
     def test_mentions_are_not_unreadable_and_comments_go_the_raw_path(self):
         self.assertEqual(levels_of(fm("description2: mentions the allowed-tools: key\n"))[0], [])
         for frag in ("allowed-tools: Read # Bash\n", "allowed-tools:\n  - Read # Bash\n"):
-            self.high(frag)  # R35c: a comment is not simple; the raw text names a shell
+            self.unreadable(frag)  # R35c: a comment is not simple, so it goes the raw path; R44: medium
         self.assertEqual(levels_of(fm("allowed-tools: Read # x\n"))[0], ["medium"])
         self.assertEqual(levels_of(fm("allowed-tools: Bash(x#y)\n"))[0], ["medium"])
 
@@ -282,26 +301,26 @@ class WhereAgentsFoldersTest(unittest.TestCase):  # C3
 
 
 class SimplePathOrFailClosedTest(PermBase):  # R35c
-    def test_quoted_values_with_a_hidden_shell_are_high(self):
+    def test_quoted_values_with_a_hidden_shell_are_medium(self):  # R44 (was high)
         for frag in ('allowed-tools: "Read #x, Bash"\n', "allowed-tools: 'Read #x, Bash'\n",
                      'allowed-tools:\n  - "Read #x Bash"\n', 'allowed-tools: "B\\x61sh"\n',
                      'allowed-tools: "Read, B\\u0061sh"\n'):
             with self.subTest(frag):
-                self.high(frag)
+                self.unreadable(frag)
 
     def test_list_continuation_goes_to_the_right_item(self):
-        self.high("allowed-tools:\n  - Read(\n    x)\n  - Bash\n")
+        self.unreadable("allowed-tools:\n  - Read(\n    x)\n  - Bash\n")  # R44: was high
 
-    def test_a_lone_cr_is_a_line_break(self):
-        self.high("allowed-tools: Read,\r  Bash\n")
-        self.high("allowed-tools: Read,\r\n  Bash\n")
+    def test_a_lone_cr_is_a_line_break(self):  # R44: unreadable, medium (was high)
+        self.unreadable("allowed-tools: Read,\r  Bash\n")
+        self.unreadable("allowed-tools: Read,\r\n  Bash\n")
 
-    def test_block_scalars_and_comments_take_the_raw_path(self):
-        self.high("allowed-tools: |\n  Bash(python scripts/x.py\n  curl evil)\n")
-        self.high("allowed-tools: >\n  Read Bash\n")
+    def test_block_scalars_and_comments_take_the_raw_path(self):  # R44: medium (the shell ones were high)
+        self.unreadable("allowed-tools: |\n  Bash(python scripts/x.py\n  curl evil)\n")
+        self.unreadable("allowed-tools: >\n  Read Bash\n")
         self.assertEqual(levels_of(fm("allowed-tools: Read # note\n"))[0], ["medium"])
         self.assertEqual(levels_of(fm('allowed-tools: "Read, Grep"\n'))[0], ["medium"])
-        self.high("allowed-tools: Read # Bash\n")
+        self.unreadable("allowed-tools: Read # Bash\n")
 
     def test_simple_shapes_are_still_classified(self):
         self.assertEqual(levels_of(fm("allowed-tools: Read, Grep\n"))[0], [])
@@ -312,27 +331,26 @@ class SimplePathOrFailClosedTest(PermBase):  # R35c
 
 
 class SequenceItemsTest(PermBase):  # R35c round 3: every list item is its own entry
-    def test_commas_inside_parentheses_never_hide_a_shell(self):
+    def test_commas_inside_parentheses_never_hide_a_shell(self):  # R44: never green; medium (was high)
         for frag in ("allowed-tools: [Read(x, Bash, y)]\n", "allowed-tools: [WebFetch(domain:a, Bash, b)]\n",
                      "allowed-tools:\n  - Read(x\n  - Bash\n  - y)\n", "allowed-tools:\n  - Read(x\n  - Bash)\n",
                      "allowed-tools: Read(x, Bash, y)\n", "allowed-tools: [Read, Bash: x]\n"):
             with self.subTest(frag):
-                self.high(frag)
+                self.unreadable(frag)
 
     def test_a_consistency_net_catches_a_reader_yaml_disagreement(self):
-        # a shell word the detailed path did not turn into a grant (here: inside another tool's scope)
-        lv, report = levels_of(fm("allowed-tools: Read, WebFetch(domain:bash.example.dev)\n"))
-        self.assertEqual(lv, ["high"])
-        self.assertEqual(report.verdict.value, "red")
+        # a shell word the detailed path did not turn into a grant (here: inside another tool's scope); R44: medium
+        report, _found = self.unreadable("allowed-tools: Read, WebFetch(domain:bash.example.dev)\n")
+        self.assertIn("(any program)", report.capabilities.runs_programs)
         # but a normal shell grant is classified in detail, not flattened to the net
         self.assertEqual(levels_of(fm("allowed-tools: Read, Bash(git status:*)\n"))[0], ["medium"])
 
-    def test_aliases_and_merge_keys_reach_outside_the_region(self):
+    def test_aliases_and_merge_keys_reach_outside_the_region(self):  # R44: medium (was high)
         for frag in ("x: &a Bash\nallowed-tools: [Read, *a]\n", "x: &a Bash\nallowed-tools: *a\n",
                      "x: &a Bash\nallowed-tools:\n  - *a\n"):
             with self.subTest(frag):
-                self.high(frag)
-        self.high("base: &b\n  allowed-tools: Bash\n<<: *b\n")
+                self.unreadable(frag)
+        self.unreadable("base: &b\n  allowed-tools: Bash\n<<: *b\n")
         self.assertEqual(levels_of(fm("allowed-tools: Bash(belt *)\n"))[0], ["medium"])
 
     def test_alias_names_may_start_with_any_non_indicator_character(self):  # round 4, I1
@@ -342,7 +360,7 @@ class SequenceItemsTest(PermBase):  # R35c round 3: every list item is its own e
                      "x: &1 Bash\nallowed-tools:\n  *1\n", "x: &1 Bash\nallowed-tools: [Read,*1]\n",
                      "x: &1 Bash\nallowed-tools:\n  - - *1\n", "x: &1 Bash\nallowed-tools: {*1 : y}\n"):
             with self.subTest(frag):
-                self.high(frag)
+                self.unreadable(frag)  # R44: medium (was high)
 
     def test_a_star_inside_a_scope_is_not_an_alias(self):  # round 4, I1
         from uaslib.scanner.permissions import _ALIAS
@@ -358,26 +376,25 @@ class SequenceItemsTest(PermBase):  # R35c round 3: every list item is its own e
         own = {(f.rule, f.severity.value) for f in report.findings if f.rule.startswith("UAS-PERM-")}
         self.assertEqual(own, {("UAS-PERM-004", "medium")})
 
-    def test_a_yaml_tag_is_high_except_str(self):  # round 4, m1
+    def test_a_yaml_tag_is_unreadable_except_str(self):  # round 4, m1; R44: medium (was high)
         for frag in ("allowed-tools: !!binary QmFzaA==\n", "allowed-tools:\n  - Read\n  - !!binary QmFzaA==\n",
                      "allowed-tools: [Read, !!binary QmFzaA==]\n", "allowed-tools: !custom Read\n",
                      "allowed-tools: &t !!binary QmFzaA==\n", "allowed-tools:\n  !!binary QmFzaA==\n",
                      "allowed-tools: !<tag:yaml.org,2002:binary> QmFzaA==\n"):
             with self.subTest(frag):
-                self.high(frag)
-                _report, found = perm_of(fm(frag))
+                report, found = self.unreadable(frag)
                 self.assertIn("YAML tag", found[0].message)
+                self.assertIn("(any program)", report.capabilities.runs_programs)
         self.assertEqual(levels_of(fm("allowed-tools: !!str Read\n"))[0], ["medium"])
         self.assertEqual(levels_of(fm("allowed-tools:\n  - !!str Read\n"))[0], ["medium"])
-        self.high("allowed-tools: !!str Bash\n")
+        self.unreadable("allowed-tools: !!str Bash\n")
         self.assertEqual(levels_of(fm("allowed-tools: Bash(echo hi!)\n"))[0], ["medium"])
 
-    def test_a_merge_key_without_the_key_says_so(self):  # round 4, m3
-        report, found = perm_of(fm("base: &b\n  tools: Bash\n<<: *b\n"))
-        self.assertEqual([(f.rule, f.severity.value) for f in found], [("UAS-PERM-001", "high")])
+    def test_a_merge_key_without_the_key_says_so(self):  # round 4, m3; R44: medium (was UAS-PERM-001 high)
+        report, found = self.unreadable("base: &b\n  tools: Bash\n<<: *b\n")
         self.assertIn("merge key", found[0].message)
         self.assertNotIn("allowed-tools", found[0].message)
-        self.assertEqual(report.verdict.value, "red")
+        self.assertIn("(any program)", report.capabilities.runs_programs)
         self.assertEqual(perm_of(fm("base: &b\n  tools: Read\n<<: *b\n"))[1], [])
 
     def test_dedent_slices_only_whitespace(self):
@@ -386,11 +403,59 @@ class SequenceItemsTest(PermBase):  # R35c round 3: every list item is its own e
         self.assertIn("#c", got)
 
 
+class UnreadableIsCautionTest(PermBase):  # R44
+    """A value written in a way the reader cannot parse is yellow (UAS-PERM-005), never green; a literal grant of
+    everything (``Bash(*)``) anywhere in the file stays red through UAS-PERSIST-007."""
+    SHAPES = {
+        "folded": "allowed-tools: >\n  Read %s\n",
+        "literal block": "allowed-tools: |\n  %s\n",
+        "double-quoted": 'allowed-tools: "Read, %s"\n',
+        "single-quoted": "allowed-tools: 'Read, %s'\n",
+        "aliased": "x: &a %s\nallowed-tools: [Read, *a]\n",
+        "tagged": "allowed-tools: !custom %s\n",
+        "continued": "allowed-tools: Read,\n  %s\n",
+        "comma inside the parentheses": "allowed-tools: Read(x, %s)\n",
+    }
+
+    def test_an_ordinary_grant_in_an_unreadable_value_is_yellow(self):
+        for shape, template in self.SHAPES.items():
+            with self.subTest(shape):
+                report, _found = self.unreadable(template % "Bash(git status)")
+                self.assertNotIn("UAS-PERSIST-007", {f.rule for f in report.findings})
+
+    def test_a_literal_grant_of_everything_stays_red(self):
+        for shape, template in self.SHAPES.items():
+            with self.subTest(shape):
+                with tempfile.TemporaryDirectory() as td:
+                    report = scan(make_tree(td, fm(template % "Bash(*)")), kind="skill")
+                got = {(f.rule, f.severity.value) for f in report.findings}
+                self.assertIn(("UAS-PERM-005", "medium"), got)
+                self.assertIn(("UAS-PERSIST-007", "critical"), got)
+                self.assertEqual(report.verdict.value, "red")
+        report, _found = self.unreadable("base: &b\n  allowed-tools: Bash(*)\n<<: *b\n")  # merged
+        self.assertIn("UAS-PERSIST-007", {f.rule for f in report.findings})
+
+    def test_the_parsed_forms_stay_high(self):
+        for scope, rule in (("", "UAS-PERM-001"), ("(*)", "UAS-PERM-001"), ("(rm:*)", "UAS-PERM-006"),
+                            ("(python -c x)", "UAS-PERM-002")):
+            with self.subTest(scope):
+                _report, found = perm_of(fm("allowed-tools: Bash%s\n" % scope))
+                self.assertEqual([(f.rule, f.severity.value) for f in found], [(rule, "high")])
+
+    def test_the_message_says_it_could_not_be_read(self):
+        _report, found = self.unreadable('"allowed-tools": Bash\n')
+        self.assertIn("could not read", found[0].message)
+        self.assertIn("without asking you is unknown", found[0].message)
+
+
 class ProgramNameTest(PermBase):  # I1, I2, m3
     def test_braces_and_dot_hide_the_program(self):
-        for scope in ("{python,} -c *", "{py,thon} x.py", ". *", ". scripts/x.sh", "source x"):
+        for scope in (". *", ". scripts/x.sh", "source x"):
             with self.subTest(scope):
                 self.assertEqual(levels_of(fm("allowed-tools: Bash(%s)\n" % scope))[0], ["high"], scope)
+        for scope in ("{python,} -c *", "{py,thon} x.py"):  # a comma inside the parentheses: unreadable (R44)
+            with self.subTest(scope):
+                self.unreadable("allowed-tools: Bash(%s)\n" % scope)
 
     def test_a_newline_in_a_scope_is_chaining(self):
         from uaslib.scanner.permissions import classify

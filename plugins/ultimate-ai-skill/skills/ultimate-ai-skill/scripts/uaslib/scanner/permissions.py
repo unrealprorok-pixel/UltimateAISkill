@@ -9,17 +9,19 @@ read here (the caller skips files reached as agents).
   program is a shell, an interpreter, a downloader, a package runner, a privilege or an exec wrapper, or
   whose program name is written in a way that hides it (quotes, a backslash inside the name, ``VAR=x``).
 * MEDIUM: a script interpreter followed by ONE fixed script path of the package and nothing that chains
-  another command, any other scoped shell grant, and a value that cannot be read (fail closed).  An
-  unreadable value that names a shell tool is HIGH.
+  another command, any other scoped shell grant, and a value that cannot be read (R44: also when it names a
+  shell tool; it is never green, and a shell granted with a lone star anywhere in the file stays critical
+  through UAS-PERSIST-007).
 * Other tools (Write, Edit, WebFetch, MCP tools) are only listed in ``Capabilities.pre_approved_tools``.
   Read, Grep and Glob need no approval in the first place and are not listed.
 
 Simple path or fail closed (R35c): a grant is classified in detail only when the value has a shape the reader
 fully understands (a one-line plain scalar, a one-line flow list, or a block list of one-line plain items, each
 item its own entry).  Anything else (quotes, continuation lines, comments, block scalars, braces, aliases,
-escapes, odd keys) is checked as raw text: a shell tool word makes it high, the rest is unreadable (medium).
-A YAML tag other than ``!!str`` is high: the value is then not the text that is written there.
-A consistency net (R35d) makes it high when the raw value names a shell that the detailed path did not find.
+escapes, odd keys), a YAML tag other than ``!!str`` (the value is then not the text that is written there), a
+merge key that may bring the key in from an anchor, and the consistency net (R35d: the raw value names a shell
+that the detailed path did not find) give UAS-PERM-005, medium (R44): what it grants is unknown.  When a shell
+may be granted, ``runs_programs`` gets "(any program)" and the candidate is not text only, so it is never green.
 """
 import re
 
@@ -66,8 +68,8 @@ _RULES = {
     "destructive": ("UAS-PERM-006", H, "allowed-tools lets the agent run a program that deletes or overwrites "
                                        "files or disks without asking you"),
     "script": ("UAS-PERM-004", M, "allowed-tools lets the agent run a script of this package without asking you"),
-    "unread": ("UAS-PERM-005", M, "allowed-tools could not be read, so what it lets the agent do without asking "
-                                  "you is unknown"),
+    "unread": ("UAS-PERM-005", M, "allowed-tools is written in a way we could not read, so what it lets the agent "
+                                  "do without asking you is unknown"),
 }
 
 
@@ -302,29 +304,31 @@ _ALIAS = re.compile(_NODE + r"\*" + _NAME, re.M)
 # any tag but ``!!str`` can turn the text into another value (``!!binary QmFzaA==`` is ``Bash``)
 _TAG = re.compile(_NODE + r"(?:&" + _NAME + r"+[ \t]+)?!(?!!str(?:[ \t]|$))", re.M)
 _MERGE = re.compile(r"^[ \t]*<<[ \t]*:", re.M)
-_NET_MSG = "allowed-tools mentions a shell that could not be read as a normal entry"
-_TAG_MSG = "allowed-tools uses a YAML tag, so what it lets the agent do without asking you cannot be read safely"
-_MERGE_MSG = ("the front matter uses a YAML merge key and mentions a shell, so the tools the agent may use without "
-              "asking you cannot be read safely")
+_NET_MSG = ("allowed-tools mentions a shell in a way we could not read as a normal entry, so what it lets the agent "
+            "do without asking you is unknown")
+_TAG_MSG = ("allowed-tools uses a YAML tag, so we could not read what it lets the agent do without asking you; it is "
+            "unknown")
+_MERGE_MSG = ("the front matter uses a YAML merge key and mentions a shell, so we could not read which tools the agent "
+              "may use without asking you; it is unknown")
 
 
-def _emit(inv, rel, line, key, shown, msg=None):
+def _emit(inv, rel, line, key, shown, msg=None, shell=False):
+    """One finding.  ``shell``: the value may grant a shell that could not be read (R44): what may run is any
+    program, so the capabilities say so."""
     rid, sev, text = _RULES[key]
-    if key == "any":
+    if key == "any" or shell:
         inv.progs.add("(any program)")
     inv.add(Finding(rid, sev, "permissions", msg or text, file=rel, line=line, evidence=make_evidence(shown, 0, 0)))
 
 
 def _raw_check(inv, rel, line, regions, whole):
     """Anything the simple reader does not fully understand: look at the raw text of the whole value (``whole``:
-    the whole front matter when an alias or a merge key can bring the value in from elsewhere).  A shell tool
-    word, or an escape in a double-quoted value that could spell one, is a high finding; the rest is
-    unreadable (medium)."""
+    the whole front matter when an alias or a merge key can bring the value in from elsewhere).  It is
+    unreadable (medium, R44); a shell tool word, or an escape in a double-quoted value that could spell one,
+    means a shell may be granted."""
     text = whole if whole is not None else "\n".join(t for _n, t in regions)
     shown = regions[0][1].replace("\n", " ")
-    if _SHELL_WORD.search(text) or ('"' in text and "\\" in text):
-        return _emit(inv, rel, line, "any", shown)
-    _emit(inv, rel, line, "unread", shown)
+    _emit(inv, rel, line, "unread", shown, shell=bool(_SHELL_WORD.search(text) or ('"' in text and "\\" in text)))
 
 
 def check(inv, rel, text, at_line=None):
@@ -339,15 +343,15 @@ def check(inv, rel, text, at_line=None):
     merge = _MERGE.search(head) is not None
     if not regions:
         if merge and _SHELL_WORD.search(head):  # a merge key could bring allowed-tools in from an anchor
-            _emit(inv, rel, at_line or 1, "any", "<<", _MERGE_MSG)
+            _emit(inv, rel, at_line or 1, "unread", "<<", _MERGE_MSG, shell=True)
         return
     meta, _body = frontmatter.parse(head)
     keys = [k for k in meta if k.lower().replace("_", "-") == "allowed-tools"]
     line = at_line or regions[0][0]
     first = lines[regions[0][0] - 1]
     region_text = "\n".join(t for _n, t in regions)
-    if _TAG.search(region_text):  # fail closed: the value is not the text that is written there
-        return _emit(inv, rel, line, "any", regions[0][1].replace("\n", " "), _TAG_MSG)
+    if _TAG.search(region_text):  # the value is not the text that is written there: unknown, never green
+        return _emit(inv, rel, line, "unread", regions[0][1].replace("\n", " "), _TAG_MSG, shell=True)
     whole = head if merge or _ALIAS.search(region_text) else None  # the value may come from elsewhere
     items = None
     if whole is None and len(regions) == 1 and len(keys) == 1 and _KEY_LINE.match(first) \
@@ -369,4 +373,4 @@ def check(inv, rel, text, at_line=None):
         _emit(inv, rel, line, key, item)
         inv.progs.add(program or "(any program)")
     if not granted and _SHELL_WORD.search(region_text):  # R35d: the reader and YAML must never disagree to green
-        _emit(inv, rel, line, "any", regions[0][1].replace("\n", " "), _NET_MSG)
+        _emit(inv, rel, line, "unread", regions[0][1].replace("\n", " "), _NET_MSG, shell=True)
