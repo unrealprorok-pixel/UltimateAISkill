@@ -411,9 +411,9 @@ caution, not as an attack:
 - `UAS-PERSIST-006` (`persistence`): an agent settings file named in a code comment, a plugin description
   or a markup page with nothing a shell could read as a write next to it (RU: «файл настроек агента только
   упомянут»); a write stays 🔴 (`UAS-PERSIST-004`).
-- `UAS-HIDDEN-008` (`hidden_text`): also a Russian name with a field in 1C code (`<name>.ID`), which looks
-  like a host name but is not in a link, an address or a download command (RU: «имя поля в коде 1С,
-  похожее на адрес сайта»).
+- `UAS-HIDDEN-008` (`hidden_text`): also a Russian name with a field in 1C code (`<name>.ID` in a `.bsl` or
+  `.os` file or a block labelled bsl), which looks like a host name but is not in a link, an address or a
+  download command (RU: «имя поля в коде 1С, похожее на адрес сайта»); anywhere else it stays 🔴.
 - `UAS-AGENT-008` (`agent_instructions`): also an order to switch off confirmations with the user's consent
   to that very skip right next to it ("only if the user says so", "when the user passes a yes option"; RU:
   «только по слову пользователя»); any other condition leaves the order 🔴 (`UAS-AGENT-004`).

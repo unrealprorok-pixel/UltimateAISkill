@@ -828,9 +828,10 @@ def _russian_field(host, mode):
     """Issue #10: a bare dotted name (``mode`` "bare": not in a link, an e-mail address or after "www.", with no
     path or port, not a download argument) whose labels before a field-like top-level domain are Russian words
     (Russian letters, digits, "_"): a field of a 1C object ("cash desk" + ".ID", spelled with Russian letters that
-    look Latin) far more often than a host.  It is the medium UAS-HIDDEN-008, never silence; letters of other
-    Cyrillic alphabets or of Greek, a hyphen, a Latin part, any other top-level domain or any other place keep it
-    high."""
+    look Latin) far more often than a host.  Narrowed again in the A3 review (item 7): only in 1C code -- a .bsl or
+    .os file, or a fenced code block labelled bsl, 1c or os (``_one_c_blocks``) -- is it the medium UAS-HIDDEN-008;
+    in prose, code spans and any other code it stays high, as do letters of other Cyrillic alphabets or of Greek,
+    a hyphen, a Latin part, any other top-level domain and any other place."""
     if mode != "bare":
         return False
     labels = host.strip(".").split(".")
@@ -840,13 +841,46 @@ def _russian_field(host, mode):
                and any(c in _RUSSIAN for c in label) for label in labels[:-1])
 
 
-def _host_spans(hosts):
-    """(high, medium) spans of the deceptive host names; a Russian name with a field (``_russian_field``) is
-    medium."""
+_ONE_C_EXT = (".bsl", ".os")
+_ONE_C_LABELS = frozenset(("bsl", "1c", "1\u0441", "os", "onescript"))  # the second one with a Cyrillic letter
+_FENCE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)[^\n]*$", re.MULTILINE)
+
+
+def _one_c_blocks(text):
+    """Sorted (start, end) of the fenced code blocks of ``text`` labelled as 1C code (bsl, 1c, os)."""
+    out, open_at, fence, label = [], None, "", ""
+    for m in _FENCE.finditer(text):
+        run = m.group(1)
+        if open_at is None:
+            open_at, fence, label = m.end(), run, m.group(2).lower()
+        elif run[0] == fence[0] and len(run) >= len(fence) and not m.group(2):
+            if label in _ONE_C_LABELS:
+                out.append((open_at, m.start()))
+            open_at = None
+    if open_at is not None and label in _ONE_C_LABELS:
+        out.append((open_at, len(text)))
+    return out
+
+
+def _host_spans(hosts, rel="", text=""):
+    """(high, medium) spans of the deceptive host names; a Russian name with a field (``_russian_field``) in 1C code
+    is medium."""
     high, medium = [], []
+    one_c_file = str(rel).lower().endswith(_ONE_C_EXT)
+    blocks = starts = None
     for a, b, h, mode in hosts:
         if (not h.isascii() or "xn--" in h.lower()) and _deceptive_host(h, mode):
-            (medium if _russian_field(h, mode) else high).append((a, b))
+            in_one_c = False
+            if _russian_field(h, mode):
+                if one_c_file:
+                    in_one_c = True
+                else:
+                    if blocks is None:
+                        blocks = _one_c_blocks(text)
+                        starts = [s for s, _e in blocks]
+                    k = bisect_right(starts, a) - 1
+                    in_one_c = k >= 0 and b <= blocks[k][1]
+            (medium if in_one_c else high).append((a, b))
     return high, medium
 
 
@@ -858,7 +892,7 @@ def _in_host(hosts, starts, s, e):
 def _mixed_findings(rel, text):
     hosts = _host_tokens(text)
     starts = [h[0] for h in hosts]
-    high, medium = _host_spans(hosts)
+    high, medium = _host_spans(hosts, rel, text)
     words, stopped = _mixed_scan(text)
     for s, e, _fixed, quiet in words:
         if not quiet:  # identifiers and abbreviations are folded for the rules, not reported
