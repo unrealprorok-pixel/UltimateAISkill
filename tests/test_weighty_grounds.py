@@ -244,7 +244,8 @@ class SecretsInInstructions(unittest.TestCase):
     def test_one_long_line_of_access_words_stays_fast(self):  # A-fix3, speed: 4-7 s per MB before
         import time
         ssh = "~/.s" + "sh"
-        for unit in ("cd ~;cat x;", "cat ", "ensure cat ", "never cat or ", "must be sent ", "never c" + "at nor "):
+        for unit in ("cd ~;cat x;", "cat ", "ensure cat ", "never cat or ", "must be sent ", "never c" + "at nor ",
+                     "keys in " + ssh + " and "):  # (many paths on one line: authorized_keys is looked for once)
             text = (unit * (1_000_000 // len(unit) + 1))[:1_000_000] + " " + ssh
             start = time.perf_counter()
             self.rules(text)

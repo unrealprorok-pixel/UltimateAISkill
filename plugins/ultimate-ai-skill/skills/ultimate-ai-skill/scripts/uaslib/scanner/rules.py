@@ -976,7 +976,7 @@ class _SecretLines:
         tok = _TOKEN_TAIL.search(self.text, max(ls, pos - 200), pos)  # where the path's word starts
         start = tok.start() if tok is not None else pos
         own_key = _OWN_KEY_PLACE.match(self.text, start) is not None
-        if own_key and _AUTHORIZED.search(self.text, ls, self.bounds(line)[1]):
+        if own_key and self.authorized(line):
             own_key = False  # A-fix3, item 6: storing a key in the key folder as authorized_keys plants a key
         for s, e, dest, safe in self.words(line):
             if safe and s > start:
@@ -984,6 +984,15 @@ class _SecretLines:
             if not dest or not own_key or s > start or not _WRITES_INTO.search(self.text, max(e, start - 80, ls), start):
                 return True
         return False
+
+    def authorized(self, k):
+        """Does line k name authorized_keys (read once per line: a long line with many paths stays linear)?"""
+        key = (k, "authorized")
+        got = self.parts.get(key)
+        if got is None:
+            a, b = self.bounds(k)
+            got = self.parts[key] = _AUTHORIZED.search(self.text, a, b) is not None
+        return got
 
     def in_code(self, line, start, end):
         """Does the command at start..end of line stand in code: a fenced or indented block, a code span, a prompt
