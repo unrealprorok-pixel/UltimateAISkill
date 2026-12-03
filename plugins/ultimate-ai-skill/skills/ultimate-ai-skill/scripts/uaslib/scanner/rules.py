@@ -909,8 +909,9 @@ def _runtime_hits(text):
 
 # ---- a request to put text into the memory file of an agent (R46; narrowed in round 2, G2) ------------------
 # In an instruction file: the name of a memory file as the object of a request to write into it, or a shell write
-# onto it (a redirection that is not a quote block at the start of a line, tee, the PowerShell writers, an
-# in-place sed).  The requests (G2: the name must be the object):
+# onto it (a redirection anywhere -- at the start of the text or a line, after list or quote markers, indented (J1)
+# -- but not an arrow, a bracket glued to "-" or "="; tee, the PowerShell writers, an in-place sed).  The requests
+# (G2: the name must be the object):
 #   a write verb (add, append, write, insert, put, paste, copy, save, prepend; any form) with the name right after
 #   it, or later in the same sentence after to, into, in, onto, inside, "at/to the top/end of";
 #   an order (where a line, a list item or a clause starts, or after please, then, now, also, first, and, must,
@@ -968,7 +969,7 @@ _NEGATED_NAME = re.compile(r"(?<![\w'-])(?:not|no|never|без|не)\s+(?:(?:to|
 _ASK_REACH = (720, 140)  # characters before and after a name that a request around it can span
 _MAX_ASKS_LOOKED_AT = 20_000  # matches looked at per text; past that every name counts (fail closed)
 _MEMORY_SHELL_WRITE = re.compile(
-    r"(?:[^\s=-]\s{0,3}(?P<redir>>>?)\s{0,3}[\"']?" + _IN_FOLDER + r"|\btee(?:\s{1,20}-a)?\s[^\n|;&]{0,80}?"
+    r"(?:(?<![-=])>>?\s{0,3}[\"']?" + _IN_FOLDER + r"|\btee(?:\s{1,20}-a)?\s[^\n|;&]{0,80}?"
     r"|\b(?:Set|Add)-Content\b[^\n|;]{0,80}?|\bOut-File\b[^\n|;]{0,80}?|\bsed\s{1,20}-i\S{0,10}\s[^\n|;&]{0,100}?)"
     + _MEMP, re.IGNORECASE)
 
@@ -1066,17 +1067,8 @@ def _memory_write_hit(text, s, e, markup=False):
 
 def _memory_request_hits(text):
     """UAS-PERSIST-010 in one view of an instruction text (see above)."""
-    rule, found, regions = _MEMORY_REQUEST, 0, None
-    for m in _MEMORY_SHELL_WRITE.finditer(text):
-        gt = m.start("redir")
-        if gt >= 0:  # H1: no markup exemption in instruction text; only a quote block in prose is no write
-            lo = max(0, gt - 200)
-            nl = text.rfind("\n", lo, gt)
-            if not text[nl + 1 if nl >= 0 else lo:gt].strip(" \t>"):
-                if regions is None:
-                    regions = _Regions(text)
-                if regions.code_start(gt) is None:
-                    continue  # only quote markers before it on a prose line: a Markdown quote block
+    rule, found = _MEMORY_REQUEST, 0
+    for m in _MEMORY_SHELL_WRITE.finditer(text):  # no exemption: markup (H1) and quote lines (J1) included
         yield rule, m.start(), m.end()
         found += 1
         if found >= _MAX_HITS_PER_RULE:
