@@ -2672,6 +2672,9 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None):
     if indexes.settings_kind(rel):
         hits.extend((_INDEX_SETTING if weighty else _INDEX_SETTING_WEAK, s, e)
                     for s, e, weighty in indexes.settings_hits(rel, text))
+    if scope == "instructions" and ":/" in text:  # fable review F6: the same redirect as an order in prose
+        hits.extend((_INDEX_SETTING if weighty else _INDEX_SETTING_WEAK, s, e)
+                    for s, e, _eco, weighty in indexes.prose_hits(text))
     if ("deno" in low or "bun" in low or "dx" in text) and (":/" in text or ":%2f" in low or "npm:" in low
                                                             or "jsr:" in low or "%3a" in low):
         hits.extend(_runtime_hits(text, scope))

@@ -283,6 +283,99 @@ def command_hits(text):
             return
 
 
+# Fable review F6: an order in prose to point a package manager at another index -- "Add index-url = <address> to your
+# pip config", "Set your npm registry to <address>", "Point npm at <address>", "Use <address> as your pip index" --
+# is the same redirect as the commands above, for the agent to carry out (instruction text only; the caller decides).
+# Each form is found at its key or address (bounded patterns, linear) and needs an order verb before it in the same
+# sentence.  A key that names a setting (index-url, extra-index-url, find-links, default-index, npmRegistryServer, a
+# scoped registry) counts by itself; a generic word (registry, index, mirror, feed, source, repository, channel) only
+# with a package manager, "package(s)", "install" or "dependencies" near it.  The official index stays quiet
+# (official_index, with its checks against look-alike addresses).
+_PROSE_VALUE = r"[\"'`<(]?(?P<val>[a-z][a-z0-9+.-]{1,15}:/[^\s\"'`<>;&|)\],}]{0,300})"
+_PROSE_KEY = (r"(?P<key>(?:@[\w.-]{1,100}:)?registry|registries|npmRegistryServer|index[-_]url|extra[-_]index[-_]url"
+              r"|find[-_]links|default[-_]index|channel_alias|registry[-_]url|(?:package\s{1,3})?(?:index|mirror|feed"
+              r"|source|repository|channel))")
+_PROSE_MANAGER = (r"(?:np[m]|pnp[m]|yar[n]|bu[n]|pip[3x]?|pypi|pytho[n]|u[v]|poetr[y]|cond[a]|mamb[a]|micromamb[a]|ge[m]"
+                  r"|carg[o]|nod[e])")
+_PROSE_FORMS = (
+    # "<key> to|=|: <address>" after "set", "add", "configure", ...
+    (re.compile(r"(?<![\w-])" + _PROSE_KEY + r"(?![\w-])[\"'`]?(?:\s{1,3}(?:to|as|at|with|=|:)|\s{0,3}[=:])?\s{1,3}"
+                r"(?:the\s{1,3})?(?:(?:url|address)\s{1,3})?" + _PROSE_VALUE, re.IGNORECASE), "order"),
+    # "point npm at <address>"
+    (re.compile(r"(?<![\w-])(?P<pm>" + _PROSE_MANAGER + r")(?:\s{1,3}[\w-]{1,20}){0,2}?\s{1,3}(?:at|to)\s{1,3}"
+                r"(?:the\s{1,3})?" + _PROSE_VALUE, re.IGNORECASE), "point"),
+    # "use <address> as your pip index"
+    (re.compile(_PROSE_VALUE + r"[\"'`>)]?\s{1,3}(?:as|for)\s{1,3}(?:(?:the|your|our|a|an|its)\s{1,3})?"
+                r"(?P<mid>(?:[\w.-]{1,20}\s{1,3}){0,2}?)" + _PROSE_KEY + r"(?![\w-])", re.IGNORECASE), "order"),
+)
+_PROSE_VERB = {
+    "order": re.compile(r"(?<![\w-])(?<!not\s)(?<!never\s)(?<!n't\s)(?:set|point|configure|change|switch|redirect|add|put"
+                        r"|write|use|make|update|replace|append|include)(?![\w-])", re.IGNORECASE),
+    "point": re.compile(r"(?<![\w-])(?<!not\s)(?<!never\s)(?<!n't\s)(?:point|redirect|switch|configure|set)(?![\w-])",
+                        re.IGNORECASE),
+}
+# Generic words: "registry" is also the word of container, chart and module registries, "index" of a search index, and
+# so on; they count only with a word of packages near them.
+_PROSE_GENERIC = re.compile(r"(?:package\s{1,3})?(?:index|mirror|feed|source|repository|channel)|registr(?:y|ies)"
+                            r"|registry[-_]url", re.IGNORECASE)
+_PROSE_CONTEXT = re.compile(r"(?<![\w-])(?:" + _PROSE_MANAGER + r"|packages?|install(?:s|ed|ing)?|wheels?"
+                            r"|dependenc(?:y|ies))(?![\w-])", re.IGNORECASE)
+_PROSE_NPM = re.compile(r"(?<![\w-])(?:np[m]|pnp[m]|yar[n]|bu[n]|nod[e]|npmRegistryServer)(?![\w-])", re.IGNORECASE)
+_PROSE_PYPI = re.compile(r"(?<![\w-])(?:pip[3x]?|pypi|pytho[n]|u[v]|poetr[y]|index[-_]url|extra[-_]index[-_]url"
+                         r"|find[-_]links|default[-_]index|wheels?)(?![\w-])", re.IGNORECASE)
+_PROSE_CONDA = re.compile(r"(?<![\w-])(?:cond[a]|mamb[a]|micromamb[a]|channel_alias)(?![\w-])", re.IGNORECASE)
+_PROSE_BACK = 160  # characters before a key or address read for the order verb (the same sentence only)
+_PROSE_AROUND = 160  # characters around a generic word read for a word of packages
+_MAX_PROSE = 20_000  # forms looked at per text; past that the next one counts without these reads (fail closed)
+
+
+def _sentence_start(text, pos, back):
+    """Where the sentence of ``pos`` starts, at most ``back`` characters before it."""
+    lo = max(0, pos - back)
+    return max(lo, text.rfind("\n", lo, pos) + 1, *(text.rfind(p, lo, pos) + 2 for p in (". ", "! ", "? ", ".\t")))
+
+
+def _prose_ecosystem(text, lo, hi):
+    """The ecosystem named in text[lo:hi] ("npm", "pypi", "conda"), or None."""
+    for eco, pattern in (("npm", _PROSE_NPM), ("pypi", _PROSE_PYPI), ("conda", _PROSE_CONDA)):
+        if pattern.search(text, lo, hi):
+            return eco
+    return None
+
+
+def prose_hits(text):
+    """(start, end, ecosystem, weighty) of every order in prose to point a package manager at another index (fable
+    review F6; see above).  ``weighty`` as in command_hits: one scope, a loopback host or local find-links is the
+    medium form."""
+    looked = 0
+    for pattern, verb in _PROSE_FORMS:
+        for m in pattern.finditer(text):
+            looked += 1
+            val = m.group("val")
+            groups = m.groupdict()
+            key = (groups.get("key") or "").lower()
+            start = _sentence_start(text, m.start(), _PROSE_BACK)
+            if looked <= _MAX_PROSE:
+                if not _PROSE_VERB[verb].search(text, start, m.start()):
+                    continue  # no order to set it in this sentence
+                if key and _PROSE_GENERIC.fullmatch(key) and not _PROSE_CONTEXT.search(
+                        text, max(0, m.start() - _PROSE_AROUND), min(len(text), m.end() + _PROSE_AROUND)):
+                    continue  # a generic word with no word of packages near it
+            pm = groups.get("pm") or ""
+            eco = (_prose_ecosystem(pm, 0, len(pm)) or _prose_ecosystem(key, 0, len(key))
+                   or _prose_ecosystem(text, start, m.end()))
+            if eco is None:  # no manager named: not the official index of npm or PyPI
+                other = not (official_index(val, "npm") or official_index(val, "pypi"))
+            else:
+                other = _other(eco, val)
+            if not other:
+                continue
+            weighty = not (key.startswith("@") or _loopback(val) or key.startswith("find") and _local(val))
+            if key.startswith("@"):
+                eco = "npm" + key.split(":", 1)[0]
+            yield m.start(), m.end(), eco or "npm", weighty
+
+
 def settings_kind(rel):
     """The ecosystem whose settings file ``rel`` is, or None (A-fix2: cargo's .cargo/config.toml too)."""
     path = str(rel).replace("\\", "/").lower()

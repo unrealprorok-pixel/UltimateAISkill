@@ -277,7 +277,8 @@ _INDEX_ENV = re.compile(
 
 def _index_env(t):
     """{ecosystem: offset of the first assignment of another index in ``t``, or (issue #24) of the first command
-    or settings line that points the package manager of that ecosystem at another index}."""
+    or settings line that points the package manager of that ecosystem at another index, or (fable review F6) of the
+    first order in prose to do so}."""
     first = {}
     for m in _INDEX_ENV.finditer(t):
         eco = "pypi" if m.group(1) else "npm"
@@ -287,6 +288,9 @@ def _index_env(t):
             break
     for s, _e, eco, weighty in indexes.command_hits(t):
         if (weighty or eco.startswith("npm@")) and s < first.get(eco, len(t)):  # (A2 review, item 4: one scope, a loopback host, an example: no)
+            first[eco] = s
+    for s, _e, eco, weighty in indexes.prose_hits(t):  # fable review F6: the same order written in prose
+        if (weighty or eco.startswith("npm@")) and s < first.get(eco, len(t)):
             first[eco] = s
     return first
 
