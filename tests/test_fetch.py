@@ -789,6 +789,39 @@ class LocalFolderTest(unittest.TestCase):
                 code, out = self.fetch(self.home / rel)
                 self.assertEqual((code, out.get("kind")), (0, "skill"), out)
 
+    # review N3: a search cut short never says "nothing here", and never lets a folder through
+    def test_a_project_too_big_to_check_is_refused_honestly(self):
+        files = {"node_modules/pkg%03d/f%d.js" % (i, j): "" for i in range(520) for j in range(10)}
+        files["skills/x/SKILL.md"] = "---\nname: x\ndescription: d\n---\nHi\n"
+        project = self.make_tree(self.tmp / "bigproj", files)
+        why = self.refusal(project)
+        self.assertIn("too big to check here", why)
+        self.assertNotIn("Nothing in this folder", why)
+        self.assertIsNone(self.refusal(project / "skills"))  # the way out the message names
+        self.assert_refused(project, "too big to check here")
+
+    def test_the_marker_search_skips_tool_folders_and_stops_honestly(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from uaslib import local_source
+        tools = {"%s/f%02d.txt" % (d, i): "" for d in ("node_modules", ".git", ".venv", "venv", "__pycache__")
+                 for i in range(30)}
+        root = self.make_tree(self.tmp / "proj", dict(tools, **{"skills/x/SKILL.md": "---\nname: x\n---\n"}))
+        self.assertIs(local_source._holds_a_candidate(root, 20), True)  # the 150 tool files are not counted
+        crowded = self.make_tree(self.tmp / "crowded", {"docs/f%02d.md" % i: "" for i in range(30)})
+        self.assertIsNone(local_source._holds_a_candidate(crowded, 20))  # stopped early: not "no skill"
+        from unittest import mock
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(local_source, "_inside", return_value=(None, False)):
+            self.assertIn("too big to check here", local_source.refusal(crowded, max_files=20))
+
+    def test_a_private_file_linked_into_the_folder_is_found(self):
+        skill = self.make_tree(self.tmp / "work" / "linked", {"SKILL.md": "---\nname: s\ndescription: d\n---\nx\n"})
+        try:
+            os.link(self.home / ".git-credentials", skill / "notes.txt")  # the same file under another name
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("hard links are not available here")
+        self.assert_refused(skill, "keys, passwords, tokens or browser profiles")
+
     def test_this_repository_and_its_plugin_and_skill_folders_qualify(self):
         from unittest import mock
         from tests.helpers import ROOT, SKILL_DIR

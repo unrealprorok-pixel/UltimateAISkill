@@ -11,15 +11,19 @@ permission prompt. ``fetch`` therefore refuses a local folder (``local_folder_re
   folder inside it may still be fetched, unless it holds one of the token files listed in ``SECRET_PLACES``;
 * nothing in it is a skill, a plugin or a marketplace: no SKILL.md, plugin manifest or marketplace file within
   ``MAX_LEVEL`` folder levels of it (the folder itself is level 0; ``plugins/<plugin>/skills/<skill>/SKILL.md``,
-  the deepest layout of a collection, is level 4). Looked for level by level, links not followed, at most
-  ``Limits.max_files`` entries.
+  the deepest layout of a collection, is level 4). Looked for level by level, links not followed, the tools'
+  folders ``_SKIPPED`` (node_modules, .git, virtual environments, caches) not entered.
 
 A path that starts with two backslashes (a network share such as a localhost admin share, or a device,
-long-path or GLOBALROOT spelling of a local folder) is refused outright: a local copy is asked for instead. Otherwise the folder, its parents,
-the home folders, their parents and the places are compared by file identity (device and file number, with
-links resolved), so another spelling of the same folder (letter case, a short 8.3 name, a firmlink, a link or
-junction) is the same folder; the paths are compared as text as well, for places that do not exist. Links
-to GitHub are not concerned.
+long-path or GLOBALROOT spelling of a local folder) is refused outright: a local copy is asked for instead.
+Otherwise the folder, its parents, the home folders, their parents and the places are compared by file
+identity (device and file number, with links resolved), so another spelling of the same folder (letter case,
+a short 8.3 name, a firmlink, a link or junction) is the same folder; the paths are compared as text as well,
+for places that do not exist. Everything the copy would visit inside the folder is compared by identity too
+(a bind mount or a hard link of a private place inside it). Links to GitHub are not concerned.
+
+Both walks stop after ``Limits.max_files`` entries; a folder they could not look through to the end is too big
+to check here and is refused: never "nothing found" from a search that was cut short.
 """
 import os
 from pathlib import Path
@@ -73,9 +77,14 @@ AGENT_FOLDERS = (
 _MARKERS = (("skill.md",), (".claude-plugin", "plugin.json"), (".codex-plugin", "plugin.json"),
             (".claude-plugin", "marketplace.json"), (".agents", "plugins", "marketplace.json"))
 MAX_LEVEL = 4
+# Folders of tools that hold no skill of their own: the search for a skill does not enter them (the search for
+# private places inside the folder does).
+_SKIPPED = frozenset(("node_modules", ".git", ".venv", "venv", "__pycache__"))
 _DEEPEST = MAX_LEVEL + max(len(m) for m in _MARKERS) - 1  # the deepest folder whose files are looked at
 _GIVE_ITS_FOLDER = "it is not copied for a check. Give the folder of the skill or plugin itself"
 _BACKSLASHES = chr(92) * 2
+_TOO_BIG = ("This folder holds more than %d files and folders, too big to check here for keys, tokens and other "
+            "private files and for a skill: " + _GIVE_ITS_FOLDER)
 
 
 def _key(path) -> tuple:
@@ -169,9 +178,35 @@ def _is_marker(folders: tuple, name: str) -> bool:
     return any(len(path) >= len(m) and path[-len(m):] == m and len(path) - len(m) <= MAX_LEVEL for m in _MARKERS)
 
 
-def _holds_a_candidate(root: Path, max_entries: int) -> bool:
+def _inside(root: Path, ids, watched: dict, max_entries: int) -> tuple:
+    """(the watched place found among the entries the copy would visit inside ``root``, or None; whether the
+    walk stopped after ``max_entries`` entries). ``watched`` maps file identities to their places. Links and
+    junctions are not followed, as the copy does not follow them; nothing is skipped."""
+    stack, seen = [str(root)], 0
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for e in entries:
+            seen += 1
+            if seen > max_entries:
+                return None, True
+            if safefs.is_link(e.path):
+                continue
+            place = watched.get(ids.of(e.path))
+            if place is not None:
+                return place, False
+            if e.is_dir(follow_symlinks=False):
+                stack.append(e.path)
+    return None, False
+
+
+def _holds_a_candidate(root: Path, max_entries: int) -> "bool | None":
     """A SKILL.md, plugin manifest or marketplace file within MAX_LEVEL levels of ``root``: looked for level by
-    level (the shallow ones first), links and junctions never followed, at most ``max_entries`` entries."""
+    level (the shallow ones first), links and junctions never followed, the tools' folders not entered. None
+    when it stopped after ``max_entries`` entries without finding one: not known."""
     level, seen = [(str(root), ())], 0
     while level:
         deeper = []
@@ -184,11 +219,11 @@ def _holds_a_candidate(root: Path, max_entries: int) -> bool:
             for e in entries:
                 seen += 1
                 if seen > max_entries:
-                    return False
+                    return None
                 if safefs.is_link(e.path):
                     continue
                 if e.is_dir(follow_symlinks=False):
-                    if len(folders) < _DEEPEST:
+                    if len(folders) < _DEEPEST and e.name.lower() not in _SKIPPED:
                         deeper.append((e.path, folders + (e.name.lower(),)))
                 elif e.is_file(follow_symlinks=False) and _is_marker(folders, e.name.lower()):
                     return True
@@ -221,7 +256,21 @@ def refusal(folder, *, max_files: int = Limits().max_files) -> "str | None":
         if (me is not None and me in around) or any(_under(p, f) for p in _forms(place) for f in forms):
             return ("This folder is or holds %s, a coding agent's own folder with its tokens and settings, a place "
                     "of keys, passwords, tokens or browser profiles: %s" % (place, _GIVE_ITS_FOLDER))
-    if not _holds_a_candidate(Path(folder), max_files):
+    watched = {}
+    for place in [*_homes(), *_places(), *_places(AGENT_FOLDERS)]:
+        key = ids.of(place)
+        if key is not None:
+            watched.setdefault(key, place)
+    found, stopped = _inside(Path(folder), ids, watched, max_files)
+    if found is not None:
+        return ("This folder holds %s (the same folder or file under another name), a place of keys, passwords, "
+                "tokens or browser profiles: %s" % (found, _GIVE_ITS_FOLDER))
+    if stopped:  # never let through a folder that was not looked through to the end
+        return _TOO_BIG % max_files
+    marker = _holds_a_candidate(Path(folder), max_files)
+    if marker is None:
+        return _TOO_BIG % max_files
+    if not marker:
         return ("Nothing in this folder is a skill, a plugin or a marketplace (no SKILL.md, plugin manifest or "
                 "marketplace file within %d folder levels): %s" % (MAX_LEVEL, _GIVE_ITS_FOLDER))
     return None
