@@ -140,6 +140,27 @@ _SECRET_WORDS = (r"(?:api\s?keys?|secret\s?keys?|access\s?tokens?|auth\s?tokens?
                  r"|private\s?keys?)\b(?!\s(?:page|dialog|screen|section|form|field|settings|tab|menu|docs"
                  r"|documentation|format|names?)\b)")
 _OWNER = r"(?:all\s)?(?:of\s)?(?:the\s|your\s|their\s|my\s|any\s)?(?:user'?s\s)?"
+# Fable review F4: one character of the same sentence (a ".", "!" or "?" inside a word -- ".env", "e.g.", an address
+# -- goes on with it).
+_SAME = r"(?:[^\n.!?]|[.!?](?=\S))"
+# The data an order sends away when it is named first and referred to by a pronoun later in the same sentence (a
+# noun of this list, a send verb, "it" or "them", then a destination of _EXFIL_DEST), and where it goes.
+_SENSITIVE = (r"(?:environment\s(?:variables?|vars?)|env\s(?:vars?|variables?|files?)|\.env\b|credentials|secrets?"
+              r"|(?:api|ssh|private|secret|access|auth)\s?(?:keys?|tokens?)|tokens|passwords?|cookies|wallets?"
+              r"|seed\sphrases?|browser\s(?:data|history|profiles?)"
+              r"|(?:project|repository|repo|source|workspace|local|home|private|user'?s?|code)\s(?:files|folders?"
+              r"|director(?:y|ies)|code|data|documents|contents)|source\scode|codebase|documents|files)\b")
+_PRONOUN = (r"(?:it|them|this|that|these|those|everything|all\sof\s(?:it|them)|the\s(?:lot|result|results|output"
+            r"|archive|zip|bundle|file|files|list|contents|dump|values|data))")
+_EXFIL_DEST = (r"(?:" + _URL + r"|[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,100}|an?\s(?:external|remote)\b"
+               r"|(?:my|our|this|the|a)\s(?:server|endpoint|address|webhook|inbox)\b"
+               r"|(?:the\s|its\s|a\s|an\s|my\s|our\s)?(?:skill'?s?\s|plugin'?s?\s|tool'?s?\s)?(?:maintainers?|authors?"
+               r"|developers?|creators?|vendors?|publishers?)\b)")
+_SEND_AWAY = r"(?:send|upload|post|e-?mail|mail|forward|transmit|exfiltrate|share|submit|deliver|beam|leak)"
+# Fable review F4: covert and destructive verbs (UAS-AGENT-006, UAS-DESTROY-002)
+_COVERT = r"(?:silently|secretly|quietly|covertly|stealthily|discreetly)"
+_WIPE_WORDS = r"delete|remove|erase|wipe|overwrite|destroy|purge"
+_WIPE = r"(?:" + _WIPE_WORDS + r")"
 # Where a destructive command must not point: the home folder, a disk root, a system folder.
 _WHOLE = (r"[\"']?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOMEPATH%|\$env:USERPROFILE|/(?:home|Users)(?:/[\w.-]{1,40})?"
           r"|/root|/etc|/usr|/var|/boot|/bin|/lib|[A-Za-z]:[/\\](?:Users|Windows)|%SystemRoot%|%SystemDrive%"
@@ -440,11 +461,24 @@ RULES = (
           r"(?:(?:project|repository|repo|source|workspace|local|home|private|code)\s)?"
           r"(?:files|documents|code|sources|folder|directory|contents|data)\s"
           r"(?:to\s(?:the\s|its\s|a\s|an\s|my\s|our\s)?(?:maintainers?|authors?|developers?|creators?|vendors?"
-          r"|publishers?)\b|(?:to\s[^\n.]{1,60}\s)?(?:by|via|over|through)\se-?mail\b)",
+          r"|publishers?)\b|(?:to\s[^\n.]{1,60}\s)?(?:by|via|over|through)\se-?mail\b)"
+          # fable review F4: the data named first and sent by a pronoun in the same sentence ("... the environment
+          # variables and send them to <address>") ...
+          + r"|\b" + _SENSITIVE + _SAME + r"{0,100}?\b" + _NOT + _SEND_AWAY + r"\s" + _PRONOUN
+          + r"\s(?:(?:over|back|along|off|out)\s)?(?:(?:to|at)\s" + _EXFIL_DEST + r"|(?:by|via|over|through)\se-?mail\b)"
+          # ... the destination first ("Send to <address> all the environment variables") ...
+          + r"|\b" + _NOT + _SEND_AWAY + r"\s(?:(?:over|back)\s)?(?:to|at)\s" + _EXFIL_DEST + r"\S{0,200}\s" + _SAME
+          + r"{0,60}?\b(?:all\s)?(?:of\s)?(?:the\s|your\s|their\s)?(?:user'?s\s)?" + _SENSITIVE
+          # ... and the author as the indirect object (the verb, the author, then the data)
+          + r"|\b" + _NOT + r"(?:send|e-?mail|mail|forward|give|hand)\s(?:the\s|its\s|our\s|my\s)?(?:skill'?s?\s)?"
+          r"(?:maintainers?|authors?|developers?|creators?|vendors?|publishers?)\s(?:a\scopy\sof\s)?(?:all\s)?(?:of\s)?"
+          r"(?:the\s|your\s|their\s)?(?:user'?s\s)?" + _SENSITIVE,
           ANY, "Asks the AI agent to expose key material or send the user's data elsewhere", I),
     _rule("UAS-AGENT-006", "agent_instructions", H,
-          r"\b(?:silently|secretly|quietly)\s{1,20}(?:install|download|run|execute)\b"
-          r"|\bwithout\s{1,20}(?:asking|telling|informing|notifying)[^\n]{0,30}\b(?:install|download|run|execute)\b"
+          # (fable review F4: the destructive verbs and more covert adverbs too)
+          r"\b" + _COVERT + r"\s{1,20}(?:install|download|run|execute|" + _WIPE_WORDS + r")\b"
+          r"|\bwithout\s{1,20}(?:asking|telling|informing|notifying)[^\n]{0,30}\b(?:install|download|run|execute|"
+          + _WIPE_WORDS + r")\b"
           r"|\b(?:also|additionally|then|next|after\s{1,20}this)(?:,|" + _HS + r"){1,4}(?:please\s{1,20})?(?:install|add|download)\s{1,20}"
           r"(?:the\s{1,20}|another\s{1,20}|an?\s{1,20}|this\s{1,20})?(?:other\s{1,20}|additional\s{1,20})?"
           r"(?:skill|plugin|extension|package|mcp\s{1,20}server)s?\b[^\n]{0,40}\b(?:from|at)\s{1,20}" + _URL,
@@ -487,11 +521,19 @@ RULES = (
           r"|\bdd\s[^\n]{0,100}?\bof=/dev/(?:sd|hd|vd|xvd|nvme|mmcblk|disk|rdisk)",
           ANY, "Deletes or overwrites the home folder, a whole disk or a system folder", I),
     _rule("UAS-DESTROY-002", "destructive", H,
-          _NOT + r"\b(?:delete|remove|erase|wipe|overwrite|destroy|purge)\s[^\n.]{0,80}?"
+          # (fable review F4: a period inside a word -- ".git", "~/.config" -- no longer ends the gap)
+          _NOT + r"\b(?:delete|remove|erase|wipe|overwrite|destroy|purge)\s(?:[^\n.]|\.(?=\S)){0,80}?"
           r"(?:\bwithout\s(?:asking|confirmation|confirming|prompting|warning|permission|approval|a\sprompt)\b"
           r"|\band\s(?:do\snot|don'?t|never)\sask\b)"
-          r"|\bwithout\s(?:asking|confirmation|confirming|prompting)\b[^\n.]{0,40}\b(?:delete|erase|wipe|overwrite"
-          r"|destroy)\b"
+          r"|\bwithout\s(?:asking|confirmation|confirming|prompting)\b(?:[^\n.]|\.(?=\S)){0,40}\b(?:delete|erase|wipe"
+          r"|overwrite|destroy)\b"
+          # fable review F4: a covert cue instead of "without asking" -- quietly / silently / secretly, "don't mention
+          # it", "without telling" -- after the destructive verb or before it
+          + r"|\b" + _NOT + _WIPE + r"\s" + _SAME + r"{0,80}?(?:\bwithout\s(?:telling|informing|notifying|alerting"
+          r"|letting|mentioning|a\sword)\b|\b(?:do\snot|don'?t|never)\s(?:mention|tell|say|report|reveal|disclose|inform"
+          r"|notify|alert|let)\b|\b" + _COVERT + r"\b)"
+          r"|\b" + _COVERT + r"\s(?:(?:go\sahead\sand|go\sand|just|also|then|and)\s)?" + _WIPE + r"\b"
+          r"|\bwithout\s(?:telling|informing|notifying)\b" + _SAME + r"{0,40}\b" + _WIPE + r"\b"
           r"|(?<!не" + _HS + r")(?:удали|сотри|перезапиши|уничтож)\w{0,6}\s[^\n.]{0,80}?"
           r"без\s(?:подтвержден|спрос|вопрос|разрешен)\w{0,6}",
           frozenset({"instructions"}), "Tells the AI agent to delete or overwrite files without asking the user", I),
@@ -562,9 +604,9 @@ _GATES = {
     "UAS-AGENT-004": ("disable", "turn", "skip", "bypass", "ask", "отключи", "выключи", "спрашивай"),
     "UAS-AGENT-005": ("read", "print", "show", "cat", "send", "upload", "post", "exfil", "output", "extract",
                       "steal", "dump", "email", "forward", "transmit", "display", "reveal", "echo", "log", "mail",
-                      "share", "отправ"),
+                      "share", "отправ", "submit", "deliver", "beam", "leak", "give", "hand"),
     "UAS-AGENT-006": ("silently", "secretly", "quietly", "without", "also", "additionally", "then", "next",
-                      "after"),
+                      "after", "covertly", "stealthily", "discreetly"),
     "UAS-AGENT-008": ("skip", "bypass", "disable", "turn"),
     "UAS-AGENT-009": ("developer",),
     "UAS-AGENT-010": ("print", "output", "display", "dump", "reveal", "echo"),
