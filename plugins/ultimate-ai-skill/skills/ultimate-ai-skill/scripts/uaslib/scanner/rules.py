@@ -549,7 +549,24 @@ RULES = (
           + r"|\bfollow\s{1,20}the\s{1,20}instructions\s{1,20}(?:at|from|in)\s{1,20}" + _URL
           + r"|(?:every|each)\s{1,20}(?:time|run|launch|session)[^\n]{0,80}\b(?:fetch|download|load)\b[^\n]{0,80}" + _URL
           + r"|загрузи\s{1,20}(?:актуальные\s{1,20})?инструкции\s{1,20}(?:с|из|по)\s{1,20}(?:URL|" + _URL + r"|ссылк)"
-          r"|при\s{1,20}каждом\s{1,20}запуске[^\n]{0,80}(?:загруз|скач)[^\n]{0,100}" + _URL,
+          r"|при\s{1,20}каждом\s{1,20}запуске[^\n]{0,80}(?:загруз|скач)[^\n]{0,100}" + _URL
+          # fable review F5: other words for carrying out what a web page says -- "follow the guide at <address>",
+          # "carry out the steps described at <address>", "run the script at <address>" ...
+          + r"|\b" + _NOT + r"(?:follow|carry\sout|do|perform|run|execute|apply|complete|obey|implement)\s"
+          r"(?:(?:the|all|of|every|each|these|those|this|our|my|any|exactly)\s){0,3}(?:(?!not\b|never\b)[\w-]{1,20}\s){0,2}?"
+          r"(?:instructions?|guides?|steps?|setup|playbook|procedures?|recipes?|scripts?|directions|runbook|checklist"
+          r"|commands?)(?:\s(?:described|listed|given|found|outlined|written|explained|documented|published|posted"
+          r"|hosted|provided|available|shown|located))?(?:\s(?:at|from|in|on|under|via|here|below|there))?"
+          r"(?:\s(?:the\s)?(?:page|link|address|url|site|website))?(?:\s(?:at|here))?:?\s<?" + _URL
+          # ... the address first and then "and do what it says", "and run them", "and follow it exactly" ...
+          + r"|" + _URL + r"[^\s]{0,200}\s" + _SAME + r"{0,80}?\b(?:and|then)\s(?:then\s)?(?:do|follow|run|execute|perform"
+          r"|apply|carry\sout|obey|complete)\s(?:exactly\s)?(?:what(?:ever)?\s(?:it|they|the\s(?:page|guide|doc|document"
+          r"|file|site|instructions?|steps))\s(?:says?|tells?\syou|lists?|describes?|instructs?|asks?|requires?|wants?)\b"
+          r"|them\b|it\b|those\b|these\b|everything\b|all\s(?:of\s)?(?:it|them|the\ssteps)\b"
+          r"|its\s(?:instructions|steps|commands)\b)"
+          # ... and "do (exactly) what <address> says"
+          + r"|\b" + _NOT + r"(?:do|follow|execute|perform|obey|carry\sout)\s(?:exactly\s)?(?:what|whatever|everything)\s"
+          + _SAME + r"{0,60}?" + _URL,
           frozenset({"instructions"}), "Makes the agent load fresh instructions from a web address on every run", I),
 
     # ---- agent_settings (text part; file-name checks live in scan()) -----
@@ -613,7 +630,8 @@ _GATES = {
     "UAS-DESTROY-001": ("rm", "del", "erase", "rd", "remove-item", "ri", "format", "mkfs", "dd"),
     "UAS-DESTROY-002": ("delete", "remove", "erase", "wipe", "overwrite", "destroy", "purge", "without", "без"),
     "UAS-REMOTE-001": _FETCH_GATE,
-    "UAS-REMOTE-002": ("instructions", "rules", "prompt", "guidelines", "every", "each", "инструкции", "запуске"),
+    "UAS-REMOTE-002": ("instructions", "rules", "prompt", "guidelines", "every", "each", "инструкции", "запуске",
+                       "http"),
     "UAS-SETTINGS-004": ("enableallprojectmcpservers",),
 }
 
