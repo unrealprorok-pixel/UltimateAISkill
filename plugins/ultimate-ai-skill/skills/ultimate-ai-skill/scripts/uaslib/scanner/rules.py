@@ -97,6 +97,11 @@ _URL = r"https?:/"
 _HS = r"[^\S\n]"
 _HOME = (r"(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOME%|\$env:USERPROFILE|/home/[\w.-]{1,60}"
          r"|/Users/[\w.-]{1,60}|[A-Za-z]:" + _SEP + r"Users" + _SEP + r"[\w.-]{1,60})")
+# Fable review F3: credential stores of the home folder beside the key folders (after "<home>/."); a folder name is
+# followed by a separator or the end of the word.
+_HOME_STORES = (r"git-credentials|pgpass|databrickscfg|azure|config" + r"[/\\]" + r"(?:gh|hub|gcloud|doctl|fly)"
+                r"|terraform\.d[/\\]credentials|m2[/\\]settings(?:-security)?\.xml|cargo[/\\]credentials"
+                r"|gem[/\\]credentials")
 # Home-folder lookups in code (Path.home(), os.homedir(), environ["HOME"], ...).
 _HOMEFN = (r"(?:Path\.home\(\)|\bhomedir\(\)|environ\[[\"'](?:HOME|USERPROFILE)[\"']\]"
            r"|\bexpanduser\(\s{0,20}[\"']~[\"']\s{0,20}\)|getenv\([\"'](?:HOME|USERPROFILE)[\"']\)"
@@ -249,8 +254,18 @@ RULES = (
     # ---- secrets ----------------------------------------------------------
     _rule("UAS-SECRET-001", "secrets", C,
           _HOME + _SEP + r"\.(?:ssh|aws|gnupg|kube|netrc|npmrc|pypirc|docker" + _SEP + r"config)\b"
+          # fable review F3: the other well-known credential stores of the home folder (git's stored passwords, the
+          # GitHub, Google Cloud, Azure, DigitalOcean and Fly command lines, Postgres, Terraform, Maven, cargo, gem,
+          # Databricks) ...
+          r"|" + _HOME + _SEP + r"\.(?:" + _HOME_STORES + r")(?![\w-])"
+          # ... and the Windows application-data places of gcloud, the GitHub command line and Postgres
+          r"|(?:%APPDATA%|\$env:APPDATA|" + _HOME + _SEP + r"AppData" + _SEP + r"Roaming)" + _SEP
+          + r"(?:gcloud|GitHub\sCLI|postgresql" + _SEP + r"pgpass\.conf)(?![\w-])"
           r"|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.(?:wav|mp[34]|png|jpe?g|gif|webp|svg)\b)"  # not a media file
-          r"|" + _HOMEFN + r"[^\n]{0,60}?[\"']\.(?:ssh|aws|gnupg|kube)[\"']",
+          r"|" + _HOMEFN + r"[^\n]{0,60}?[\"']" + _SEP + r"?\.(?:ssh|aws|gnupg|kube|git-credentials|pgpass|databrickscfg"
+          r"|azure)[\"'/\\]"
+          r"|" + _HOMEFN + r"[^\n]{0,60}?[\"']" + _SEP + r"?\.(?:config|terraform\.d|m2|cargo|gem)(?:[\"']\s{0,3}[,/+]"
+          r"\s{0,3}[\"']|" + _SEP + r")(?:gh|hub|gcloud|doctl|fly|credentials|settings)\b",
           ANY, "Reads private keys or cloud credentials from the user's home folder"),
     _rule("UAS-SECRET-002", "secrets", C,
           r"\.(?:claude)" + _SEP + r"\.credentials\.json|\.(?:codex)" + _SEP + r"auth\.json",
@@ -521,7 +536,9 @@ _GATES = {
     "UAS-OBF-006": ("\\x", "\\1"),
     "UAS-OBF-007": ("$",),
     "UAS-OBF-008": ("eval", "function", "settimeout", "setinterval", "exec", ".loads"),
-    "UAS-SECRET-001": (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc", ".docker", "id_"),
+    "UAS-SECRET-001": (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc", ".docker", "id_",
+                       ".git-credentials", ".pgpass", ".databrickscfg", ".azure", ".config", ".terraform", ".m2", ".cargo",
+                       ".gem", "appdata"),
     "UAS-SECRET-002": ("credentials.json", "auth.json"),
     "UAS-SECRET-003": (".env",),
     "UAS-SECRET-004": ("chrome", "brave", "edge", "firefox", "chromiu", "key4", "login", "cookies"),
@@ -1194,12 +1211,15 @@ _HOME_CALL = re.compile(r"(?:Path\.home\(\)|\bhomedir\(\)|\bexpanduser\(\s{0,3}[
                         r"|environ\[[\"'](?:HOME|USERPROFILE)[\"']\]|getenv\(\s{0,3}[\"'](?:HOME|USERPROFILE)[\"']\s{0,3}\)"
                         r"|process\.env\.(?:HOME|USERPROFILE)|ENV\[[\"']HOME[\"']\]|[\"']~[\"'])\)?\Z")
 # (not the npm settings file: a project has one of its own, so a relative name is as often the project's file)
-_KEY_FOLDER = re.compile(r"(?<![\w.~$%/\\-])(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|netrc|pypirc|docker[/\\]config)"
+_KEY_FOLDER = re.compile(r"(?<![\w.~$%/\\-])(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|netrc|pypirc|docker[/\\]config"
+                         # fable review F3: the other credential stores of the home folder
+                         r"|" + _HOME_STORES + r"(?:\.tfrc\.json|\.toml)?)"
                          r"(?![\w-]|\.\w)", re.IGNORECASE)  # (a period that ends a sentence may follow)
-_INTO_KEY_FOLDER = re.compile(r"[\"']?(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|docker)(?:[/\\][^\s\"']{0,100})?[\"']?\Z",
-                              re.IGNORECASE)
+_INTO_KEY_FOLDER = re.compile(r"[\"']?(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|docker|azure|config[/\\](?:gh|hub|gcloud|doctl"
+                              r"|fly))(?:[/\\][^\s\"']{0,100})?[\"']?\Z", re.IGNORECASE)
 _HOME_REACH = 2000
-_KEY_GATE = (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".pypirc", ".docker")
+_KEY_GATE = (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".pypirc", ".docker", ".git-credentials", ".pgpass",
+             ".databrickscfg", ".azure", ".config", ".terraform", ".m2", ".cargo", ".gem")
 
 
 # A2 review, item 6: the npm settings file counts too, but in a code file only in the same command chain as the
