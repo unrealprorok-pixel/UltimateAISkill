@@ -153,8 +153,8 @@ Lines to add under a list when they apply (each at most once):
   installs, 5 stars of their own repository or a curated-list entry). RU: «Ещё N новых или
   малоизвестных скиллов скрыто (мало установок и оценок) — показать?» EN: "N more new or little-known
   skills are hidden (few installs and ratings): show them?" On yes, run `meta` on each one you show
-  from `unproven[]` and show them in the same shape, each with RU «новый или малоизвестный: мало
-  установок и оценок» / EN "new or little-known: few installs and ratings". When `candidates` is
+  from `unproven[]` and show them in the same shape, each one whose `meta` says `proven: false` with RU
+  «новый или малоизвестный: мало установок и оценок» / EN "new or little-known: few installs and ratings". When `candidates` is
   empty, say it first: RU «Скиллов с заметной популярностью не нашлось.» EN "No skill with noticeable
   popularity was found." Then offer the hidden ones.
 - `missing_sources` not empty. RU: «Не ответили: aitmpl, github — список может быть неполным.»
@@ -164,7 +164,9 @@ Lines to add under a list when they apply (each at most once):
 
 `meta` on a direct link says `proven` too; a link is never hidden, and with `proven: false` say RU
 «новый или малоизвестный: мало установок и оценок» / EN "new or little-known: few installs and
-ratings".
+ratings". `proven: null` means not known: the skill sits in a collection (a community marketplace or a
+curated list), whose stars say nothing about it, and its skills.sh install count was not found. Then say
+nothing about its popularity: neither "new or little-known" nor "popular".
 
 Reputation words: stars as `1.2k★ GitHub`, installs as «8 тыс. установок» / "8k installs", age
 as «создан 3 дня назад» / "created 3 days ago", curated lists as «в подборке awesome-claude-skills»

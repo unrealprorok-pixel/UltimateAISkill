@@ -242,6 +242,16 @@ class SkillMdTest(unittest.TestCase):
         self.assertIn("`exists_other_source`", step)
         self.assertIn("name `previous_source` and `new_source`", step)
 
+    def test_a_popularity_that_is_not_known_is_not_called_little_known(self):
+        # review F6: meta's proven is null for a collection's skill without a skills.sh count
+        body = SKILL_MD.read_text("utf-8")
+        step = " ".join(_between(_between(body, "## Scenario B", "\n## "), "\n4. ", "\n5. ").split())
+        self.assertIn("With `proven: false` say it is new or little-known", step)
+        self.assertIn("with `proven: null` (not known", step)
+        self.assertIn("say nothing about it", step)
+        guide = " ".join((REF_DIR / "verdict-guide.md").read_text("utf-8").split())
+        self.assertIn("`proven: null` means not known", guide)
+
     def test_raise_and_pin_answers_carry_the_explanation_to_show(self):
         # review F1: after raise or pin the agent shows the explanation of their answer, never its own words
         body = SKILL_MD.read_text("utf-8")

@@ -159,8 +159,7 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
 - `clean [--quarantine [<qid>]] [--older-than <days>] [--cache] [--dry-run]`: frees disk space:
   `removed[]`, `kept[]`, `errors[]`, `bytes_freed`.
 
-`install`, `uninstall`, `pin` and `clean` change things, so they are deliberately not pre-approved:
-the app asks the user for permission once more.
+`install`, `uninstall`, `pin` and `clean` change things, so they are not pre-approved: the app asks once more.
 
 ## Scenario A: find something for a task
 
@@ -219,11 +218,11 @@ the app asks the user for permission once more.
    Russian-speaking user, `en` otherwise (another language: translate `en` faithfully); never
    shortened or softened or left out, never dropping a kind of danger.
 
-8. The list holds proven candidates only: official, or with at least 20 installs, 5 stars of their own
+8. The list holds proven candidates only: official, or at least 20 installs, 5 stars of their own
    repository or a curated-list entry. When `hidden_unproven` is above 0, add «Ещё N новых или
    малоизвестных скиллов скрыто (мало установок и оценок) — показать?» (English: verdict guide); on yes
-   run `meta` on each one you show from `unproven[]` and show them the same way, each marked «новый или
-   малоизвестный: мало установок и оценок». No proven candidate at all: say so first, then offer them.
+   `meta` each one you show from `unproven[]`, show them the same way, with `proven: false` marked «новый
+   или малоизвестный: мало установок и оценок». No proven one at all: say so first, then offer them.
 9. The chosen one goes to "Deep check", then "Installing".
 
 The mark in the list is the quick check (`quick_check.mark` of a search candidate, `mark` of `meta`):
@@ -248,7 +247,8 @@ they saw somewhere, or a folder on their computer.
 3. `name@marketplace`: `meta` it. Official gives ✔ (see "Official sources"); `marketplace_unknown`
    means you need the GitHub link of that marketplace, then you check the plugin's folder in it.
 4. A link: `meta` first (officiality, `official_alternative`, author age, quick mark), then "Deep check".
-   It is never hidden; with `proven: false` say it is new or little-known (few installs and ratings).
+   It is never hidden. With `proven: false` say it is new or little-known (few installs and ratings);
+   with `proven: null` (not known: a skill of a collection without a skills.sh count) say nothing about it.
 5. A 🔴 verdict: offer a safer alternative by running Scenario A for the same purpose.
 
 ## Scenario C: browse categories

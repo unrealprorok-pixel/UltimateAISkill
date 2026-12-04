@@ -266,7 +266,8 @@ def cmd_search(args) -> None:
         # R40 counts skills.sh installs only, looked up as meta and fetch look them up (issue #15): the
         # merged count of the list (the largest of any catalog) never stands in for them
         return quick.quick_check(target, gh, official_list=lst, popular=popular,
-                                 official_marketplace_index=state.get("index", {}), third_party_http=rated)
+                                 official_marketplace_index=state.get("index", {}), third_party_http=rated,
+                                 settle_proven=False)  # the list's own counts decide its floor
 
     # Main sources and the eight community marketplaces are asked together (one answer, ranked together).
     # The six curated READMEs only add a flag. Marketplace files and READMEs come from the raw host through
