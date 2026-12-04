@@ -45,15 +45,25 @@ def plain_tree(root) -> bool:
     return True
 
 
-def rename(src, dst) -> None:
+def _retried(move, src, dst) -> None:
     for delay in _RETRY_DELAYS + (None,):
         try:
-            os.rename(src, dst)
+            move(src, dst)
             return
         except PermissionError:
             if delay is None:
                 raise
             time.sleep(delay)
+
+
+def rename(src, dst) -> None:
+    _retried(os.rename, src, dst)
+
+
+def replace(src, dst) -> None:
+    """``os.replace`` onto a file that a reader may hold open for a moment (on Windows that fails while the
+    file is open), tried again with the same delays as ``rename``."""
+    _retried(os.replace, src, dst)
 
 
 def _unlink(path: str) -> None:

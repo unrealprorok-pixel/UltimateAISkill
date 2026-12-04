@@ -5,7 +5,8 @@ read: a file that cannot be read, has the wrong shape, or records a path that is
 own folder in the skills folder of its app and scope -- compared with every link resolved, since the
 app and skills folders may be the user's own links (ruling R25a) -- or, for a plugin, not its folder
 in the local marketplace (ruling R26.4), is ``ledger_corrupt``: it is reported and never
-overwritten.  Writes are atomic (a temporary file in the same folder, then ``os.replace``).
+overwritten.  Writes are atomic (a temporary file in the same folder, then ``os.replace``, tried again
+for a moment when a reader holds the file open on Windows).
 
 Parallel runs (issue #21): an install or a removal holds the ledger's lock (``Ledger.locked``) from the
 first read to the last write, so two of them never interleave and lose each other's entries. The lock
@@ -26,7 +27,7 @@ import time
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-from . import official
+from . import official, safefs
 from .models import Verdict
 from .paths import uas_home, user_home
 from .safefs import is_link, resolved, same_path
@@ -396,7 +397,7 @@ class Ledger:
                 fh.write(text + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(tmp, self.path)
+            safefs.replace(tmp, self.path)  # a reader may hold the file open for a moment (Windows)
         except BaseException:
             try:
                 os.unlink(tmp)
