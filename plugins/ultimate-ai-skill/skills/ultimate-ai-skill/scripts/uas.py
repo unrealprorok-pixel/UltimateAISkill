@@ -507,10 +507,10 @@ def cmd_raise(args) -> None:
         jsonout.fail("cannot_lower", "The verdict is %s; it can only be raised, not lowered to %s"
                      % (current.value, requested.value))
     meta.agent_raise = {"to": requested.value, "reason": args.reason, "at": _now()}
+    quarantine.save_meta(args.qid, meta)  # first: a scan that fails below must not lose the raise
     if meta.scan:  # scanned: scanned again with the raise, stored as the scan command stores it
         report, verdict = _run_scan(args.qid, meta)
     else:  # what a scan would give now; not stored, so an install still waits for the agent's own scan
-        quarantine.save_meta(args.qid, meta)
         report, verdict, _seen = _evaluate(args.qid, meta)
     jsonout.emit(_verdict_fields(meta, report, verdict))
 

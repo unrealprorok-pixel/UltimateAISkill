@@ -157,6 +157,21 @@ class CliScanTest(_Base):
         self.assertIsNone(quarantine.load_meta(qid).scan)  # install still needs the agent's own scan
         self.assert_same_as_a_fresh_scan(qid, r)
 
+    def test_a_failing_rescan_does_not_lose_the_raise(self):
+        # review N6: the raise is stored before the scan that follows it, so an error there cannot drop it
+        from unittest import mock
+        from tests.helpers import load_cli, run_cli_inproc
+        from uaslib.install_checks import stored_verdict
+        qid = self.fetch({"SKILL.md": HEAD + "hello"})["quarantine_id"]
+        self.assertEqual(run_cli("scan", qid, env=self.env)[1]["verdict"], "green")
+        cli = load_cli()
+        with mock.patch.object(cli.scanner, "scan", side_effect=RuntimeError("scanner broke")):
+            code, out = run_cli_inproc(cli, ["raise", qid, "--to", "red", "--reason", "hostile text"])
+        self.assertEqual((code, out["error"]["code"]), (1, "internal"))
+        meta = quarantine.load_meta(qid)
+        self.assertEqual(meta.agent_raise["to"], "red")
+        self.assertEqual(stored_verdict(meta).value, "red")  # what install goes by
+
     def test_raise_on_an_official_source_is_explained(self):
         qid = self.fetch({"SKILL.md": HEAD + "hello"})["quarantine_id"]
         self.mark_official(qid)
