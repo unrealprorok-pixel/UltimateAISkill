@@ -67,7 +67,7 @@ def _parser_options() -> dict:
 
 # ---- the codes the code emits ---------------------------------------------------------------------
 _CODE_PATTERNS = (
-    re.compile(r"\b(?:fail|InstallError|TargetError|_warning)\(\s*\"([a-z][a-z0-9_]+)\""),
+    re.compile(r"\b(?:fail|InstallError|TargetError|CleanError|_warning)\(\s*\"([a-z][a-z0-9_]+)\""),
     re.compile(r"\"code\":\s*\"([a-z][a-z0-9_]+)\""),
     re.compile(r"self\.code\s*=\s*\"([a-z][a-z0-9_]+)\""),
     re.compile(r"^LOOKUP_WARNING\s*=\s*\"([a-z][a-z0-9_]+)\"", re.M),
@@ -169,7 +169,8 @@ class SkillMdTest(unittest.TestCase):
                      "cannot_lower", "not_pinnable", "red_requires_override", "name_conflict",
                      "install_incomplete", "uninstall_incomplete", "uninstall_partial", "not_a_skill",
                      "unsafe_launcher", "listing_unrecognised", "marketplace_conflict", "quick_check_capped",
-                     "source_partial", "third_party_lookup_failed", "source_budget_exhausted", "internal"):
+                     "source_partial", "third_party_lookup_failed", "source_budget_exhausted", "internal",
+                     "unsafe_folder", "ledger_unreadable"):  # clean's own refusals (review F8)
             self.assertIn(code, codes)
 
     def test_every_error_and_warning_code_is_documented(self):

@@ -505,6 +505,13 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `not_needed` | An official source: nothing to pin. |
 | `pin_failed` | The manifests were not changed. The verdict stays as it was. |
 
+**Freeing space (`clean`)**
+
+| Code | What to do |
+|---|---|
+| `unsafe_folder` | The `quarantine` or `cache` folder in `uas_home` is a link or junction, so `clean` did not enter it and removed nothing. Stop and show the message; the user looks at that folder. Never delete anything there by hand, and never point `clean` elsewhere. |
+| `ledger_unreadable` | The install ledger (`installed.json`) cannot be read, so no quarantine was removed (whether an install still needs one is unknown). Stop and show the message; `--cache` alone still works. Never remove quarantines by hand and never edit the ledger. |
+
 **Install and uninstall refusals (exit code 3)**
 
 | Code | What to do |

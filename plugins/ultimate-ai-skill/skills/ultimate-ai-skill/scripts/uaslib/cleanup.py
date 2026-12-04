@@ -175,7 +175,8 @@ def clean(*, quarantines=None, older_than=None, cache=False, dry_run=False, ledg
     if quarantines is not None:
         qroot = home / "quarantine"
         if safefs.is_link(qroot):
-            raise CleanError("unsafe_folder", "The quarantine folder is a link; it is not entered. Remove it by hand.")
+            raise CleanError("unsafe_folder", "The quarantine folder is a link; it is not entered and nothing was "
+                                              "removed. Check this folder yourself")
         if quarantines != "all":
             try:
                 quarantine._check_id(quarantines)
@@ -207,7 +208,8 @@ def clean(*, quarantines=None, older_than=None, cache=False, dry_run=False, ledg
     if cache:
         croot = home / "cache"
         if safefs.is_link(croot):
-            raise CleanError("unsafe_folder", "The cache folder is a link; it is not entered. Remove it by hand.")
+            raise CleanError("unsafe_folder", "The cache folder is a link; it is not entered and nothing was removed. "
+                                              "Check this folder yourself")
         files = size = 0
         for entry in _entries(croot):
             if entry.name in KEEP_IN_CACHE:

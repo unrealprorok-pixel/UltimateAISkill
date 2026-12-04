@@ -246,6 +246,30 @@ class CleanDocsTest(unittest.TestCase):
             self.assertTrue(re.search(r"uas\.py clean\b", text), name)
             self.assertIn("--older-than", text, name)
 
+    def test_older_than_with_cache_is_explained(self):
+        # review F8: --older-than filters what is selected; alone it selects the quarantines, with --cache only
+        # the cache is selected (and --quarantine adds the quarantines back)
+        from tests.helpers import load_cli
+        parser = load_cli().build_parser()
+        subs = next(a for a in parser._actions if getattr(a, "choices", None) and "clean" in a.choices)
+        older = next(a for a in subs.choices["clean"]._actions if "--older-than" in a.option_strings)
+        help_text = " ".join(older.help.split())
+        for words in ("--cache", "--quarantine", "only the cache"):
+            self.assertIn(words, help_text)
+        for name, words in (("README.md", ("--older-than 30 --cache", "только кэш", "--quarantine")),
+                            ("README.en.md", ("--older-than 30 --cache", "only the cache", "--quarantine"))):
+            flat = " ".join((ROOT / name).read_text("utf-8").split())
+            for w in words:
+                self.assertIn(w, flat, (name, w))
+
+    def test_clean_refusals_are_in_the_error_table(self):
+        guide = (ROOT / "plugins" / "ultimate-ai-skill" / "skills" / "ultimate-ai-skill" / "references"
+                 / "verdict-guide.md").read_text("utf-8")
+        for code in ("unsafe_folder", "ledger_unreadable"):
+            row = next((line for line in guide.splitlines() if line.startswith("| `%s`" % code)), None)
+            self.assertIsNotNone(row, code)
+            self.assertIn("never", row.lower(), code)  # nothing is removed or worked around by hand
+
 
 if __name__ == "__main__":
     unittest.main()

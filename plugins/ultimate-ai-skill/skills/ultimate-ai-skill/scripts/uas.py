@@ -626,7 +626,8 @@ def build_parser() -> argparse.ArgumentParser:
     clean.add_argument("--quarantine", nargs="?", const="all", default=None, metavar="QID",
                        help="every quarantined download, or the one with this id")
     clean.add_argument("--older-than", type=float, default=None, metavar="DAYS",
-                       help="only what was last used at least this many days ago")
+                       help="only what was last used at least this many days ago; alone it applies to every "
+                            "quarantined download, with --cache to only the cache (add --quarantine for both)")
     clean.add_argument("--cache", action="store_true", help="the cache of answers from the catalogs and GitHub")
     clean.add_argument("--dry-run", action="store_true", help="list what would be removed, remove nothing")
     clean.set_defaults(func=cmd_clean)
