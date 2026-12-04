@@ -688,9 +688,34 @@ def _package_hits(t, regions):
 
 # ---- a downloaded file that is then started -------------------------------------------------------
 # Issue #2: the Windows downloaders too (certutil's URL cache, a BITS transfer, the DownloadFile method of .NET).
-_FETCH = re.compile(r"(?<![\w./\\-])(cur[l]|wge[t]|iw[r]|ir[m]|invoke-webreques[t]|invoke-restmetho[d]"
-                    r"|start-bitstransfe[r]|certuti[l]|bitsadmi[n])(?:\.exe)?(?![\w-])"
+# Fable review F1: every other common download tool too -- a copy from another machine (scp, sftp, rsync, ftp, lftp,
+# tftp), the downloaders aria2c, axel, wget2 and BSD fetch, the clients of cloud storage (s3cmd, "aws s3 cp",
+# "gsutil cp", "gcloud storage cp"), GitHub's "release download" and HTTPie (http, https, xh): the list of
+# _saved_names below says what each one writes.
+_FETCH = re.compile(r"(?<![\w./\\-])(cur[l]|wget2?|iw[r]|ir[m]|invoke-webreques[t]|invoke-restmetho[d]"
+                    r"|start-bitstransfe[r]|certuti[l]|bitsadmi[n]"
+                    r"|sc[p]|sft[p]|rsyn[c]|lft[p]|tft[p]|ft[p]|aria2[c]|axe[l]|s3cm[d]|fetc[h]|xhs?|https?(?=[ \t])"
+                    r"|aw[s](?:[ \t]+--?[\w-]{1,30}(?:[ \t]+[^\s-][^\s]{0,100})?){0,3}[ \t]+s3[ \t]+(?:cp|mv|sync)"
+                    r"|gsuti[l](?:[ \t]+-[\w-]{1,30}){0,3}[ \t]+(?:cp|mv|rsync)|gclou[d][ \t]+storage[ \t]+(?:cp|mv|rsync)"
+                    r"|g[h][ \t]+release[ \t]+download)(?:\.exe)?(?![\w-])"
                     r"|\.(downloadfil[e])(?:async|taskasync)?(?=[ \t]{0,3}\()", re.IGNORECASE)
+# The words the text must hold for _FETCH to be looked for at all (a cheap test before the pass).
+_FETCH_WORDS = ("curl", "wget", "iwr", "irm", "invoke-", "bitstransfer", "certutil", "bitsadmin", "downloadfile",
+                "scp", "sftp", "rsync", "ftp", "aria2c", "axel", "s3cmd", "fetch", "xh", "http", "aws", "gsutil",
+                "gcloud", "gh")
+# Fable review F1: the tools that copy files whose destination is the last word (scp, sftp, rsync and the clients of
+# cloud storage); they download only when a source is on another machine.
+_COPY_TOOLS = frozenset(("scp", "sftp", "rsync", "aws", "gsutil", "gcloud", "s3cmd"))
+_MAX_WORDS = 60  # words of one download command that the other tools' readers look at
+_MAX_LOOKED_AT = 50_000  # download words looked at per text (only those that name a saved file count to _MAX_COMMANDS)
+_MAX_NAMES = 8  # saved names of one command looked for in the lines after it
+# The tools of a file-transfer session: a "get" in the lines after them downloads a file too.
+_SESSION_TOOLS = frozenset(("ftp", "sftp", "lftp", "tftp"))
+_SESSION_GET = re.compile(r"^[ \t]*(?:[\w.-]{0,10}>[ \t]*)?(?:m?get|pget|reget|get1)[ \t]+[\"']?([^\s\"'`;&|<>]{1,300})"
+                          r"[\"']?(?:[ \t]+(?:-o[ \t]+)?[\"']?([^\s\"'`;&|<>-][^\s\"'`;&|<>]{0,299}))?", re.IGNORECASE | re.MULTILINE)
+# A source on another machine: an address, "host:path", "user@host:path", "host::module", or a variable (we cannot
+# tell where it points: fail closed); a Windows drive ("C:\x") is a local path.
+_REMOTE_SOURCE = re.compile(r"[a-z][a-z0-9+.-]{0,15}://|[^\s/\\:]{2,}:|[$%]", re.IGNORECASE)
 # Where a command ends: a shell operator, a line break, a backtick, and the "&" of cmd between spaces.
 _CUT = re.compile(r"&&|\|\||[;|\n`]|(?<=[ \t])&(?=[ \t])")
 _URL_NAME = re.compile(r"[a-z][a-z0-9+.-]{1,10}://[^\s\"'<>]*/([^\s\"'<>/?#]+)\Z", re.IGNORECASE)
@@ -726,9 +751,91 @@ def _after_address(words):
     return None
 
 
+def _last_part(word):
+    """The file name at the end of a path or an address ("" for a folder written with a slash at its end)."""
+    return re.split(r"[\\/:]", word.strip("\"'"))[-1]
+
+
+def _copy_names(words):
+    """Fable review F1: what scp, sftp, rsync or a cloud-storage client writes.  The last word is the destination
+    when there are two or more (one word alone, as "sftp host:/path", lands in the current folder).  A destination
+    that is a folder gets each source under its own name, and a folder copied whole any file under it; a copy counts
+    only when a source is on another machine.  An option's value read as a word only adds a name to look for."""
+    pos = [w.strip("\"'") for w in words[:_MAX_WORDS] if w.strip("\"'") and not w.startswith("-")][:20]
+    if not pos:
+        return []
+    srcs, dest = (pos[:-1], pos[-1]) if len(pos) > 1 else (pos, ".")
+    if not any(_REMOTE_SOURCE.match(s) and not re.match(r"[A-Za-z]:[\\/]", s) for s in srcs):
+        return []
+    folder = dest in (".", "./", "..", "~") or dest.endswith(("/", "\\"))
+    lead = "" if dest in (".", "./") else dest.rstrip("/\\") + "/"
+    out = [] if folder else [dest, lead + "*"]
+    for src in srcs[-3:]:
+        base = _last_part(src)
+        out += [lead + "*"] if base in ("", ".", "..", "*") else [lead + base, lead + base + "/*"]
+    return out
+
+
+def _other_tool_names(tool, words):
+    """Fable review F1: the file names the other download tools write to (see _FETCH): the output option, a
+    redirection, gh's patterns (a pattern is a name with wildcards, and no pattern is every file of the release), and
+    the name an address ends with where the tool saves under it (aria2c, axel, fetch, ftp, lftp, tftp; HTTPie only
+    with --download)."""
+    named, remote, folder = [], tool in ("aria2c", "axel", "fetch", "ftp", "lftp", "tftp"), ""
+    urls = []
+    words = words[:_MAX_WORDS]
+    i = 0
+    while i < len(words):
+        w = words[i]
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        name, eq, val = w.partition("=")
+        low = name.lower()
+        if w in (">", ">>"):
+            named.append(nxt)
+            i += 1
+        elif w.startswith(">") and len(w) > 1:
+            named.append(w.lstrip(">"))
+        elif low in ("-o", "--out", "--output") or tool == "gh" and low in ("-p", "--pattern"):
+            named.append(val if eq else nxt)
+            i += 0 if eq else 1
+        elif low in ("-d", "--dir") and tool in ("aria2c", "gh"):
+            folder = (val if eq else nxt).strip("\"'").rstrip("/\\") + "/"
+            i += 0 if eq else 1
+        elif low in ("-d", "--download") and tool in ("http", "https", "xh", "xhs"):
+            remote = True
+        elif tool == "gh" and low in ("-a", "--archive"):
+            named.append("*")
+        elif w.lower() in ("get", "pget", "mget", "get1", "reget") and tool in ("lftp", "ftp", "sftp", "tftp"):
+            remote = True
+        elif not w.startswith("-") and ("://" in w or tool in ("http", "https", "xh", "xhs") and "/" in w
+                                        and "=" not in w or tool in ("lftp", "tftp") and "/" in w):
+            urls.append(w.strip("\"'"))
+        i += 1
+    if tool == "gh" and not named:
+        named.append("*")  # every file of the release
+    if remote:
+        named += [_last_part(u) for u in urls]
+    out = [n.strip("\"'") for n in named]
+    out = [n for n in out if n not in ("", "-", "/dev/null", "/dev/stdout", "$null", "nul")]
+    return out + [folder + n for n in out if folder and "/" not in n and "\\" not in n]
+
+
 def _saved_names(tool, words, seg=""):
     """File names a download command writes to (empty when it writes to the terminal)."""
-    tool = tool.lower()
+    tool = re.sub(r"[ \t]+", " ", tool.lower())
+    if tool.endswith(".exe"):
+        tool = tool[:-4]
+    head = tool.split(" ", 1)[0]
+    if head in _COPY_TOOLS:  # (fable review F1) a copy: the destination is the last word
+        if head == "s3cmd":
+            if not words or words[0].lower() not in ("get", "sync"):
+                return []
+            words = words[1:]
+        return _copy_names(words)
+    if head in ("ftp", "lftp", "tftp", "aria2c", "axel", "fetch", "http", "https", "xh", "xhs", "gh"):
+        return _other_tool_names(head, words)
+    if tool == "wget2":
+        tool = "wget"
     if tool == "downloadfile":
         m = _DOWNLOAD_ARGS.match(seg)
         return [(m.group("lit") or m.group("bare")).strip()] if m else []
@@ -792,16 +899,29 @@ def _window(t, start):
     return t[start:pos]
 
 
+_GLOB_ONE = r"[^\s\"'`;&|/\\]"
+
+
+def _lit(name):
+    """A saved name as a pattern: its characters, a "*" any characters of one path segment, a "?" one (fable review
+    F1: gh downloads by pattern, and a folder copied whole is "<folder>/*")."""
+    return re.escape(name).replace(r"\*", _GLOB_ONE + "{0,100}").replace(r"\?", _GLOB_ONE)
+
+
 def _started(name, window):
     base = re.split(r"[\\/]", name)[-1]
     if not base:
         return False
     absolute = name.startswith(("/", "~", "$", "%")) or re.match(r"[A-Za-z]:", name) is not None
-    forms = [re.escape(name), r"(?:\.[\\/])?" + re.escape(base)] if absolute or "/" in name or "\\" in name \
-        else [r"(?:\.[\\/])?" + re.escape(base)]
+    in_folder = "/" in name or "\\" in name
+    if base == "*" and in_folder:  # (fable review F1) any file under a folder: the folder must be named
+        forms = [_lit(name)]
+    else:
+        forms = [_lit(name), r"(?:\.[\\/])?" + _lit(base)] if absolute or in_folder else [r"(?:\.[\\/])?" + _lit(base)]
     any_form = "(?:" + "|".join(forms) + ")"
-    at_command = [r"\.[\\/]" + re.escape(base)] + ([re.escape(name)] if absolute else []) + (
-        [re.escape(base)] if base.lower().endswith(_WINDOWS_RUN_EXT) else [])
+    at_command = ([] if base == "*" and in_folder else [r"\.[\\/]" + _lit(base)]) + (
+        [_lit(name)] if absolute else [r"\.[\\/]" + _lit(name)] if in_folder else []) + (
+        [_lit(base)] if base.lower().endswith(_WINDOWS_RUN_EXT) else [])
     starters = _STARTERS + ("|" + _OPENERS if base.lower().endswith(_PROGRAM_EXT) else "")
     # an option (with a PowerShell word value) or, for cmd's start, a window title in double quotes (A1 review,
     # item 3: start "" <file>) may stand before the file
@@ -812,18 +932,29 @@ def _started(name, window):
 
 
 def _fetch_hits(t):
-    count = 0
+    count = looked = 0
     for m in _FETCH.finditer(t):
-        count += 1
-        if count > _MAX_COMMANDS:
+        looked += 1
+        if looked > _MAX_LOOKED_AT:
             return
         cut = _CUT.search(t, m.end(), m.end() + _SEGMENT)
         end = cut.start() if cut else min(len(t), m.end() + _SEGMENT)
-        names = _saved_names(m.group(1) or m.group(2), t[m.end():end].split(), t[m.end():end])
+        tool = m.group(1) or m.group(2)
+        names = _saved_names(tool, t[m.end():end].split(), t[m.end():end])
+        window = None
+        if tool.lower().split()[0] in _SESSION_TOOLS:  # (fable review F1) the "get" lines of a session after it
+            window = _window(t, end)
+            for g in _SESSION_GET.finditer(window):
+                names += [n.strip("\"'") for n in (_last_part(g.group(1)), g.group(2) or "") if n.strip("\"'")]
+                if len(names) >= _MAX_NAMES:
+                    break
         if not names:
             continue
-        window = _window(t, end)
-        if any(_started(n, window) for n in names[:4]):
+        count += 1  # (only a command that names a saved file counts: fable review F1)
+        if count > _MAX_COMMANDS:
+            return
+        window = _window(t, end) if window is None else window
+        if any(_started(n, window) for n in names[:_MAX_NAMES]):
             yield "fetch_run", m.start(), end
 
 
@@ -882,8 +1013,7 @@ def instruction_findings(rel, text):
     hits = []
     if _RUNNER.search(cleaned):
         hits.extend(_package_hits(cleaned, _Regions(cleaned)))
-    if any(w in hay for w in ("curl", "wget", "iwr", "irm", "invoke-", "bitstransfer", "certutil", "bitsadmin",
-                              "downloadfile")):
+    if any(w in hay for w in _FETCH_WORDS):
         hits.extend(_fetch_hits(cleaned))
     if "clone" in hay:
         hits.extend(_clone_hits(cleaned))

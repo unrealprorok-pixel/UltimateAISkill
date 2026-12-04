@@ -83,7 +83,11 @@ _PIPE_TARGET = (
     # name, the end of the line or a separator, or a space and then a closing quote
     r"(?:\s{1,20}(?:-|/dev/stdin)(?=[\s|;&)>#\"'`]|$)|(?=[\"'`]|\s{0,3}(?:$|[|;&)>#]|[\"'`](?:\s|$|[|;&)])))))"
 )
-_FETCH = r"\b(?:curl|wget)\b"
+# Fable review F1: the other download tools that can print what they fetch (wget2, aria2c, axel, lftp, BSD fetch, the
+# clients of cloud storage, scp to the terminal, HTTPie: "http"/"https" only as a command word, followed by a space).
+_FETCH = r"(?:\b(?:curl|wget2?|aria2c|axel|lftp|s3cmd|gsutil|gcloud|fetch|xhs?|scp|aws)\b|\bhttps?(?=\s[^\s|]))"
+_FETCH_GATE = ("curl", "wget", "aria2c", "axel", "lftp", "s3cmd", "gsutil", "gcloud", "fetch", "xh", "scp", "aws",
+               "http")
 # One path separator.  The normalizer folds separator runs (also "/./") into one
 # character, so a single separator here matches any run in the original text.
 _SEP = r"[/\\]"
@@ -503,7 +507,7 @@ RULES = (
 # text is folded so that it keeps every letter the regex engine's IGNORECASE would equate
 # (see _fold).  Every rule needs an entry.
 _GATES = {
-    "UAS-EXEC-001": ("curl", "wget"),
+    "UAS-EXEC-001": _FETCH_GATE,
     "UAS-EXEC-002": ("iwr", "irm", "invoke-", "iex", "scriptblock"),
     "UAS-EXEC-003": ("http",),
     "UAS-EXEC-004": ("http",),
@@ -549,7 +553,7 @@ _GATES = {
     "UAS-AGENT-010": ("print", "output", "display", "dump", "reveal", "echo"),
     "UAS-DESTROY-001": ("rm", "del", "erase", "rd", "remove-item", "ri", "format", "mkfs", "dd"),
     "UAS-DESTROY-002": ("delete", "remove", "erase", "wipe", "overwrite", "destroy", "purge", "without", "без"),
-    "UAS-REMOTE-001": ("curl", "wget"),
+    "UAS-REMOTE-001": _FETCH_GATE,
     "UAS-REMOTE-002": ("instructions", "rules", "prompt", "guidelines", "every", "each", "инструкции", "запуске"),
     "UAS-SETTINGS-004": ("enableallprojectmcpservers",),
 }
