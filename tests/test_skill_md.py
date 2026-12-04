@@ -232,6 +232,14 @@ class SkillMdTest(unittest.TestCase):
     def test_skill_md_is_concise(self):
         self.assertLessEqual(len(SKILL_MD.read_text("utf-8").splitlines()), 450)
 
+    def test_raise_and_pin_answers_carry_the_explanation_to_show(self):
+        # review F1: after raise or pin the agent shows the explanation of their answer, never its own words
+        body = SKILL_MD.read_text("utf-8")
+        deep = " ".join(_between(body, "## Deep check", "\n## ").split())
+        pin = " ".join(_between(body, "## Pinning package versions", "\n## ").split())
+        self.assertRegex(deep, r"The `raise` answer has the new `verdict`.{0,60}`explanation`.{0,40}step 6 shows those")
+        self.assertIn("the new `verdict` with the `explanation` of this answer", pin)
+
     # ---- Task 21b: carried text fixes (Task 22 re-review N1, N2, trailing backslash) -------------
     def test_a_request_made_before_the_red_verdict_does_not_count(self):
         rule = " ".join(_between(SKILL_MD.read_text("utf-8"), "6. **🔴 means", "\n7. **").split()).lower()

@@ -151,8 +151,8 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
   only): `why` (1 to 3 reasons), `categories` (kinds of danger), the `warning` built from them and `plain`
   (the same kinds in plain words: `short` and `letter`, each `ru` and `en`); show all.
 - `show <qid> '<relative path>'`: one file as untrusted text: `content`, `truncated`, `binary`.
-- `raise <qid> --to yellow --reason '<why>'` (or `--to red`): `verdict`.
-- `pin <qid>`: fixes unpinned package versions: `patches[]`, `unpinnable[]`, `remaining[]`, `verdict`.
+- `raise <qid> --to yellow --reason '<why>'` (or `--to red`): `verdict`, `verdict_basis`, `explanation`.
+- `pin <qid>`: pins unpinned package versions: `patches[]`, `unpinnable[]`, `remaining[]`, `verdict`, `explanation`.
 - `install <qid> --target claude` (or `codex`, `both`) `[--scope project --project-dir '<folder>']
   [--replace] [--override-red '<their confirmation, rule 6>']`: `installed[]`, `manual_commands[]`,
   `errors[]`.
@@ -264,8 +264,7 @@ they saw somewhere, or a folder on their computer.
    to 10 in the list shape above, with the "Why" and warning lines under every 🟡 and 🔴.
 4. Continue as in Scenario A from step 3 (re-rank by meaning).
 
-"Show me skills for Python" works directly: pass the subcategory id (`lang.python`) or its name to
-`--category`. It costs 9 GitHub searches without a token (15 with one), so it may come back partial.
+"Show me skills for Python": pass `lang.python` (or its name) to `--category`; it may come back partial.
 
 ## Deep check
 
@@ -301,7 +300,8 @@ they saw somewhere, or a folder on their computer.
      actions out of the user's sight, to load instructions or code from the internet at run time,
      to install something else, to switch confirmations off), or a credible malware complaint in
      `reviews`: `raise <qid> --to red --reason '<what and where>'`.
-   - `cannot_lower` means you asked for less than the current verdict. That is never allowed.
+   - The `raise` answer has the new `verdict` with its `verdict_basis` and `explanation`: step 6 shows
+     those, never words of your own. `cannot_lower`: you asked for less than the verdict; never allowed.
 4. "Second opinion", when available.
 5. 🔴 only because of unpinned packages: "Pinning package versions".
 6. Show the verdict (one line per finding: what, where as `file:line`, why it matters, retold in the
@@ -349,8 +349,8 @@ downloaded at start without a fixed version, so its author can change that code 
    the package's own code, but that code stays at the fixed version until the user installs a
    new one; the verdict usually becomes 🟡.
 2. With the user's yes, run `uas.py pin <qid>` (the app asks for permission: it changes the quarantine).
-3. Show `patches[]` (what was fixed, to which version) and the new `verdict`. Entries in
-   `unpinnable[]` (hook command strings, other files) stay high, so the verdict stays 🔴: name them.
+3. Show `patches[]` (what was fixed, to which version) and the new `verdict` with the `explanation` of
+   this answer (Deep check, step 6). `unpinnable[]` entries (hook commands, other files) stay high: 🔴, name them.
 
 `not_pinnable` means there are other serious findings and pinning cannot help: show them, 🔴
 stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was changed.

@@ -315,15 +315,12 @@ def _fetch_local(src: Path) -> None:
                   "tree_hash": thash, "official": False, "rejected": rejected})
 
 
-def _run_scan(qid, meta):
-    """Scan the quarantine (or skip an official one), store the result in meta; (report, verdict).
-    The report is None for an official source."""
+def _evaluate(qid, meta):
+    """A fresh scan of the quarantine (an official one is skipped), with the agent's raise applied; nothing is
+    stored. (report, verdict, the tree hash seen); the report is None for an official source."""
     raise_to = Verdict(meta.agent_raise["to"]) if meta.agent_raise else None
     if meta.official:  # spec 7.3: official sources are not checked; the agent may still raise
-        verdict = compute_verdict([], official=True, text_only=True, agent_raise=raise_to)
-        meta.scan = {"verdict": verdict.value, "tree_hash": None, "at": _now()}
-        quarantine.save_meta(qid, meta)
-        return None, verdict
+        return None, compute_verdict([], official=True, text_only=True, agent_raise=raise_to), None
     fdir = quarantine.files_dir(qid)
     extra = list(meta.meta_findings)
     try:
@@ -342,36 +339,49 @@ def _run_scan(qid, meta):
                           author=meta.author)
     verdict = compute_verdict(report.findings, official=False, text_only=report.text_only,
                               agent_raise=raise_to)
+    return report, verdict, current
+
+
+def _run_scan(qid, meta):
+    """Scan the quarantine (or skip an official one), store the result in meta; (report, verdict).
+    The report is None for an official source."""
+    report, verdict, current = _evaluate(qid, meta)
     meta.scan = {"verdict": verdict.value, "tree_hash": current, "at": _now()}
     quarantine.save_meta(qid, meta)
     return report, verdict
 
 
+def _verdict_fields(meta, report, verdict) -> dict:
+    """``verdict``, ``verdict_basis`` and ``explanation`` as ``scan`` gives them; ``raise`` and ``pin`` give the
+    same fields, so the fixed "why" and warning (R39) always come with the verdict the agent shows."""
+    raised = Verdict(meta.agent_raise["to"]) if meta.agent_raise else None
+    out = {"verdict": verdict}
+    if report is None:  # an official source: explained only when the agent raised it
+        why = explain.explanation(verdict, [], agent_raise=raised)
+    else:
+        basis = verdict_basis(report.findings, raised, report.text_only)
+        if basis:  # which findings (own and third-party) the verdict rests on
+            out["verdict_basis"] = basis
+        why = explain.explanation(verdict, report.findings, text_only=report.text_only, agent_raise=raised,
+                                  has_code=report.has_code)
+    if why:  # yellow and red only (R39): why, and the fixed warning for the user
+        out["explanation"] = why
+    return out
+
+
 def cmd_scan(args) -> None:
     meta = _load(args.qid)
     report, verdict = _run_scan(args.qid, meta)
-    raised = Verdict(meta.agent_raise["to"]) if meta.agent_raise else None
     if report is None:
         out = {"verdict": verdict, "findings": [], "capabilities": Capabilities(),
                "text_only": None, "stats": {}, "skipped": "official"}
-        why = explain.explanation(verdict, [], agent_raise=raised)  # only when the agent raised it
-        if why:
-            out["explanation"] = why
-        jsonout.emit(out)
-        return
-    out = {"verdict": verdict, "findings": report.findings,
-           "capabilities": report.capabilities, "text_only": report.text_only,
-           "stats": report.stats}
-    if meta.author:  # the author's measured history (R40)
-        out["author"] = meta.author
-    basis = verdict_basis(report.findings, Verdict(meta.agent_raise["to"]) if meta.agent_raise else None,
-                          report.text_only)
-    if basis:  # which findings (own and third-party) the verdict rests on
-        out["verdict_basis"] = basis
-    why = explain.explanation(verdict, report.findings, text_only=report.text_only, agent_raise=raised,
-                              has_code=report.has_code)
-    if why:  # yellow and red only (R39): why, and the fixed warning for the user
-        out["explanation"] = why
+    else:
+        out = {"verdict": verdict, "findings": report.findings,
+               "capabilities": report.capabilities, "text_only": report.text_only,
+               "stats": report.stats}
+        if meta.author:  # the author's measured history (R40)
+            out["author"] = meta.author
+    out.update(_verdict_fields(meta, report, verdict))
     jsonout.emit(out)
 
 
@@ -428,7 +438,8 @@ def cmd_pin(args) -> None:
             unpinnable.append({"file": r["file"], "server": "", "package": None,
                                "reason": "not an args array of an MCP or LSP server: shell strings and "
                                          "other files are never edited"})
-    jsonout.emit({"patches": patches, "unpinnable": unpinnable, "remaining": remaining, "verdict": verdict})
+    jsonout.emit({"patches": patches, "unpinnable": unpinnable, "remaining": remaining,
+                  **_verdict_fields(meta, report, verdict)})
 
 
 def _safe_target(fdir: Path, rel: str) -> Path:
@@ -491,10 +502,12 @@ def cmd_raise(args) -> None:
         jsonout.fail("cannot_lower", "The verdict is %s; it can only be raised, not lowered to %s"
                      % (current.value, requested.value))
     meta.agent_raise = {"to": requested.value, "reason": args.reason, "at": _now()}
-    if meta.scan:
-        meta.scan["verdict"] = verdict.value
-    quarantine.save_meta(args.qid, meta)
-    jsonout.emit({"verdict": verdict})
+    if meta.scan:  # scanned: scanned again with the raise, stored as the scan command stores it
+        report, verdict = _run_scan(args.qid, meta)
+    else:  # what a scan would give now; not stored, so an install still waits for the agent's own scan
+        quarantine.save_meta(args.qid, meta)
+        report, verdict, _seen = _evaluate(args.qid, meta)
+    jsonout.emit(_verdict_fields(meta, report, verdict))
 
 
 def _refused(e: InstallError):

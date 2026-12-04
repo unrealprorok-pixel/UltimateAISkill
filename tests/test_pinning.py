@@ -297,6 +297,18 @@ class PinCommandTest(_Base):
         self.assertNotIn("UAS-SCAN-009", [f["rule"] for f in s["findings"]])
         self.assertEqual(s["verdict"], "yellow")
 
+    def test_pin_gives_the_explanation_of_the_new_verdict(self):
+        # review F1: red becomes yellow; the yellow "Why" block and warning come with it, as a fresh scan gives them
+        qid = self.fetch({".mcp.json": mcp(fb=npx("firebase-tools@latest"))})
+        gh = FakeGh({NPM + "firebase-tools/latest": npm_latest("firebase-tools", "14.2.1")})
+        code, out = self.pin(qid, gh)
+        self.assertEqual((code, out["verdict"]), (0, "yellow"))
+        self.assertTrue(out["explanation"]["warning"].startswith("Caution:"))
+        self.assertTrue(out["explanation"]["why"])
+        code, s = run_cli("scan", qid, env=self.env)
+        self.assertEqual(s["verdict"], "yellow")
+        self.assertEqual((out["explanation"], out.get("verdict_basis")), (s["explanation"], s.get("verdict_basis")))
+
     def test_second_package_and_other_servers(self):
         qid = self.fetch({".mcp.json": mcp(
             a=npx("-y", "-p", "pkg-a", "-p", "pkg-b@next", "cmd"), b=uvx("tool-y"))})

@@ -92,7 +92,8 @@ Which one should I check and install?
 ### Why and the warning (every 🟡 and 🔴)
 
 The script gives `explanation` for every yellow and red verdict or mark: in `scan`, in `meta` and in
-`quick_check` of a search candidate. `why` is 1 to 3 detailed reasons, the most severe first;
+`quick_check` of a search candidate, and in `raise` and `pin` for the verdict they leave (show that one:
+it is what a new `scan` would give). `why` is 1 to 3 detailed reasons, the most severe first;
 `categories` is up to 3 kinds of danger; `warning` names those kinds in a fixed frame; `plain` tells
 them in plain words (below). All of it is always shown, in the user's language, never shortened or
 softened, never dropping a kind of danger.
