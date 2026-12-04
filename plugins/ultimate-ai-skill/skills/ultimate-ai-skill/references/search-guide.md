@@ -173,7 +173,9 @@ In use:
 - Curated lists, as a reputation flag: ComposioHQ/awesome-claude-skills,
   hesreallyhim/awesome-claude-code, VoltAgent/awesome-agent-skills, travisvn/awesome-claude-skills,
   BehiSecc/awesome-claude-skills, zhuyansen/awesome-claude-video-skills.
-- When the main sources find few: claudepluginhub.com and the HOL registry.
+- When the main sources find few: claudepluginhub.com and the HOL registry. claudepluginhub.com is
+  also asked about every non-official candidate that is checked (its repository name), for what its
+  listing says about it.
 - The security audits on skills.sh, as a rating that can only raise risk.
 - Reviews: Habr (RSS search and comments), Hacker News, dev.to, GitHub issues.
 

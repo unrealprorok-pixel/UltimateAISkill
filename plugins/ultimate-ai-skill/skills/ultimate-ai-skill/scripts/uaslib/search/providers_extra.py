@@ -52,6 +52,10 @@ _SKILL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z", re.ASCII)
 _SOURCE_ID = re.compile(r"[a-z][a-z0-9_]{0,39}\Z", re.ASCII)
 _AUDITOR = re.compile(r"[a-z][a-z0-9_-]{0,19}\Z", re.ASCII)
 LOOKUP_WARNING = "third_party_lookup_failed"
+# The services asked about every non-official candidate that is checked (its repository and skill names), in
+# the order third_party_findings asks them; the README's privacy sentence names every enabled one (a test
+# holds it to this list).
+RATING_SOURCES = ("skills_sh_audit", "skillselion", "skillsllm", "claudepluginhub")
 
 
 # ---- SkillsMP ----------------------------------------------------------------------------------------
@@ -603,8 +607,10 @@ def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: 
             failed("skills_sh_audit", e)
 
     short = repo.split("/")[1]
-    for source, provider_cls in (("skillselion", Skillselion), ("skillsllm", SkillsLlm), ("claudepluginhub", ClaudePluginHub)):
-        if source not in enabled:
+    catalogs = {"skillselion": Skillselion, "skillsllm": SkillsLlm, "claudepluginhub": ClaudePluginHub}
+    for source in RATING_SOURCES:
+        provider_cls = catalogs.get(source)
+        if provider_cls is None or source not in enabled:
             continue
         try:
             for c in provider_cls(spec_by_id[source], http, None).search(short, 50):

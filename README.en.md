@@ -78,7 +78,7 @@ Source policy: only sites whose robots.txt and terms allow it are used. For skil
 ## Privacy
 
 - There is no telemetry. Nothing is sent to the project's authors, and nothing about your machine (its name, paths, what is installed) leaves it.
-- Your search queries are seen by the external catalogs and sites listed above: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to the services that rate or review them: GitHub, the skills.sh audit, Habr, Hacker News and dev.to.
+- Your search queries are seen by the external catalogs and sites listed above: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to every service enabled in `data/sources.json` that rates them, counts their installs or holds reviews of them: GitHub, skills.sh (its security audit and its skill pages with install counts), claudepluginhub, Habr, Hacker News and dev.to.
 - The GitHub token goes only to `api.github.com`, never to catalogs or file download servers.
 - `registry.npmjs.org` and `pypi.org` are asked only for the current version of a package.
 - The ledger and the quarantine are kept locally in `~/.ultimateaiskill/` (override the folder with `UAS_HOME`).
