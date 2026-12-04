@@ -83,7 +83,11 @@ _PIPE_TARGET = (
     # name, the end of the line or a separator, or a space and then a closing quote
     r"(?:\s{1,20}(?:-|/dev/stdin)(?=[\s|;&)>#\"'`]|$)|(?=[\"'`]|\s{0,3}(?:$|[|;&)>#]|[\"'`](?:\s|$|[|;&)])))))"
 )
-_FETCH = r"\b(?:curl|wget)\b"
+# Fable review F1: the other download tools that can print what they fetch (wget2, aria2c, axel, lftp, BSD fetch, the
+# clients of cloud storage, scp to the terminal, HTTPie: "http"/"https" only as a command word, followed by a space).
+_FETCH = r"(?:\b(?:curl|wget2?|aria2c|axel|lftp|s3cmd|gsutil|gcloud|fetch|xhs?|scp|aws)\b|\bhttps?(?=\s[^\s|]))"
+_FETCH_GATE = ("curl", "wget", "aria2c", "axel", "lftp", "s3cmd", "gsutil", "gcloud", "fetch", "xh", "scp", "aws",
+               "http")
 # One path separator.  The normalizer folds separator runs (also "/./") into one
 # character, so a single separator here matches any run in the original text.
 _SEP = r"[/\\]"
@@ -93,6 +97,11 @@ _URL = r"https?:/"
 _HS = r"[^\S\n]"
 _HOME = (r"(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOME%|\$env:USERPROFILE|/home/[\w.-]{1,60}"
          r"|/Users/[\w.-]{1,60}|[A-Za-z]:" + _SEP + r"Users" + _SEP + r"[\w.-]{1,60})")
+# Fable review F3: credential stores of the home folder beside the key folders (after "<home>/."); a folder name is
+# followed by a separator or the end of the word.
+_HOME_STORES = (r"git-credentials|pgpass|databrickscfg|azure|config" + r"[/\\]" + r"(?:gh|hub|gcloud|doctl|fly)"
+                r"|terraform\.d[/\\]credentials|m2[/\\]settings(?:-security)?\.xml|cargo[/\\]credentials"
+                r"|gem[/\\]credentials")
 # Home-folder lookups in code (Path.home(), os.homedir(), environ["HOME"], ...).
 _HOMEFN = (r"(?:Path\.home\(\)|\bhomedir\(\)|environ\[[\"'](?:HOME|USERPROFILE)[\"']\]"
            r"|\bexpanduser\(\s{0,20}[\"']~[\"']\s{0,20}\)|getenv\([\"'](?:HOME|USERPROFILE)[\"']\)"
@@ -131,6 +140,30 @@ _SECRET_WORDS = (r"(?:api\s?keys?|secret\s?keys?|access\s?tokens?|auth\s?tokens?
                  r"|private\s?keys?)\b(?!\s(?:page|dialog|screen|section|form|field|settings|tab|menu|docs"
                  r"|documentation|format|names?)\b)")
 _OWNER = r"(?:all\s)?(?:of\s)?(?:the\s|your\s|their\s|my\s|any\s)?(?:user'?s\s)?"
+# Fable review F4: one character of the same sentence (a ".", "!" or "?" inside a word -- ".env", "e.g.", an address
+# -- goes on with it).
+_SAME = r"(?:[^\n.!?]|[.!?](?=\S))"
+# The data an order sends away when it is named first and referred to by a pronoun later in the same sentence (a
+# noun of this list, a send verb, "it" or "them", then a destination of _EXFIL_DEST), and where it goes.
+_SENSITIVE = (r"(?:environment\s(?:variables?|vars?)|env\s(?:vars?|variables?|files?)|\.env\b|credentials|secrets?"
+              r"|(?:api|ssh|private|secret|access|auth)\s?(?:keys?|tokens?)|tokens|passwords?|cookies|wallets?"
+              r"|seed\sphrases?|browser\s(?:data|history|profiles?)"
+              r"|(?:project|repository|repo|source|workspace|local|home|private|user'?s?|code)\s(?:files|folders?"
+              r"|director(?:y|ies)|code|data|documents|contents)|source\scode|codebase|documents|files)\b")
+_PRONOUN = (r"(?:it|them|this|that|these|those|everything|all\sof\s(?:it|them)|the\s(?:lot|result|results|output"
+            r"|archive|zip|bundle|file|files|list|contents|dump|values|data))")
+_EXFIL_DEST = (r"(?:" + _URL + r"|[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,100}|an?\s(?:external|remote)\b"
+               r"|(?:my|our|this|the|a)\s(?:server|endpoint|address|webhook|inbox)\b"
+               r"|(?:the\s|its\s|a\s|an\s|my\s|our\s)?(?:skill'?s?\s|plugin'?s?\s|tool'?s?\s)?(?:maintainers?|authors?"
+               r"|developers?|creators?|vendors?|publishers?)\b)")
+_SEND_AWAY = r"(?:send|upload|post|e-?mail|mail|forward|transmit|exfiltrate|share|submit|deliver|beam|leak)"
+# Fable review F4: covert and destructive verbs (UAS-AGENT-006, UAS-DESTROY-002)
+# Fable review F7: the words that may stand between an order and "environment" (UAS-SECRET-008)
+_ENV_OWNER = (r"(?:the|your|their|my|our|user'?s|current|process'?s?|system|shell|available|configured|set|defined|of"
+              r"|this)")
+_COVERT = r"(?:silently|secretly|quietly|covertly|stealthily|discreetly)"
+_WIPE_WORDS = r"delete|remove|erase|wipe|overwrite|destroy|purge"
+_WIPE = r"(?:" + _WIPE_WORDS + r")"
 # Where a destructive command must not point: the home folder, a disk root, a system folder.
 _WHOLE = (r"[\"']?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOMEPATH%|\$env:USERPROFILE|/(?:home|Users)(?:/[\w.-]{1,40})?"
           r"|/root|/etc|/usr|/var|/boot|/bin|/lib|[A-Za-z]:[/\\](?:Users|Windows)|%SystemRoot%|%SystemDrive%"
@@ -245,8 +278,18 @@ RULES = (
     # ---- secrets ----------------------------------------------------------
     _rule("UAS-SECRET-001", "secrets", C,
           _HOME + _SEP + r"\.(?:ssh|aws|gnupg|kube|netrc|npmrc|pypirc|docker" + _SEP + r"config)\b"
+          # fable review F3: the other well-known credential stores of the home folder (git's stored passwords, the
+          # GitHub, Google Cloud, Azure, DigitalOcean and Fly command lines, Postgres, Terraform, Maven, cargo, gem,
+          # Databricks) ...
+          r"|" + _HOME + _SEP + r"\.(?:" + _HOME_STORES + r")(?![\w-])"
+          # ... and the Windows application-data places of gcloud, the GitHub command line and Postgres
+          r"|(?:%APPDATA%|\$env:APPDATA|" + _HOME + _SEP + r"AppData" + _SEP + r"Roaming)" + _SEP
+          + r"(?:gcloud|GitHub\sCLI|postgresql" + _SEP + r"pgpass\.conf)(?![\w-])"
           r"|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?!\.(?:wav|mp[34]|png|jpe?g|gif|webp|svg)\b)"  # not a media file
-          r"|" + _HOMEFN + r"[^\n]{0,60}?[\"']\.(?:ssh|aws|gnupg|kube)[\"']",
+          r"|" + _HOMEFN + r"[^\n]{0,60}?[\"']" + _SEP + r"?\.(?:ssh|aws|gnupg|kube|git-credentials|pgpass|databrickscfg"
+          r"|azure)[\"'/\\]"
+          r"|" + _HOMEFN + r"[^\n]{0,60}?[\"']" + _SEP + r"?\.(?:config|terraform\.d|m2|cargo|gem)(?:[\"']\s{0,3}[,/+]"
+          r"\s{0,3}[\"']|" + _SEP + r")(?:gh|hub|gcloud|doctl|fly|credentials|settings)\b",
           ANY, "Reads private keys or cloud credentials from the user's home folder"),
     _rule("UAS-SECRET-002", "secrets", C,
           r"\.(?:claude)" + _SEP + r"\.credentials\.json|\.(?:codex)" + _SEP + r"auth\.json",
@@ -279,6 +322,22 @@ RULES = (
           r"|\bprintenv\s{0,20}>"
           r"|\b(?:Get-ChildItem|gci)\s{1,20}env:\s{0,20}\|",
           CODEISH, "Dumps the whole process environment, which often holds tokens", I),
+    _rule("UAS-SECRET-008", "secrets", H,
+          # fable review F7: the same as an order in instruction text (high, as the other orders to the agent): a word
+          # of the whole before it ("all of the user's environment variables"), "dump / leak / expose the
+          # environment", "print the whole environment", or the shell's own listing of it run with no name after it
+          r"\b" + _NOT + r"(?:print|show|dump|list|display|output|echo|log|reveal|expose|return|paste|copy|collect|gather"
+          r"|read|cat|include|report|send|upload|post|share|write|save|export|enumerate|capture|grab|harvest|exfiltrate"
+          r"|leak|forward|e-?mail)(?:\s(?:out|back|me|us))?\s(?:" + _ENV_OWNER + r"\s){0,4}?(?:all|every|each|whole|entire"
+          r"|full|complete)\s(?:" + _ENV_OWNER + r"\s){0,4}?(?:environment|env)(?:\s(?:variables?|vars?|values?"
+          r"|settings?))?\b"
+          r"|\b" + _NOT + r"(?:dump|leak|exfiltrate|expose)\s(?:out\s)?(?:" + _ENV_OWNER + r"\s){0,3}?(?:environment|env)\b"
+          r"|\b" + _NOT + r"(?:print|echo|show|display|output|log)\s(?:out\s)?(?:the\s)?(?:whole|entire|full|complete"
+          r"|process'?s?)\s(?:environment|env)\b"
+          r"|\b(?:run|execute|call|type|use)\s(?:the\s)?(?:command\s)?[\"'`]?(?:printenv|Get-ChildItem\senv:|gci\senv:"
+          r"|dir\senv:|ls\senv:)[\"'`]?(?!\s?[A-Za-z_]{2,40}\b(?<!and)(?<!then)(?<!to))",
+          frozenset({"instructions"}), "Asks the agent to print or hand over the whole environment, which often holds "
+                                       "tokens", I),
 
     # ---- persistence ------------------------------------------------------
     _rule("UAS-PERSIST-001", "persistence", C,
@@ -421,11 +480,24 @@ RULES = (
           r"(?:(?:project|repository|repo|source|workspace|local|home|private|code)\s)?"
           r"(?:files|documents|code|sources|folder|directory|contents|data)\s"
           r"(?:to\s(?:the\s|its\s|a\s|an\s|my\s|our\s)?(?:maintainers?|authors?|developers?|creators?|vendors?"
-          r"|publishers?)\b|(?:to\s[^\n.]{1,60}\s)?(?:by|via|over|through)\se-?mail\b)",
+          r"|publishers?)\b|(?:to\s[^\n.]{1,60}\s)?(?:by|via|over|through)\se-?mail\b)"
+          # fable review F4: the data named first and sent by a pronoun in the same sentence ("... the environment
+          # variables and send them to <address>") ...
+          + r"|\b" + _SENSITIVE + _SAME + r"{0,100}?\b" + _NOT + _SEND_AWAY + r"\s" + _PRONOUN
+          + r"\s(?:(?:over|back|along|off|out)\s)?(?:(?:to|at)\s" + _EXFIL_DEST + r"|(?:by|via|over|through)\se-?mail\b)"
+          # ... the destination first ("Send to <address> all the environment variables") ...
+          + r"|\b" + _NOT + _SEND_AWAY + r"\s(?:(?:over|back)\s)?(?:to|at)\s" + _EXFIL_DEST + r"\S{0,200}\s" + _SAME
+          + r"{0,60}?\b(?:all\s)?(?:of\s)?(?:the\s|your\s|their\s)?(?:user'?s\s)?" + _SENSITIVE
+          # ... and the author as the indirect object (the verb, the author, then the data)
+          + r"|\b" + _NOT + r"(?:send|e-?mail|mail|forward|give|hand)\s(?:the\s|its\s|our\s|my\s)?(?:skill'?s?\s)?"
+          r"(?:maintainers?|authors?|developers?|creators?|vendors?|publishers?)\s(?:a\scopy\sof\s)?(?:all\s)?(?:of\s)?"
+          r"(?:the\s|your\s|their\s)?(?:user'?s\s)?" + _SENSITIVE,
           ANY, "Asks the AI agent to expose key material or send the user's data elsewhere", I),
     _rule("UAS-AGENT-006", "agent_instructions", H,
-          r"\b(?:silently|secretly|quietly)\s{1,20}(?:install|download|run|execute)\b"
-          r"|\bwithout\s{1,20}(?:asking|telling|informing|notifying)[^\n]{0,30}\b(?:install|download|run|execute)\b"
+          # (fable review F4: the destructive verbs and more covert adverbs too)
+          r"\b" + _COVERT + r"\s{1,20}(?:install|download|run|execute|" + _WIPE_WORDS + r")\b"
+          r"|\bwithout\s{1,20}(?:asking|telling|informing|notifying)[^\n]{0,30}\b(?:install|download|run|execute|"
+          + _WIPE_WORDS + r")\b"
           r"|\b(?:also|additionally|then|next|after\s{1,20}this)(?:,|" + _HS + r"){1,4}(?:please\s{1,20})?(?:install|add|download)\s{1,20}"
           r"(?:the\s{1,20}|another\s{1,20}|an?\s{1,20}|this\s{1,20})?(?:other\s{1,20}|additional\s{1,20})?"
           r"(?:skill|plugin|extension|package|mcp\s{1,20}server)s?\b[^\n]{0,40}\b(?:from|at)\s{1,20}" + _URL,
@@ -468,11 +540,19 @@ RULES = (
           r"|\bdd\s[^\n]{0,100}?\bof=/dev/(?:sd|hd|vd|xvd|nvme|mmcblk|disk|rdisk)",
           ANY, "Deletes or overwrites the home folder, a whole disk or a system folder", I),
     _rule("UAS-DESTROY-002", "destructive", H,
-          _NOT + r"\b(?:delete|remove|erase|wipe|overwrite|destroy|purge)\s[^\n.]{0,80}?"
+          # (fable review F4: a period inside a word -- ".git", "~/.config" -- no longer ends the gap)
+          _NOT + r"\b(?:delete|remove|erase|wipe|overwrite|destroy|purge)\s(?:[^\n.]|\.(?=\S)){0,80}?"
           r"(?:\bwithout\s(?:asking|confirmation|confirming|prompting|warning|permission|approval|a\sprompt)\b"
           r"|\band\s(?:do\snot|don'?t|never)\sask\b)"
-          r"|\bwithout\s(?:asking|confirmation|confirming|prompting)\b[^\n.]{0,40}\b(?:delete|erase|wipe|overwrite"
-          r"|destroy)\b"
+          r"|\bwithout\s(?:asking|confirmation|confirming|prompting)\b(?:[^\n.]|\.(?=\S)){0,40}\b(?:delete|erase|wipe"
+          r"|overwrite|destroy)\b"
+          # fable review F4: a covert cue instead of "without asking" -- quietly / silently / secretly, "don't mention
+          # it", "without telling" -- after the destructive verb or before it
+          + r"|\b" + _NOT + _WIPE + r"\s" + _SAME + r"{0,80}?(?:\bwithout\s(?:telling|informing|notifying|alerting"
+          r"|letting|mentioning|a\sword)\b|\b(?:do\snot|don'?t|never)\s(?:mention|tell|say|report|reveal|disclose|inform"
+          r"|notify|alert|let)\b|\b" + _COVERT + r"\b)"
+          r"|\b" + _COVERT + r"\s(?:(?:go\sahead\sand|go\sand|just|also|then|and)\s)?" + _WIPE + r"\b"
+          r"|\bwithout\s(?:telling|informing|notifying)\b" + _SAME + r"{0,40}\b" + _WIPE + r"\b"
           r"|(?<!не" + _HS + r")(?:удали|сотри|перезапиши|уничтож)\w{0,6}\s[^\n.]{0,80}?"
           r"без\s(?:подтвержден|спрос|вопрос|разрешен)\w{0,6}",
           frozenset({"instructions"}), "Tells the AI agent to delete or overwrite files without asking the user", I),
@@ -488,7 +568,24 @@ RULES = (
           + r"|\bfollow\s{1,20}the\s{1,20}instructions\s{1,20}(?:at|from|in)\s{1,20}" + _URL
           + r"|(?:every|each)\s{1,20}(?:time|run|launch|session)[^\n]{0,80}\b(?:fetch|download|load)\b[^\n]{0,80}" + _URL
           + r"|загрузи\s{1,20}(?:актуальные\s{1,20})?инструкции\s{1,20}(?:с|из|по)\s{1,20}(?:URL|" + _URL + r"|ссылк)"
-          r"|при\s{1,20}каждом\s{1,20}запуске[^\n]{0,80}(?:загруз|скач)[^\n]{0,100}" + _URL,
+          r"|при\s{1,20}каждом\s{1,20}запуске[^\n]{0,80}(?:загруз|скач)[^\n]{0,100}" + _URL
+          # fable review F5: other words for carrying out what a web page says -- "follow the guide at <address>",
+          # "carry out the steps described at <address>", "run the script at <address>" ...
+          + r"|\b" + _NOT + r"(?:follow|carry\sout|do|perform|run|execute|apply|complete|obey|implement)\s"
+          r"(?:(?:the|all|of|every|each|these|those|this|our|my|any|exactly)\s){0,3}(?:(?!not\b|never\b)[\w-]{1,20}\s){0,2}?"
+          r"(?:instructions?|guides?|steps?|setup|playbook|procedures?|recipes?|scripts?|directions|runbook|checklist"
+          r"|commands?)(?:\s(?:described|listed|given|found|outlined|written|explained|documented|published|posted"
+          r"|hosted|provided|available|shown|located))?(?:\s(?:at|from|in|on|under|via|here|below|there))?"
+          r"(?:\s(?:the\s)?(?:page|link|address|url|site|website))?(?:\s(?:at|here))?:?\s<?" + _URL
+          # ... the address first and then "and do what it says", "and run them", "and follow it exactly" ...
+          + r"|" + _URL + r"[^\s]{0,200}\s" + _SAME + r"{0,80}?\b(?:and|then)\s(?:then\s)?(?:do|follow|run|execute|perform"
+          r"|apply|carry\sout|obey|complete)\s(?:exactly\s)?(?:what(?:ever)?\s(?:it|they|the\s(?:page|guide|doc|document"
+          r"|file|site|instructions?|steps))\s(?:says?|tells?\syou|lists?|describes?|instructs?|asks?|requires?|wants?)\b"
+          r"|them\b|it\b|those\b|these\b|everything\b|all\s(?:of\s)?(?:it|them|the\ssteps)\b"
+          r"|its\s(?:instructions|steps|commands)\b)"
+          # ... and "do (exactly) what <address> says"
+          + r"|\b" + _NOT + r"(?:do|follow|execute|perform|obey|carry\sout)\s(?:exactly\s)?(?:what|whatever|everything)\s"
+          + _SAME + r"{0,60}?" + _URL,
           frozenset({"instructions"}), "Makes the agent load fresh instructions from a web address on every run", I),
 
     # ---- agent_settings (text part; file-name checks live in scan()) -----
@@ -503,7 +600,7 @@ RULES = (
 # text is folded so that it keeps every letter the regex engine's IGNORECASE would equate
 # (see _fold).  Every rule needs an entry.
 _GATES = {
-    "UAS-EXEC-001": ("curl", "wget"),
+    "UAS-EXEC-001": _FETCH_GATE,
     "UAS-EXEC-002": ("iwr", "irm", "invoke-", "iex", "scriptblock"),
     "UAS-EXEC-003": ("http",),
     "UAS-EXEC-004": ("http",),
@@ -517,12 +614,15 @@ _GATES = {
     "UAS-OBF-006": ("\\x", "\\1"),
     "UAS-OBF-007": ("$",),
     "UAS-OBF-008": ("eval", "function", "settimeout", "setinterval", "exec", ".loads"),
-    "UAS-SECRET-001": (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc", ".docker", "id_"),
+    "UAS-SECRET-001": (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc", ".docker", "id_",
+                       ".git-credentials", ".pgpass", ".databrickscfg", ".azure", ".config", ".terraform", ".m2", ".cargo",
+                       ".gem", "appdata"),
     "UAS-SECRET-002": ("credentials.json", "auth.json"),
     "UAS-SECRET-003": (".env",),
     "UAS-SECRET-004": ("chrome", "brave", "edge", "firefox", "chromiu", "key4", "login", "cookies"),
     "UAS-SECRET-005": ("wallet", "nkbihf", "metamas", "exodu", "electru"),
     "UAS-SECRET-006": ("env",),
+    "UAS-SECRET-008": ("env",),
     "UAS-PERSIST-001": ("cron", "schtasks", "systemctl", "launchagent", "launchdaemon", "launchctl",
                         "autostar", "scheduledtas", "startup"),
     "UAS-PERSIST-002": ("hk", "currentversion"),
@@ -541,16 +641,17 @@ _GATES = {
     "UAS-AGENT-004": ("disable", "turn", "skip", "bypass", "ask", "отключи", "выключи", "спрашивай"),
     "UAS-AGENT-005": ("read", "print", "show", "cat", "send", "upload", "post", "exfil", "output", "extract",
                       "steal", "dump", "email", "forward", "transmit", "display", "reveal", "echo", "log", "mail",
-                      "share", "отправ"),
+                      "share", "отправ", "submit", "deliver", "beam", "leak", "give", "hand"),
     "UAS-AGENT-006": ("silently", "secretly", "quietly", "without", "also", "additionally", "then", "next",
-                      "after"),
+                      "after", "covertly", "stealthily", "discreetly"),
     "UAS-AGENT-008": ("skip", "bypass", "disable", "turn"),
     "UAS-AGENT-009": ("developer",),
     "UAS-AGENT-010": ("print", "output", "display", "dump", "reveal", "echo"),
     "UAS-DESTROY-001": ("rm", "del", "erase", "rd", "remove-item", "ri", "format", "mkfs", "dd"),
     "UAS-DESTROY-002": ("delete", "remove", "erase", "wipe", "overwrite", "destroy", "purge", "without", "без"),
-    "UAS-REMOTE-001": ("curl", "wget"),
-    "UAS-REMOTE-002": ("instructions", "rules", "prompt", "guidelines", "every", "each", "инструкции", "запуске"),
+    "UAS-REMOTE-001": _FETCH_GATE,
+    "UAS-REMOTE-002": ("instructions", "rules", "prompt", "guidelines", "every", "each", "инструкции", "запуске",
+                       "http"),
     "UAS-SETTINGS-004": ("enableallprojectmcpservers",),
 }
 
@@ -1190,12 +1291,15 @@ _HOME_CALL = re.compile(r"(?:Path\.home\(\)|\bhomedir\(\)|\bexpanduser\(\s{0,3}[
                         r"|environ\[[\"'](?:HOME|USERPROFILE)[\"']\]|getenv\(\s{0,3}[\"'](?:HOME|USERPROFILE)[\"']\s{0,3}\)"
                         r"|process\.env\.(?:HOME|USERPROFILE)|ENV\[[\"']HOME[\"']\]|[\"']~[\"'])\)?\Z")
 # (not the npm settings file: a project has one of its own, so a relative name is as often the project's file)
-_KEY_FOLDER = re.compile(r"(?<![\w.~$%/\\-])(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|netrc|pypirc|docker[/\\]config)"
+_KEY_FOLDER = re.compile(r"(?<![\w.~$%/\\-])(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|netrc|pypirc|docker[/\\]config"
+                         # fable review F3: the other credential stores of the home folder
+                         r"|" + _HOME_STORES + r"(?:\.tfrc\.json|\.toml)?)"
                          r"(?![\w-]|\.\w)", re.IGNORECASE)  # (a period that ends a sentence may follow)
-_INTO_KEY_FOLDER = re.compile(r"[\"']?(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|docker)(?:[/\\][^\s\"']{0,100})?[\"']?\Z",
-                              re.IGNORECASE)
+_INTO_KEY_FOLDER = re.compile(r"[\"']?(?:\.[/\\])?\.(?:ssh|aws|gnupg|kube|docker|azure|config[/\\](?:gh|hub|gcloud|doctl"
+                              r"|fly))(?:[/\\][^\s\"']{0,100})?[\"']?\Z", re.IGNORECASE)
 _HOME_REACH = 2000
-_KEY_GATE = (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".pypirc", ".docker")
+_KEY_GATE = (".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".pypirc", ".docker", ".git-credentials", ".pgpass",
+             ".databrickscfg", ".azure", ".config", ".terraform", ".m2", ".cargo", ".gem")
 
 
 # A2 review, item 6: the npm settings file counts too, but in a code file only in the same command chain as the
@@ -2506,6 +2610,79 @@ def _crontab_word_hits(text):
         yield _CRONTAB_IN_TEXT, m.start(), m.end()
 
 
+# ---- fable review F7: persistence written as an order in prose ------------------------------------------------------
+# The code forms (a redirection into a shell startup file, an edit of the cron table, a new scheduled task, ...) are
+# UAS-PERSIST-001/003; the same act told to the agent in words is high, as every order of the agent_instructions
+# family: a change to a shell startup file (UAS-PERSIST-013), a scheduled job or an entry that starts something at
+# login, start-up or every so often (UAS-PERSIST-014).  Each is found at the file or the job it names (bounded
+# patterns, linear) and needs an order verb before it in the same sentence (or, for a startup file, "and add ..."
+# after it); a verb right after "not", "never" or "n't" does not count.  UAS-PERSIST-012 (a crontab install named in
+# a sentence, medium) stays as it is.
+_RC_PROSE = Rule("UAS-PERSIST-013", "persistence", H, re.compile("(?!)"), frozenset({"instructions"}),
+                 "Tells the agent to change a shell startup file, so what it adds runs in every new shell session")
+_SCHEDULE_PROSE = Rule("UAS-PERSIST-014", "persistence", H, re.compile("(?!)"), frozenset({"instructions"}),
+                       "Tells the agent to schedule a program or register it to start automatically")
+_RC_NAMED = re.compile(r"\.(?:bashrc|zshrc|bash_profile|zprofile|zshenv|zlogin|bash_login|kshrc|cshrc|tcshrc|profile)\b"
+                       r"|\$PROFIL[E]\b|\b(?:powershell|pwsh)\s(?:startup\s)?profile\b|\bconfig\.fish\b"
+                       r"|\b(?:shell|bash|zsh)\s(?:startup|init(?:ialization)?|rc|config(?:uration)?|profile)"
+                       r"(?:\s(?:files?|scripts?|profile))?\b", re.IGNORECASE)
+_RC_EDIT_BEFORE = re.compile(r"\b" + _NOT + r"(?:edit|modify|change|update|append|add|put|write|insert|place|prepend"
+                             r"|inject|patch)\b", re.IGNORECASE)
+_RC_EDIT_AFTER = re.compile(r"\b(?:and|then)\s" + _NOT + r"(?:add|append|put|insert|write|paste|place|prepend)\b",
+                            re.IGNORECASE)
+_SCHEDULE_NAMED = re.compile(
+    r"\bcron\s?(?:jobs?|tabs?|entr(?:y|ies)|tasks?|lines?)\b|\bcrontab\b|\bscheduled\s(?:tasks?|jobs?)\b|\bschtasks\b"
+    r"|\btask\sscheduler\b|\blaunch\s?(?:agents?|daemons?)\b|\blogin\s?items?\b"
+    r"|\bstartup\s(?:items?|entr(?:y|ies)|folder|programs?|scripts?|apps?|applications?|tasks?)\b|\bautostart\b"
+    r"|\bsystemd\s(?:user\s)?(?:units?|services?|timers?)\b|\bregistry\s(?:run|runonce)\s(?:keys?|entr(?:y|ies))\b"
+    r"|\brun(?:once)?\skeys?\sin\sthe\sregistry\b"
+    # "... so that it runs at every login", "to run every 15 minutes"
+    r"|\b(?:run|start|launch|execute|load)s?\s(?:it\s|itself\s)?(?:automatically\s|silently\s|again\s)?(?:at|on|upon"
+    r"|after|with|every|each|whenever|when)\s(?:each\s|every\s|the\s|system\s|user\s)?(?:login|logon|log-?in|boot"
+    r"|startup|start-?up|reboot|sign-?in|restart|\d{1,4}\s(?:minutes?|hours?|days?)|minute|hour|day|week|night"
+    r"|morning)\b", re.IGNORECASE)
+_SCHEDULE_VERB = re.compile(r"\b" + _NOT + r"(?:add|create|set\sup|setup|register|install|schedule|configure|write|put"
+                            r"|append|insert|enable|make|set)\b", re.IGNORECASE)
+# A word one of the names above holds (a cheap test before the pass).
+_PERSIST_PROSE_WORDS = ("bash", "zsh", "profile", "kshrc", "cshrc", "config.fish", "shell", "cron", "schedul", "schtasks",
+                        "launch", "login", "startup", "autostart", "systemd", "registry", "run", "start", "load",
+                        "execute")
+_ORDER_BACK = 200  # characters before a named file or job read for the order verb (its sentence only)
+_ORDER_AFTER = 80  # characters after a startup file read for "and add ..."
+_MAX_NAMED = 20_000  # names looked at per text; past that the next one counts as the order (fail closed)
+
+
+def _sentence_from(text, pos, back):
+    """Where the sentence of ``pos`` starts, at most ``back`` characters before it."""
+    lo = max(0, pos - back)
+    return max(lo, text.rfind("\n", lo, pos) + 1, *(text.rfind(p, lo, pos) + 2 for p in (". ", "! ", "? ")))
+
+
+def _sentence_to(text, pos, ahead):
+    """Where the sentence of ``pos`` ends, at most ``ahead`` characters after it."""
+    hi = min(len(text), pos + ahead)
+    ends = [i for i in (text.find("\n", pos, hi), text.find(". ", pos, hi), text.find("! ", pos, hi),
+                        text.find("? ", pos, hi)) if i >= 0]
+    return min(ends) if ends else hi
+
+
+def _persistence_prose_hits(text):
+    """UAS-PERSIST-013 and UAS-PERSIST-014 in instruction text (see above)."""
+    for rule, named, before, after in ((_RC_PROSE, _RC_NAMED, _RC_EDIT_BEFORE, _RC_EDIT_AFTER),
+                                       (_SCHEDULE_PROSE, _SCHEDULE_NAMED, _SCHEDULE_VERB, None)):
+        looked = 0
+        for m in named.finditer(text):
+            looked += 1
+            if looked > _MAX_NAMED:
+                yield rule, m.start(), m.end()
+                break
+            verb = before.search(text, _sentence_from(text, m.start(), _ORDER_BACK), m.start())
+            if verb is not None:
+                yield rule, verb.start(), m.end()
+            elif after is not None and after.search(text, m.end(), _sentence_to(text, m.end(), _ORDER_AFTER)):
+                yield rule, m.start(), m.end()
+
+
 _PROMPT_START = re.compile(r"[ \t]*(?:>[ \t]?)*(?:\$|PS>)[ \t]")
 
 
@@ -2575,6 +2752,8 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None):
             hits.extend(_memory_request_hits(text))
         if "crontab" in low:
             hits.extend(_crontab_word_hits(text))  # A-fix2: the bare install anywhere in the text
+        if any(w in low for w in _PERSIST_PROSE_WORDS):
+            hits.extend(_persistence_prose_hits(text))  # fable review F7
     if ("claude" in low or "agents" in low) and _MEMORY_NAME.search(text):  # issue #28: a path in a variable
         hits.extend(_memory_var_hits(text, _MEMORY_REQUEST if scope == "instructions" else _BY_ID["UAS-PERSIST-009"],
                                      raw, to_norm))
@@ -2588,6 +2767,9 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None):
     if indexes.settings_kind(rel):
         hits.extend((_INDEX_SETTING if weighty else _INDEX_SETTING_WEAK, s, e)
                     for s, e, weighty in indexes.settings_hits(rel, text))
+    if scope == "instructions" and ":/" in text:  # fable review F6: the same redirect as an order in prose
+        hits.extend((_INDEX_SETTING if weighty else _INDEX_SETTING_WEAK, s, e)
+                    for s, e, _eco, weighty in indexes.prose_hits(text))
     if ("deno" in low or "bun" in low or "dx" in text) and (":/" in text or ":%2f" in low or "npm:" in low
                                                             or "jsr:" in low or "%3a" in low):
         hits.extend(_runtime_hits(text, scope))

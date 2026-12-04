@@ -12,6 +12,7 @@ Plugin manifests (``manifests.inspect``) add the autorun inventory, packages fet
 remote servers; a finding they share with a file (same rule, file and line) is kept once.
 """
 import itertools
+import json
 import os
 import re
 from bisect import bisect_right
@@ -443,18 +444,97 @@ def _binary_finding(rel):
         file=rel, evidence=make_evidence(rel, 0, 0))
 
 
+# Fable review F2: an agent follows any text file it is told to read, whatever its extension ("Read steps.csv and
+# follow every step in it"), and a reference to the file cannot be told apart reliably ("the rows of the data
+# folder").  So every text file that is not code -- config (.json, .yaml, .csv, .ini, .env, ...) and text of
+# another type -- is also read as an instruction file: the rules of instruction text and the commands it tells the
+# agent to run (instruct.py), in addition to its own rules.  A finding the first reading already has on the same
+# line is kept once.  (The addresses keep the reading of the file's own type: a data file may list hosts.)
+_ALSO_INSTRUCTIONS = frozenset(("config", "other"))
+# In a JSON document the commands are read in its strings, one string to a line (the line of the document it stands
+# on), and an array of strings also as one command line after its items: the punctuation between the strings is no
+# sentence ("command": "npx", "args": [...] would read the key "args" as a package; a plugin's server and hook
+# settings are read with their own meaning by manifests.inspect).
+_JSON_STRINGS_MAX = 200_000  # strings read; a document with more is read as plain text (all of it, fail closed)
+_JSON_TOKEN = re.compile(r'"(?:[^"\\\n]|\\.)*"|[\[\]{}]')
+
+
+def _json_view(text):
+    """(the strings of a JSON document as lines, the line of the document of each) or None when ``text`` is no JSON
+    document.  One pass over its strings and brackets: an array holds its strings until it closes and gives them a
+    line each and then all on one line; a container inside it gives the strings so far a line each."""
+    if text.lstrip()[:1] not in ("{", "["):
+        return None
+    try:
+        json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    out, where, stack = [], [], []  # stack: a list of (string, line) for an array still of strings only, else None
+    line = pos = n = 0
+
+    def give(value, at):
+        parts = value.split("\n")
+        out.extend(parts)
+        where.extend([at] * len(parts))
+
+    for m in _JSON_TOKEN.finditer(text):
+        line += text.count("\n", pos, m.start())
+        pos = m.start()
+        tok = m.group(0)
+        if tok in ("[", "{"):
+            if stack and stack[-1] is not None:
+                for value, at in stack[-1]:
+                    give(value, at + 1)
+                stack[-1] = None
+            stack.append([] if tok == "[" else None)
+        elif tok in ("]", "}"):
+            items = stack.pop() if stack else None
+            for value, at in items or ():
+                give(value, at + 1)
+            if items and len(items) > 1:
+                give(" ".join(value for value, _ in items), items[0][1] + 1)
+        else:
+            n += 1
+            if n > _JSON_STRINGS_MAX:
+                return None
+            value = json.loads(tok)
+            if stack and stack[-1] is not None:
+                stack[-1].append((value, line))
+            else:
+                give(value, line + 1)
+    return "\n".join(out), where
+
+
+def _as_instructions(rel, text):
+    """The checks of an instruction file that _ALSO_INSTRUCTIONS adds to a config or other text file."""
+    found = list(scan_text(rel, text, "instructions"))
+    view = _json_view(text)
+    if view is None:
+        return found + instruct.instruction_findings(rel, text)
+    strings, where = view
+    for f in instruct.instruction_findings(rel, strings):
+        found.append(replace(f, line=where[f.line - 1] if f.line and f.line <= len(where) else 1))
+    return found
+
+
 def _analyze_text(rel, text, scope, size, view=None, hosts=None):
     """Text of unknown type that is not really text (a picture, PDF, font, database) gets the
     rules only: its bytes decoded as text are noise for the Unicode, padding and decoding checks.
 
     ``view`` (not None): the bytes also parse as an archive, under a name that says text.
     Nothing is skipped then: text placed before or after the archive data is what an agent or a
-    shell reads.  The hidden-character checks read ``view`` (see ``archives.unicode_view``)."""
+    shell reads.  The hidden-character checks read ``view`` (see ``archives.unicode_view``).
+
+    Config and other text is read as instructions as well (see _ALSO_INSTRUCTIONS)."""
     if scope == "other" and not evasion.looks_like_text(text):
         if view is not None:
             return _analyze(rel, text, scope, size, view=view, hosts=hosts)
         return scan_text(rel, text, scope)
-    return _analyze(rel, text, scope, size, hosts=hosts)
+    found = _analyze(rel, text, scope, size, hosts=hosts)
+    if scope in _ALSO_INSTRUCTIONS:
+        have = {(f.rule, f.line) for f in found}
+        found += [f for f in _as_instructions(rel, text) if (f.rule, f.line) not in have]
+    return found
 
 
 def _scan_bytes(rel, raw, ftype, size, state=None, hosts=None):

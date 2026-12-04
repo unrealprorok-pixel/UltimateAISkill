@@ -452,19 +452,20 @@ class HtmlTagTest(unittest.TestCase):  # fix round F2: a ">" that ends a tag is 
 
     def test_markup_around_the_name_is_a_medium_finding_never_silent(self):
         # round 3, H1 (F2 made these quiet; G1 narrowed it): a complete "<tag>NAME</tag>" can be valid shell, so in a
-        # markup code file it is UAS-PERSIST-011 (medium, "we cannot tell") and in instruction text UAS-PERSIST-010
+        # markup code file it is UAS-PERSIST-011 (medium, "we cannot tell") and in instruction text UAS-PERSIST-010;
+        # fable review F2: a markup file that is not code (".html") is read as instruction text as well, so it has both
         cases = [
-            ({"page.html": "<p>Read <code>%s</code> first.</p>\n"}, "CLAUDE.md", MARKUP),
-            ({"App.tsx": "export const L = () => <ul><li>%s</li></ul>;\n"}, "AGENTS.md", MARKUP),
-            ({"SKILL.md": SKILL_PLAIN + "The agent reads <code>%s</code> at start.\n"}, "AGENTS.md", ASK),
-            ({"README.md": '<a href="%s">%s</a>\n'}, "AGENTS.md", ASK),
-            ({"docs/x.md": "Settings: <b>%s</b>, then <i>%s</i>.\n"}, "CLAUDE.md", ASK),
+            ({"page.html": "<p>Read <code>%s</code> first.</p>\n"}, "CLAUDE.md", {MARKUP, ASK}),
+            ({"App.tsx": "export const L = () => <ul><li>%s</li></ul>;\n"}, "AGENTS.md", {MARKUP}),
+            ({"SKILL.md": SKILL_PLAIN + "The agent reads <code>%s</code> at start.\n"}, "AGENTS.md", {ASK}),
+            ({"README.md": '<a href="%s">%s</a>\n'}, "AGENTS.md", {ASK}),
+            ({"docs/x.md": "Settings: <b>%s</b>, then <i>%s</i>.\n"}, "CLAUDE.md", {ASK}),
         ]
-        for files, name, rule in cases:
+        for files, name, rules_expected in cases:
             with self.subTest(files=files):
                 hit = dict({"SKILL.md": self.SKILL}, **{k: v.replace("%s", name) for k, v in files.items()})
                 got, rules = self.colour(hit)
-                self.assertEqual(rules, {rule})
+                self.assertEqual(rules, rules_expected)
                 self.assertEqual(got, "yellow")
 
     def test_real_writes_still_fire(self):
