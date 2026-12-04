@@ -2,9 +2,10 @@
 
 Only two folders of the UltimateAISkill home are ever touched: ``quarantine`` and ``cache``.  The
 journal of installs (installed.json), the installed copies (the local marketplace and the app
-folders) and the daily request budget are never removed.  An install copies the checked files out of
-the quarantine and nothing reads the quarantine afterwards; still, a quarantine that a journal entry
-points into is kept (and so is every quarantine when the journal cannot be read).
+folders), the daily request budget and a skills.sh stop mark still in force are never removed (the
+skills.sh cache keeps only that mark).  An install copies the checked files out of the quarantine and
+nothing reads the quarantine afterwards; still, a quarantine that a journal entry points into is kept
+(and so is every quarantine when the journal cannot be read).
 
 No link or junction is followed: sizes are counted and folders removed through ``safefs``, so a link
 inside a quarantine is removed as a link and what it points to is left alone.  A ``quarantine`` or
@@ -14,6 +15,7 @@ import json
 import math
 import os
 import stat
+import tempfile
 import time
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
@@ -112,6 +114,32 @@ def _remove(path) -> None:
             os.unlink(path)
 
 
+def _stop_mark(entry, clock) -> "bytes | None":
+    """The skills.sh cache reduced to its stop mark, when that mark is still in force (skills.sh refused a page:
+    no skill page is read until it runs out); None for any other file, a link, or no mark in force."""
+    from .search import providers_skills_sh
+    if entry.name != providers_skills_sh.CACHE_NAME or safefs.is_link(entry.path):
+        return None
+    if not entry.is_file(follow_symlinks=False):
+        return None
+    return providers_skills_sh.stop_mark_only(Path(entry.path), clock)
+
+
+def _rewrite(path, data: bytes) -> None:
+    """Replace the file ``path`` with ``data`` atomically (a temporary file next to it, then a replace)."""
+    fd, tmp = tempfile.mkstemp(prefix=".clean-", suffix=".tmp", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        safefs.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def _entries(folder: Path) -> list:
     try:
         with os.scandir(folder) as it:
@@ -187,13 +215,26 @@ def clean(*, quarantines=None, older_than=None, cache=False, dry_run=False, ledg
             if limit is not None and _mtime(entry.path) > limit:
                 continue
             item = {"kind": "cache", "name": entry.name, "bytes": tree_size(entry.path)}
+            mark = _stop_mark(entry, now)
+            if mark is not None:  # the answers go, the site's "stop" stays until it runs out
+                if not dry_run:
+                    try:
+                        _rewrite(entry.path, mark)
+                    except OSError as e:
+                        errors.append({"kind": "cache", "id": entry.name,
+                                       "message": "%s: %s" % (type(e).__name__, e.strerror or e)})
+                        continue
+                size += max(0, item["bytes"] - len(mark))
+                kept.append({"kind": "cache", "name": entry.name, "reason": "it holds the skills.sh stop mark, "
+                             "kept until it runs out; only its cached answers are removed"})
+                continue
             before = len(removed)
             take(item, entry.path)
             if len(removed) > before:
                 removed.pop()
                 files += 1
                 size += item["bytes"]
-        if files:
+        if files or size:
             removed.append({"kind": "cache", "files": files, "bytes": size})
 
     return {"dry_run": bool(dry_run), "removed": removed, "kept": kept, "errors": errors,

@@ -143,6 +143,52 @@ class CleanTest(unittest.TestCase):
         self.assertGreater(out["bytes_freed"], 1000)
         self.assert_untouched(before, "installed.json", "marketplace/", "quarantine/")
 
+    def skills_sh_cache(self, blocked_until):
+        """The skills.sh cache with answers and the time until which skill pages must not be read."""
+        doc = {"v": 1, "blocked_until": blocked_until,
+               "entries": {"acme/xl/xl": {"d": "Reads Excel files." * 20, "dt": time.time(), "i": 30, "it": time.time()}}}
+        path = self.home / "cache" / "skills_sh_descriptions.json"
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        return path
+
+    def stop_mark_in_force(self):
+        import sys
+        from unittest import mock
+        from tests.helpers import SCRIPTS
+        sys.path.insert(0, str(SCRIPTS))
+        from uaslib.search import providers_skills_sh as ps
+        with mock.patch.dict(os.environ, {"UAS_HOME": str(self.home)}):
+            return ps.DescriptionCache().pages_blocked()
+
+    def test_cache_keeps_a_skills_sh_stop_mark_that_is_still_in_force(self):
+        # review F7: skills.sh refused a page, so no skill page is read for a day; clean --cache keeps that
+        path = self.skills_sh_cache(time.time() + 3600)
+        size = path.stat().st_size
+        self.assertTrue(self.stop_mark_in_force())
+        code, out = self.run_clean("--cache", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(path.stat().st_size, size)  # a dry run writes nothing
+        code, out = self.run_clean("--cache")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["errors"], [])
+        self.assertTrue(self.stop_mark_in_force())
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(doc["entries"], {})  # the cached answers are gone
+        self.assertGreater(doc["blocked_until"], time.time())
+        self.assertEqual(sorted(os.listdir(self.home / "cache")),
+                         ["skills_sh_descriptions.json", "skillsmp_budget.json"])
+        self.assertIn({"kind": "cache", "name": "skills_sh_descriptions.json", "reason": (
+            "it holds the skills.sh stop mark, kept until it runs out; only its cached answers are removed")}, out["kept"])
+        self.assertGreater(out["bytes_freed"], 1000)
+
+    def test_cache_removes_a_stop_mark_that_ran_out(self):
+        path = self.skills_sh_cache(time.time() - 60)
+        self.assertFalse(self.stop_mark_in_force())
+        code, out = self.run_clean("--cache")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(path.exists())
+        self.assertEqual(out["kept"], [])
+
     def test_cache_with_older_than(self):
         code, out = self.run_clean("--cache", "--older-than", "7")
         self.assertEqual(code, 0, out)
