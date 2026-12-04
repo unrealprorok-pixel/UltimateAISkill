@@ -229,10 +229,10 @@ the app asks the user for permission once more.
 
 The mark in the list is the quick check (`quick_check.mark` of a search candidate, `mark` of `meta`):
 it looks at the file list and manifests, not at the code, so 🟢 there is **not** a verdict, and
-anything non-official is always fetched and scanned before it is installed. Only the top N get a
-quick check: `--quick-check` (0 by default for a plain search, 10 for a category), capped at 12
-without a GitHub token and 30 with one; other services' ratings only for the first 10. A candidate
-with `quick_check: null` has no mark: say "not checked yet" and never present it as clean.
+anything non-official is always fetched and scanned before it is installed. The top N shown get a quick
+check (`--quick-check`: 0 by default for a plain search, 10 for a category; hidden ones ranked above them
+are checked on the way), at most 12 checks without a GitHub token and 30 with one; other services' ratings
+only for the first 10. `quick_check: null` is no mark: say "not checked yet", never present it as clean.
 
 ## Scenario B: check this
 
@@ -419,9 +419,9 @@ stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was
 
 Without a token GitHub allows 60 API requests an hour and 10 searches a minute. A search sends 3
 GitHub searches per phrase, for the first 3 phrases without a token (6 with one); a category search
-9 (15 with a token); each quick check about 4 API requests. The first time a result carries
-`github_rate_limited`, `github_queries_capped` or `quick_check_capped`, give the GitHub limit message of
-the verdict guide once per session: results may be incomplete without a token; the tool picks up a
+9 (15 with a token); each quick check about 4 API requests. On the first `github_rate_limited`,
+`github_queries_capped`, `quick_check_capped` or `quick_check_unfinished`, give the GitHub limit message
+of the verdict guide once per session: results may be incomplete without a token; the tool picks up a
 token by itself from `GITHUB_TOKEN` or `GH_TOKEN`, or from a signed-in GitHub CLI (`gh auth login`);
 after setting a variable, start the app again from a shell that has it; the token is sent only to
 api.github.com. Never ask for the token in the chat; otherwise wait (the limit resets within the

@@ -347,33 +347,53 @@ def _check_result(result) -> dict | None:
     return out
 
 
-def _quick_checks(ranked, count, fn, warnings) -> None:
-    for c in ranked[:count]:
-        try:
-            result = fn(c)
-        except RateLimited:  # no more requests: the rest keep quick_check None
-            if not any(w["code"] == "github_rate_limited" for w in warnings):
-                warnings.append(_warning("github_rate_limited", RATE_LIMIT_HINT))
-            return
-        except Exception as e:
-            warnings.append(_warning("quick_check_failed", "The quick check failed: %s" % _describe(e), repo=c.repo))
-            continue
-        c.quick_check = _check_result(result)
-        if c.quick_check is None:
-            warnings.append(_warning("quick_check_failed", "The quick check gave no usable result", repo=c.repo))
-            continue
-        c.about = about.clean(result.get("about"))  # R48: the candidate's own words, cleaned again
-        repo = result.get("repo") if isinstance(result.get("repo"), dict) else {}
-        stars = count_or_none(repo.get("stars"))
-        if c.stars is None and stars is not None:  # R49: the stars of its own repository, read by the quick check
-            c.stars = stars
+def _check_one(c, fn, warnings) -> bool:
+    """Quick-check one candidate; False when GitHub has no more requests (then nothing more is asked)."""
+    try:
+        result = fn(c)
+    except RateLimited:  # no more requests: the rest keep quick_check None
+        if not any(w["code"] == "github_rate_limited" for w in warnings):
+            warnings.append(_warning("github_rate_limited", RATE_LIMIT_HINT))
+        return False
+    except Exception as e:
+        warnings.append(_warning("quick_check_failed", "The quick check failed: %s" % _describe(e), repo=c.repo))
+        return True
+    c.quick_check = _check_result(result)
+    if c.quick_check is None:
+        warnings.append(_warning("quick_check_failed", "The quick check gave no usable result", repo=c.repo))
+        return True
+    c.about = about.clean(result.get("about"))  # R48: the candidate's own words, cleaned again
+    repo = result.get("repo") if isinstance(result.get("repo"), dict) else {}
+    stars = count_or_none(repo.get("stars"))
+    if c.stars is None and stars is not None:  # R49: the stars of its own repository, read by the quick check
+        c.stars = stars
+    return True
+
+
+def _quick_checks(ranked, count, fn, warnings, *, budget=None, shown=None) -> tuple[set, bool]:
+    """Quick-check ``ranked`` in order until ``count`` of the checked ones stay in the list (``shown(c)``, read
+    after its check: the floor and hiding red ones can drop it) or ``budget`` checks were made (default
+    ``count``). Returns (ids of the candidates tried, whether a rate limit stopped the checks)."""
+    budget = count if budget is None else budget
+    tried, kept = set(), 0
+    for c in ranked:
+        if kept >= count or len(tried) >= budget:
+            break
+        if not _check_one(c, fn, warnings):
+            return tried, True
+        tried.add(id(c))
+        if shown is None or shown(c):
+            kept += 1
+    return tried, False
 
 
 def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_check: int = 0,
                quick_check_fn=None, extra_providers=(), hide_red: bool = False,
                now: datetime | None = None, official_list=None,
-               curated: dict[str, list[str]] | None = None, floor: bool = True) -> SearchResult:
-    """Ask the providers in order, merge, rank, run the quick check on the top ``quick_check``.
+               curated: dict[str, list[str]] | None = None, floor: bool = True,
+               quick_check_budget: int | None = None) -> SearchResult:
+    """Ask the providers in order, merge, rank, run the quick check on the top ``quick_check`` that are shown
+    (at most ``quick_check_budget`` checks; see ``finish``).
 
     ``extra_providers`` are asked only when the main ones found fewer than 5 distinct candidates.
     ``hide_red`` drops candidates whose quick check is red and counts them in ``hidden_red``.
@@ -400,7 +420,8 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
     _mark_official(merged, official_list)
     _apply_curated(merged, curated)
     return finish(merged, now=now, limit=limit, quick_check=quick_check, quick_check_fn=quick_check_fn,
-                  hide_red=hide_red, missing=missing, warnings=warnings, floor=floor)
+                  hide_red=hide_red, missing=missing, warnings=warnings, floor=floor,
+                  quick_check_budget=quick_check_budget)
 
 
 def _red(c: Candidate) -> bool:
@@ -408,20 +429,29 @@ def _red(c: Candidate) -> bool:
 
 
 def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: int = 0, quick_check_fn=None,
-           hide_red: bool = False, missing=None, warnings=None, floor: bool = True) -> SearchResult:
-    """Rank merged candidates, run the quick check on the top ``quick_check``, apply the popularity floor,
-    hide the red ones (when asked) and cut to ``limit``. The tail of ``run_search``; the category search
-    calls it on the merge of several runs (and its single runs with ``floor=False``).
+           hide_red: bool = False, missing=None, warnings=None, floor: bool = True,
+           quick_check_budget: int | None = None) -> SearchResult:
+    """Rank merged candidates, quick-check them so that the first ``quick_check`` shown carry a mark, apply the
+    popularity floor, hide the red ones (when asked) and cut to ``limit``. The tail of ``run_search``; the
+    category search calls it on the merge of several runs (and its single runs with ``floor=False``).
 
     The floor (R49/R50, ``popularity``): only proven candidates stay in the list.  The quick checks go to
     the proven and the unknown ones only, in rank order, and settle the unknown ones; the rest (not proven,
     or still unknown) are counted in ``hidden_unproven`` and the first MAX_UNPROVEN, ranked, are listed in
-    ``unproven``."""
+    ``unproven``.  An unknown one that turns out unproven, or a red one that is hidden, does not use up a
+    place: the checks go on in rank order until ``quick_check`` of the checked ones stay in the list, at most
+    ``quick_check_budget`` checks in all (default ``quick_check``: GitHub's request limit is the caller's).
+    When the budget ran out first, ``quick_check_unfinished`` says how many of the first shown have no mark."""
     warnings = warnings if warnings is not None else []
     ranked = rank(merged, now)
+    tried, stopped = None, False
     if quick_check_fn is not None and quick_check > 0:
         eligible = [c for c in ranked if popularity.of_candidate(c) is not False] if floor else ranked
-        _quick_checks(eligible, quick_check, quick_check_fn, warnings)
+
+        def shown(c):
+            return (not floor or popularity.of_candidate(c) is True) and not (hide_red and _red(c))
+        tried, stopped = _quick_checks(eligible, quick_check, quick_check_fn, warnings, budget=quick_check_budget,
+                                       shown=shown)
     unproven: list[Candidate] = []
     if floor:
         shown = []
@@ -433,4 +463,13 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
         kept, kept_unproven = [c for c in ranked if not _red(c)], [c for c in unproven if not _red(c)]
         hidden = len(ranked) - len(kept) + len(unproven) - len(kept_unproven)
         ranked, unproven = kept, kept_unproven
-    return SearchResult(ranked[:limit], list(missing or []), warnings, hidden, len(unproven), unproven[:MAX_UNPROVEN])
+    shown_list = ranked[:limit]
+    if tried is not None and not stopped:  # a rate limit has its own warning
+        left = [c for c in shown_list[:quick_check] if id(c) not in tried]
+        if left:
+            warnings.append(_warning("quick_check_unfinished", (
+                "%d of the first %d shown candidates have no quick check: the checks that GitHub's request limit "
+                "allows went to candidates ranked above them that are hidden (below the popularity floor or red). "
+                "Say they are not checked yet, or run meta on the ones you show" % (len(left),
+                                                                                   min(quick_check, len(shown_list))))))
+    return SearchResult(shown_list, list(missing or []), warnings, hidden, len(unproven), unproven[:MAX_UNPROVEN])

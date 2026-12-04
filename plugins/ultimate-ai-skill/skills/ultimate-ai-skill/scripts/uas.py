@@ -283,11 +283,11 @@ def cmd_search(args) -> None:
             sub, main, github_providers=[p for p in main if p.id == "github"],
             marketplace_providers=finder.build_providers(specs, http, gh, tiers={"marketplace"}),
             extra_providers=extra, limit=args.limit, quick_check=count, quick_check_fn=check if count else None,
-            hide_red=hide_red, official_list=lst, curated=curated)
-    else:
+            hide_red=hide_red, official_list=lst, curated=curated, quick_check_budget=cap)
+    else:  # the cap bounds every quick check, also those of hidden candidates ranked above the shown ones
         result = finder.run_search(queries, main, limit=args.limit, quick_check=count,
                                    quick_check_fn=check if count else None, extra_providers=extra,
-                                   hide_red=hide_red, official_list=lst, curated=curated)
+                                   hide_red=hide_red, official_list=lst, curated=curated, quick_check_budget=cap)
     result.warnings.extend(curated_warnings)
     if count < min(quick_requested, args.limit):  # only the budget cap is worth a warning
         result.warnings.append({"code": "quick_check_capped", "message": (
@@ -595,7 +595,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--category", default=None, metavar="ID", help="search a subcategory (id or name, e.g. video.shorts)")
     search.add_argument("--show-red", action="store_true", help="with --category: keep candidates whose quick check is red")
     search.add_argument("--quick-check", type=int, default=None, metavar="N",
-                        help="quick check of the top N (default 0; 10 with --category)")
+                        help="quick check of the first N shown (default 0; 10 with --category)")
     search.add_argument("--limit", type=int, default=10)
     search.add_argument("--hide-red", action="store_true", help="drop candidates whose quick check is red")
     search.set_defaults(func=cmd_search)

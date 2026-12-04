@@ -456,7 +456,7 @@ other folder is no longer used.
 
 ## GitHub limit message
 
-Once per session, on the first `github_rate_limited` or `quick_check_capped`:
+Once per session, on the first `github_rate_limited`, `quick_check_capped` or `quick_check_unfinished`:
 
 - RU: «Без токена GitHub даёт 60 запросов в час, поэтому результаты могут быть неполными. Чтобы
   снять ограничение, войдите через `gh auth login` (сработает сразу) или задайте переменную
@@ -552,6 +552,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 |---|---|
 | `github_rate_limited` | GitHub's limit ran out during the search or reviews: results may be partial. GitHub limit message, once. |
 | `quick_check_capped` | Only the first N candidates got a quick check; the rest have no mark. Say "not checked yet"; GitHub limit message, once. |
+| `quick_check_unfinished` | Some of the first shown candidates have no mark: the checks GitHub's limit allows went to hidden candidates ranked above them (below the popularity floor, or red). Say "not checked yet" for those, or run `meta` on each one you show; GitHub limit message, once. |
 | `quick_check_failed` | That candidate has no mark. Run `meta` on it if the user is interested. |
 | `source_partial` | A source answered only in part. Mention it with the missing sources line. |
 | `source_failed` | A source (or a curated list) did not answer. Mention it with the missing sources line. |

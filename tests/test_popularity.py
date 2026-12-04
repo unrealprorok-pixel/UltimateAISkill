@@ -147,6 +147,65 @@ class SearchFloorTest(unittest.TestCase):
         self.assertEqual(res.hidden_red, 1)
         self.assertEqual([c.repo for c in res.candidates], ["a/ok"])
 
+    # review F2: the quick checks must end up on the candidates that are shown
+    def floor_case(self):
+        """10 name matches whose own stars are unknown (they turn out unproven: 1 star) ranked before 10 proven
+        keyword matches: the reviewer's scenario."""
+        name = [{"query": "excel", "field": "name"}]
+        keywords = [{"query": "excel", "field": "keywords"}]
+        return ([cand("newbie%d/excel-%d" % (i, i), matched=name) for i in range(10)]
+                + [cand("known%d/sheet-%d" % (i, i), installs=500 + i, matched=keywords) for i in range(10)])
+
+    def checker(self, seen, mark="green", stars=1):
+        def fn(c):
+            seen.append(c.repo)
+            return {"mark": mark(c) if callable(mark) else mark, "reason": "ok", "repo": {"stars": stars}}
+        return fn
+
+    def test_checks_go_on_until_the_shown_ones_carry_a_mark(self):
+        seen = []
+        res = finish(self.floor_case(), now=NOW, limit=10, quick_check=10, quick_check_fn=self.checker(seen),
+                     hide_red=True, quick_check_budget=30)
+        self.assertEqual(len(res.candidates), 10)
+        self.assertTrue(all(c.repo.startswith("known") for c in res.candidates))
+        self.assertTrue(all(c.quick_check is not None for c in res.candidates), [c.repo for c in res.candidates])
+        self.assertEqual(len(seen), 20)  # the 10 unknown ones first (rank order), then the 10 shown
+        self.assertEqual(res.hidden_unproven, 10)
+        self.assertEqual([w["code"] for w in res.warnings], [])
+
+    def test_the_budget_still_caps_them_and_a_warning_says_so(self):
+        seen = []
+        res = finish(self.floor_case(), now=NOW, limit=10, quick_check=10, quick_check_fn=self.checker(seen),
+                     hide_red=True, quick_check_budget=12)
+        self.assertEqual(len(seen), 12)
+        self.assertEqual(sum(c.quick_check is not None for c in res.candidates), 2)
+        (w,) = [w for w in res.warnings if w["code"] == "quick_check_unfinished"]
+        self.assertIn("8 of the first 10", w["message"])
+
+    def test_five_shown_need_no_more_than_their_own_checks_past_the_hidden(self):
+        seen = []
+        res = finish(self.floor_case(), now=NOW, limit=10, quick_check=5, quick_check_fn=self.checker(seen),
+                     quick_check_budget=30)
+        self.assertEqual(len(seen), 15)  # the 10 unknown ones ranked above, then the first 5 shown
+        self.assertEqual([c.quick_check is not None for c in res.candidates], [True] * 5 + [False] * 5)
+        self.assertEqual(res.warnings, [])
+
+    def test_a_hidden_red_one_is_replaced_by_the_next(self):
+        seen = []
+        cands = [cand("a/p%d" % i, installs=100 - i) for i in range(4)]
+        res = finish(cands, now=NOW, limit=10, quick_check=2, hide_red=True, quick_check_budget=12,
+                     quick_check_fn=self.checker(seen, mark=lambda c: "red" if c.repo == "a/p0" else "green"))
+        self.assertEqual(seen, ["a/p0", "a/p1", "a/p2"])
+        self.assertEqual([(c.repo, c.quick_check is not None) for c in res.candidates],
+                         [("a/p1", True), ("a/p2", True), ("a/p3", False)])
+        self.assertEqual(res.hidden_red, 1)
+
+    def test_without_a_budget_the_count_is_the_budget(self):
+        seen = []
+        res = finish(self.floor_case(), now=NOW, limit=10, quick_check=10, quick_check_fn=self.checker(seen))
+        self.assertEqual(len(seen), 10)
+        self.assertIn("quick_check_unfinished", [w["code"] for w in res.warnings])
+
     def test_without_the_floor_nothing_is_hidden(self):
         res = finish([cand("a/unknown")], now=NOW, limit=10, floor=False)
         self.assertEqual([c.repo for c in res.candidates], ["a/unknown"])
@@ -180,6 +239,28 @@ class CliShapeTest(unittest.TestCase):
         self.assertEqual(out["hidden_unproven"], 1)
         self.assertEqual([c["repo"] for c in out["unproven"]], ["a/new"])
         self.assertEqual(set(out["unproven"][0]), set(out["candidates"][0]))  # the same fields
+
+    def test_quick_check_5_marks_the_5_shown_within_the_cap(self):
+        # review F2, through the CLI: the cap without a token is 12 quick checks
+        cli = load_cli()
+        name, keywords = [{"query": "x", "field": "name"}], [{"query": "x", "field": "keywords"}]
+        cands = ([cand("newbie%d/excel-%d" % (i, i), matched=name) for i in range(6)]
+                 + [cand("known%d/sheet-%d" % (i, i), installs=500 + i, matched=keywords) for i in range(10)])
+        calls = []
+
+        def fake(target, gh, **kw):
+            calls.append(target.repo.full)
+            return {"mark": "green", "reason": "ok", "repo": {"stars": 1}}
+        with mock.patch.object(cli.finder, "build_providers",
+                               side_effect=lambda specs, http, gh, tiers: [Fake(cands)] if "main" in tiers else []), \
+                mock.patch.object(cli, "curated_repos", return_value={}), \
+                mock.patch.object(cli.quick, "quick_check", fake), \
+                mock.patch.object(cli, "_official_index", return_value={}):
+            code, out = run_cli_inproc(cli, ["search", "x", "--quick-check", "5"], gh=GitHub(FakeHttp({})))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(calls), 11)  # 6 hidden ones ranked above, then the 5 shown
+        self.assertTrue(all(c["quick_check"] for c in out["candidates"][:5]))
+        self.assertEqual(out["warnings"], [])
 
 
 class MetaProvenTest(unittest.TestCase):
