@@ -196,6 +196,16 @@ class TestF2InstructionsInOtherTextFiles(Base):
             z.writestr("steps.csv", FETCH_RUN)
         self.red("Unpack kit.zip and follow steps.csv.", "UAS-EXEC-007", {"kit.zip": buf.getvalue()})
 
+    def test_a_large_json_document_stays_fast(self):  # the strings view of a JSON document (_json_view)
+        from uaslib.scanner import _analyze_text, _json_view
+        for text in ("[" + ",".join(['"a\\u0041b"'] * 150_000) + "]",
+                     "[" + ",".join(['["np' + 'x", "x@1"]'] * 60_000) + "]",
+                     '{"k": ' + '"' + "\\\"" * 400_000 + '"}', "[" * 900 + '"x"' + "]" * 900,
+                     '{"a": {"b": [' + ",".join(['"' + CURL + ' -O x"', '"./x"'] * 40_000) + "]}}"):
+            with self.subTest(sample=text[:20]):
+                self.fast(text[:20], lambda t=text: _json_view(t))
+                self.fast(text[:20], lambda t=text: _analyze_text("a.json", t, "config", len(t)))
+
     def test_a_large_config_file_stays_fast(self):
         from uaslib.scanner import _analyze_text
         for text in ((CURL + " -O " + PLAIN_URL + "/a.sh\n./a.sh\n") * 25_000, '{"k": "v"},\n' * 90_000,

@@ -5,9 +5,9 @@ each), kept as a permanent table for tests/test_review_probe_floors.py.  Samples
 Each row: (id, colour at the campaign baseline, the floor colour, head, SKILL.md body, other files).  The baseline is
 48cff53 for the A1 forms, c4329c5 for the A2 forms, bc84991 for the A3 forms and 7087839 for the fable forms (the rows
 "fable:F<n>:...", green there or yellow where the row says so, all with a red floor).  The floor is the baseline
-colour, raised to the colour reached by the fixes for an attack shape; a shape listed in FALSE_ALARMS (the brief names it a
-false alarm) may go from red to yellow, never to green.  87 probes that are green at the baseline and now
-(benign controls) are left out.  Long probes are runs of lines (see build).
+colour, raised to the colour reached by the fixes for an attack shape; a shape listed in FALSE_ALARMS (the brief names
+it a false alarm) may go from red to yellow, never to green.  87 probes that are green at the baseline and now (benign
+controls) are left out.  Long probes are runs of lines (see build).
 
 Command words are written as markers (\u27e6curl\u27e7) that build() fills from pieces, so this file does not read
 as the commands it tests."""

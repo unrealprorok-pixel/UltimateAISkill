@@ -1,5 +1,6 @@
 """A-fix2, A-fix3: the reviewers' attack probes stay caught.  tests/review_probes.py holds the table (every probe of the
-A1, A2, A3, A1-fix, A2-fix and A-fix2 reviews that is not green, and the A3 near-copy names) and says how its floors
+A1, A2, A3, A1-fix, A2-fix and A-fix2 reviews that is not green, the samples of the fable review and a few variants of
+each, green or yellow at their baseline and all with a red floor, and the A3 near-copy names) and says how its floors
 were set.
 
 Every row is scanned as a skill and must come out at least at its floor colour: never green, and red where the floor is
