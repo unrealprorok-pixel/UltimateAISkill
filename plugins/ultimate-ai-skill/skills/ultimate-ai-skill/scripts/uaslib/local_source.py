@@ -6,8 +6,10 @@ permission prompt. ``fetch`` therefore refuses a local folder (``local_folder_re
 * it is the user's home folder, a folder above it, or the root of a file system;
 * it is, lies inside, or holds a well-known place of keys, passwords, tokens or browser profiles
   (``SECRET_PLACES``; the dot folders of keys and cloud credentials are the scanner's own list);
-* nothing in it is a skill, a plugin or a marketplace: no SKILL.md, plugin manifest or marketplace file among
-  the files the copy would take (links not followed, at most ``Limits.max_files`` files, in the copy's order).
+* nothing in it is a skill, a plugin or a marketplace: no SKILL.md, plugin manifest or marketplace file within
+  ``MAX_LEVEL`` folder levels of it (the folder itself is level 0; ``plugins/<plugin>/skills/<skill>/SKILL.md``,
+  the deepest layout of a collection, is level 4). Looked for level by level, links not followed, at most
+  ``Limits.max_files`` entries.
 
 The folder and the places are compared as written and with every link resolved, so a link or junction to a
 private place is refused as well. Links to GitHub are not concerned.
@@ -15,6 +17,7 @@ private place is refused as well. Links to GitHub are not concerned.
 import os
 from pathlib import Path
 
+from . import safefs
 from .paths import user_home
 from .quarantine import Limits
 from .scanner.rules import _KEY_GATE  # the dot folders of keys and cloud credentials that the scanner knows
@@ -42,9 +45,12 @@ SECRET_PLACES = tuple(("home", (name,)) for name in _KEY_GATE) + (
     ("roaming", ("Microsoft", "Credentials")), ("local", ("Microsoft", "Credentials")),
     ("roaming", ("Microsoft", "Protect")), ("roaming", ("Microsoft", "Vault")), ("local", ("Microsoft", "Vault")),
 )
-# A skill, a plugin or a marketplace: SKILL.md anywhere, or one of these files (relative, lower case).
-_MARKERS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".claude-plugin/marketplace.json",
-            ".agents/plugins/marketplace.json")
+# A skill, a plugin or a marketplace: one of these files (lower case) in the folder of the skill, plugin or
+# marketplace, which must sit at most MAX_LEVEL folders below the folder that is fetched.
+_MARKERS = (("skill.md",), (".claude-plugin", "plugin.json"), (".codex-plugin", "plugin.json"),
+            (".claude-plugin", "marketplace.json"), (".agents", "plugins", "marketplace.json"))
+MAX_LEVEL = 4
+_DEEPEST = MAX_LEVEL + max(len(m) for m in _MARKERS) - 1  # the deepest folder whose files are looked at
 _GIVE_ITS_FOLDER = "it is not copied for a check. Give the folder of the skill or plugin itself"
 
 
@@ -93,23 +99,37 @@ def _places():
             yield root.joinpath(*segments)
 
 
-def _holds_a_candidate(root: Path, max_files: int) -> bool:
-    """A SKILL.md, plugin manifest or marketplace file among the first ``max_files`` files that the copy takes
-    (os.walk in sorted order, links not followed)."""
-    files = 0
-    for cur, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if not os.path.islink(os.path.join(cur, d)))
-        rel = Path(cur).relative_to(root).as_posix().lower()
-        for name in sorted(filenames):
-            if os.path.islink(os.path.join(cur, name)):
+def _is_marker(folders: tuple, name: str) -> bool:
+    """The file ``name`` in the folder ``folders`` (below the fetched one) marks a skill, plugin or marketplace
+    whose own folder is within MAX_LEVEL levels."""
+    path = folders + (name,)
+    return any(len(path) >= len(m) and path[-len(m):] == m and len(path) - len(m) <= MAX_LEVEL for m in _MARKERS)
+
+
+def _holds_a_candidate(root: Path, max_entries: int) -> bool:
+    """A SKILL.md, plugin manifest or marketplace file within MAX_LEVEL levels of ``root``: looked for level by
+    level (the shallow ones first), links and junctions never followed, at most ``max_entries`` entries."""
+    level, seen = [(str(root), ())], 0
+    while level:
+        deeper = []
+        for folder, folders in level:
+            try:
+                with os.scandir(folder) as it:
+                    entries = sorted(it, key=lambda e: e.name)
+            except OSError:
                 continue
-            files += 1
-            if files > max_files:
-                return False
-            low = name.lower()
-            path = low if rel == "." else rel + "/" + low
-            if low == "skill.md" or any(path == m or path.endswith("/" + m) for m in _MARKERS):
-                return True
+            for e in entries:
+                seen += 1
+                if seen > max_entries:
+                    return False
+                if safefs.is_link(e.path):
+                    continue
+                if e.is_dir(follow_symlinks=False):
+                    if len(folders) < _DEEPEST:
+                        deeper.append((e.path, folders + (e.name.lower(),)))
+                elif e.is_file(follow_symlinks=False) and _is_marker(folders, e.name.lower()):
+                    return True
+        level = deeper
     return False
 
 
@@ -127,5 +147,5 @@ def refusal(folder, *, max_files: int = Limits().max_files) -> "str | None":
                     "profiles: %s" % (place, _GIVE_ITS_FOLDER))
     if not _holds_a_candidate(Path(folder), max_files):
         return ("Nothing in this folder is a skill, a plugin or a marketplace (no SKILL.md, plugin manifest or "
-                "marketplace file): %s" % _GIVE_ITS_FOLDER)
+                "marketplace file within %d folder levels): %s" % (MAX_LEVEL, _GIVE_ITS_FOLDER))
     return None

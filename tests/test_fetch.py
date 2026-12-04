@@ -663,6 +663,33 @@ class LocalFolderTest(unittest.TestCase):
         self.make_tree(self.tmp / "docs", {"README.md": "# docs\n", "a/b/c.md": "text\n"})
         self.assert_refused(self.tmp / "docs", "no SKILL.md")
 
+    def test_a_marker_deeper_than_four_levels_does_not_count(self):
+        # the folder itself is level 0; plugins/x/skills/y/SKILL.md (level 4) is the deepest layout that counts
+        skill = "---\nname: s\ndescription: d\n---\nx\n"
+        big = {"README.md": "# my files\n", "notes/2026/todo.txt": "x\n", "photos/a.txt": "x\n"}
+        big.update({"archive/%d/item.txt" % i: "x\n" for i in range(40)})
+        deep = dict(big, **{"work/a/b/c/d/SKILL.md": skill,  # level 5
+                            "work/a/b/c/d/.claude-plugin/plugin.json": '{"name": "p"}',
+                            "old/a/b/c/d/e/.agents/plugins/marketplace.json": '{"plugins": []}'})
+        self.assert_refused(self.make_tree(self.tmp / "big", deep), "no SKILL.md")
+        for name, rel in (("skill-4", "plugins/x/skills/y/SKILL.md"),
+                          ("plugin-4", "a/b/c/d/.claude-plugin/plugin.json"),
+                          ("codex-4", "a/b/c/d/.codex-plugin/plugin.json"),
+                          ("market-4", "a/b/c/d/.agents/plugins/marketplace.json")):
+            with self.subTest(name=name):
+                code, out = self.fetch(self.make_tree(self.tmp / name, dict(big, **{rel: skill})))
+                self.assertEqual(code, 0, out)
+
+    def test_this_repository_and_its_plugin_and_skill_folders_qualify(self):
+        from unittest import mock
+        from tests.helpers import ROOT, SKILL_DIR
+        sys.path.insert(0, str(SCRIPTS))
+        from uaslib import local_source
+        with mock.patch.dict(os.environ, self.env):  # checked without copying the repository
+            for folder in (ROOT, ROOT / "plugins" / "ultimate-ai-skill", SKILL_DIR):
+                with self.subTest(folder=folder):
+                    self.assertIsNone(local_source.refusal(folder))
+
     def test_real_skill_plugin_and_marketplace_folders_still_fetch(self):
         skill = "---\nname: s\ndescription: d\n---\nx\n"
         cases = {
