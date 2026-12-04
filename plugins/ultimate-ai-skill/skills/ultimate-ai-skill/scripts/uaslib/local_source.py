@@ -20,7 +20,8 @@ Otherwise the folder, its parents, the home folders, their parents and the place
 identity (device and file number, with links resolved), so another spelling of the same folder (letter case,
 a short 8.3 name, a firmlink, a link or junction) is the same folder; the paths are compared as text as well,
 for places that do not exist. Everything the copy would visit inside the folder is compared by identity too
-(a bind mount or a hard link of a private place inside it). Links to GitHub are not concerned.
+(a bind mount or a hard link of a private place inside it); a clone's ``.git`` folder is not copied
+(``quarantine.is_vcs_folder``), so it is neither walked nor counted. Links to GitHub are not concerned.
 
 Both walks stop after ``Limits.max_files`` entries; a folder they could not look through to the end is too big
 to check here and is refused: never "nothing found" from a search that was cut short.
@@ -30,7 +31,7 @@ from pathlib import Path
 
 from . import safefs
 from .paths import user_home
-from .quarantine import Limits
+from .quarantine import Limits, is_vcs_folder
 from .scanner.rules import _KEY_GATE  # the dot folders of keys and cloud credentials that the scanner knows
 
 # (base, segments). Bases: "home" the home folder; "config" its .config folder (or XDG_CONFIG_HOME); "roaming"
@@ -181,7 +182,8 @@ def _is_marker(folders: tuple, name: str) -> bool:
 def _inside(root: Path, ids, watched: dict, max_entries: int) -> tuple:
     """(the watched place found among the entries the copy would visit inside ``root``, or None; whether the
     walk stopped after ``max_entries`` entries). ``watched`` maps file identities to their places. Links and
-    junctions are not followed, as the copy does not follow them; nothing is skipped."""
+    junctions are not followed, as the copy does not follow them; a ``.git`` folder, which the copy leaves out,
+    is not entered or counted; nothing else is skipped."""
     stack, seen = [str(root)], 0
     while stack:
         try:
@@ -190,11 +192,16 @@ def _inside(root: Path, ids, watched: dict, max_entries: int) -> tuple:
         except OSError:
             continue
         for e in entries:
+            if safefs.is_link(e.path):
+                seen += 1
+                if seen > max_entries:
+                    return None, True
+                continue
+            if is_vcs_folder(e.name) and e.is_dir(follow_symlinks=False):
+                continue  # not copied (quarantine.copy_local), so not checked or counted
             seen += 1
             if seen > max_entries:
                 return None, True
-            if safefs.is_link(e.path):
-                continue
             place = watched.get(ids.of(e.path))
             if place is not None:
                 return place, False

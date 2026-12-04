@@ -822,6 +822,24 @@ class LocalFolderTest(unittest.TestCase):
             self.skipTest("hard links are not available here")
         self.assert_refused(skill, "keys, passwords, tokens or browser profiles")
 
+    def test_a_clone_s_git_folder_is_neither_copied_nor_counted(self):
+        # a download from GitHub never holds .git; a local clone's .git (history, maybe a token in its remote
+        # address) is left out of the copy, so the checks do not count it either
+        files = {".git/objects/%02d/o%02d" % (i, j): "" for i in range(10) for j in range(3)}
+        files.update({".git/config": "[remote]\n", "SKILL.md": "---\nname: s\ndescription: d\n---\nx\n"})
+        clone = self.make_tree(self.tmp / "clone", files)
+        with self.subTest("counted"):
+            sys.path.insert(0, str(SCRIPTS))
+            from unittest import mock
+            from uaslib import local_source
+            with mock.patch.dict(os.environ, self.env):
+                self.assertIsNone(local_source.refusal(clone, max_files=20))  # 33 entries under .git
+        code, out = self.fetch(clone)
+        self.assertEqual((code, out.get("kind"), out.get("rejected")), (0, "skill", []), out)
+        copied = Path(out["files_dir"])
+        self.assertTrue((copied / "SKILL.md").is_file())
+        self.assertFalse((copied / ".git").exists())
+
     def test_this_repository_and_its_plugin_and_skill_folders_qualify(self):
         from unittest import mock
         from tests.helpers import ROOT, SKILL_DIR

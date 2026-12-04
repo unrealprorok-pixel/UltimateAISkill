@@ -247,6 +247,12 @@ def _is_link(path: str, st) -> bool:
     return bool(getattr(st, "st_file_attributes", 0) & _REPARSE_POINT)
 
 
+def is_vcs_folder(name: str) -> bool:
+    """A clone's ``.git`` folder (any letter case). The local copy leaves it out, as a GitHub download has none:
+    what is not copied is neither scanned nor installed."""
+    return name.lower() == ".git"
+
+
 def copy_local(src: Path, dest: Path, *, limits: Limits = Limits()) -> list:
     src = Path(src)
     dest = Path(dest)
@@ -262,7 +268,10 @@ def copy_local(src: Path, dest: Path, *, limits: Limits = Limits()) -> list:
         for d in sorted(dirnames):
             rel = (rel_root / d).as_posix()
             st = os.lstat(os.path.join(root, d))
-            why = "link" if _is_link(d, st) else path_problem(rel, budget=budget)
+            is_link = _is_link(d, st)
+            if not is_link and is_vcs_folder(d):
+                continue  # a clone's history: a download from GitHub never holds it, so neither does the copy
+            why = "link" if is_link else path_problem(rel, budget=budget)
             if why:
                 rejected.append({"name": rel, "reason": why})
             else:
