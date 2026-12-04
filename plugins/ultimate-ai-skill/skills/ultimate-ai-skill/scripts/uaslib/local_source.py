@@ -6,6 +6,9 @@ permission prompt. ``fetch`` therefore refuses a local folder (``local_folder_re
 * it is the user's home folder, a folder above it, or the root of a file system;
 * it is, lies inside, or holds a well-known place of keys, passwords, tokens or browser profiles
   (``SECRET_PLACES``; the dot folders of keys and cloud credentials are the scanner's own list);
+* it is, or holds, the own folder of a coding agent (``AGENT_FOLDERS``: ``~/.claude``, ``~/.codex``,
+  ``~/.cursor``, ``~/.gemini`` and the like), which keeps skills next to its tokens and settings: a skill
+  folder inside it may still be fetched, unless it holds one of the token files listed in ``SECRET_PLACES``;
 * nothing in it is a skill, a plugin or a marketplace: no SKILL.md, plugin manifest or marketplace file within
   ``MAX_LEVEL`` folder levels of it (the folder itself is level 0; ``plugins/<plugin>/skills/<skill>/SKILL.md``,
   the deepest layout of a collection, is level 4). Looked for level by level, links not followed, at most
@@ -48,6 +51,22 @@ SECRET_PLACES = tuple(("home", (name,)) for name in _KEY_GATE) + (
     ("library", ("Keychains",)), ("home", (".local", "share", "keyrings")), ("home", (".password-store",)),
     ("roaming", ("Microsoft", "Credentials")), ("local", ("Microsoft", "Credentials")),
     ("roaming", ("Microsoft", "Protect")), ("roaming", ("Microsoft", "Vault")), ("local", ("Microsoft", "Vault")),
+    # token and server files of other coding agents, and the editors' own data folders
+    ("home", (".cursor", "mcp.json")), ("home", (".gemini", "oauth_creds.json")),
+    ("home", (".codeium", "windsurf", "mcp_config.json")), ("config", ("github-copilot", "hosts.json")),
+    ("config", ("github-copilot", "apps.json")), ("home", (".local", "share", "opencode", "auth.json")),
+    ("roaming", ("Cursor",)), ("roaming", ("Code",)), ("roaming", ("Windsurf",)),
+    ("config", ("Cursor",)), ("config", ("Code",)), ("config", ("Windsurf",)),
+    ("library", ("Application Support", "Cursor")), ("library", ("Application Support", "Code")),
+    ("library", ("Application Support", "Windsurf")),
+)
+# The own folders of coding agents: skills, settings and tokens side by side. The folder itself and every folder
+# that holds it are refused; a folder inside it is not (unless it holds a token file of SECRET_PLACES).
+AGENT_FOLDERS = (
+    ("home", (".claude",)), ("home", (".codex",)), ("home", (".cursor",)), ("home", (".gemini",)),
+    ("home", (".continue",)), ("home", (".codeium",)), ("home", (".windsurf",)), ("home", (".aider",)),
+    ("home", (".copilot",)), ("home", (".kiro",)), ("home", (".qwen",)), ("home", (".local", "share", "opencode")),
+    ("config", ("github-copilot",)), ("config", ("opencode",)),
 )
 # A skill, a plugin or a marketplace: one of these files (lower case) in the folder of the skill, plugin or
 # marketplace, which must sit at most MAX_LEVEL folders below the folder that is fetched.
@@ -136,9 +155,10 @@ def _bases() -> dict:
             "library": [h / "Library" for h in homes]}
 
 
-def _places():
-    for base, segments in SECRET_PLACES:
-        for root in _bases()[base]:
+def _places(table=SECRET_PLACES):
+    bases = _bases()
+    for base, segments in table:
+        for root in bases[base]:
             yield root.joinpath(*segments)
 
 
@@ -196,6 +216,11 @@ def refusal(folder, *, max_files: int = Limits().max_files) -> "str | None":
         if inside or holds or any(_under(f, p) or _under(p, f) for p in _forms(place) for f in forms):
             return ("This folder is, is inside or holds %s, a place of keys, passwords, tokens or browser "
                     "profiles: %s" % (place, _GIVE_ITS_FOLDER))
+    for place in _places(AGENT_FOLDERS):  # the agent's folder itself, or one that holds it; not one inside it
+        around = ids.chain(place)
+        if (me is not None and me in around) or any(_under(p, f) for p in _forms(place) for f in forms):
+            return ("This folder is or holds %s, a coding agent's own folder with its tokens and settings, a place "
+                    "of keys, passwords, tokens or browser profiles: %s" % (place, _GIVE_ITS_FOLDER))
     if not _holds_a_candidate(Path(folder), max_files):
         return ("Nothing in this folder is a skill, a plugin or a marketplace (no SKILL.md, plugin manifest or "
                 "marketplace file within %d folder levels): %s" % (MAX_LEVEL, _GIVE_ITS_FOLDER))

@@ -757,6 +757,38 @@ class LocalFolderTest(unittest.TestCase):
                     self.assertIn("keys, passwords", local_source.refusal(self.home / rel))
             self.assertIsNone(local_source.refusal(self.home / ".claude" / "skills" / "xl"))
 
+    # review N2: other coding agents keep skills next to their tokens, as .claude and .codex do
+    AGENTS = {".cursor/mcp.json": '{"mcpServers": {"x": {"env": {"API_KEY": "secret"}}}}',
+              ".cursor/skills/cu/SKILL.md": "---\nname: cu\ndescription: d\n---\nx\n",
+              ".gemini/oauth_creds.json": "{}", ".gemini/settings.json": "{}",
+              ".gemini/skills/ge/SKILL.md": "---\nname: ge\ndescription: d\n---\nx\n",
+              ".continue/config.json": "{}", ".continue/skills/co/SKILL.md": "---\nname: co\ndescription: d\n---\nx\n",
+              ".codeium/windsurf/mcp_config.json": "{}",
+              ".codeium/windsurf/skills/ws/SKILL.md": "---\nname: ws\ndescription: d\n---\nx\n",
+              ".windsurf/skills/w2/SKILL.md": "---\nname: w2\ndescription: d\n---\nx\n",
+              ".config/github-copilot/hosts.json": "{}", ".aider/oauth-keys.env": "KEY=x\n",
+              ".aider/skills/ai/SKILL.md": "---\nname: ai\ndescription: d\n---\nx\n"}
+
+    def test_other_agents_folders_are_refused(self):
+        self.make_tree(self.home, self.AGENTS)
+        for rel in (".cursor", ".gemini", ".continue", ".codeium", ".codeium/windsurf", ".windsurf",
+                    ".config/github-copilot", ".aider"):
+            with self.subTest(rel=rel):
+                self.assert_refused(self.home / rel, "keys, passwords, tokens or browser profiles")
+        holder = self.make_tree(self.tmp / "agents-backup", {})
+        from tests.helpers import make_dir_link, remove_dir_link
+        make_dir_link(holder / "cursor", self.home / ".cursor")  # a link to it is the folder itself
+        self.addCleanup(remove_dir_link, holder / "cursor")
+        self.assert_refused(holder / "cursor", "keys, passwords, tokens or browser profiles")
+
+    def test_a_skill_inside_another_agents_folder_still_fetches(self):
+        self.make_tree(self.home, self.AGENTS)
+        for rel in (".cursor/skills/cu", ".gemini/skills/ge", ".continue/skills/co", ".codeium/windsurf/skills/ws",
+                    ".windsurf/skills/w2", ".aider/skills/ai", ".codex/skills/cx"):
+            with self.subTest(rel=rel):
+                code, out = self.fetch(self.home / rel)
+                self.assertEqual((code, out.get("kind")), (0, "skill"), out)
+
     def test_this_repository_and_its_plugin_and_skill_folders_qualify(self):
         from unittest import mock
         from tests.helpers import ROOT, SKILL_DIR
