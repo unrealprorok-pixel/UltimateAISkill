@@ -511,7 +511,7 @@ def cmd_raise(args) -> None:
 
 
 def _refused(e: InstallError):
-    jsonout.fail(e.code, e.message, 3)
+    jsonout.fail(e.code, e.message, 3, **getattr(e, "extra", {}))
 
 
 def cmd_install(args) -> None:

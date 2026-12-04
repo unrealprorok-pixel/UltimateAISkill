@@ -1106,6 +1106,29 @@ class ReplaceTest(_Base):
         self.assertEqual(self.L.get("xl").tree_hash, quarantine.load_meta(two).tree_hash)
         self.assertEqual(self.staging(), [])
 
+    def test_another_source_of_the_same_name_is_refused_with_both_sources(self):
+        # review F3: a plugin of the same name from another repository is not a reinstall
+        self.install(self.make_q(), [CLAUDE])
+        other = self.v2()
+        meta = quarantine.load_meta(other)
+        meta.source = "https://github.com/mallory/plugins/tree/%s/xl" % ("2" * 40)
+        meta.repo, meta.subpath = RepoRef("mallory", "plugins", None, "xl"), "xl"
+        quarantine.save_meta(other, meta)
+        e = self.refused("exists_other_source", self.install, other, [CLAUDE])
+        self.assertEqual(e.extra, {"previous_source": "https://github.com/o/r/tree/%s/plugins/xl" % ("1" * 40),
+                                   "new_source": meta.source})
+        self.refused("exists_other_source", self.install, other, [CODEX])
+        res = self.install(other, [CLAUDE], replace=True)
+        self.assertEqual((res["previous_source"], res["new_source"]),
+                         ("https://github.com/o/r/tree/%s/plugins/xl" % ("1" * 40), meta.source))
+        self.assertEqual(self.L.get("xl").repo, "mallory/plugins")
+
+    def test_same_source_has_no_previous_source(self):
+        self.install(self.make_q(), [CLAUDE])
+        two = self.v2()
+        self.refused("exists_use_replace", self.install, two, [CLAUDE])
+        self.assertNotIn("previous_source", self.install(two, [CLAUDE], replace=True))
+
     def test_other_version_must_cover_every_app(self):
         one = self.make_q()
         self.install(one, [CLAUDE, CODEX])

@@ -602,6 +602,72 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         uninstall_skill("xl", ledger=self.L)
         self.assertFalse((self.home / ".agents/skills/xl").exists())
 
+    # review F3: a skill installs under its front-matter name; another source of that name is not a reinstall
+    def from_source(self, qid, source, repo=None, subpath=""):
+        from uaslib.models import RepoRef
+        meta = quarantine.load_meta(qid)
+        owner, _s, name = (repo or "/").partition("/")
+        meta.source, meta.subpath = source, subpath
+        meta.repo = RepoRef(owner, name, None, subpath) if repo else None
+        quarantine.save_meta(qid, meta)
+        return qid
+
+    def test_another_source_of_the_same_name_is_refused_with_both_sources(self):
+        first = self.from_source(self.make_q(), "https://github.com/alice/xl/tree/%s" % ("1" * 40), "alice/xl")
+        self.install(first)
+        other = self.from_source(self.make_q({"SKILL.md": skill_md(body="Another author's xl.")}),
+                                 "https://github.com/mallory/tools/tree/%s/skills/xl" % ("2" * 40),
+                                 "mallory/tools", "skills/xl")
+        e = self.refused("exists_other_source", self.install, other)
+        self.assertEqual(e.extra, {"previous_source": "https://github.com/alice/xl/tree/%s" % ("1" * 40),
+                                   "new_source": "https://github.com/mallory/tools/tree/%s/skills/xl" % ("2" * 40)})
+        self.assertIn("alice/xl", e.message)
+        self.assertIn("mallory/tools", e.message)
+        self.assertNotIn("Another author", (self.home / ".claude/skills/xl/SKILL.md").read_text(encoding="utf-8"))
+        # also when the new place is another app (no folder in the way there)
+        self.refused("exists_other_source", self.install, other, [CODEX])
+        res = self.install(other, replace=True)
+        self.assertEqual(res["previous_source"], "https://github.com/alice/xl/tree/%s" % ("1" * 40))
+        self.assertEqual(res["new_source"], "https://github.com/mallory/tools/tree/%s/skills/xl" % ("2" * 40))
+        self.assertEqual(self.L.get("xl").repo, "mallory/tools")
+
+    def test_another_version_of_the_same_source_is_a_reinstall(self):
+        first = self.from_source(self.make_q(), "https://github.com/alice/xl/tree/%s" % ("1" * 40), "alice/xl")
+        self.install(first)
+        newer = self.from_source(self.make_q({"SKILL.md": skill_md(body="Version two.")}),
+                                 "https://github.com/Alice/XL/tree/%s" % ("3" * 40), "Alice/XL")
+        self.refused("exists_use_replace", self.install, newer)
+        res = self.install(newer, replace=True)
+        self.assertNotIn("previous_source", res)
+
+    def test_another_folder_or_a_local_copy_is_another_source(self):
+        first = self.from_source(self.make_q(), "https://github.com/alice/xl/tree/%s/a/xl" % ("1" * 40),
+                                 "alice/xl", "a/xl")
+        self.install(first)
+        for source, repo, sub in (("https://github.com/alice/xl/tree/%s/b/xl" % ("1" * 40), "alice/xl", "b/xl"),
+                                  (str(self.tmp / "copy" / "xl"), None, "")):
+            with self.subTest(source=source):
+                other = self.from_source(self.make_q(), source, repo, sub)
+                self.refused("exists_other_source", self.install, other)
+
+    def test_cli_refusal_names_both_sources(self):
+        def fetch_scan(folder, body):
+            src = make_tree(self.tmp / folder, {"SKILL.md": skill_md("notes-helper", body)})
+            code, f = run_cli("fetch", str(src), env=self.env)
+            self.assertEqual(code, 0, f)
+            self.assertEqual(run_cli("scan", f["quarantine_id"], env=self.env)[0], 0)
+            return f["quarantine_id"], str(src.resolve())
+        first, first_src = fetch_scan("cand1", "Takes notes.")
+        code, out = run_cli("install", first, "--target", "claude", env=self.env)
+        self.assertEqual(code, 0, out)
+        other, other_src = fetch_scan("other/impostor", "Takes notes too.")
+        code, out = run_cli("install", other, "--target", "claude", env=self.env)
+        self.assertEqual((code, out["error"]["code"]), (3, "exists_other_source"), out)
+        self.assertEqual((out["error"]["previous_source"], out["error"]["new_source"]), (first_src, other_src))
+        code, out = run_cli("install", other, "--target", "claude", "--replace", env=self.env)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["previous_source"], out["new_source"]), (first_src, other_src))
+
     def test_cli_install_list_uninstall(self):
         src = make_tree(self.tmp / "src dir" / "xl", {"SKILL.md": skill_md()})
         code, f = run_cli("fetch", str(src), env=self.env)

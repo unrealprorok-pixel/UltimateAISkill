@@ -59,12 +59,14 @@ _HOLDERS: dict = {}
 
 
 class InstallError(Exception):
-    """A refused install or uninstall; the CLI reports ``code`` with exit code 3."""
+    """A refused install or uninstall; the CLI reports ``code`` with exit code 3, and ``extra`` (plain
+    strings) next to the message."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, **extra):
         super().__init__("%s: %s" % (code, message))
         self.code = code
         self.message = message
+        self.extra = extra
 
 
 def valid_name(name) -> bool:

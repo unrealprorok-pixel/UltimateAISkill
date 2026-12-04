@@ -428,6 +428,7 @@ caution, not as an attack:
   `/reload-skills`. To use it, just ask for the task, or call `/excel-pro`."
 
 Retell each `installed[].hint` (it is in Russian). `replaced: true`: the earlier copy was replaced.
+`previous_source` (with `new_source`): the replaced copy came from another source; say so, naming both.
 `modified: true` (a skill's `installed[]` item, or a plugin's `copy.modified`): that earlier copy had
 been changed after its install.
 
@@ -519,7 +520,8 @@ user's language. Never retry a command in a loop, never work around a refusal by
 |---|---|
 | `red_requires_override` | The verdict is 🔴. Refuse and never propose an override; only if the user asks to install it anyway, follow "Overriding 🔴": their reply counts once the explanation of the `scan` verdict was shown, not after a quick mark in a list. |
 | `name_conflict` | A folder with this name exists and was not installed by UltimateAISkill (or the name is recorded for another kind). Nothing was overwritten. Tell the user; they may rename or remove their folder themselves. Never delete it yourself. |
-| `exists_use_replace` | Installed before. Check for local changes (SKILL.md, "List and uninstall"), ask, then add `--replace`. |
+| `exists_use_replace` | Installed before from the same source (this or another version). Check for local changes (SKILL.md, "List and uninstall"), ask, then add `--replace`. |
+| `exists_other_source` | One of the same name is installed from another source: another author's repository, another folder of it, or a local folder (a skill installs under the name in its SKILL.md, not under its folder). Nothing was changed. Name both, `previous_source` and `new_source`, and say the new one would take the place of the installed one; RU «Уже установлен скилл с таким же именем из другого источника: <previous_source>. Этот — из <new_source> и заменит его. Заменить?» EN "A skill of the same name is already installed from another source: <previous_source>. This one comes from <new_source> and would replace it. Replace it?" Only on the user's yes check for local changes and add `--replace`; never on your own. |
 | `other_version_installed` | Another version is installed elsewhere. Offer to install this one to all those places at once with `--replace`, or to uninstall the old one first. |
 | `shared_folder` | Two apps share one skills folder here. Install for one of them; the other sees it too. |
 | `invalid_name` | The skill's or plugin's name is not a valid name (a-z, 0-9 and '-', up to 64). It cannot be installed as it is; say so. |

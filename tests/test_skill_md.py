@@ -232,6 +232,16 @@ class SkillMdTest(unittest.TestCase):
     def test_skill_md_is_concise(self):
         self.assertLessEqual(len(SKILL_MD.read_text("utf-8").splitlines()), 450)
 
+    def test_another_source_is_named_before_a_replace(self):
+        # review F3: the agent names both sources and asks; --replace only on the user's yes
+        guide = (REF_DIR / "verdict-guide.md").read_text("utf-8")
+        row = next(line for line in guide.splitlines() if line.startswith("| `exists_other_source`"))
+        for words in ("`previous_source`", "`new_source`", "Only on the user's yes", "never on your own"):
+            self.assertIn(words, row)
+        step = " ".join(_between(_between(SKILL_MD.read_text("utf-8"), "## Installing", "\n## "), "\n7. ", "\n8. ").split())
+        self.assertIn("`exists_other_source`", step)
+        self.assertIn("name `previous_source` and `new_source`", step)
+
     def test_raise_and_pin_answers_carry_the_explanation_to_show(self):
         # review F1: after raise or pin the agent shows the explanation of their answer, never its own words
         body = SKILL_MD.read_text("utf-8")

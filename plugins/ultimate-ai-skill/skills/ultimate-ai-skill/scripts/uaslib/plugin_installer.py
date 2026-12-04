@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import official
-from .install_checks import (check_ours, checked_quarantine, hash_or_none, named_exactly, plugin_name,
+from .install_checks import (check_ours, check_source, checked_quarantine, hash_or_none, named_exactly, plugin_name,
                              real_dest, red_override, stored_verdict, unsafe)
 from .installer import IncompleteUndo, InstallError, PartialUninstall, _now, _rollback, _Step, _swap_in
 from .procrun import batch_safe, is_batch
@@ -565,6 +565,7 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
     old = ledger.get(name)  # reads and checks the whole ledger before anything is written
     if old is not None and old.kind != "plugin":
         raise InstallError("name_conflict", "The name %s is recorded for an installed %s" % (name, old.kind))
+    previous = check_source(name, old, meta, replace)
     routes = _routes(meta, targets)
     _check_recorded(name, old, routes, thash, replace)
     local = any(r.local for r in routes)
@@ -618,6 +619,8 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
         raise
     result = {"name": name, "kind": "plugin", "verdict": verdict.value, "copy": None, "installed": [],
               "manual_commands": [], "errors": []}
+    if previous is not None:  # it took the place of a copy from another source
+        result.update(previous_source=previous, new_source=meta.source)
     if local:
         result["copy"] = {"path": str(plugins_dir() / name), "real_path": str(real),
                           "replaced": bool(step and step.replaced), "modified": bool(step and step.modified)}

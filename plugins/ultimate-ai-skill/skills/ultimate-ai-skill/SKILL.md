@@ -154,8 +154,7 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
 - `raise <qid> --to yellow --reason '<why>'` (or `--to red`): `verdict`, `verdict_basis`, `explanation`.
 - `pin <qid>`: pins unpinned package versions: `patches[]`, `unpinnable[]`, `remaining[]`, `verdict`, `explanation`.
 - `install <qid> --target claude` (or `codex`, `both`) `[--scope project --project-dir '<folder>']
-  [--replace] [--override-red '<their confirmation, rule 6>']`: `installed[]`, `manual_commands[]`,
-  `errors[]`.
+  [--replace] [--override-red '<their confirmation, rule 6>']`: `installed[]`, `manual_commands[]`, `errors[]`.
 - `list`: `entries[]`. `uninstall <name>`: `removed[]`, `manual_commands[]`.
 - `clean [--quarantine [<qid>]] [--older-than <days>] [--cache] [--dry-run]`: frees disk space:
   `removed[]`, `kept[]`, `errors[]`, `bytes_freed`.
@@ -387,7 +386,8 @@ stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was
    give it to them. When `meta` shows `official_alternative` for a link, offer that official
    install instead of checking the repository.
 7. `exists_use_replace`: it was installed before. Ask whether to replace it (check for local changes
-   first, as below), then add `--replace`.
+   first, as below), then add `--replace`. `exists_other_source`: one of that name came from elsewhere:
+   name `previous_source` and `new_source`, say this one would take its place, and ask (verdict guide).
 8. skills.sh's own installer: install the checked copy with `uas.py install` only. Show the
    skills.sh command (the `skills add` line shown on the page of that skill) only if the user asks for it,
    and always with two warnings: it installs the latest version from GitHub, not the one we
