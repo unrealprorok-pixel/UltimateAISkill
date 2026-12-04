@@ -11,8 +11,12 @@ permission prompt. ``fetch`` therefore refuses a local folder (``local_folder_re
   the deepest layout of a collection, is level 4). Looked for level by level, links not followed, at most
   ``Limits.max_files`` entries.
 
-The folder and the places are compared as written and with every link resolved, so a link or junction to a
-private place is refused as well. Links to GitHub are not concerned.
+A path that starts with two backslashes (a network share such as a localhost admin share, or a device,
+long-path or GLOBALROOT spelling of a local folder) is refused outright: a local copy is asked for instead. Otherwise the folder, its parents,
+the home folders, their parents and the places are compared by file identity (device and file number, with
+links resolved), so another spelling of the same folder (letter case, a short 8.3 name, a firmlink, a link or
+junction) is the same folder; the paths are compared as text as well, for places that do not exist. Links
+to GitHub are not concerned.
 """
 import os
 from pathlib import Path
@@ -52,6 +56,7 @@ _MARKERS = (("skill.md",), (".claude-plugin", "plugin.json"), (".codex-plugin", 
 MAX_LEVEL = 4
 _DEEPEST = MAX_LEVEL + max(len(m) for m in _MARKERS) - 1  # the deepest folder whose files are looked at
 _GIVE_ITS_FOLDER = "it is not copied for a check. Give the folder of the skill or plugin itself"
+_BACKSLASHES = chr(92) * 2
 
 
 def _key(path) -> tuple:
@@ -70,6 +75,44 @@ def _forms(path) -> list:
 
 def _under(inner: tuple, outer: tuple) -> bool:
     return len(inner) >= len(outer) and inner[:len(outer)] == outer
+
+
+def _real(path) -> Path:
+    try:
+        return Path(path).resolve()
+    except (OSError, RuntimeError):  # RuntimeError: a link loop on Python 3.10-3.12
+        return Path(os.path.abspath(path))
+
+
+def _network_or_device(folder) -> bool:
+    """A path that starts with two backslashes (or, on Windows, two slashes), as written or once resolved:
+    a network share or a device or long-path spelling. Compared by identity they may not match the folders
+    they name, so they are never copied."""
+    spellings = [os.fspath(folder), str(Path(folder)), str(_real(folder))]
+    starts = (_BACKSLASHES, "//") if os.name == "nt" else (_BACKSLASHES,)
+    return any(s.startswith(starts) for s in spellings)
+
+
+class _Identities:
+    """File identities (device, file number) of folders and their parents, links resolved, each asked once."""
+
+    def __init__(self):
+        self._seen = {}
+
+    def of(self, path):
+        key = str(path)
+        if key not in self._seen:
+            try:
+                st = os.stat(path)
+                self._seen[key] = (st.st_dev, st.st_ino) if st.st_ino else None  # 0: no stable number here
+            except (OSError, ValueError):
+                self._seen[key] = None
+        return self._seen[key]
+
+    def chain(self, path) -> list:
+        """Identities of ``path`` (links resolved) and of every folder above it; None where unknown."""
+        real = _real(path)
+        return [self.of(p) for p in (real, *real.parents)]
 
 
 def _homes() -> list:
@@ -135,14 +178,22 @@ def _holds_a_candidate(root: Path, max_entries: int) -> bool:
 
 def refusal(folder, *, max_files: int = Limits().max_files) -> "str | None":
     """Why ``fetch`` must not copy the local ``folder`` (the message for ``local_folder_refused``), or None."""
-    forms = _forms(folder)
-    if any(len(f) <= 1 for f in forms):
+    if _network_or_device(folder):
+        return ("This is a network or device path (it starts with two backslashes): it is not copied for a check. "
+                "Copy the skill or plugin to an ordinary local folder first and give that folder")
+    forms, ids = _forms(folder), _Identities()
+    chain = ids.chain(folder)  # the folder itself first, then the folders above it
+    me = chain[0]
+    if any(len(f) <= 1 for f in forms) or len(chain) == 1:
         return "This folder is the root of a disk, above your home folder: %s" % _GIVE_ITS_FOLDER
     for home in _homes():
-        if any(_under(h, f) for h in _forms(home) for f in forms):
+        if (me is not None and me in ids.chain(home)) or any(_under(h, f) for h in _forms(home) for f in forms):
             return "This folder is your home folder or a folder above it: %s" % _GIVE_ITS_FOLDER
     for place in _places():
-        if any(_under(f, p) or _under(p, f) for p in _forms(place) for f in forms):
+        around = ids.chain(place)  # the place, then the folders that hold it
+        inside = around[0] is not None and around[0] in chain
+        holds = me is not None and me in around[1:]
+        if inside or holds or any(_under(f, p) or _under(p, f) for p in _forms(place) for f in forms):
             return ("This folder is, is inside or holds %s, a place of keys, passwords, tokens or browser "
                     "profiles: %s" % (place, _GIVE_ITS_FOLDER))
     if not _holds_a_candidate(Path(folder), max_files):

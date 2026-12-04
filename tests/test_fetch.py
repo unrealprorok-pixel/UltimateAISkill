@@ -611,6 +611,7 @@ class LocalFolderTest(unittest.TestCase):
             ".ssh/id_ed25519": KEY, ".aws/credentials": "[default]\n", ".config/gh/hosts.yml": "token\n",
             ".git-credentials": "https://u:p@example.com\n", ".claude/.credentials.json": "{}",
             ".claude/skills/xl/SKILL.md": "---\nname: xl\ndescription: d\n---\nInstalled.\n",
+            ".codex/auth.json": "{}", ".codex/skills/cx/SKILL.md": "---\nname: cx\ndescription: d\n---\nInstalled.\n",
             "AppData/Roaming/Microsoft/Credentials/blob": "x", "AppData/Roaming/Microsoft/Protect/blob": "x",
             "AppData/Local/Google/Chrome/User Data/Default/Cookies": "x", "Library/Keychains/login.keychain-db": "x",
             ".mozilla/firefox/p/logins.json": "{}", ".local/share/keyrings/login.keyring": "x",
@@ -679,6 +680,82 @@ class LocalFolderTest(unittest.TestCase):
             with self.subTest(name=name):
                 code, out = self.fetch(self.make_tree(self.tmp / name, dict(big, **{rel: skill})))
                 self.assertEqual(code, 0, out)
+
+    # review N1: the same folders written another way are the same folders (decided by file identity)
+    def refusal(self, folder):
+        sys.path.insert(0, str(SCRIPTS))
+        from unittest import mock
+        from uaslib import local_source
+        with mock.patch.dict(os.environ, self.env):
+            return local_source.refusal(Path(folder))
+
+    @unittest.skipUnless(os.name == "nt", "Windows path spellings")
+    def test_network_and_device_spellings_are_refused(self):
+        bs = "\\"
+        long_ = bs * 2 + "?" + bs
+
+        def unc(p, host="localhost"):
+            return bs * 2 + host + bs + p[0] + "$" + p[2:]
+        for sub in ("", ".claude", ".codex", ".ssh", "projects"):
+            p = str(self.home / sub) if sub else str(self.home)
+            for label, spelled in (("long", long_ + p), ("device", bs * 2 + "." + bs + p), ("unc", unc(p)),
+                                   ("unc-127", unc(p, "127.0.0.1")),
+                                   ("long-unc", long_ + "UNC" + bs + "localhost" + bs + p[0] + "$" + p[2:]),
+                                   ("globalroot", long_ + "GLOBALROOT" + bs + "??" + bs + p),
+                                   ("forward-unc", "//localhost/" + p[0] + "$" + p[2:].replace(bs, "/"))):
+                with self.subTest(sub=sub, label=label):
+                    why = self.refusal(spelled)
+                    self.assertIsNotNone(why)
+                    self.assertIn("network or device path", why)
+        for label, spelled in (("long parent", long_ + str(self.tmp)), ("long root", long_ + "C:" + bs),
+                               ("long Users", long_ + "C:" + bs + "Users")):
+            with self.subTest(label=label):
+                self.assertIn("network or device path", self.refusal(spelled))
+        # through the CLI: nothing is copied, nothing to show
+        for spelled in (long_ + str(self.home / ".claude"), long_ + str(self.home), unc(str(self.home / ".codex"))):
+            if Path(spelled).is_dir():
+                with self.subTest(cli=spelled):
+                    self.assert_refused(spelled, "network or device path")
+
+    def test_other_local_spellings_are_the_same_folder(self):
+        bs = "\\"
+        cases = []
+        for sub in ("", ".claude", ".codex", ".ssh"):
+            p = str(self.home / sub) if sub else str(self.home)
+            name = os.path.basename(p)
+            cases += [("upper", p.upper()), ("lower", p.lower()), ("dotdot", os.path.join(p, "..", name)),
+                      ("forward", p.replace(bs, "/"))]
+            if os.name == "nt":
+                import ctypes
+                buf = ctypes.create_unicode_buffer(600)
+                ctypes.windll.kernel32.GetShortPathNameW(p, buf, 600)
+                cases += [("short", buf.value), ("trailing dot", p + "."), ("trailing space", p + " ")]
+            if sys.platform == "darwin":  # the firmlinked spelling of the data volume
+                cases.append(("firmlink", "/System/Volumes/Data" + str(Path(p).resolve())))
+        tested = 0
+        for label, spelled in cases:
+            if not Path(spelled).is_dir():  # e.g. another case on a case-sensitive file system
+                continue
+            tested += 1
+            with self.subTest(label=label, spelled=spelled):
+                self.assertIsNotNone(self.refusal(spelled))
+        self.assertGreater(tested, 3)
+        if os.name == "nt":  # the CLI as well
+            self.assert_refused(str(self.home / ".claude").upper(), "keys, passwords, tokens or browser profiles")
+
+    def test_identity_alone_decides_when_the_text_does_not_match(self):
+        # a spelling the text comparison cannot see through (macOS letter case, a firmlink) is still the folder
+        sys.path.insert(0, str(SCRIPTS))
+        from unittest import mock
+        from uaslib import local_source
+        unseen = lambda path: [("?", "spelled", "otherwise", str(path))]  # noqa: E731
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(local_source, "_forms", unseen):
+            self.assertIn("home folder", local_source.refusal(self.home))
+            self.assertIn("home folder", local_source.refusal(self.home.parent))
+            for rel in (".claude", ".codex", ".ssh", ".ssh/../.aws", ".config"):
+                with self.subTest(rel=rel):
+                    self.assertIn("keys, passwords", local_source.refusal(self.home / rel))
+            self.assertIsNone(local_source.refusal(self.home / ".claude" / "skills" / "xl"))
 
     def test_this_repository_and_its_plugin_and_skill_folders_qualify(self):
         from unittest import mock
