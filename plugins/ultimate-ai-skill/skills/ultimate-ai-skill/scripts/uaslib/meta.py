@@ -712,15 +712,18 @@ def skills_sh_slug(asked: str, located: str, repo: str) -> str:
     return repo
 
 
-def author_history(http, owner: str, repo: str, skill: str, login, age_days, stars) -> dict:
+def author_history(http, owner: str, repo: str, skill: str, login, age_days, stars, *, for_proven=False) -> dict:
     """The author's measured history (``verdict.author_record``). Its installs come from ``skill_installs``
     only: the count the skills.sh cache holds (what the list read), else the skill's page, which is asked
     only when the answer could change the state (an old account without the stars, or a young one with
-    few). The quick check and the deep check both come here, with the same ``skill`` (``skills_sh_slug``),
-    so they see the same count (issue #15); no caller can put another catalog's count in its place."""
+    few) or, with ``for_proven`` (``meta``), for a skill of a collection, whose only measure of popularity
+    it is (R49; a collection's stars and owner never count, so the state stays the same). The quick check
+    and the deep check both come here, with the same ``skill`` (``skills_sh_slug``), so they see the same
+    count (issue #15); no caller can put another catalog's count in its place."""
     from .search.providers_skills_sh import skill_installs
     could_matter = isinstance(age_days, int) and isinstance(stars, int) and (
         age_days > ESTABLISHED_DAYS and stars <= ESTABLISHED_STARS or age_days < NEW_DAYS and stars < NEW_STARS)
+    could_matter = could_matter or bool(for_proven) and is_aggregator(owner, repo)
     installs = skill_installs(http if could_matter else None, owner, repo, skill or repo)
     return author_record(login, age_days, stars, installs, aggregator=is_aggregator(owner, repo))
 
@@ -815,14 +818,16 @@ def _plugin_ref(target, official_list) -> dict:
 
 
 def quick_check(target, gh, *, official_list=None, popular=None, official_marketplace_index=None,
-                now: datetime | None = None, third_party_http=None) -> dict:
+                now: datetime | None = None, third_party_http=None, settle_proven: bool = True) -> dict:
     """The quick check of a GitHub target or a plugin reference, with the fields of the CLI table.
 
     ``popular``: None (the data file), ``typosquat.load_popular()``'s (names, brands), or names only.
     Raises TargetError (bad_target, not_found, marketplace_unknown); GitHub errors (RateLimited,
     HttpError) propagate for the caller to report.  ``third_party_http`` (an Http): when given, other
     services' security ratings of a non-official repository are looked up and added as findings, so the
-    mark can only go up (ruling R28); a failed lookup becomes ``warnings`` in the result."""
+    mark can only go up (ruling R28); a failed lookup becomes ``warnings`` in the result.  ``proven`` is True,
+    False, or None (not known: a skill of a collection whose skills.sh installs were not found); with
+    ``settle_proven`` (``meta``; a list's quick check has its own counts) those installs are looked up."""
     lst = official_list if official_list is not None else load_official()
     if target.kind == "plugin_ref":
         return _plugin_ref(target, lst)
@@ -898,12 +903,14 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
     out.update(official_alternative=alternative, findings=findings)
     inv = out["inventory"]
     author = author_history(third_party_http, ref.owner, ref.repo, skills_sh_slug(ref.subpath, sub, ref.repo),
-                            info.owner_login, age, info.stars)
+                            info.owner_login, age, info.stars, for_proven=settle_proven)
     out["author"] = author
     # R49: proven by what meta knows (the skills.sh installs of author_history, the repository's own stars);
-    # a direct link is never hidden, this only says whether it is new or little-known
-    out["proven"] = popularity.proven(installs=author.get("installs"), stars=info.stars, owner=ref.owner,
-                                      repo=ref.repo) is True
+    # a direct link is never hidden, this only says whether it is new or little-known. A collection's skill
+    # has only its skills.sh installs: when they are not known, neither is its popularity (None)
+    proven = popularity.proven(installs=author.get("installs"), stars=info.stars, owner=ref.owner, repo=ref.repo)
+    unknown = proven is not True and author.get("installs") is None and is_aggregator(ref.owner, ref.repo)
+    out["proven"] = None if unknown else proven is True
     # R40: no inventory means the files could not be listed, which is not "only text"
     # ... and a finding of the families that make scan() say "not only text" does too
     told_to_run = any(f.category in ("remote_exec", "permissions", "packages") for f in findings)

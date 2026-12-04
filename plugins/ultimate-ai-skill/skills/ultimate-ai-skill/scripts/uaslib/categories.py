@@ -207,7 +207,8 @@ class _FirstPhrases:
 def category_search(sub: Subcategory, providers: list, *, github_providers=(), marketplace_providers=(),
                     extra_providers=(), limit: int = 10, quick_check: int = 10, quick_check_fn=None,
                     hide_red: bool = True, official_list=None, curated=None,
-                    now: datetime | None = None, floor: bool = True) -> SearchResult:
+                    now: datetime | None = None, floor: bool = True,
+                    quick_check_budget: int | None = None) -> SearchResult:
     """The candidates of one subcategory (R11).
 
     1. ``queries_en`` (up to 3) over ``providers`` (every catalog and marketplace; ``extra_providers``
@@ -260,4 +261,5 @@ def category_search(sub: Subcategory, providers: list, *, github_providers=(), m
         mk = run(values, [_CategoryOnly(p, wanted) for p in marketplace_providers])
         found += mk.candidates if mk else []
     return finish(merge(found), now=now, limit=limit, quick_check=quick_check, quick_check_fn=quick_check_fn,
-                  hide_red=hide_red, missing=missing, warnings=warnings, floor=floor)
+                  hide_red=hide_red, missing=missing, warnings=warnings, floor=floor,
+                  quick_check_budget=quick_check_budget)

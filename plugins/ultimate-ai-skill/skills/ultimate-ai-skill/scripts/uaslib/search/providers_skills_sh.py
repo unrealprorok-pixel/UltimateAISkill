@@ -475,6 +475,17 @@ class DescriptionCache:
                     pass
 
 
+def stop_mark_only(path: Path, clock=None) -> "bytes | None":
+    """For ``clean --cache``: the cache file reduced to a stop mark that is still in force (skills.sh refused a
+    page, so no skill page is read until it runs out), or None when there is none and the file may go. The
+    cached answers are not in it: clearing the cache must not clear the site's "stop"."""
+    cache = DescriptionCache(path, clock)
+    if not cache.pages_blocked():
+        return None
+    return json.dumps({"v": 1, "blocked_until": cache._blocked_until, "entries": {}},
+                      separators=(",", ":")).encode("utf-8")
+
+
 # ---- the provider ---------------------------------------------------------------------------------
 @dataclass
 class _Entry:

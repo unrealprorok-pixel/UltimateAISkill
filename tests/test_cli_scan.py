@@ -114,6 +114,73 @@ class CliScanTest(_Base):
         self.assertEqual(s["verdict"], "official")
         self.assertEqual(s["findings"], [])
 
+    # review F1: the fixed "Why" block and warning come with the verdict of raise, as a fresh scan gives them
+    def assert_same_as_a_fresh_scan(self, qid, answer):
+        _, s = run_cli("scan", qid, env=self.env)
+        self.assertEqual(answer["verdict"], s["verdict"])
+        for key in ("explanation", "verdict_basis"):
+            self.assertEqual(answer.get(key), s.get(key), key)
+
+    def test_raise_gives_the_explanation_of_the_new_verdict(self):
+        qid = self.fetch({"SKILL.md": HEAD + "hello"})["quarantine_id"]
+        _, s = run_cli("scan", qid, env=self.env)
+        self.assertEqual(s["verdict"], "green")
+        self.assertNotIn("explanation", s)
+        code, r = run_cli("raise", qid, "--to", "yellow", "--reason", "purpose mismatch", env=self.env)
+        self.assertEqual((code, r["verdict"]), (0, "yellow"))
+        self.assertEqual(r["explanation"]["categories"], ["agent_review"])
+        for key in ("why", "warning", "plain"):
+            self.assertTrue(r["explanation"][key], key)
+        self.assertEqual(r["verdict_basis"], ["agent_raise:yellow"])
+        self.assert_same_as_a_fresh_scan(qid, r)
+        code, r = run_cli("raise", qid, "--to", "red", "--reason", "hostile text", env=self.env)
+        self.assertEqual((code, r["verdict"]), (0, "red"))
+        self.assertTrue(r["explanation"]["warning"].startswith("Not recommended:"))
+        self.assert_same_as_a_fresh_scan(qid, r)
+
+    def test_raise_over_findings_keeps_their_reasons(self):
+        qid = self.fetch({"SKILL.md": HEAD + "hello", "run.py": "import subprocess\nsubprocess.run(['ls'])\n"})["quarantine_id"]
+        _, s = run_cli("scan", qid, env=self.env)
+        self.assertEqual(s["verdict"], "yellow")
+        _, r = run_cli("raise", qid, "--to", "red", "--reason", "second opinion", env=self.env)
+        self.assertEqual(r["verdict"], "red")
+        self.assertTrue(r["explanation"]["warning"].startswith("Not recommended:"))
+        self.assertIn("has_code", r["explanation"]["categories"])  # the scan's own reasons stay
+        self.assertIn("agent_raise:red", r["verdict_basis"])
+        self.assert_same_as_a_fresh_scan(qid, r)
+
+    def test_raise_before_the_scan_explains_but_stores_no_scan(self):
+        qid = self.fetch({"SKILL.md": HEAD + "hello"})["quarantine_id"]
+        _, r = run_cli("raise", qid, "--to", "yellow", "--reason", "looks odd", env=self.env)
+        self.assertEqual(r["verdict"], "yellow")
+        self.assertIn("explanation", r)
+        self.assertIsNone(quarantine.load_meta(qid).scan)  # install still needs the agent's own scan
+        self.assert_same_as_a_fresh_scan(qid, r)
+
+    def test_a_failing_rescan_does_not_lose_the_raise(self):
+        # review N6: the raise is stored before the scan that follows it, so an error there cannot drop it
+        from unittest import mock
+        from tests.helpers import load_cli, run_cli_inproc
+        from uaslib.install_checks import stored_verdict
+        qid = self.fetch({"SKILL.md": HEAD + "hello"})["quarantine_id"]
+        self.assertEqual(run_cli("scan", qid, env=self.env)[1]["verdict"], "green")
+        cli = load_cli()
+        with mock.patch.object(cli.scanner, "scan", side_effect=RuntimeError("scanner broke")):
+            code, out = run_cli_inproc(cli, ["raise", qid, "--to", "red", "--reason", "hostile text"])
+        self.assertEqual((code, out["error"]["code"]), (1, "internal"))
+        meta = quarantine.load_meta(qid)
+        self.assertEqual(meta.agent_raise["to"], "red")
+        self.assertEqual(stored_verdict(meta).value, "red")  # what install goes by
+
+    def test_raise_on_an_official_source_is_explained(self):
+        qid = self.fetch({"SKILL.md": HEAD + "hello"})["quarantine_id"]
+        self.mark_official(qid)
+        run_cli("scan", qid, env=self.env)
+        _, r = run_cli("raise", qid, "--to", "red", "--reason", "suspicious", env=self.env)
+        self.assertEqual(r["verdict"], "red")
+        self.assertEqual(r["explanation"]["categories"], ["agent_review"])
+        self.assert_same_as_a_fresh_scan(qid, r)
+
     def test_meta_findings_are_included(self):
         qid = self.fetch({"SKILL.md": HEAD + "hello"})["quarantine_id"]
         meta = quarantine.load_meta(qid)

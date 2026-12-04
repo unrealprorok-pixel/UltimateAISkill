@@ -431,5 +431,60 @@ class LedgerLoadEdgeTest(_Base):
         self.assertEqual(ledger_mod._MAX_BYTES, 10 * 1024 * 1024)
 
 
+class LedgerWriteRetryTest(_Base):
+    """Review F4: on Windows the write that replaces installed.json fails while anything (``list``, a parallel
+    ``clean``, an antivirus) has the file open; the write tries again, with the delays of safefs.rename."""
+
+    def test_a_reader_that_lets_go_in_a_moment_does_not_fail_the_write(self):
+        L = Ledger(self.path)
+        L.upsert(self.entry("first"))
+        reader = open(self.path, "rb")  # what `list` does for a moment
+        timer = threading.Timer(0.15, reader.close)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        self.addCleanup(reader.close)
+        L.upsert(self.entry("second"))
+        timer.join()
+        self.assertEqual([e.name for e in L.entries()], ["first", "second"])
+        self.assertEqual([p.name for p in self.path.parent.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_the_replace_is_tried_again_on_a_permission_error_only(self):
+        real = os.replace
+        calls = []
+
+        def flaky(src, dst):
+            calls.append(src)
+            if len(calls) < 3:
+                raise PermissionError(13, "Access is denied")
+            return real(src, dst)
+        L = Ledger(self.path)
+        with mock.patch.object(ledger_mod.os, "replace", side_effect=flaky), \
+                mock.patch.object(ledger_mod.safefs.time, "sleep") as slept:
+            L.upsert(self.entry())
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([c.args[0] for c in slept.call_args_list], [0.05, 0.2])
+        self.assertEqual([e.name for e in L.entries()], ["xl"])
+
+    def test_a_lasting_permission_error_fails_and_leaves_no_temporary_file(self):
+        L = Ledger(self.path)
+        L.upsert(self.entry("first"))
+        before = self.path.read_bytes()
+        with mock.patch.object(ledger_mod.os, "replace", side_effect=PermissionError(13, "Access is denied")), \
+                mock.patch.object(ledger_mod.safefs.time, "sleep") as slept:
+            with self.assertRaises(PermissionError):
+                L.upsert(self.entry("second"))
+        self.assertEqual(len(slept.call_args_list), 3)  # three more tries, then the error
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual([p.name for p in self.path.parent.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_other_errors_are_not_retried(self):
+        L = Ledger(self.path)
+        with mock.patch.object(ledger_mod.os, "replace", side_effect=OSError(28, "No space left")), \
+                mock.patch.object(ledger_mod.safefs.time, "sleep") as slept:
+            with self.assertRaises(OSError):
+                L.upsert(self.entry())
+        slept.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

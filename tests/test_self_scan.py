@@ -127,6 +127,21 @@ class TestReadmes(unittest.TestCase):
             for s in enabled_sources():
                 self.assertIn(human_name(s, lang).lower(), t, (f, s["id"]))
 
+    def test_privacy_names_every_service_that_learns_which_candidate_is_checked(self):
+        # review F5: every enabled source that is asked about a checked candidate (its repository and skill names)
+        # is named in the privacy sentence: the rating services, the skills.sh skill pages, GitHub and the reviews
+        from uaslib.search.providers_extra import RATING_SOURCES
+        every = json.loads((SKILL_DIR / "data" / "sources.json").read_text("utf-8"))["sources"]
+        asked = set(RATING_SOURCES) | {"skills_sh_pages", "github"} | {s["id"] for s in every if s["tier"] == "reviews"}
+        self.assertIn("claudepluginhub", RATING_SOURCES)
+        for f, lang, marker in (("README.md", "ru", "имена проверяемых кандидатов"),
+                                ("README.en.md", "en", "names of the candidates being checked")):
+            line = next(x for x in self.text(f).splitlines() if marker in x).lower()
+            for s in enabled_sources():
+                if s["id"] in asked:
+                    self.assertIn(human_name(s, lang).lower(), line, (f, s["id"]))
+            self.assertIn("data/sources.json", line, f)
+
     def test_readmes_do_not_name_disabled_catalogs_as_sources(self):
         for f in ("README.md", "README.en.md"):
             t = self.text(f).lower()

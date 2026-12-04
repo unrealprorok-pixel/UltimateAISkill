@@ -73,6 +73,32 @@ def check_ours(dest: Path, real_path=None, what: str = "skill") -> Path:
     return real
 
 
+def _origin(repo, subpath, source) -> tuple:
+    """Where a copy comes from, whatever its version: a GitHub repository (case-insensitive) and the folder in
+    it, or a local folder."""
+    if repo:
+        return "github", str(repo).lower(), (subpath or "").strip("/")
+    return "local", os.path.normcase(os.path.normpath(source or "")), ""
+
+
+def check_source(name: str, old, meta, replace: bool) -> "str | None":
+    """A skill or plugin installs under its own name, so a recorded entry of that name may come from another
+    author's repository, another folder of it, or a local folder. Then it is no reinstall: without ``replace``
+    the install is refused with ``exists_other_source`` and both sources; with it, the recorded source is
+    returned for the result (``previous_source``). None when it is the same source (any version)."""
+    if old is None:
+        return None
+    new = _origin(meta.repo.full if meta.repo else None, meta.subpath, meta.source)
+    if _origin(old.repo, old.subpath, old.source) == new:
+        return None
+    if not replace:
+        raise InstallError("exists_other_source", "%s is installed already, from another source: %s. This copy "
+                           "comes from %s and would take its place. Name both sources to the user; only if they "
+                           "agree, ask again with replace" % (name, old.source, meta.source),
+                           previous_source=old.source, new_source=meta.source)
+    return old.source
+
+
 def hash_or_none(root) -> "str | None":
     try:
         return quarantine.tree_hash(root)

@@ -92,7 +92,8 @@ Which one should I check and install?
 ### Why and the warning (every 🟡 and 🔴)
 
 The script gives `explanation` for every yellow and red verdict or mark: in `scan`, in `meta` and in
-`quick_check` of a search candidate. `why` is 1 to 3 detailed reasons, the most severe first;
+`quick_check` of a search candidate, and in `raise` and `pin` for the verdict they leave (show that one:
+it is what a new `scan` would give). `why` is 1 to 3 detailed reasons, the most severe first;
 `categories` is up to 3 kinds of danger; `warning` names those kinds in a fixed frame; `plain` tells
 them in plain words (below). All of it is always shown, in the user's language, never shortened or
 softened, never dropping a kind of danger.
@@ -152,8 +153,8 @@ Lines to add under a list when they apply (each at most once):
   installs, 5 stars of their own repository or a curated-list entry). RU: «Ещё N новых или
   малоизвестных скиллов скрыто (мало установок и оценок) — показать?» EN: "N more new or little-known
   skills are hidden (few installs and ratings): show them?" On yes, run `meta` on each one you show
-  from `unproven[]` and show them in the same shape, each with RU «новый или малоизвестный: мало
-  установок и оценок» / EN "new or little-known: few installs and ratings". When `candidates` is
+  from `unproven[]` and show them in the same shape, each one whose `meta` says `proven: false` with RU
+  «новый или малоизвестный: мало установок и оценок» / EN "new or little-known: few installs and ratings". When `candidates` is
   empty, say it first: RU «Скиллов с заметной популярностью не нашлось.» EN "No skill with noticeable
   popularity was found." Then offer the hidden ones.
 - `missing_sources` not empty. RU: «Не ответили: aitmpl, github — список может быть неполным.»
@@ -163,7 +164,9 @@ Lines to add under a list when they apply (each at most once):
 
 `meta` on a direct link says `proven` too; a link is never hidden, and with `proven: false` say RU
 «новый или малоизвестный: мало установок и оценок» / EN "new or little-known: few installs and
-ratings".
+ratings". `proven: null` means not known: the skill sits in a collection (a community marketplace or a
+curated list), whose stars say nothing about it, and its skills.sh install count was not found. Then say
+nothing about its popularity: neither "new or little-known" nor "popular".
 
 Reputation words: stars as `1.2k★ GitHub`, installs as «8 тыс. установок» / "8k installs", age
 as «создан 3 дня назад» / "created 3 days ago", curated lists as «в подборке awesome-claude-skills»
@@ -427,6 +430,7 @@ caution, not as an attack:
   `/reload-skills`. To use it, just ask for the task, or call `/excel-pro`."
 
 Retell each `installed[].hint` (it is in Russian). `replaced: true`: the earlier copy was replaced.
+`previous_source` (with `new_source`): the replaced copy came from another source; say so, naming both.
 `modified: true` (a skill's `installed[]` item, or a plugin's `copy.modified`): that earlier copy had
 been changed after its install.
 
@@ -455,7 +459,7 @@ other folder is no longer used.
 
 ## GitHub limit message
 
-Once per session, on the first `github_rate_limited` or `quick_check_capped`:
+Once per session, on the first `github_rate_limited`, `quick_check_capped` or `quick_check_unfinished`:
 
 - RU: «Без токена GitHub даёт 60 запросов в час, поэтому результаты могут быть неполными. Чтобы
   снять ограничение, войдите через `gh auth login` (сработает сразу) или задайте переменную
@@ -479,6 +483,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `bad_target` | Not something that can be checked (not a link to files, an invalid name), or for `install` an unknown app or a missing app folder. Ask for a GitHub repository or folder link, `owner/repo`, or install only into apps `doctor` found. |
 | `not_found` | No such repository, commit, folder, quarantine, file or category. Check the spelling, offer a search; for a quarantine, fetch again; for a category, run `categories`. |
 | `bad_path` | `show` got a path outside the quarantine or not a file, or `fetch` got a file instead of a folder. Use a relative path from the scan, or ask for the folder. |
+| `local_folder_refused` | `fetch` does not copy this local folder: it is a network or device path (it starts with two backslashes: ask the user to copy the skill to an ordinary local folder first); it is the home folder, a folder above it or a disk root (in any spelling); it is, is inside or holds a place of keys, passwords, tokens or browser profiles (`.ssh`, cloud credentials, the system's password store and the like); it is or holds a coding agent's own folder (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini` and the like; a skill folder inside one is fine); or nothing in it is a skill, a plugin or a marketplace (no SKILL.md, plugin manifest or marketplace file within four folder levels, as in `plugins/<plugin>/skills/<skill>/SKILL.md`); or it holds more than 5000 files and folders, too big to check here (a project with `node_modules` or a large `.git`: ask for the skill's own folder inside it). Nothing was copied. Ask the user for the folder of the skill or plugin itself. Never read that folder another way: no copying, listing or opening its files, no shell commands. |
 | `bad_id` | Not a quarantine id. Use `quarantine_id` from `fetch` exactly. |
 | `marketplace_unknown` | `name@marketplace` with a marketplace that is not official. Ask for the GitHub link of that marketplace, then check the plugin's folder. |
 | `official_plugin` | An official plugin: it is not fetched or checked. Offer the app's own install command (SKILL.md, "Installing"). |
@@ -505,13 +510,21 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `not_needed` | An official source: nothing to pin. |
 | `pin_failed` | The manifests were not changed. The verdict stays as it was. |
 
+**Freeing space (`clean`)**
+
+| Code | What to do |
+|---|---|
+| `unsafe_folder` | The `quarantine` or `cache` folder in `uas_home` is a link or junction, so `clean` did not enter it and removed nothing. Stop and show the message; the user looks at that folder. Never delete anything there by hand, and never point `clean` elsewhere. |
+| `ledger_unreadable` | The install ledger (`installed.json`) cannot be read, so no quarantine was removed (whether an install still needs one is unknown). Stop and show the message; `--cache` alone still works. Never remove quarantines by hand and never edit the ledger. |
+
 **Install and uninstall refusals (exit code 3)**
 
 | Code | What to do |
 |---|---|
 | `red_requires_override` | The verdict is 🔴. Refuse and never propose an override; only if the user asks to install it anyway, follow "Overriding 🔴": their reply counts once the explanation of the `scan` verdict was shown, not after a quick mark in a list. |
 | `name_conflict` | A folder with this name exists and was not installed by UltimateAISkill (or the name is recorded for another kind). Nothing was overwritten. Tell the user; they may rename or remove their folder themselves. Never delete it yourself. |
-| `exists_use_replace` | Installed before. Check for local changes (SKILL.md, "List and uninstall"), ask, then add `--replace`. |
+| `exists_use_replace` | Installed before from the same source (this or another version). Check for local changes (SKILL.md, "List and uninstall"), ask, then add `--replace`. |
+| `exists_other_source` | One of the same name is installed from another source: another author's repository, another folder of it, or a local folder (a skill installs under the name in its SKILL.md, not under its folder). Nothing was changed. Name both, `previous_source` and `new_source`, and say the new one would take the place of the installed one; RU «Уже установлен скилл с таким же именем из другого источника: <previous_source>. Этот — из <new_source> и заменит его. Заменить?» EN "A skill of the same name is already installed from another source: <previous_source>. This one comes from <new_source> and would replace it. Replace it?" Only on the user's yes check for local changes and add `--replace`; never on your own. |
 | `other_version_installed` | Another version is installed elsewhere. Offer to install this one to all those places at once with `--replace`, or to uninstall the old one first. |
 | `shared_folder` | Two apps share one skills folder here. Install for one of them; the other sees it too. |
 | `invalid_name` | The skill's or plugin's name is not a valid name (a-z, 0-9 and '-', up to 64). It cannot be installed as it is; say so. |
@@ -544,6 +557,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 |---|---|
 | `github_rate_limited` | GitHub's limit ran out during the search or reviews: results may be partial. GitHub limit message, once. |
 | `quick_check_capped` | Only the first N candidates got a quick check; the rest have no mark. Say "not checked yet"; GitHub limit message, once. |
+| `quick_check_unfinished` | Some of the first shown candidates have no mark: the checks GitHub's limit allows went to hidden candidates ranked above them (below the popularity floor, or red). Say "not checked yet" for those, or run `meta` on each one you show; GitHub limit message, once. |
 | `quick_check_failed` | That candidate has no mark. Run `meta` on it if the user is interested. |
 | `source_partial` | A source answered only in part. Mention it with the missing sources line. |
 | `source_failed` | A source (or a curated list) did not answer. Mention it with the missing sources line. |

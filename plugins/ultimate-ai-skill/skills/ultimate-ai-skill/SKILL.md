@@ -151,17 +151,15 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
   only): `why` (1 to 3 reasons), `categories` (kinds of danger), the `warning` built from them and `plain`
   (the same kinds in plain words: `short` and `letter`, each `ru` and `en`); show all.
 - `show <qid> '<relative path>'`: one file as untrusted text: `content`, `truncated`, `binary`.
-- `raise <qid> --to yellow --reason '<why>'` (or `--to red`): `verdict`.
-- `pin <qid>`: fixes unpinned package versions: `patches[]`, `unpinnable[]`, `remaining[]`, `verdict`.
+- `raise <qid> --to yellow --reason '<why>'` (or `--to red`): `verdict`, `verdict_basis`, `explanation`.
+- `pin <qid>`: pins unpinned package versions: `patches[]`, `unpinnable[]`, `remaining[]`, `verdict`, `explanation`.
 - `install <qid> --target claude` (or `codex`, `both`) `[--scope project --project-dir '<folder>']
-  [--replace] [--override-red '<their confirmation, rule 6>']`: `installed[]`, `manual_commands[]`,
-  `errors[]`.
+  [--replace] [--override-red '<their confirmation, rule 6>']`: `installed[]`, `manual_commands[]`, `errors[]`.
 - `list`: `entries[]`. `uninstall <name>`: `removed[]`, `manual_commands[]`.
 - `clean [--quarantine [<qid>]] [--older-than <days>] [--cache] [--dry-run]`: frees disk space:
   `removed[]`, `kept[]`, `errors[]`, `bytes_freed`.
 
-`install`, `uninstall`, `pin` and `clean` change things, so they are deliberately not pre-approved:
-the app asks the user for permission once more.
+`install`, `uninstall`, `pin` and `clean` change things, so they are not pre-approved: the app asks once more.
 
 ## Scenario A: find something for a task
 
@@ -220,19 +218,19 @@ the app asks the user for permission once more.
    Russian-speaking user, `en` otherwise (another language: translate `en` faithfully); never
    shortened or softened or left out, never dropping a kind of danger.
 
-8. The list holds proven candidates only: official, or with at least 20 installs, 5 stars of their own
+8. The list holds proven candidates only: official, or at least 20 installs, 5 stars of their own
    repository or a curated-list entry. When `hidden_unproven` is above 0, add «Ещё N новых или
    малоизвестных скиллов скрыто (мало установок и оценок) — показать?» (English: verdict guide); on yes
-   run `meta` on each one you show from `unproven[]` and show them the same way, each marked «новый или
-   малоизвестный: мало установок и оценок». No proven candidate at all: say so first, then offer them.
+   `meta` each one you show from `unproven[]`, show them the same way, with `proven: false` marked «новый
+   или малоизвестный: мало установок и оценок». No proven one at all: say so first, then offer them.
 9. The chosen one goes to "Deep check", then "Installing".
 
 The mark in the list is the quick check (`quick_check.mark` of a search candidate, `mark` of `meta`):
 it looks at the file list and manifests, not at the code, so 🟢 there is **not** a verdict, and
-anything non-official is always fetched and scanned before it is installed. Only the top N get a
-quick check: `--quick-check` (0 by default for a plain search, 10 for a category), capped at 12
-without a GitHub token and 30 with one; other services' ratings only for the first 10. A candidate
-with `quick_check: null` has no mark: say "not checked yet" and never present it as clean.
+anything non-official is always fetched and scanned before it is installed. The top N shown get a quick
+check (`--quick-check`: 0 by default for a plain search, 10 for a category; hidden ones ranked above them
+are checked on the way), at most 12 checks without a GitHub token and 30 with one; other services' ratings
+only for the first 10. `quick_check: null` is no mark: say "not checked yet", never present it as clean.
 
 ## Scenario B: check this
 
@@ -249,7 +247,8 @@ they saw somewhere, or a folder on their computer.
 3. `name@marketplace`: `meta` it. Official gives ✔ (see "Official sources"); `marketplace_unknown`
    means you need the GitHub link of that marketplace, then you check the plugin's folder in it.
 4. A link: `meta` first (officiality, `official_alternative`, author age, quick mark), then "Deep check".
-   It is never hidden; with `proven: false` say it is new or little-known (few installs and ratings).
+   It is never hidden. With `proven: false` say it is new or little-known (few installs and ratings);
+   with `proven: null` (not known: a skill of a collection without a skills.sh count) say nothing about it.
 5. A 🔴 verdict: offer a safer alternative by running Scenario A for the same purpose.
 
 ## Scenario C: browse categories
@@ -264,8 +263,7 @@ they saw somewhere, or a folder on their computer.
    to 10 in the list shape above, with the "Why" and warning lines under every 🟡 and 🔴.
 4. Continue as in Scenario A from step 3 (re-rank by meaning).
 
-"Show me skills for Python" works directly: pass the subcategory id (`lang.python`) or its name to
-`--category`. It costs 9 GitHub searches without a token (15 with one), so it may come back partial.
+"Show me skills for Python": pass `lang.python` (or its name) to `--category`; it may come back partial.
 
 ## Deep check
 
@@ -301,7 +299,8 @@ they saw somewhere, or a folder on their computer.
      actions out of the user's sight, to load instructions or code from the internet at run time,
      to install something else, to switch confirmations off), or a credible malware complaint in
      `reviews`: `raise <qid> --to red --reason '<what and where>'`.
-   - `cannot_lower` means you asked for less than the current verdict. That is never allowed.
+   - The `raise` answer has the new `verdict` with its `verdict_basis` and `explanation`: step 6 shows
+     those, never words of your own. `cannot_lower`: you asked for less than the verdict; never allowed.
 4. "Second opinion", when available.
 5. 🔴 only because of unpinned packages: "Pinning package versions".
 6. Show the verdict (one line per finding: what, where as `file:line`, why it matters, retold in the
@@ -349,8 +348,8 @@ downloaded at start without a fixed version, so its author can change that code 
    the package's own code, but that code stays at the fixed version until the user installs a
    new one; the verdict usually becomes 🟡.
 2. With the user's yes, run `uas.py pin <qid>` (the app asks for permission: it changes the quarantine).
-3. Show `patches[]` (what was fixed, to which version) and the new `verdict`. Entries in
-   `unpinnable[]` (hook command strings, other files) stay high, so the verdict stays 🔴: name them.
+3. Show `patches[]` (what was fixed, to which version) and the new `verdict` with the `explanation` of
+   this answer (Deep check, step 6). `unpinnable[]` entries (hook commands, other files) stay high: 🔴, name them.
 
 `not_pinnable` means there are other serious findings and pinning cannot help: show them, 🔴
 stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was changed.
@@ -387,7 +386,8 @@ stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was
    give it to them. When `meta` shows `official_alternative` for a link, offer that official
    install instead of checking the repository.
 7. `exists_use_replace`: it was installed before. Ask whether to replace it (check for local changes
-   first, as below), then add `--replace`.
+   first, as below), then add `--replace`. `exists_other_source`: one of that name came from elsewhere:
+   name `previous_source` and `new_source`, say this one would take its place, and ask (verdict guide).
 8. skills.sh's own installer: install the checked copy with `uas.py install` only. Show the
    skills.sh command (the `skills add` line shown on the page of that skill) only if the user asks for it,
    and always with two warnings: it installs the latest version from GitHub, not the one we
@@ -419,9 +419,9 @@ stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was
 
 Without a token GitHub allows 60 API requests an hour and 10 searches a minute. A search sends 3
 GitHub searches per phrase, for the first 3 phrases without a token (6 with one); a category search
-9 (15 with a token); each quick check about 4 API requests. The first time a result carries
-`github_rate_limited`, `github_queries_capped` or `quick_check_capped`, give the GitHub limit message of
-the verdict guide once per session: results may be incomplete without a token; the tool picks up a
+9 (15 with a token); each quick check about 4 API requests. On the first `github_rate_limited`,
+`github_queries_capped`, `quick_check_capped` or `quick_check_unfinished`, give the GitHub limit message
+of the verdict guide once per session: results may be incomplete without a token; the tool picks up a
 token by itself from `GITHUB_TOKEN` or `GH_TOKEN`, or from a signed-in GitHub CLI (`gh auth login`);
 after setting a variable, start the app again from a shell that has it; the token is sent only to
 api.github.com. Never ask for the token in the chat; otherwise wait (the limit resets within the

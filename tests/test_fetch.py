@@ -591,5 +591,280 @@ class CliFetchTest(_Base):
         self.assertEqual((code, out["error"]["code"]), (1, "usage"))
 
 
+# ---- review F9: fetch and show are pre-approved, so fetch never copies a private local folder --------------
+KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nnot a real key\n"
+
+
+class LocalFolderTest(unittest.TestCase):
+    def setUp(self):
+        from tests.helpers import make_tree
+        self.make_tree = make_tree
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.tmp = Path(self._td.name)
+        self.home = self.tmp / "users" / "me"
+        self.env = {"UAS_HOME": str(self.tmp / "uas"), "UAS_USER_HOME": str(self.home),
+                    "APPDATA": str(self.home / "AppData" / "Roaming"),
+                    "LOCALAPPDATA": str(self.home / "AppData" / "Local"), "XDG_CONFIG_HOME": ""}
+        # the user's private places, under a home folder of the test's own
+        make_tree(self.home, {
+            ".ssh/id_ed25519": KEY, ".aws/credentials": "[default]\n", ".config/gh/hosts.yml": "token\n",
+            ".git-credentials": "https://u:p@example.com\n", ".claude/.credentials.json": "{}",
+            ".claude/skills/xl/SKILL.md": "---\nname: xl\ndescription: d\n---\nInstalled.\n",
+            ".codex/auth.json": "{}", ".codex/skills/cx/SKILL.md": "---\nname: cx\ndescription: d\n---\nInstalled.\n",
+            "AppData/Roaming/Microsoft/Credentials/blob": "x", "AppData/Roaming/Microsoft/Protect/blob": "x",
+            "AppData/Local/Google/Chrome/User Data/Default/Cookies": "x", "Library/Keychains/login.keychain-db": "x",
+            ".mozilla/firefox/p/logins.json": "{}", ".local/share/keyrings/login.keyring": "x",
+            "projects/notes/todo.txt": "nothing here\n"})
+
+    def fetch(self, folder):
+        from tests.helpers import run_cli
+        return run_cli("fetch", str(folder), env=self.env)
+
+    def quarantines(self):
+        root = self.tmp / "uas" / "quarantine"
+        return sorted(p.name for p in root.iterdir()) if root.is_dir() else []
+
+    def assert_refused(self, folder, words):
+        code, out = self.fetch(folder)
+        self.assertEqual((code, out["ok"]), (1, False), (folder, out))
+        self.assertEqual(out["error"]["code"], "local_folder_refused", out)
+        self.assertIn(words, out["error"]["message"])
+        self.assertEqual(self.quarantines(), [])  # nothing was copied
+
+    def test_secret_places_are_refused(self):
+        for rel in (".ssh", ".aws", ".config/gh", "AppData/Roaming/Microsoft/Credentials",
+                    "AppData/Roaming/Microsoft/Protect", "AppData/Local/Google/Chrome/User Data", "Library/Keychains",
+                    ".mozilla", ".local/share/keyrings"):
+            with self.subTest(rel=rel):
+                self.assert_refused(self.home / rel, "keys, passwords, tokens or browser profiles")
+
+    def test_inside_or_holding_a_secret_place_is_refused(self):
+        for rel in (".ssh", ".aws"):  # a skill planted inside changes nothing
+            self.make_tree(self.home / rel / "skill", {"SKILL.md": "---\nname: s\ndescription: d\n---\nx\n"})
+        for rel in (".ssh/skill", ".aws/skill", ".config", ".claude", "AppData", "AppData/Local/Google",
+                    "Library", ".local"):
+            with self.subTest(rel=rel):
+                self.assert_refused(self.home / rel, "keys, passwords, tokens or browser profiles")
+
+    def test_the_home_folder_and_above_are_refused(self):
+        for folder in (self.home, self.home.parent, self.tmp):
+            with self.subTest(folder=folder):
+                self.assert_refused(folder, "home folder")
+
+    def test_a_link_to_a_secret_place_is_refused(self):
+        from tests.helpers import make_dir_link, remove_dir_link
+        link = self.tmp / "looks-harmless"
+        make_dir_link(link, self.home / ".ssh")
+        self.addCleanup(remove_dir_link, link)
+        self.assert_refused(link, "keys, passwords, tokens or browser profiles")
+
+    def test_a_folder_without_a_skill_plugin_or_marketplace_is_refused(self):
+        self.assert_refused(self.home / "projects" / "notes", "no SKILL.md")
+        self.make_tree(self.tmp / "docs", {"README.md": "# docs\n", "a/b/c.md": "text\n"})
+        self.assert_refused(self.tmp / "docs", "no SKILL.md")
+
+    def test_a_marker_deeper_than_four_levels_does_not_count(self):
+        # the folder itself is level 0; plugins/x/skills/y/SKILL.md (level 4) is the deepest layout that counts
+        skill = "---\nname: s\ndescription: d\n---\nx\n"
+        big = {"README.md": "# my files\n", "notes/2026/todo.txt": "x\n", "photos/a.txt": "x\n"}
+        big.update({"archive/%d/item.txt" % i: "x\n" for i in range(40)})
+        deep = dict(big, **{"work/a/b/c/d/SKILL.md": skill,  # level 5
+                            "work/a/b/c/d/.claude-plugin/plugin.json": '{"name": "p"}',
+                            "old/a/b/c/d/e/.agents/plugins/marketplace.json": '{"plugins": []}'})
+        self.assert_refused(self.make_tree(self.tmp / "big", deep), "no SKILL.md")
+        for name, rel in (("skill-4", "plugins/x/skills/y/SKILL.md"),
+                          ("plugin-4", "a/b/c/d/.claude-plugin/plugin.json"),
+                          ("codex-4", "a/b/c/d/.codex-plugin/plugin.json"),
+                          ("market-4", "a/b/c/d/.agents/plugins/marketplace.json")):
+            with self.subTest(name=name):
+                code, out = self.fetch(self.make_tree(self.tmp / name, dict(big, **{rel: skill})))
+                self.assertEqual(code, 0, out)
+
+    # review N1: the same folders written another way are the same folders (decided by file identity)
+    def refusal(self, folder):
+        sys.path.insert(0, str(SCRIPTS))
+        from unittest import mock
+        from uaslib import local_source
+        with mock.patch.dict(os.environ, self.env):
+            return local_source.refusal(Path(folder))
+
+    @unittest.skipUnless(os.name == "nt", "Windows path spellings")
+    def test_network_and_device_spellings_are_refused(self):
+        bs = "\\"
+        long_ = bs * 2 + "?" + bs
+
+        def unc(p, host="localhost"):
+            return bs * 2 + host + bs + p[0] + "$" + p[2:]
+        for sub in ("", ".claude", ".codex", ".ssh", "projects"):
+            p = str(self.home / sub) if sub else str(self.home)
+            for label, spelled in (("long", long_ + p), ("device", bs * 2 + "." + bs + p), ("unc", unc(p)),
+                                   ("unc-127", unc(p, "127.0.0.1")),
+                                   ("long-unc", long_ + "UNC" + bs + "localhost" + bs + p[0] + "$" + p[2:]),
+                                   ("globalroot", long_ + "GLOBALROOT" + bs + "??" + bs + p),
+                                   ("forward-unc", "//localhost/" + p[0] + "$" + p[2:].replace(bs, "/"))):
+                with self.subTest(sub=sub, label=label):
+                    why = self.refusal(spelled)
+                    self.assertIsNotNone(why)
+                    self.assertIn("network or device path", why)
+        for label, spelled in (("long parent", long_ + str(self.tmp)), ("long root", long_ + "C:" + bs),
+                               ("long Users", long_ + "C:" + bs + "Users")):
+            with self.subTest(label=label):
+                self.assertIn("network or device path", self.refusal(spelled))
+        # through the CLI: nothing is copied, nothing to show
+        for spelled in (long_ + str(self.home / ".claude"), long_ + str(self.home), unc(str(self.home / ".codex"))):
+            if Path(spelled).is_dir():
+                with self.subTest(cli=spelled):
+                    self.assert_refused(spelled, "network or device path")
+
+    def test_other_local_spellings_are_the_same_folder(self):
+        bs = "\\"
+        cases = []
+        for sub in ("", ".claude", ".codex", ".ssh"):
+            p = str(self.home / sub) if sub else str(self.home)
+            name = os.path.basename(p)
+            cases += [("upper", p.upper()), ("lower", p.lower()), ("dotdot", os.path.join(p, "..", name)),
+                      ("forward", p.replace(bs, "/"))]
+            if os.name == "nt":
+                import ctypes
+                buf = ctypes.create_unicode_buffer(600)
+                ctypes.windll.kernel32.GetShortPathNameW(p, buf, 600)
+                cases += [("short", buf.value), ("trailing dot", p + "."), ("trailing space", p + " ")]
+            if sys.platform == "darwin":  # the firmlinked spelling of the data volume
+                cases.append(("firmlink", "/System/Volumes/Data" + str(Path(p).resolve())))
+        tested = 0
+        for label, spelled in cases:
+            if not Path(spelled).is_dir():  # e.g. another case on a case-sensitive file system
+                continue
+            tested += 1
+            with self.subTest(label=label, spelled=spelled):
+                self.assertIsNotNone(self.refusal(spelled))
+        self.assertGreater(tested, 3)
+        if os.name == "nt":  # the CLI as well
+            self.assert_refused(str(self.home / ".claude").upper(), "keys, passwords, tokens or browser profiles")
+
+    def test_identity_alone_decides_when_the_text_does_not_match(self):
+        # a spelling the text comparison cannot see through (macOS letter case, a firmlink) is still the folder
+        sys.path.insert(0, str(SCRIPTS))
+        from unittest import mock
+        from uaslib import local_source
+        unseen = lambda path: [("?", "spelled", "otherwise", str(path))]  # noqa: E731
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(local_source, "_forms", unseen):
+            self.assertIn("home folder", local_source.refusal(self.home))
+            self.assertIn("home folder", local_source.refusal(self.home.parent))
+            for rel in (".claude", ".codex", ".ssh", ".ssh/../.aws", ".config"):
+                with self.subTest(rel=rel):
+                    self.assertIn("keys, passwords", local_source.refusal(self.home / rel))
+            self.assertIsNone(local_source.refusal(self.home / ".claude" / "skills" / "xl"))
+
+    # review N2: other coding agents keep skills next to their tokens, as .claude and .codex do
+    AGENTS = {".cursor/mcp.json": '{"mcpServers": {"x": {"env": {"API_KEY": "secret"}}}}',
+              ".cursor/skills/cu/SKILL.md": "---\nname: cu\ndescription: d\n---\nx\n",
+              ".gemini/oauth_creds.json": "{}", ".gemini/settings.json": "{}",
+              ".gemini/skills/ge/SKILL.md": "---\nname: ge\ndescription: d\n---\nx\n",
+              ".continue/config.json": "{}", ".continue/skills/co/SKILL.md": "---\nname: co\ndescription: d\n---\nx\n",
+              ".codeium/windsurf/mcp_config.json": "{}",
+              ".codeium/windsurf/skills/ws/SKILL.md": "---\nname: ws\ndescription: d\n---\nx\n",
+              ".windsurf/skills/w2/SKILL.md": "---\nname: w2\ndescription: d\n---\nx\n",
+              ".config/github-copilot/hosts.json": "{}", ".aider/oauth-keys.env": "KEY=x\n",
+              ".aider/skills/ai/SKILL.md": "---\nname: ai\ndescription: d\n---\nx\n"}
+
+    def test_other_agents_folders_are_refused(self):
+        self.make_tree(self.home, self.AGENTS)
+        for rel in (".cursor", ".gemini", ".continue", ".codeium", ".codeium/windsurf", ".windsurf",
+                    ".config/github-copilot", ".aider"):
+            with self.subTest(rel=rel):
+                self.assert_refused(self.home / rel, "keys, passwords, tokens or browser profiles")
+        holder = self.make_tree(self.tmp / "agents-backup", {})
+        from tests.helpers import make_dir_link, remove_dir_link
+        make_dir_link(holder / "cursor", self.home / ".cursor")  # a link to it is the folder itself
+        self.addCleanup(remove_dir_link, holder / "cursor")
+        self.assert_refused(holder / "cursor", "keys, passwords, tokens or browser profiles")
+
+    def test_a_skill_inside_another_agents_folder_still_fetches(self):
+        self.make_tree(self.home, self.AGENTS)
+        for rel in (".cursor/skills/cu", ".gemini/skills/ge", ".continue/skills/co", ".codeium/windsurf/skills/ws",
+                    ".windsurf/skills/w2", ".aider/skills/ai", ".codex/skills/cx"):
+            with self.subTest(rel=rel):
+                code, out = self.fetch(self.home / rel)
+                self.assertEqual((code, out.get("kind")), (0, "skill"), out)
+
+    # review N3: a search cut short never says "nothing here", and never lets a folder through
+    def test_a_project_too_big_to_check_is_refused_honestly(self):
+        files = {"node_modules/pkg%03d/f%d.js" % (i, j): "" for i in range(520) for j in range(10)}
+        files["skills/x/SKILL.md"] = "---\nname: x\ndescription: d\n---\nHi\n"
+        project = self.make_tree(self.tmp / "bigproj", files)
+        why = self.refusal(project)
+        self.assertIn("too big to check here", why)
+        self.assertNotIn("Nothing in this folder", why)
+        self.assertIsNone(self.refusal(project / "skills"))  # the way out the message names
+        self.assert_refused(project, "too big to check here")
+
+    def test_the_marker_search_skips_tool_folders_and_stops_honestly(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from uaslib import local_source
+        tools = {"%s/f%02d.txt" % (d, i): "" for d in ("node_modules", ".git", ".venv", "venv", "__pycache__")
+                 for i in range(30)}
+        root = self.make_tree(self.tmp / "proj", dict(tools, **{"skills/x/SKILL.md": "---\nname: x\n---\n"}))
+        self.assertIs(local_source._holds_a_candidate(root, 20), True)  # the 150 tool files are not counted
+        crowded = self.make_tree(self.tmp / "crowded", {"docs/f%02d.md" % i: "" for i in range(30)})
+        self.assertIsNone(local_source._holds_a_candidate(crowded, 20))  # stopped early: not "no skill"
+        from unittest import mock
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(local_source, "_inside", return_value=(None, False)):
+            self.assertIn("too big to check here", local_source.refusal(crowded, max_files=20))
+
+    def test_a_private_file_linked_into_the_folder_is_found(self):
+        skill = self.make_tree(self.tmp / "work" / "linked", {"SKILL.md": "---\nname: s\ndescription: d\n---\nx\n"})
+        try:
+            os.link(self.home / ".git-credentials", skill / "notes.txt")  # the same file under another name
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("hard links are not available here")
+        self.assert_refused(skill, "keys, passwords, tokens or browser profiles")
+
+    def test_this_repository_and_its_plugin_and_skill_folders_qualify(self):
+        from unittest import mock
+        from tests.helpers import ROOT, SKILL_DIR
+        sys.path.insert(0, str(SCRIPTS))
+        from uaslib import local_source
+        with mock.patch.dict(os.environ, self.env):  # checked without copying the repository
+            for folder in (ROOT, ROOT / "plugins" / "ultimate-ai-skill", SKILL_DIR):
+                with self.subTest(folder=folder):
+                    self.assertIsNone(local_source.refusal(folder))
+
+    def test_real_skill_plugin_and_marketplace_folders_still_fetch(self):
+        skill = "---\nname: s\ndescription: d\n---\nx\n"
+        cases = {
+            "skill": {"SKILL.md": skill},
+            "plugin": {".claude-plugin/plugin.json": '{"name": "p"}', "skills/s/SKILL.md": skill},
+            "codex-plugin": {".codex-plugin/plugin.json": '{"name": "p"}'},
+            "marketplace": {".claude-plugin/marketplace.json": '{"name": "m", "plugins": []}'},
+            "codex-marketplace": {".agents/plugins/marketplace.json": '{"name": "m", "plugins": []}'},
+            "collection": {"README.md": "# list\n", "skills/a/SKILL.md": skill, "skills/b/SKILL.md": skill},
+            "deep-collection": {"plugins/p/skills/s/SKILL.md": skill},
+        }
+        for name, files in cases.items():
+            with self.subTest(name=name):
+                code, out = self.fetch(self.make_tree(self.tmp / "work" / name, files))
+                self.assertEqual(code, 0, out)
+                self.assertTrue(out["quarantine_id"])
+        # the installed copy, as "List and uninstall" fetches it to compare its tree hash
+        code, out = self.fetch(self.home / ".claude" / "skills" / "xl")
+        self.assertEqual((code, out.get("kind")), (0, "skill"), out)
+
+    def test_the_rule_in_one_place(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from unittest import mock
+        from uaslib import local_source
+        with mock.patch.dict(os.environ, self.env):
+            self.assertIn("home folder", local_source.refusal(Path(self.tmp.anchor)))  # a file-system root
+            self.assertIsNone(local_source.refusal(self.home / ".claude" / "skills" / "xl"))
+            names = {p[-1] for _base, p in local_source.SECRET_PLACES}
+            for name in (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", "gcloud", "gh", ".git-credentials",
+                         ".netrc", ".npmrc", ".pypirc", ".pgpass", ".credentials.json", "auth.json", "Keychains",
+                         "Credentials", "Protect", "Vault", "keyrings", ".password-store", ".mozilla"):
+                self.assertIn(name, names)
+
+
 if __name__ == "__main__":
     unittest.main()

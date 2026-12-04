@@ -26,8 +26,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .install_checks import (check_ours, check_parents, checked_quarantine, hash_or_none, named_exactly,
-                             quarantine_meta, real_dest, red_override, skill_name, stored_verdict, unsafe)
+from .install_checks import (check_ours, check_parents, check_source, checked_quarantine, hash_or_none,
+                             named_exactly, quarantine_meta, real_dest, red_override, skill_name, stored_verdict,
+                             unsafe)
 from .ledger import (APP_DIRS, InstallError, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove,  # noqa: F401
                      skills_dir, valid_name)
 from .models import Verdict
@@ -267,6 +268,7 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
     reason = red_override(verdict, override_red)
     name = skill_name(fdir)
     old = ledger.get(name)  # reads and checks the whole ledger before anything is written
+    previous = check_source(name, old, meta, replace) if old is not None and old.kind == "skill" else None
     steps = _plan(name, targets, replace, old, thash)
     now = _now()
     try:
@@ -310,6 +312,8 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
                              "real_path": str(s.real), "hint": HINTS[s.target.app],
                              "replaced": s.replaced, "modified": s.modified}
                             for s in steps]}
+    if previous is not None:  # it took the place of a copy from another source
+        result.update(previous_source=previous, new_source=meta.source)
     if leftovers:
         result["leftovers"] = leftovers
     return result
