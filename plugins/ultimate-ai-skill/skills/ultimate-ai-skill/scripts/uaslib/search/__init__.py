@@ -448,10 +448,10 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
     if quick_check_fn is not None and quick_check > 0:
         eligible = [c for c in ranked if popularity.of_candidate(c) is not False] if floor else ranked
 
-        def shown(c):
+        def stays(c):  # in the list after the floor and hiding red ones
             return (not floor or popularity.of_candidate(c) is True) and not (hide_red and _red(c))
         tried, stopped = _quick_checks(eligible, quick_check, quick_check_fn, warnings, budget=quick_check_budget,
-                                       shown=shown)
+                                       shown=stays)
     unproven: list[Candidate] = []
     if floor:
         shown = []
