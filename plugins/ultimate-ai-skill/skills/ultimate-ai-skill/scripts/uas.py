@@ -17,6 +17,7 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 from uaslib import categories, cleanup, explain, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
+from uaslib import local_source  # noqa: E402
 from uaslib import search as finder  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
@@ -116,6 +117,9 @@ def cmd_fetch(args) -> None:
     if src.is_dir():
         if args.ref:
             jsonout.fail("usage", "--ref applies to GitHub links only, not to a local folder")
+        why = local_source.refusal(src)  # fetch and show run without a prompt: never a private folder
+        if why:
+            jsonout.fail("local_folder_refused", why)
         _fetch_local(src)
         return
     if src.exists():

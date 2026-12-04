@@ -591,5 +591,111 @@ class CliFetchTest(_Base):
         self.assertEqual((code, out["error"]["code"]), (1, "usage"))
 
 
+# ---- review F9: fetch and show are pre-approved, so fetch never copies a private local folder --------------
+KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nnot a real key\n"
+
+
+class LocalFolderTest(unittest.TestCase):
+    def setUp(self):
+        from tests.helpers import make_tree
+        self.make_tree = make_tree
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.tmp = Path(self._td.name)
+        self.home = self.tmp / "users" / "me"
+        self.env = {"UAS_HOME": str(self.tmp / "uas"), "UAS_USER_HOME": str(self.home),
+                    "APPDATA": str(self.home / "AppData" / "Roaming"),
+                    "LOCALAPPDATA": str(self.home / "AppData" / "Local"), "XDG_CONFIG_HOME": ""}
+        # the user's private places, under a home folder of the test's own
+        make_tree(self.home, {
+            ".ssh/id_ed25519": KEY, ".aws/credentials": "[default]\n", ".config/gh/hosts.yml": "token\n",
+            ".git-credentials": "https://u:p@example.com\n", ".claude/.credentials.json": "{}",
+            ".claude/skills/xl/SKILL.md": "---\nname: xl\ndescription: d\n---\nInstalled.\n",
+            "AppData/Roaming/Microsoft/Credentials/blob": "x", "AppData/Roaming/Microsoft/Protect/blob": "x",
+            "AppData/Local/Google/Chrome/User Data/Default/Cookies": "x", "Library/Keychains/login.keychain-db": "x",
+            ".mozilla/firefox/p/logins.json": "{}", ".local/share/keyrings/login.keyring": "x",
+            "projects/notes/todo.txt": "nothing here\n"})
+
+    def fetch(self, folder):
+        from tests.helpers import run_cli
+        return run_cli("fetch", str(folder), env=self.env)
+
+    def quarantines(self):
+        root = self.tmp / "uas" / "quarantine"
+        return sorted(p.name for p in root.iterdir()) if root.is_dir() else []
+
+    def assert_refused(self, folder, words):
+        code, out = self.fetch(folder)
+        self.assertEqual((code, out["ok"]), (1, False), (folder, out))
+        self.assertEqual(out["error"]["code"], "local_folder_refused", out)
+        self.assertIn(words, out["error"]["message"])
+        self.assertEqual(self.quarantines(), [])  # nothing was copied
+
+    def test_secret_places_are_refused(self):
+        for rel in (".ssh", ".aws", ".config/gh", "AppData/Roaming/Microsoft/Credentials",
+                    "AppData/Roaming/Microsoft/Protect", "AppData/Local/Google/Chrome/User Data", "Library/Keychains",
+                    ".mozilla", ".local/share/keyrings"):
+            with self.subTest(rel=rel):
+                self.assert_refused(self.home / rel, "keys, passwords, tokens or browser profiles")
+
+    def test_inside_or_holding_a_secret_place_is_refused(self):
+        for rel in (".ssh", ".aws"):  # a skill planted inside changes nothing
+            self.make_tree(self.home / rel / "skill", {"SKILL.md": "---\nname: s\ndescription: d\n---\nx\n"})
+        for rel in (".ssh/skill", ".aws/skill", ".config", ".claude", "AppData", "AppData/Local/Google",
+                    "Library", ".local"):
+            with self.subTest(rel=rel):
+                self.assert_refused(self.home / rel, "keys, passwords, tokens or browser profiles")
+
+    def test_the_home_folder_and_above_are_refused(self):
+        for folder in (self.home, self.home.parent, self.tmp):
+            with self.subTest(folder=folder):
+                self.assert_refused(folder, "home folder")
+
+    def test_a_link_to_a_secret_place_is_refused(self):
+        from tests.helpers import make_dir_link, remove_dir_link
+        link = self.tmp / "looks-harmless"
+        make_dir_link(link, self.home / ".ssh")
+        self.addCleanup(remove_dir_link, link)
+        self.assert_refused(link, "keys, passwords, tokens or browser profiles")
+
+    def test_a_folder_without_a_skill_plugin_or_marketplace_is_refused(self):
+        self.assert_refused(self.home / "projects" / "notes", "no SKILL.md")
+        self.make_tree(self.tmp / "docs", {"README.md": "# docs\n", "a/b/c.md": "text\n"})
+        self.assert_refused(self.tmp / "docs", "no SKILL.md")
+
+    def test_real_skill_plugin_and_marketplace_folders_still_fetch(self):
+        skill = "---\nname: s\ndescription: d\n---\nx\n"
+        cases = {
+            "skill": {"SKILL.md": skill},
+            "plugin": {".claude-plugin/plugin.json": '{"name": "p"}', "skills/s/SKILL.md": skill},
+            "codex-plugin": {".codex-plugin/plugin.json": '{"name": "p"}'},
+            "marketplace": {".claude-plugin/marketplace.json": '{"name": "m", "plugins": []}'},
+            "codex-marketplace": {".agents/plugins/marketplace.json": '{"name": "m", "plugins": []}'},
+            "collection": {"README.md": "# list\n", "skills/a/SKILL.md": skill, "skills/b/SKILL.md": skill},
+            "deep-collection": {"plugins/p/skills/s/SKILL.md": skill},
+        }
+        for name, files in cases.items():
+            with self.subTest(name=name):
+                code, out = self.fetch(self.make_tree(self.tmp / "work" / name, files))
+                self.assertEqual(code, 0, out)
+                self.assertTrue(out["quarantine_id"])
+        # the installed copy, as "List and uninstall" fetches it to compare its tree hash
+        code, out = self.fetch(self.home / ".claude" / "skills" / "xl")
+        self.assertEqual((code, out.get("kind")), (0, "skill"), out)
+
+    def test_the_rule_in_one_place(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from unittest import mock
+        from uaslib import local_source
+        with mock.patch.dict(os.environ, self.env):
+            self.assertIn("home folder", local_source.refusal(Path(self.tmp.anchor)))  # a file-system root
+            self.assertIsNone(local_source.refusal(self.home / ".claude" / "skills" / "xl"))
+            names = {p[-1] for _base, p in local_source.SECRET_PLACES}
+            for name in (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", "gcloud", "gh", ".git-credentials",
+                         ".netrc", ".npmrc", ".pypirc", ".pgpass", ".credentials.json", "auth.json", "Keychains",
+                         "Credentials", "Protect", "Vault", "keyrings", ".password-store", ".mozilla"):
+                self.assertIn(name, names)
+
+
 if __name__ == "__main__":
     unittest.main()
