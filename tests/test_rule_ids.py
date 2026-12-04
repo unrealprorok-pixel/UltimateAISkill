@@ -154,6 +154,16 @@ class RuleIdUniquenessTest(unittest.TestCase):
         # A1 review, item 1: a runtime name with an address in prose is medium; the command stays critical
         self.assertEqual(set(found["UAS-EXEC-010"]), {"medium"})
         self.assertEqual(set(found["UAS-EXEC-006"]), {"critical"})
+        # fable review F7: the orders in prose to persist or to print the environment are high, and they back a rating
+        for rid in ("UAS-PERSIST-013", "UAS-PERSIST-014", "UAS-SECRET-008"):
+            self.assertEqual(set(found[rid]), {"high"}, rid)
+            self.assertNotIn(rid, NON_CORROBORATING)
+        from uaslib.explain import category_of
+        from uaslib.models import Finding, Severity
+        for rid, category, kind in (("UAS-PERSIST-013", "persistence", "agent_instructions"),
+                                    ("UAS-PERSIST-014", "persistence", "agent_instructions"),
+                                    ("UAS-SECRET-008", "secrets", "secrets")):
+            self.assertEqual(category_of(Finding(rid, Severity.HIGH, category, "m", file="SKILL.md")), kind, rid)
 
 
 if __name__ == "__main__":

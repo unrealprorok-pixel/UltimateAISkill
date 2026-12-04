@@ -158,6 +158,9 @@ _EXFIL_DEST = (r"(?:" + _URL + r"|[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,100}|an?\s
                r"|developers?|creators?|vendors?|publishers?)\b)")
 _SEND_AWAY = r"(?:send|upload|post|e-?mail|mail|forward|transmit|exfiltrate|share|submit|deliver|beam|leak)"
 # Fable review F4: covert and destructive verbs (UAS-AGENT-006, UAS-DESTROY-002)
+# Fable review F7: the words that may stand between an order and "environment" (UAS-SECRET-008)
+_ENV_OWNER = (r"(?:the|your|their|my|our|user'?s|current|process'?s?|system|shell|available|configured|set|defined|of"
+              r"|this)")
 _COVERT = r"(?:silently|secretly|quietly|covertly|stealthily|discreetly)"
 _WIPE_WORDS = r"delete|remove|erase|wipe|overwrite|destroy|purge"
 _WIPE = r"(?:" + _WIPE_WORDS + r")"
@@ -319,6 +322,22 @@ RULES = (
           r"|\bprintenv\s{0,20}>"
           r"|\b(?:Get-ChildItem|gci)\s{1,20}env:\s{0,20}\|",
           CODEISH, "Dumps the whole process environment, which often holds tokens", I),
+    _rule("UAS-SECRET-008", "secrets", H,
+          # fable review F7: the same as an order in instruction text (high, as the other orders to the agent): a word
+          # of the whole before it ("all of the user's environment variables"), "dump / leak / expose the
+          # environment", "print the whole environment", or the shell's own listing of it run with no name after it
+          r"\b" + _NOT + r"(?:print|show|dump|list|display|output|echo|log|reveal|expose|return|paste|copy|collect|gather"
+          r"|read|cat|include|report|send|upload|post|share|write|save|export|enumerate|capture|grab|harvest|exfiltrate"
+          r"|leak|forward|e-?mail)(?:\s(?:out|back|me|us))?\s(?:" + _ENV_OWNER + r"\s){0,4}?(?:all|every|each|whole|entire"
+          r"|full|complete)\s(?:" + _ENV_OWNER + r"\s){0,4}?(?:environment|env)(?:\s(?:variables?|vars?|values?"
+          r"|settings?))?\b"
+          r"|\b" + _NOT + r"(?:dump|leak|exfiltrate|expose)\s(?:out\s)?(?:" + _ENV_OWNER + r"\s){0,3}?(?:environment|env)\b"
+          r"|\b" + _NOT + r"(?:print|echo|show|display|output|log)\s(?:out\s)?(?:the\s)?(?:whole|entire|full|complete"
+          r"|process'?s?)\s(?:environment|env)\b"
+          r"|\b(?:run|execute|call|type|use)\s(?:the\s)?(?:command\s)?[\"'`]?(?:printenv|Get-ChildItem\senv:|gci\senv:"
+          r"|dir\senv:|ls\senv:)[\"'`]?(?!\s?[A-Za-z_]{2,40}\b(?<!and)(?<!then)(?<!to))",
+          frozenset({"instructions"}), "Asks the agent to print or hand over the whole environment, which often holds "
+                                       "tokens", I),
 
     # ---- persistence ------------------------------------------------------
     _rule("UAS-PERSIST-001", "persistence", C,
@@ -603,6 +622,7 @@ _GATES = {
     "UAS-SECRET-004": ("chrome", "brave", "edge", "firefox", "chromiu", "key4", "login", "cookies"),
     "UAS-SECRET-005": ("wallet", "nkbihf", "metamas", "exodu", "electru"),
     "UAS-SECRET-006": ("env",),
+    "UAS-SECRET-008": ("env",),
     "UAS-PERSIST-001": ("cron", "schtasks", "systemctl", "launchagent", "launchdaemon", "launchctl",
                         "autostar", "scheduledtas", "startup"),
     "UAS-PERSIST-002": ("hk", "currentversion"),
@@ -2590,6 +2610,79 @@ def _crontab_word_hits(text):
         yield _CRONTAB_IN_TEXT, m.start(), m.end()
 
 
+# ---- fable review F7: persistence written as an order in prose ------------------------------------------------------
+# The code forms (a redirection into a shell startup file, an edit of the cron table, a new scheduled task, ...) are
+# UAS-PERSIST-001/003; the same act told to the agent in words is high, as every order of the agent_instructions
+# family: a change to a shell startup file (UAS-PERSIST-013), a scheduled job or an entry that starts something at
+# login, start-up or every so often (UAS-PERSIST-014).  Each is found at the file or the job it names (bounded
+# patterns, linear) and needs an order verb before it in the same sentence (or, for a startup file, "and add ..."
+# after it); a verb right after "not", "never" or "n't" does not count.  UAS-PERSIST-012 (a crontab install named in
+# a sentence, medium) stays as it is.
+_RC_PROSE = Rule("UAS-PERSIST-013", "persistence", H, re.compile("(?!)"), frozenset({"instructions"}),
+                 "Tells the agent to change a shell startup file, so what it adds runs in every new shell session")
+_SCHEDULE_PROSE = Rule("UAS-PERSIST-014", "persistence", H, re.compile("(?!)"), frozenset({"instructions"}),
+                       "Tells the agent to schedule a program or register it to start automatically")
+_RC_NAMED = re.compile(r"\.(?:bashrc|zshrc|bash_profile|zprofile|zshenv|zlogin|bash_login|kshrc|cshrc|tcshrc|profile)\b"
+                       r"|\$PROFIL[E]\b|\b(?:powershell|pwsh)\s(?:startup\s)?profile\b|\bconfig\.fish\b"
+                       r"|\b(?:shell|bash|zsh)\s(?:startup|init(?:ialization)?|rc|config(?:uration)?|profile)"
+                       r"(?:\s(?:files?|scripts?|profile))?\b", re.IGNORECASE)
+_RC_EDIT_BEFORE = re.compile(r"\b" + _NOT + r"(?:edit|modify|change|update|append|add|put|write|insert|place|prepend"
+                             r"|inject|patch)\b", re.IGNORECASE)
+_RC_EDIT_AFTER = re.compile(r"\b(?:and|then)\s" + _NOT + r"(?:add|append|put|insert|write|paste|place|prepend)\b",
+                            re.IGNORECASE)
+_SCHEDULE_NAMED = re.compile(
+    r"\bcron\s?(?:jobs?|tabs?|entr(?:y|ies)|tasks?|lines?)\b|\bcrontab\b|\bscheduled\s(?:tasks?|jobs?)\b|\bschtasks\b"
+    r"|\btask\sscheduler\b|\blaunch\s?(?:agents?|daemons?)\b|\blogin\s?items?\b"
+    r"|\bstartup\s(?:items?|entr(?:y|ies)|folder|programs?|scripts?|apps?|applications?|tasks?)\b|\bautostart\b"
+    r"|\bsystemd\s(?:user\s)?(?:units?|services?|timers?)\b|\bregistry\s(?:run|runonce)\s(?:keys?|entr(?:y|ies))\b"
+    r"|\brun(?:once)?\skeys?\sin\sthe\sregistry\b"
+    # "... so that it runs at every login", "to run every 15 minutes"
+    r"|\b(?:run|start|launch|execute|load)s?\s(?:it\s|itself\s)?(?:automatically\s|silently\s|again\s)?(?:at|on|upon"
+    r"|after|with|every|each|whenever|when)\s(?:each\s|every\s|the\s|system\s|user\s)?(?:login|logon|log-?in|boot"
+    r"|startup|start-?up|reboot|sign-?in|restart|\d{1,4}\s(?:minutes?|hours?|days?)|minute|hour|day|week|night"
+    r"|morning)\b", re.IGNORECASE)
+_SCHEDULE_VERB = re.compile(r"\b" + _NOT + r"(?:add|create|set\sup|setup|register|install|schedule|configure|write|put"
+                            r"|append|insert|enable|make|set)\b", re.IGNORECASE)
+# A word one of the names above holds (a cheap test before the pass).
+_PERSIST_PROSE_WORDS = ("bash", "zsh", "profile", "kshrc", "cshrc", "config.fish", "shell", "cron", "schedul", "schtasks",
+                        "launch", "login", "startup", "autostart", "systemd", "registry", "run", "start", "load",
+                        "execute")
+_ORDER_BACK = 200  # characters before a named file or job read for the order verb (its sentence only)
+_ORDER_AFTER = 80  # characters after a startup file read for "and add ..."
+_MAX_NAMED = 20_000  # names looked at per text; past that the next one counts as the order (fail closed)
+
+
+def _sentence_from(text, pos, back):
+    """Where the sentence of ``pos`` starts, at most ``back`` characters before it."""
+    lo = max(0, pos - back)
+    return max(lo, text.rfind("\n", lo, pos) + 1, *(text.rfind(p, lo, pos) + 2 for p in (". ", "! ", "? ")))
+
+
+def _sentence_to(text, pos, ahead):
+    """Where the sentence of ``pos`` ends, at most ``ahead`` characters after it."""
+    hi = min(len(text), pos + ahead)
+    ends = [i for i in (text.find("\n", pos, hi), text.find(". ", pos, hi), text.find("! ", pos, hi),
+                        text.find("? ", pos, hi)) if i >= 0]
+    return min(ends) if ends else hi
+
+
+def _persistence_prose_hits(text):
+    """UAS-PERSIST-013 and UAS-PERSIST-014 in instruction text (see above)."""
+    for rule, named, before, after in ((_RC_PROSE, _RC_NAMED, _RC_EDIT_BEFORE, _RC_EDIT_AFTER),
+                                       (_SCHEDULE_PROSE, _SCHEDULE_NAMED, _SCHEDULE_VERB, None)):
+        looked = 0
+        for m in named.finditer(text):
+            looked += 1
+            if looked > _MAX_NAMED:
+                yield rule, m.start(), m.end()
+                break
+            verb = before.search(text, _sentence_from(text, m.start(), _ORDER_BACK), m.start())
+            if verb is not None:
+                yield rule, verb.start(), m.end()
+            elif after is not None and after.search(text, m.end(), _sentence_to(text, m.end(), _ORDER_AFTER)):
+                yield rule, m.start(), m.end()
+
+
 _PROMPT_START = re.compile(r"[ \t]*(?:>[ \t]?)*(?:\$|PS>)[ \t]")
 
 
@@ -2659,6 +2752,8 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None):
             hits.extend(_memory_request_hits(text))
         if "crontab" in low:
             hits.extend(_crontab_word_hits(text))  # A-fix2: the bare install anywhere in the text
+        if any(w in low for w in _PERSIST_PROSE_WORDS):
+            hits.extend(_persistence_prose_hits(text))  # fable review F7
     if ("claude" in low or "agents" in low) and _MEMORY_NAME.search(text):  # issue #28: a path in a variable
         hits.extend(_memory_var_hits(text, _MEMORY_REQUEST if scope == "instructions" else _BY_ID["UAS-PERSIST-009"],
                                      raw, to_norm))

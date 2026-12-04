@@ -69,6 +69,8 @@ _BY_RULE = {"UAS-PKG-018": "popular_but_updates", "UAS-DESTROY-002": "agent_inst
             # "swappable_installer" ("downloads and runs code..."); no kind fits better than the honest "other"
             "UAS-PKG-020": "other", "UAS-PKG-021": "other",
             "UAS-PERSIST-012": "agent_instructions",  # A-fix2: a crontab install named in a sentence
+            # fable review F7: an order in prose to change a shell startup file or to schedule a program
+            "UAS-PERSIST-013": "agent_instructions", "UAS-PERSIST-014": "agent_instructions",
             "UAS-TYPO-006": "lookalike_name"}  # issue #14: installs under another owner's popular name
 _TEXT_FOR_AGENT = (".md", ".mdx", ".txt", ".rst", ".adoc")
 _TEMPLATES = {
