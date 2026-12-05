@@ -2,7 +2,7 @@
 
 Run of `search --category <id> --quick-check 0 --limit 30` for every subcategory, with a read-only GitHub token (never printed). Date: 2026-12-02.
 
-Summary: 89 subcategories run; 89 with 3 or more candidates, 0 «мало» (1-2), 0 with 0, 0 failed.
+Summary: 89 subcategories run; 89 with 3 or more candidates, 0 "few" (1-2), 0 with 0, 0 failed.
 
 Column «match»: candidates (of the list) whose own name or description matched a query word, the rest matched only by keywords, topics or the README; the top three marked with `*` when they matched by name or description.
 
@@ -101,7 +101,7 @@ Column «match»: candidates (of the list) whose own name or description matched
 ## Remarks
 
 - Result: all 89 subcategories return 3 or more candidates (87 hit the limit of 30; `ru.bitrix` returns 20 and
-  `devops.servers` 12 after its fix). None is marked «мало» and none has 0.
+  `devops.servers` 12 after its fix). None is marked "few" and none has 0.
 - The count is capped by `--limit 30`, so it shows coverage, not relevance. The `match` column counts the candidates whose own
   name or description contains a query word: 86 of 89 have 10 or more, the lowest are `ru.russian-language` 6, `devops.servers`
   7 and `ru.bitrix` 7. In 27 subcategories at least one of the top three matched only by keywords, topics or README text.
@@ -109,7 +109,7 @@ Column «match»: candidates (of the list) whose own name or description matched
   query `linux` (one common word) pulled in 29 star-heavy repositories that merely mention Linux in their README and pushed
   `linux-server-expert` (name and description match) out of the list. Queries changed in `categories.json`:
   English `linux server` / `sysadmin` / `server administration` became `linux server administration` / `nginx systemd` /
-  `ssh server hardening`; the Russian `linux` became `настройка сервера linux nginx`. Re-run: 12 candidates, 7 with a name or
+  `ssh server hardening`; the Russian `linux` became the Russian-language phrase for "linux server setup nginx". Re-run: 12 candidates, 7 with a name or
   description match, `linux-server-expert` first.
 - Subcategories whose list contains at least one candidate from each source (counted from the per-run results, of 89): GitHub 88
   (not `quality.refactoring`), skills.sh sitemap 82, aitmpl 60, hashgraph list 26, sickn33 21, community marketplace 11,

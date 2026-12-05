@@ -223,10 +223,10 @@ class LimitsTest(unittest.TestCase):  # fix round F7: UAS-SCAN-010 covers the fi
                              "not download or check the extra files, so we will not install them either.")
 
     def test_the_readmes_and_the_verdict_guide_name_the_file_count(self):
-        from tests.helpers import ROOT, SKILL_DIR
-        for path, want in ((ROOT / "README.md", "5000 файлов"), (ROOT / "README.en.md", "5,000 files"),
-                           (SKILL_DIR / "references" / "verdict-guide.md", "5000 файлов"),
-                           (SKILL_DIR / "references" / "verdict-guide.md", "5000 files")):
+        from tests.helpers import SKILL_DIR, readmes
+        for path, want in readmes("5,000 files", "5000 файлов") + [
+                (SKILL_DIR / "references" / "verdict-guide.md", "5000 файлов"),
+                (SKILL_DIR / "references" / "verdict-guide.md", "5000 files")]:
             with self.subTest(path=path.name, want=want):
                 self.assertIn(want, path.read_text("utf-8"))
 

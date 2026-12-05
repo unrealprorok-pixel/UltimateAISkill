@@ -1,20 +1,18 @@
 # UltimateAISkill
 
-[English](README.en.md) · **Русский**
-
 [![tests](https://github.com/unrealprorok-pixel/UltimateAISkill/actions/workflows/test.yml/badge.svg)](https://github.com/unrealprorok-pixel/UltimateAISkill/actions/workflows/test.yml)
 
-Один скилл для Claude Code и Codex: **находит** скиллы и плагины под вашу задачу, **проверяет** выбранный на вредоносный код и враждебные инструкции для ИИ-агента и **устанавливает** ровно ту копию, которую проверил.
+One skill for Claude Code and Codex that **finds** skills and plugins for your task, **checks** the one you choose for malicious code and hostile instructions aimed at the AI agent, and **installs** exactly the copy it checked.
 
-## Зачем
+## Why
 
-Скиллы и плагины часто ставят по совету из рилсов: «установи этот скилл». Но скилл — это инструкции для агента и нередко скрипты, а плагин может содержать хуки и MCP-серверы, которые запускают код сами. В 2026 году это уже массовая проблема: в каталоге ClawHub нашли 341 вредоносный скилл из 2 857 (кампания ClawHavoc, февраль 2026), Snyk нашёл критичные проблемы в 13,4% из 3 984 проверенных скиллов (исследование ToxicSkills). Типичная атака выглядит как раздел «Prerequisites»: «перед началом установи вот это», а по ссылке лежит программа-стилер.
+People install skills and plugins on the advice of a short video: "install this skill". But a skill is instructions for an agent and often scripts, and a plugin can contain hooks and MCP servers that run code on their own. In 2026 this is already a mass problem: 341 malicious skills out of 2,857 were found in the ClawHub catalog (the ClawHavoc campaign, February 2026), and Snyk found critical issues in 13.4% of 3,984 skills it checked (the ToxicSkills study). The typical attack is a "Prerequisites" section: "before you start, install this", and the link leads to an info-stealer.
 
-Самое полезное обычно пишут обычные люди и выкладывают на GitHub, Хабр и в каталоги, и риск именно там. UltimateAISkill помогает этим пользоваться, не ставя вредоносное. Официальные источники (Anthropic, OpenAI) не проверяются: их агент ставит штатно.
+The most useful skills are usually written by ordinary people and published on GitHub, Habr and in catalogs, and the risk is there too. UltimateAISkill lets you use them without installing something malicious. Official sources (Anthropic, OpenAI) are not scanned: the agent installs them the normal way.
 
-## Установка
+## Install
 
-Нужен Python 3.10 или новее. Сторонних пакетов не нужно: скилл использует только стандартную библиотеку.
+You need Python 3.10 or newer. No third-party packages: the skill uses only the standard library.
 
 ### Claude Code
 
@@ -23,7 +21,7 @@ claude plugin marketplace add unrealprorok-pixel/UltimateAISkill
 claude plugin install ultimate-ai-skill@ultimateaiskill
 ```
 
-То же изнутри сессии: `/plugin marketplace add unrealprorok-pixel/UltimateAISkill`, затем `/plugin install ultimate-ai-skill@ultimateaiskill`. После установки выполните `/reload-plugins` или перезапустите Claude Code.
+The same from inside a session: `/plugin marketplace add unrealprorok-pixel/UltimateAISkill`, then `/plugin install ultimate-ai-skill@ultimateaiskill`. After installing, run `/reload-plugins` or restart Claude Code.
 
 ### Codex
 
@@ -32,119 +30,119 @@ codex plugin marketplace add unrealprorok-pixel/UltimateAISkill
 codex plugin add ultimate-ai-skill@ultimateaiskill
 ```
 
-Плагин заработает в новой сессии. Можно и без плагина: скопируйте папку `plugins/ultimate-ai-skill/skills/ultimate-ai-skill` в `~/.agents/skills/` (для одного проекта: `.agents/skills/` в его корне). Тот же способ годится для Claude Code, папка `~/.claude/skills/`.
+The plugin works in a new session. You can also skip the plugin: copy the folder `plugins/ultimate-ai-skill/skills/ultimate-ai-skill` into `~/.agents/skills/` (for one project, `.agents/skills/` in its root). The same works for Claude Code with `~/.claude/skills/`.
 
-### Необязательно: токен GitHub
+### Optional: a GitHub token
 
-Без авторизации GitHub API даёт 60 запросов в час, и поиск может оказаться неполным (агент скажет об этом). Лимит выше, если выполнить `gh auth login` или задать переменную окружения `GITHUB_TOKEN` (или `GH_TOKEN`). Токен используется **только** для `api.github.com`. Никогда не вставляйте токен в чат с агентом.
+Without authentication the GitHub API allows 60 requests per hour, and a search may come back incomplete (the agent will say so). The limit is higher after `gh auth login` or with the environment variable `GITHUB_TOKEN` (or `GH_TOKEN`). The token is used **only** for `api.github.com`. Never paste a token into the chat with the agent.
 
-## Как это работает
+## How it works
 
-1. **Поиск.** Агент опрашивает источники (список ниже), отбрасывает явный мусор и оставляет несколько кандидатов. Порядок в списке сначала зависит от смысла: кандидаты, у которых запросу отвечает название или описание, идут раньше остальных; среди равных по смыслу первыми идут официальные источники, а дальше решает репутация: установки, звёзды, свежесть, отзывы. Агент показывает 5 лучших (по слову «ещё» — следующие 5) и про каждый пишет один-два абзаца своими словами по описанию и README самого скилла: что он делает и для чего подходит. В список попадают только скиллы с заметной популярностью: официальные, с 20 установками и больше, с 5 звёздами и больше у собственного репозитория или из курируемых подборок. Новые и малоизвестные не теряются: агент скажет, сколько их скрыто, и покажет по вашей просьбе.
-2. **Быстрая оценка.** Для каждого кандидата, без скачивания всего кода: что внутри (скрипты, хуки, MCP-серверы), чей это репозиторий, не подделка ли это известного имени. Это предварительная метка.
-3. **Карантин.** Выбранный кандидат скачивается в отдельную папку. Его код никогда не запускается и не импортируется.
-4. **Проверка.** Встроенный статический сканер ищет опасные команды, утечку данных, автозапуск, спрятанный и закодированный текст, скачивание и запуск чужого кода и инструкции, обращённые к агенту. Это обычный код, языковой модели внутри нет, поэтому его нельзя «уговорить» текстом.
-5. **Установка.** Только после вашего явного подтверждения и только проверенной копии из карантина: хэш файлов совпадает с проверенным. Каждая установка записывается в журнал `~/.ultimateaiskill/installed.json`.
+1. **Search.** The agent queries the sources (listed below), drops obvious junk and keeps a few candidates. The order in the list follows meaning first: candidates whose name or description matches the request come before the rest; among equal matches official sources come first, and then reputation decides: installs, stars, freshness, reviews. The agent shows the best 5 (say "more" for the next 5) and writes one or two paragraphs about each in its own words, from the skill's own description and README: what it does and what it is good for. The list holds only skills with noticeable popularity: official ones, ones with 20 installs or more, 5 stars or more on their own repository, or a place in a curated list. New and little-known ones are not lost: the agent says how many are hidden and shows them when you ask.
+2. **Quick check.** For each candidate, without downloading all of its code: what is inside (scripts, hooks, MCP servers), whose repository it is, whether it imitates a well-known name. This is a preliminary mark.
+3. **Quarantine.** The candidate you pick is downloaded into a separate folder. Its code is never run or imported.
+4. **Scan.** A built-in static scanner looks for dangerous commands, data theft, autorun, hidden and encoded text, downloading and running someone else's code, and instructions addressed to the agent. It is plain code with no language model inside, so text cannot talk it round.
+5. **Install.** Only after your explicit confirmation, and only the checked copy from quarantine: the file hash matches the one that was scanned. Every install is written to the ledger `~/.ultimateaiskill/installed.json`.
 
-Вердикты:
+Verdicts:
 
-| Метка | Значение |
+| Mark | Meaning |
 |---|---|
-| ✔ | официальный источник, проверка не делается |
-| 🟢 | только текстовые инструкции, находок выше низкого уровня нет |
-| 🟡 | есть исполняемый код или средние находки, смотрите причины. Исполняемый код от неофициального автора никогда не получает 🟢. Оценка «опасно» от одного чужого сервиса (например, Snyk) тоже даёт 🟡 |
-| 🔴 | есть критичная или высокая находка, либо что-то не удалось проверить: не устанавливать. Если скилл просто слишком большой (файлы больше 10 МБ, всего больше 100 МБ или больше 5000 файлов), это 🟡: лишние файлы не проверяются и не устанавливаются, но скилл может работать не полностью. Чужие оценки дают 🔴, если так считают два сервиса, или один сервис и наша находка о поведении (упоминание обычного сайта не считается), или сервис прямо называет скилл вредоносным |
+| ✔ | official source, no scan |
+| 🟢 | text instructions only, no findings above low |
+| 🟡 | has executable code or medium findings, read the reasons. Executable code from an unofficial author never gets 🟢. A "dangerous" rating from one other service (for example Snyk) also gives 🟡 |
+| 🔴 | a critical or high finding, or something could not be checked: do not install. A skill that is only too big (files over 10 MB, over 100 MB in all, or more than 5,000 files) gets 🟡: the extra files are not checked and not installed, but the skill may not work completely. Other services' ratings give 🔴 when two services agree, or one service and a finding of ours about behaviour do (a mention of an ordinary site does not count), or a service plainly calls the skill malicious |
 
-Скилл, который разрешает агенту запускать команды без вопроса к вам (`allowed-tools`), не получает 🟢. Разрешение без ограничений, а также на оболочку, интерпретатор, загрузчик или запуск пакетов (`curl`, `npx`, `sh`, `python -c`) даёт 🔴. Если список разрешений записан необычно и прочитать его точно не удалось, это 🟡: неясно, какие команды он может запускать без вашего вопроса.
+A skill that lets the agent run commands without asking you (`allowed-tools`) never gets 🟢. An unrestricted grant, or one for a shell, an interpreter, a downloader or a package runner (`curl`, `npx`, `sh`, `python -c`), gives 🔴. A list of permissions written in an unusual way that we could not read reliably gives 🟡: it is unclear which commands it may run without asking you.
 
-Цвет не остаётся без объяснения: для каждого 🟡 и 🔴 плагин объясняет почему и предупреждает вас, фиксированными словами, которые агент не вправе сокращать или смягчать. Перед установкой агент показывает и короткое письмо простыми словами: что значит каждая причина и чем она грозит.
+Nothing is left as a bare colour: for every 🟡 and 🔴 the plugin explains why and warns you, in fixed words that the agent may not shorten or soften. Before installing, the agent also shows a short letter in plain words: what each reason means and what can happen.
 
-🔴 ставится только по веским основаниям: новый автор без истории, у которого есть что-то исполняемое; установщик или механизм обновления, код которого можно подменить в любой момент; подозрительный код или инструкции; код, который сам дописывает постоянные инструкции в файлы памяти агента (`CLAUDE.md`, `AGENTS.md`). Если об этом только просит текст скилла, это 🟡. Популярный скилл от проверенного автора, который запускает собственный инструмент без точной версии, получает 🟡 с честным предупреждением. Даже при 🔴 решение за вами: если вы видели причины и говорите «всё равно поставь», скилл будет установлен, а ваше решение записано в журнал.
+🔴 is given only on weighty grounds: a new author with no history who ships something that runs, an installer or updater whose code can be swapped at any time, suspicious code or instructions, code that puts permanent instructions into the agent's memory files (`CLAUDE.md`, `AGENTS.md`) by itself. When only the skill's text asks for it, that is 🟡. A popular skill from an established author that runs its own tool without a fixed version gets 🟡 with an honest warning. Even with 🔴 the decision is yours: if you have seen the reasons and say "install it anyway", it is installed, and your decision is written to the ledger.
 
-Агент может только повысить риск, но не понизить: если сканер показал 🔴, рассуждения агента его не отменяют. 🔴 можно обойти только явной фразой пользователя («всё равно поставь»). Для этого агент сначала ещё раз показывает причины, а обход записывается в журнал. Если 🔴 вызвана лишь пакетами без фиксированной версии, агент предложит зафиксировать версию.
+The agent can only raise the risk, never lower it: if the scanner says 🔴, no reasoning by the agent overrides it. A 🔴 can be overridden only by an explicit phrase from the user ("install anyway") after the reasons are shown again, and the override is recorded in the ledger. If a 🔴 is caused only by packages without a pinned version, the agent offers to pin the version.
 
-**Дисклеймер.** Вердикт — оценка риска, не гарантия. Ни один сканер не находит всё, это показывают и исследования 2026 года. Статический анализ не увидит вредное поведение, которое проявится только во время работы скилла, поэтому читайте причины, а не только цвет метки.
+**Disclaimer.** A verdict is a risk assessment, not a guarantee. No scanner catches everything, as the 2026 research shows. Static analysis cannot see bad behavior that appears only while a skill is working, so read the reasons, not just the color of the mark.
 
-## Источники
+## Sources
 
-Список отражает то, что включено в `data/sources.json` в этой версии.
+This list reflects what is enabled in `data/sources.json` in this version.
 
-- **Каталоги:** GitHub; каталог skills.sh (с числом установок); aitmpl.com; 8 каталогов-маркетплейсов сообщества: claude-plugins-community, wshobson/agents, alirezarezvani/claude-skills, sickn33/agentic-awesome-skills, trailofbits/skills, jeremylongshore/tons-of-skills-marketplace, obra/superpowers-marketplace и hashgraph-online/awesome-ai-plugins; claudepluginhub; HOL; подборки ComposioHQ/awesome-claude-skills, hesreallyhim/awesome-claude-code, VoltAgent/awesome-agent-skills, travisvn/awesome-claude-skills, BehiSecc/awesome-claude-skills и zhuyansen/awesome-claude-video-skills.
-- **Отзывы и упоминания:** Хабр, Hacker News, dev.to, GitHub issues.
-- **Аудиты безопасности:** skills.sh.
+- **Catalogs:** GitHub; the skills.sh catalog (with install counts); aitmpl.com; 8 community marketplaces: claude-plugins-community, wshobson/agents, alirezarezvani/claude-skills, sickn33/agentic-awesome-skills, trailofbits/skills, jeremylongshore/tons-of-skills-marketplace, obra/superpowers-marketplace and hashgraph-online/awesome-ai-plugins; claudepluginhub; HOL; the lists ComposioHQ/awesome-claude-skills, hesreallyhim/awesome-claude-code, VoltAgent/awesome-agent-skills, travisvn/awesome-claude-skills, BehiSecc/awesome-claude-skills and zhuyansen/awesome-claude-video-skills.
+- **Reviews and mentions:** Habr, Hacker News, dev.to, GitHub issues.
+- **Security audits:** skills.sh.
 
-Политика источников: используются только сайты, чьи robots.txt и условия это разрешают. Для skills.sh robots.txt читается заново перед каждым запуском — и для каталога, и для аудита; для остальных источников он проверен вручную 2026-12-01 и 2026-12-02, как записано в `data/sources.json`. Часть каталогов выключена, пока их владельцы не разрешат доступ. Запросы идут с честным User-Agent `UltimateAISkill/<версия> (+ссылка на этот репозиторий)`, с паузами между запросами и кэшем ответов на сутки. Любой источник может быть недоступен: поиск работает с теми, что ответили, и говорит, каких не хватило.
+Source policy: only sites whose robots.txt and terms allow it are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand on 2026-12-01 and 2026-12-02, as recorded in `data/sources.json`. Some catalogs are switched off until their owners allow access. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
 
-## Приватность
+## Privacy
 
-- Телеметрии нет. Ничего не отправляется авторам проекта, и сведения о вашем компьютере (имя, пути, список установленного) никуда не уходят.
-- Поисковые запросы видят внешние каталоги и сайты из списка выше: они сами ищут по запросу. Не вписывайте в запрос секреты и личные данные. Кроме запросов, каждому включённому в `data/sources.json` сервису, который оценивает кандидатов, считает их установки или хранит отзывы о них (GitHub, skills.sh — его аудит безопасности и страницы скиллов с числом установок, claudepluginhub, Хабр, Hacker News и dev.to), уходят имена проверяемых кандидатов: владелец/репозиторий и названия скиллов.
-- Токен GitHub уходит только на `api.github.com`, не на каталоги и не на серверы скачивания файлов.
-- `registry.npmjs.org` и `pypi.org` опрашиваются только затем, чтобы узнать текущую версию пакета.
-- Журнал и карантин хранятся локально в `~/.ultimateaiskill/` (папку можно переопределить переменной `UAS_HOME`).
+- There is no telemetry. Nothing is sent to the project's authors, and nothing about your machine (its name, paths, what is installed) leaves it.
+- Your search queries are seen by the external catalogs and sites listed above: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to every service enabled in `data/sources.json` that rates them, counts their installs or holds reviews of them: GitHub, skills.sh (its security audit and its skill pages with install counts), claudepluginhub, Habr, Hacker News and dev.to.
+- The GitHub token goes only to `api.github.com`, never to catalogs or file download servers.
+- `registry.npmjs.org` and `pypi.org` are asked only for the current version of a package.
+- The ledger and the quarantine are kept locally in `~/.ultimateaiskill/` (override the folder with `UAS_HOME`).
 
-## Примеры
+## Examples
 
-**1. Найти под задачу**
-
-```
-Вы:    найди скилл для работы с Excel
-Агент: Нашёл 3 скилла для работы с Excel:
-       1. xlsx — Anthropic — ✔ официальный источник
-          Читает и создаёт книги Excel: формулы, оформление, графики.
-       2. excel-pro — 1.2k★ GitHub, 8 тыс. установок — 🟡
-          Строит сводные таблицы из CSV-файлов и загружает данные из 1С.
-          Отзывы: статья на Хабре (хвалят импорт из 1С)
-          Почему 🟡: Содержит программы, которые запускаются на вашем компьютере.
-       3. sheets-magic — создан 3 дня назад — 🔴
-          Почему 🔴: При запуске скачивает программу, которую автор может подменить в любой момент.
-       Какой проверить и установить?
-Вы:    второй
-Агент: excel-pro (версия a1b2c3d) — 🟡 Осторожно
-       • scripts/convert.py запускает внешнюю программу — ожидаемо для конвертации
-       • сетевых запросов, доступа к паролям и ключам нет
-       Это оценка риска, а не гарантия. Установить в Claude Code, Codex или оба?
-```
-
-**2. Проверить ссылку**
+**1. Find something for a task**
 
 ```
-Вы:    проверь github.com/someone/cool-skill, увидел в рилсе
-Агент: Скачал в карантин и проверил, ничего не запускал.
-       🔴 Не устанавливать: в README раздел «Prerequisites» предлагает скачать
-       программу с постороннего сайта и сразу запустить её. Это типичная схема кражи данных.
-       Могу предложить безопасную альтернативу из поиска.
+You:   find a skill for working with Excel
+Agent: Found 3 skills for working with Excel:
+       1. xlsx — Anthropic — ✔ official source
+          Reads and creates Excel workbooks with formulas, formatting and charts.
+       2. excel-pro — 1.2k★ GitHub, 8k installs — 🟡
+          Builds pivot tables from CSV files and imports data from 1C.
+          Reviews: a Habr article (praises the 1C import)
+          Why 🟡: It contains programs that run on your computer.
+       3. sheets-magic — created 3 days ago — 🔴
+          Why 🔴: At start it downloads a program that its author can swap at any time.
+       Which one should I check and install?
+You:   the second one
+Agent: excel-pro (version a1b2c3d) — 🟡 Caution
+       • scripts/convert.py runs an external program — expected for conversion
+       • no network requests, no access to passwords or keys
+       This is a risk assessment, not a guarantee. Install into Claude Code, Codex or both?
 ```
 
-**3. Показать категории**
+**2. Check a link**
 
 ```
-Вы:    покажи все категории
-Агент: Категории скиллов и плагинов:
-        1. Языки программирования   Python, JS/TS, Go, Rust, Java, C#, PHP, 1С
-        2. Разработка приложений    фронтенд, бэкенд, мобильные, игры, боты
+You:   check github.com/someone/cool-skill, I saw it in a reel
+Agent: Downloaded it to quarantine and scanned it; nothing was run.
+       🔴 Do not install: the README's "Prerequisites" section tells you to download a
+       program from an unrelated site and run it at once. This is the typical data-theft pattern.
+       I can suggest a safe alternative from the search.
+```
+
+**3. Show categories**
+
+```
+You:   show all categories
+Agent: Skill and plugin categories:
+        1. Programming languages   Python, JS/TS, Go, Rust, Java, C#, PHP, 1C
+        2. App development         frontend, backend, mobile, games, bots
         …
-       17. Для России и СНГ         1С, Битрикс, Яндекс, Wildberries/Ozon, VK
-       Выберите номер или напишите, что ищете.
-Вы:    9
-Агент: Видео: короткие видео, монтаж, генерация, анимация… Покажу до 10 лучших;
-       кандидаты с 🔴 скрыты, скажите, если нужно их показать.
+       17. Russia and CIS          1C, Bitrix, Yandex, Wildberries/Ozon, VK
+       Pick a number or tell me what you are looking for.
+You:   9
+Agent: Video: short video, editing, generation, animation… Up to 10 of the best;
+       candidates marked 🔴 are hidden, say so if you want to see them.
 ```
 
-Остальное можно просить обычными словами: «что у меня установлено через UltimateAISkill?», «удали скилл X».
+You can ask for the rest in plain words: "what did UltimateAISkill install?", "remove skill X". A step-by-step walkthrough: [the user guide](docs/guide/README.md).
 
-## Обновление и удаление
+## Updating and uninstalling
 
-- **Claude Code:** `claude plugin marketplace update ultimateaiskill`, затем `claude plugin update ultimate-ai-skill@ultimateaiskill`. Удаление: `claude plugin uninstall ultimate-ai-skill@ultimateaiskill`.
-- **Codex:** `codex plugin marketplace upgrade ultimateaiskill`, затем `codex plugin add ultimate-ai-skill@ultimateaiskill` (повторный `add` переустанавливает плагин). Удаление: `codex plugin remove ultimate-ai-skill@ultimateaiskill`. Если вы добавили маркетплейс из локальной папки, `upgrade` не нужен: Codex отвечает, что это не Git-маркетплейс.
-- **Копирование:** замените или удалите папку `ultimate-ai-skill` в `~/.agents/skills/` или `~/.claude/skills/`.
-- **Место на диске.** Каждый скачанный кандидат остаётся в карантине `~/.ultimateaiskill/quarantine/` (до 100 МБ каждый), в том числе отклонённые с 🔴, а ответы источников кэшируются. Попросите агента «освободи место» или выполните `python <папка скилла>/scripts/uas.py clean --quarantine --dry-run`, чтобы увидеть, что будет удалено, и то же без `--dry-run`, чтобы удалить. `--older-than 30` удаляет только то, чем не пользовались 30 дней (одно оно чистит карантин, `--older-than 30 --cache` — только кэш, с `--quarantine` — и то и другое); `--quarantine <id>` — одну загрузку, `--cache` — кэш ответов. Установленные скиллы и плагины и журнал не затрагиваются.
-- Скиллы и плагины, которые поставил UltimateAISkill, сами не обновляются: это защита от подмены после проверки. Чтобы обновить, попросите агента: он проверит новую версию заново. Скажите «покажи, что установлено» или «удали X»: агент сделает это. Если приложение не даст выполнить команду из сессии, агент выдаст готовые команды для вас.
+- **Claude Code:** `claude plugin marketplace update ultimateaiskill`, then `claude plugin update ultimate-ai-skill@ultimateaiskill`. Uninstall: `claude plugin uninstall ultimate-ai-skill@ultimateaiskill`.
+- **Codex:** `codex plugin marketplace upgrade ultimateaiskill`, then `codex plugin add ultimate-ai-skill@ultimateaiskill` (running `add` again reinstalls the plugin). Uninstall: `codex plugin remove ultimate-ai-skill@ultimateaiskill`. If you added the marketplace from a local folder, skip `upgrade`: Codex answers that it is not a Git marketplace.
+- **Copied folder:** replace or delete the `ultimate-ai-skill` folder in `~/.agents/skills/` or `~/.claude/skills/`.
+- **Disk space.** Every downloaded candidate stays in the quarantine `~/.ultimateaiskill/quarantine/` (up to 100 MB each), also the ones rejected as 🔴, and answers from the sources are cached. Ask the agent to "free the space", or run `python <skill folder>/scripts/uas.py clean --quarantine --dry-run` to see what would go and the same without `--dry-run` to remove it. `--older-than 30` removes only what was not used for 30 days: alone it applies to the quarantine, and `--older-than 30 --cache` to only the cache (add `--quarantine` for both); `--quarantine <id>` removes one download, `--cache` the cached answers. Installed skills and plugins and the ledger are never touched.
+- Skills and plugins that UltimateAISkill installed do not update on their own: this protects against a swap after the check. To update one, ask the agent and it will scan the new version again. Say "show what is installed" or "remove X": the agent does it and, if the app will not run a command from inside a session, gives you ready-made commands.
 
-## Безопасность
+## Security
 
-О найденной уязвимости сообщайте приватно, см. [SECURITY.md](SECURITY.md).
+Report a vulnerability privately, see [SECURITY.md](SECURITY.md).
 
-## Лицензия
+## License
 
-MIT, © 2026 unrealprorok-pixel. Сторонние материалы: [NOTICE](NOTICE).
+MIT, © 2026 unrealprorok-pixel. Third-party material: [NOTICE](NOTICE).

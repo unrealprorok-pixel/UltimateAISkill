@@ -5,6 +5,7 @@ may hold __pycache__ or other local leftovers that are not part of what gets ins
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import ALLOWED_HOSTS, ROOT, SKILL_DIR, SCRIPTS
+from tests.helpers import ALLOWED_HOSTS, ROOT, SKILL_DIR, SCRIPTS, readmes
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import PROJECT_URL  # noqa: E402
@@ -104,28 +105,31 @@ class TestReadmes(unittest.TestCase):
         return (ROOT / name).read_text("utf-8")
 
     def test_disclaimer_and_privacy(self):
-        for f, words in (("README.md", ("не гарантия", "телеметри")),
-                         ("README.en.md", ("not a guarantee", "telemetry"))):
-            t = self.text(f).lower()
+        for path, words in readmes(("not a guarantee", "telemetry"), ("не гарантия", "телеметри")):
+            t = path.read_text("utf-8").lower()
             for w in words:
-                self.assertIn(w, t, (f, w))
+                self.assertIn(w, t, (path.name, w))
 
     def test_install_commands_use_the_real_repository(self):
-        for f in ("README.md", "README.en.md"):
-            t = self.text(f)
-            self.assertIn("marketplace add " + OWNER_REPO, t, f)
-            self.assertIn("ultimate-ai-skill@ultimateaiskill", t, f)
-            self.assertIn(REPO_URL, t, f)
+        for path, _ in readmes(None, None):
+            t = path.read_text("utf-8")
+            self.assertIn("marketplace add " + OWNER_REPO, t, path.name)
+            self.assertIn("ultimate-ai-skill@ultimateaiskill", t, path.name)
+            self.assertIn(REPO_URL, t, path.name)
 
-    def test_readmes_link_each_other(self):
-        self.assertIn("README.en.md", self.text("README.md"))
-        self.assertIn("README.md", self.text("README.en.md"))
+    def test_readme_links_only_published_files(self):
+        # the Russian README is not published (owner decision 2026-12-05): the English one must not point to it
+        links = [x for x in re.findall(r"\]\(([^)\s]+)\)", self.text("README.md")) if "://" not in x]
+        self.assertIn("docs/guide/README.md", links)
+        for target in links:
+            self.assertTrue((ROOT / target.split("#")[0]).is_file(), target)
+            self.assertNotRegex(target, r"README\.(ru|en)\.md", target)
 
     def test_readmes_name_every_enabled_source(self):
-        for f, lang in (("README.md", "ru"), ("README.en.md", "en")):
-            t = self.text(f).lower()
+        for path, lang in readmes("en", "ru"):
+            t = path.read_text("utf-8").lower()
             for s in enabled_sources():
-                self.assertIn(human_name(s, lang).lower(), t, (f, s["id"]))
+                self.assertIn(human_name(s, lang).lower(), t, (path.name, s["id"]))
 
     def test_privacy_names_every_service_that_learns_which_candidate_is_checked(self):
         # review F5: every enabled source that is asked about a checked candidate (its repository and skill names)
@@ -134,25 +138,25 @@ class TestReadmes(unittest.TestCase):
         every = json.loads((SKILL_DIR / "data" / "sources.json").read_text("utf-8"))["sources"]
         asked = set(RATING_SOURCES) | {"skills_sh_pages", "github"} | {s["id"] for s in every if s["tier"] == "reviews"}
         self.assertIn("claudepluginhub", RATING_SOURCES)
-        for f, lang, marker in (("README.md", "ru", "имена проверяемых кандидатов"),
-                                ("README.en.md", "en", "names of the candidates being checked")):
-            line = next(x for x in self.text(f).splitlines() if marker in x).lower()
+        for path, (lang, marker) in readmes(("en", "names of the candidates being checked"),
+                                            ("ru", "имена проверяемых кандидатов")):
+            line = next(x for x in path.read_text("utf-8").splitlines() if marker in x).lower()
             for s in enabled_sources():
                 if s["id"] in asked:
-                    self.assertIn(human_name(s, lang).lower(), line, (f, s["id"]))
-            self.assertIn("data/sources.json", line, f)
+                    self.assertIn(human_name(s, lang).lower(), line, (path.name, s["id"]))
+            self.assertIn("data/sources.json", line, path.name)
 
     def test_readmes_do_not_name_disabled_catalogs_as_sources(self):
-        for f in ("README.md", "README.en.md"):
-            t = self.text(f).lower()
+        for path, _ in readmes(None, None):
+            t = path.read_text("utf-8").lower()
             for word in ("skillsmp", "skillselion", "claudeskills.info", "skillsllm", "vc.ru"):
-                self.assertNotIn(word, t, (f, word))
+                self.assertNotIn(word, t, (path.name, word))
 
     def test_readmes_do_not_say_reviews_come_from_comments(self):
-        for f, words in (("README.md", ("комментари",)), ("README.en.md", ("comment",))):
-            t = self.text(f).lower()
+        for path, words in readmes(("comment",), ("комментари",)):
+            t = path.read_text("utf-8").lower()
             for w in words:
-                self.assertNotIn(w, t, (f, w))
+                self.assertNotIn(w, t, (path.name, w))
 
     def test_project_url_is_filled(self):
         self.assertEqual(PROJECT_URL, REPO_URL)
@@ -184,6 +188,29 @@ class TestReadmes(unittest.TestCase):
         t = self.text("SECURITY.md")
         self.assertIn("vulnerability", t.lower())
         self.assertNotIn("@", t.replace("@ultimateaiskill", ""))
+
+
+class TestPublishedDocumentsAreEnglish(unittest.TestCase):
+    """Owner decision 2026-12-05: no Russian-language documents on GitHub for now.  The plugin stays bilingual (its
+    SKILL.md, references, data and code talk to Russian-speaking users and catch attacks written in Russian) and the
+    tests carry Russian samples; every other file in the repository is English."""
+
+    def test_tracked_files_outside_the_plugin_and_tests_have_no_cyrillic(self):
+        if shutil.which("git") is None or not (ROOT / ".git").exists():
+            self.skipTest("not a git checkout")
+        p = subprocess.run(["git", "ls-files", "-z"], cwd=str(ROOT), capture_output=True, shell=False, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        hits = []
+        for name in (n for n in p.stdout.decode("utf-8").split("\0") if n):
+            if name.startswith(("plugins/", "tests/")):
+                continue
+            try:
+                text = (ROOT / name).read_text("utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            if re.search("[Ѐ-ӿ]", text):
+                hits.append(name)
+        self.assertEqual(hits, [])
 
 
 class TestCiWorkflow(unittest.TestCase):

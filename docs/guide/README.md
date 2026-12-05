@@ -1,0 +1,171 @@
+# UltimateAISkill: how to use it
+
+A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.1.0.
+
+UltimateAISkill is a plugin for Claude Code and Codex. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
+
+## What you need
+
+- **Claude Code or Codex** (or both).
+- **Python 3.10 or newer.** To check: `python --version`, on Windows also `py -3 --version`. If you have no Python: on Windows use python.org or `winget install Python.Python.3.12`, on macOS Homebrew, on Linux your distribution's packages. Without Python the agent can check and install nothing (except official plugins), and it tells you so.
+- **An internet connection.**
+- **Optional: a GitHub login** (`gh auth login`). Without it GitHub allows 60 requests per hour, and a search is sometimes incomplete; the agent warns you when that happens. Never paste a token into the chat.
+
+## Installing
+
+### If you installed it before
+
+If you installed the plugin from a folder on your computer, or before December 4, 2026, remove the old copy first, or the old version stays.
+
+Claude Code:
+
+```
+claude plugin uninstall ultimate-ai-skill@ultimateaiskill
+claude plugin marketplace remove ultimateaiskill
+```
+
+Codex:
+
+```
+codex plugin remove ultimate-ai-skill@ultimateaiskill
+codex plugin marketplace remove ultimateaiskill
+```
+
+### Claude Code
+
+In a terminal:
+
+```
+claude plugin marketplace add unrealprorok-pixel/UltimateAISkill
+claude plugin install ultimate-ai-skill@ultimateaiskill
+```
+
+Or inside a session: `/plugin marketplace add unrealprorok-pixel/UltimateAISkill`, then `/plugin install ultimate-ai-skill@ultimateaiskill`. After installing, run `/reload-plugins` or restart Claude Code (in VS Code, reload the window).
+
+To check: `claude plugin list` shows `ultimate-ai-skill@ultimateaiskill` with the status enabled.
+
+### Codex
+
+```
+codex plugin marketplace add unrealprorok-pixel/UltimateAISkill
+codex plugin add ultimate-ai-skill@ultimateaiskill
+```
+
+The plugin works in a new session. To check: `codex plugin list` shows `ultimate-ai-skill@ultimateaiskill` as installed, enabled.
+
+## How to use it
+
+Talk to the agent in plain words, in English or Russian. No special commands are needed. If the agent does not realize you mean UltimateAISkill, name it: "use UltimateAISkill to find…".
+
+At your first request in a session the agent checks that Python is in place. Commands that change something on your computer (installing, removing, cleaning up) need your permission in the app every time. This is on purpose: they cannot be allowed in advance.
+
+### 1. Find a skill for a task
+
+For example: "find a skill for working with Excel", "what should I install to edit videos", "pick a plugin for code review".
+
+What you will see:
+
+- 5 candidates, the closest in meaning first, each with one or two paragraphs: what it does and what it is good for;
+- a mark on each (✔, 🟢, 🟡 or 🔴, see below), and for 🟡 and 🔴 a reason and a warning;
+- on "more", the next 5, at most 10 in all;
+- little-known skills (fewer than 20 installs and 5 stars, and not in a curated list) are hidden: the agent says how many there are and shows them when you ask.
+
+A mark in the list is preliminary: the agent has looked only at the list of files, not at the code. A full check always comes before installing.
+
+### 2. Browse the categories
+
+"show skill categories". The agent shows 18 groups, from programming languages and documents to video, marketing and "For Russia and CIS" (1C, Bitrix, Yandex, marketplaces). Name a number to see its subcategories, pick a subcategory to get up to 10 skills. Candidates marked 🔴 are hidden there; ask if you want to see them.
+
+### 3. Check a particular skill
+
+Give a link to GitHub or skills.sh, a name like `plugin@marketplace`, a folder on your computer, or even an install command from a video: "check github.com/…, I saw it in a reel". The agent does not run the command: it takes the link out of it and checks what the link leads to.
+
+The agent downloads the skill into a separate quarantine folder, runs nothing from it, and shows:
+
+- the verdict and the findings, each with its file and line;
+- for 🟡, what the skill can do on your computer (run programs, use the network and so on);
+- for 🟡 and 🔴, a "Why" block, a "plain words" letter and a warning.
+
+### 4. Install
+
+After the check the agent asks where to install: Claude Code, Codex or both. By default it installs for all your projects; it can also install into one project (Codex plugins install only for all projects). Exactly the checked copy is installed.
+
+- A skill appears in Claude Code at once (otherwise run `/reload-skills`), a plugin after `/reload-plugins` or a restart. In Codex, in a new session.
+- Official skills and plugins (✔) are installed with the app's own command.
+- The agent does not offer to install a 🔴 and looks for a safer alternative instead. If you have read the reasons and still want it, say "install anyway": the skill is installed and your decision is written to the ledger.
+- If the 🔴 comes only from packages without an exact version, the agent offers to pin the version in the checked copy; after that it is usually 🟡.
+- Skills installed this way do not update on their own: this protects against a swap after the check. To update one, say "update X", and the agent checks the new version again.
+
+### 5. What is installed
+
+"what did I install with UltimateAISkill?" The agent shows a list: the name, whether it is a skill or a plugin, the verdict, and where it is installed.
+
+The list holds only what UltimateAISkill itself installed. Skills installed by hand or in other ways are neither shown nor touched.
+
+### 6. Remove
+
+"remove skill X". The agent:
+
+1. names every place it will remove it from (Claude Code, Codex, for all projects or one project) and asks you to confirm;
+2. if you changed this skill's files, warns that the changes will be lost and asks again;
+3. removes the skill from everywhere it installed it. If removing a skill fails halfway, all its copies are put back.
+
+A skill is deleted for good, not moved to the recycle bin. A plugin is removed with the app's own command; if the app will not run it from the chat, the agent gives you ready-made commands to run yourself. In a new session the removed item is gone.
+
+Only what UltimateAISkill installed can be removed.
+
+### 7. Free up space
+
+Every checked skill stays in the quarantine (up to 100 MB each), the rejected ones too. Say "free up space": the agent shows what will be deleted and deletes it after your yes. Installed skills and the ledger are not touched.
+
+## What the marks mean
+
+| Mark | Meaning |
+|---|---|
+| ✔ | an official source (Anthropic, OpenAI), no check is made |
+| 🟢 | text instructions only, nothing suspicious |
+| 🟡 | has executable code or something questionable: read the reasons. Code from an unofficial author never gets 🟢 |
+| 🔴 | a serious finding, or the check could not be done: installing is not recommended |
+
+A verdict is a risk assessment, not a guarantee. Read the reasons, not just the colour.
+
+The scanner would rather raise a false alarm than miss something dangerous. So a safe skill sometimes gets 🔴, for example when it gives advice on editing `~/.ssh/config` or package manager settings. We want to hear about such cases, see "What to write down".
+
+## If something goes wrong
+
+- **"Python 3.10 or newer is needed"**: install Python (see "What you need") and start a new session.
+- **"The search is incomplete", "GitHub limit"**: wait an hour or log in to GitHub: `gh auth login`.
+- **"A source did not answer"**: the search works with the other sources and says which ones were missing.
+- **Reviews are slow to collect**: this is normal: Habr allows one request every 10 seconds.
+- **The agent does not use UltimateAISkill**: restart the session and name it: "use UltimateAISkill to…".
+
+## Updating or removing UltimateAISkill itself
+
+- **Claude Code:** to update, `claude plugin marketplace update ultimateaiskill`, then `claude plugin update ultimate-ai-skill@ultimateaiskill`; to remove, `claude plugin uninstall ultimate-ai-skill@ultimateaiskill`.
+- **Codex:** to update, `codex plugin marketplace upgrade ultimateaiskill`, then `codex plugin add ultimate-ai-skill@ultimateaiskill`; to remove, `codex plugin remove ultimate-ai-skill@ultimateaiskill`.
+
+If the app says the version is already the latest, but you were told that fixes are out, remove the plugin and install it again (see "If you installed it before").
+
+## What to write down while testing
+
+Write everything down: errors, and what you liked or disliked. One note per point:
+
+```
+App and version: Claude Code / Codex (claude --version, codex --version)
+System: Windows / macOS / Linux
+What you asked (exact words):
+What the agent answered (text or screenshot):
+What you expected:
+Result: 🐞 bug / 👎 disliked / 👍 liked
+```
+
+What to watch for especially:
+
+- whether the skills found fit the task and whether there are enough of them;
+- whether the descriptions, reasons and warnings make sense to someone outside IT;
+- whether the agent installed anything without your yes, or skipped the check;
+- a safe-looking skill with 🔴: send the link and the text of the reason;
+- whether installing, the list of installed items and removing work in both apps;
+- how long you waited for an answer.
+
+**Important.** If a suspicious or clearly dangerous skill got 🟢, or the agent installed something without your confirmation, do not post it publicly. Report it privately as described in [SECURITY.md](../../SECURITY.md). Before sending screenshots, make sure they show no tokens, passwords or personal data.

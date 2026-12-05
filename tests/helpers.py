@@ -17,6 +17,18 @@ SKILL_MD = SKILL_DIR / "SKILL.md"
 SCRIPTS = SKILL_DIR / "scripts"
 UAS = SCRIPTS / "uas.py"
 
+# The published README is English (README.md). The Russian one is kept on the owner's computer as README.ru.md
+# and is not published for now (owner decision 2026-12-05); where that copy exists, it keeps the same promises.
+RU_README = ROOT / "README.ru.md"
+
+
+def readmes(en, ru):
+    """[(path, value)]: README.md with ``en``, and README.ru.md with ``ru`` when the local Russian copy exists."""
+    out = [(ROOT / "README.md", en)]
+    if RU_README.is_file():
+        out.append((RU_README, ru))
+    return out
+
 
 # The hosts the plugin may talk to (spec section 9, plus HOL from 6.2): the self-scan allow-list.
 # data/sources.json is data, but the scanner lists its hosts as network access, so each of them

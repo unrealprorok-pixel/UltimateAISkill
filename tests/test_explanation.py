@@ -7,7 +7,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tests.helpers import ROOT, SCRIPTS, SKILL_DIR, SKILL_MD, FakeHttp, github_routes, make_tree, run_cli
+from tests.helpers import ROOT, SCRIPTS, SKILL_DIR, SKILL_MD, FakeHttp, github_routes, make_tree, readmes, run_cli
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import explain, search as finder  # noqa: E402
@@ -237,8 +237,9 @@ class DocsTest(unittest.TestCase):
         self.assertIn(explain.WARNINGS["red"] % "<reasons>", text)
 
     def test_readmes_say_it(self):
-        self.assertTrue(re.search(r"for every 🟡 and 🔴 the plugin explains why and warns you", (ROOT / "README.en.md").read_text("utf-8")))
-        self.assertIn("для каждого 🟡 и 🔴 плагин объясняет почему и предупреждает", (ROOT / "README.md").read_text("utf-8"))
+        for path, phrase in readmes("for every 🟡 and 🔴 the plugin explains why and warns you",
+                                    "для каждого 🟡 и 🔴 плагин объясняет почему и предупреждает"):
+            self.assertIn(phrase, path.read_text("utf-8"), path.name)
 
 
 class CandidateTextStaysOutOfTheExplanation(unittest.TestCase):

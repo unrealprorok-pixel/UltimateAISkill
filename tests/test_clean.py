@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.helpers import ROOT, SKILL_MD, make_dir_link, make_tree, remove_dir_link, run_cli
+from tests.helpers import ROOT, SKILL_MD, make_dir_link, make_tree, readmes, remove_dir_link, run_cli
 
 
 def snapshot(root: Path) -> dict:
@@ -241,10 +241,10 @@ class CleanDocsTest(unittest.TestCase):
         self.assertRegex(body, r"(?s)`install`, `uninstall`, `pin` and `clean`.{0,80}not pre-approved")
 
     def test_readmes_describe_clean(self):
-        for name in ("README.md", "README.en.md"):
-            text = (ROOT / name).read_text("utf-8")
-            self.assertTrue(re.search(r"uas\.py clean\b", text), name)
-            self.assertIn("--older-than", text, name)
+        for path, _ in readmes(None, None):
+            text = path.read_text("utf-8")
+            self.assertTrue(re.search(r"uas\.py clean\b", text), path.name)
+            self.assertIn("--older-than", text, path.name)
 
     def test_older_than_with_cache_is_explained(self):
         # review F8: --older-than filters what is selected; alone it selects the quarantines, with --cache only
@@ -256,11 +256,11 @@ class CleanDocsTest(unittest.TestCase):
         help_text = " ".join(older.help.split())
         for words in ("--cache", "--quarantine", "only the cache"):
             self.assertIn(words, help_text)
-        for name, words in (("README.md", ("--older-than 30 --cache", "только кэш", "--quarantine")),
-                            ("README.en.md", ("--older-than 30 --cache", "only the cache", "--quarantine"))):
-            flat = " ".join((ROOT / name).read_text("utf-8").split())
+        for path, words in readmes(("--older-than 30 --cache", "only the cache", "--quarantine"),
+                                   ("--older-than 30 --cache", "только кэш", "--quarantine")):
+            flat = " ".join(path.read_text("utf-8").split())
             for w in words:
-                self.assertIn(w, flat, (name, w))
+                self.assertIn(w, flat, (path.name, w))
 
     def test_clean_refusals_are_in_the_error_table(self):
         guide = (ROOT / "plugins" / "ultimate-ai-skill" / "skills" / "ultimate-ai-skill" / "references"
