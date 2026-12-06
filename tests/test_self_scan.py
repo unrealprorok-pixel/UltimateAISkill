@@ -91,6 +91,19 @@ NAME_BY_ID = {
 RU_NAME = {"Habr": "Хабр"}
 
 
+# Sources that are built but switched off, as the README names them in their own section.
+OFF_HEADING = {"en": "### Built, switched off for now", "ru": "### Сделаны, но пока выключены"}
+OFF_NAME_BY_ID = {
+    "skills_sh": {"en": "skills.sh search", "ru": "поиск skills.sh"},
+    "skillselion": {"en": "skillselion.com", "ru": "skillselion.com"},
+    "skillsmp": {"en": "skillsmp.com", "ru": "skillsmp.com"},
+    "claudeskills_info": {"en": "claudeskills.info", "ru": "claudeskills.info"},
+    "skillsllm": {"en": "skillsllm.com", "ru": "skillsllm.com"},
+    "claude_plugins_dev": {"en": "claude-plugins.dev", "ru": "claude-plugins.dev"},
+    "vcru": {"en": "vc.ru", "ru": "vc.ru"},
+}
+
+
 def human_name(src, lang="en"):
     if src["id"] in NAME_BY_ID:
         n = NAME_BY_ID[src["id"]]
@@ -146,11 +159,27 @@ class TestReadmes(unittest.TestCase):
                     self.assertIn(human_name(s, lang).lower(), line, (path.name, s["id"]))
             self.assertIn("data/sources.json", line, path.name)
 
-    def test_readmes_do_not_name_disabled_catalogs_as_sources(self):
-        for path, _ in readmes(None, None):
-            t = path.read_text("utf-8").lower()
-            for word in ("skillsmp", "skillselion", "claudeskills.info", "skillsllm", "vc.ru"):
-                self.assertNotIn(word, t, (path.name, word))
+    def test_readmes_name_disabled_sources_only_in_their_own_section(self):
+        # owner decision 2026-12-06: the README lists the sources that are built but switched off, in their own
+        # section and nowhere else, so no reader takes them for working ones
+        every = json.loads((SKILL_DIR / "data" / "sources.json").read_text("utf-8"))["sources"]
+        disabled = [s for s in every if not s.get("enabled")]
+        self.assertTrue(disabled)
+        for path, lang in readmes("en", "ru"):
+            t = path.read_text("utf-8")
+            head = OFF_HEADING[lang]
+            self.assertIn(head, t, path.name)
+            start = t.index(head)
+            end = min(i for i in (t.find("\n## ", start), t.find("\n### ", start + len(head)), len(t)) if i >= 0)
+            off, rest = t[start:end].lower(), (t[:start] + t[end:]).lower()
+            for s in disabled:
+                if s["id"] not in OFF_NAME_BY_ID:
+                    raise AssertionError("no README name for disabled source %r: add it to OFF_NAME_BY_ID" % s["id"])
+                name = OFF_NAME_BY_ID[s["id"]][lang].lower()
+                self.assertIn(name, off, (path.name, s["id"]))
+                if s["id"] != "skills_sh":  # the skills.sh catalog itself is on: only its search API is off
+                    stem = name[:-len(".com")] if name.endswith(".com") else name  # "SkillsMP" counts too
+                    self.assertNotIn(stem, rest, (path.name, s["id"]))
 
     def test_readmes_do_not_say_reviews_come_from_comments(self):
         for path, words in readmes(("comment",), ("комментари",)):

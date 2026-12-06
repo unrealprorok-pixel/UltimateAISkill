@@ -65,18 +65,73 @@ The agent can only raise the risk, never lower it: if the scanner says 🔴, no 
 
 ## Sources
 
-This list reflects what is enabled in `data/sources.json` in this version.
+This is where the agent looks for skills and plugins and what it learns about them. The lists match `data/sources.json` in this version.
 
-- **Catalogs:** GitHub; the skills.sh catalog (with install counts); aitmpl.com; 8 community marketplaces: claude-plugins-community, wshobson/agents, alirezarezvani/claude-skills, sickn33/agentic-awesome-skills, trailofbits/skills, jeremylongshore/tons-of-skills-marketplace, obra/superpowers-marketplace and hashgraph-online/awesome-ai-plugins; claudepluginhub; HOL; the lists ComposioHQ/awesome-claude-skills, hesreallyhim/awesome-claude-code, VoltAgent/awesome-agent-skills, travisvn/awesome-claude-skills, BehiSecc/awesome-claude-skills and zhuyansen/awesome-claude-video-skills.
-- **Reviews and mentions:** Habr, Hacker News, dev.to, GitHub issues.
-- **Security audits:** skills.sh.
+### Official catalogs
 
-Source policy: only sites whose robots.txt and terms allow it are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand on 2026-12-01 and 2026-12-02, as recorded in `data/sources.json`. Some catalogs are switched off until their owners allow access. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
+Skills and plugins from Anthropic and OpenAI get the ✔ mark and are installed the normal way, without a scan: [anthropics/skills](https://github.com/anthropics/skills), [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official), [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) and [openai/plugins](https://github.com/openai/plugins).
+
+### Catalogs and search
+
+| Source | What it gives |
+|---|---|
+| [GitHub](https://github.com) | repositories with the topics `claude-skills`, `agent-skills`, `claude-code-plugin` |
+| [skills.sh](https://www.skills.sh) | its catalog, read through the site's public sitemap; install counts from the skill pages |
+| [aitmpl.com](https://www.aitmpl.com) | its catalog of skills and plugins |
+| [claudepluginhub](https://claudepluginhub.com) | its catalog of plugins |
+| [HOL](https://hol.org) | its registry; it holds few skills so far |
+
+### Community marketplaces
+
+The agent reads each marketplace's list of plugins straight from its GitHub repository.
+
+- [anthropics/claude-plugins-community](https://github.com/anthropics/claude-plugins-community): community plugins that passed Anthropic's automatic checks; they are not official, so they are scanned like any other
+- [wshobson/agents](https://github.com/wshobson/agents)
+- [alirezarezvani/claude-skills](https://github.com/alirezarezvani/claude-skills)
+- [sickn33/agentic-awesome-skills](https://github.com/sickn33/agentic-awesome-skills)
+- [trailofbits/skills](https://github.com/trailofbits/skills): from a security company
+- [jeremylongshore/tons-of-skills-marketplace](https://github.com/jeremylongshore/tons-of-skills-marketplace)
+- [obra/superpowers-marketplace](https://github.com/obra/superpowers-marketplace)
+- [hashgraph-online/awesome-ai-plugins](https://github.com/hashgraph-online/awesome-ai-plugins): plugins for Codex
+
+### Curated lists
+
+A place in one of these lists adds to a skill's reputation:
+
+- [ComposioHQ/awesome-claude-skills](https://github.com/ComposioHQ/awesome-claude-skills)
+- [hesreallyhim/awesome-claude-code](https://github.com/hesreallyhim/awesome-claude-code)
+- [VoltAgent/awesome-agent-skills](https://github.com/VoltAgent/awesome-agent-skills)
+- [travisvn/awesome-claude-skills](https://github.com/travisvn/awesome-claude-skills)
+- [BehiSecc/awesome-claude-skills](https://github.com/BehiSecc/awesome-claude-skills)
+- [zhuyansen/awesome-claude-video-skills](https://github.com/zhuyansen/awesome-claude-video-skills): video skills
+
+### Reviews, mentions and audits
+
+- **Reviews and mentions:** [Habr](https://habr.com), [Hacker News](https://news.ycombinator.com), [dev.to](https://dev.to), and GitHub issues (reports of malware and other complaints).
+- **Security audits:** skills.sh, which shows the results of Gen, Socket and Snyk.
+
+### Built, switched off for now
+
+Support for these sources is written and tested, but they stay off until the site allows access or works again. Nothing is sent to them.
+
+| Source | What it would give | Why it is off |
+|---|---|---|
+| skills.sh search | fast search with install counts | the site's robots.txt closes its API; we asked the maintainers for access. The skills.sh catalog is still used through the sitemap |
+| skillselion.com | catalog with risk levels and trust scores | robots.txt closes the API; access requested |
+| skillsmp.com | catalog search | robots.txt closes the API; access requested |
+| claudeskills.info | search of skills and plugins | robots.txt opens the API only to a few named search bots; access requested |
+| skillsllm.com | popular skills with daily security status | robots.txt closes the API; access requested |
+| claude-plugins.dev | catalog search | the site has been down since 2026-12-01 |
+| vc.ru | reviews and mentions in Russian | the site's terms forbid automated access |
+
+### Source policy
+
+Only sites whose robots.txt and terms allow it are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand on 2026-12-01 and 2026-12-02, as recorded in `data/sources.json`. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
 
 ## Privacy
 
 - There is no telemetry. Nothing is sent to the project's authors, and nothing about your machine (its name, paths, what is installed) leaves it.
-- Your search queries are seen by the external catalogs and sites listed above: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to every service enabled in `data/sources.json` that rates them, counts their installs or holds reviews of them: GitHub, skills.sh (its security audit and its skill pages with install counts), claudepluginhub, Habr, Hacker News and dev.to.
+- Your search queries are seen by the external catalogs and sites listed above that are switched on: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to every service enabled in `data/sources.json` that rates them, counts their installs or holds reviews of them: GitHub, skills.sh (its security audit and its skill pages with install counts), claudepluginhub, Habr, Hacker News and dev.to.
 - The GitHub token goes only to `api.github.com`, never to catalogs or file download servers.
 - `registry.npmjs.org` and `pypi.org` are asked only for the current version of a package.
 - The ledger and the quarantine are kept locally in `~/.ultimateaiskill/` (override the folder with `UAS_HOME`).
