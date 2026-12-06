@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from .. import frontmatter
 from ..models import Finding, Severity
 from . import indexes, manifests
-from .evasion import MAX_PER_RULE, clean, escape_view, line_of, make_evidence
+from .evasion import MAX_PER_RULE, clean, extra_views, line_of, make_evidence
 from .network import _Regions
 from .rules import in_address
 
@@ -1015,14 +1015,14 @@ def instruction_findings(rel, text):
     cleaned, cmap = clean(text)
     hay = low if low is not None else cleaned.lower()
     hits = []  # (key, start, end) in the original text
-    glued = escape_view(text)
-    for view, vmap in ((cleaned, cmap),) if glued is None else ((cleaned, cmap), glued):
+    for view, vmap in ((cleaned, cmap), *extra_views(text)):
+        vhay = hay if view is cleaned else view.lower()
         found = []
         if _RUNNER.search(view):
             found.extend(_package_hits(view, _Regions(view)))
-        if any(w in hay for w in _FETCH_WORDS):
+        if any(w in vhay for w in _FETCH_WORDS):
             found.extend(_fetch_hits(view))
-        if "clone" in hay:
+        if "clone" in vhay:
             found.extend(_clone_hits(view))
         hits.extend((key, vmap(s), vmap(e)) if vmap is not None else (key, s, e) for key, s, e in found)
     out, seen, per_rule = [], set(), {}

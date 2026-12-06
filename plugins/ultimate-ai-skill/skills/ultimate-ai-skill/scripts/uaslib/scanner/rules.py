@@ -34,7 +34,7 @@ from itertools import accumulate
 from ..models import Finding, Severity
 from . import indexes
 from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are re-exported)
-    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, escape_view, make_evidence, reveal, shell_view)
+    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, extra_views, make_evidence, reveal, shell_view)
 from .network import _Regions
 
 SCOPES = ("instructions", "code", "config", "other")
@@ -2784,15 +2784,14 @@ _HIT_FILTERS["UAS-PERSIST-004"] = _settings_write_hit
 
 def _views(original):
     """(text, map to the original) pairs the rules run on: the cleaned text, its shell view when shell
-    quoting splits words, and its escape view when an escape letter is glued to a word."""
+    quoting splits words, its escape view when an escape letter is glued to a word and the readings of words that
+    mix scripts (``extra_views``)."""
     cleaned, cmap = clean(original)
     yield cleaned, cmap
     view = shell_view(cleaned)
     if view is not None:
         yield view[0], compose_maps([cmap, view[1]])
-    glued = escape_view(original)
-    if glued is not None:
-        yield glued
+    yield from extra_views(original)
 
 
 def scan_text(rel, text, scope):
