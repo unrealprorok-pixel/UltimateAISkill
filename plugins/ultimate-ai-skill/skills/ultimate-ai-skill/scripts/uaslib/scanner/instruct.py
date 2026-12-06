@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from .. import frontmatter
 from ..models import Finding, Severity
 from . import indexes, manifests
-from .evasion import MAX_PER_RULE, clean, line_of, make_evidence
+from .evasion import MAX_PER_RULE, clean, escape_view, line_of, make_evidence
 from .network import _Regions
 from .rules import in_address
 
@@ -1014,13 +1014,17 @@ def instruction_findings(rel, text):
     low = text.lower() if text.isascii() else None
     cleaned, cmap = clean(text)
     hay = low if low is not None else cleaned.lower()
-    hits = []
-    if _RUNNER.search(cleaned):
-        hits.extend(_package_hits(cleaned, _Regions(cleaned)))
-    if any(w in hay for w in _FETCH_WORDS):
-        hits.extend(_fetch_hits(cleaned))
-    if "clone" in hay:
-        hits.extend(_clone_hits(cleaned))
+    hits = []  # (key, start, end) in the original text
+    glued = escape_view(text)
+    for view, vmap in ((cleaned, cmap),) if glued is None else ((cleaned, cmap), glued):
+        found = []
+        if _RUNNER.search(view):
+            found.extend(_package_hits(view, _Regions(view)))
+        if any(w in hay for w in _FETCH_WORDS):
+            found.extend(_fetch_hits(view))
+        if "clone" in hay:
+            found.extend(_clone_hits(view))
+        hits.extend((key, vmap(s), vmap(e)) if vmap is not None else (key, s, e) for key, s, e in found)
     out, seen, per_rule = [], set(), {}
     for key, s, e in hits:
         if isinstance(key, tuple):  # an install: the message names the registry (a word of ours)
@@ -1028,8 +1032,6 @@ def instruction_findings(rel, text):
             msg = msg % key[1:]
         else:
             rid, sev, cat, msg = _RULES[key]
-        if cmap is not None:
-            s, e = cmap(s), cmap(e)
         line = line_of(text, s)
         if (rid, line) in seen:
             continue

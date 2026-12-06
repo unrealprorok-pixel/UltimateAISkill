@@ -433,6 +433,53 @@ def _camel_parts(word):
     return own, acronym, plain or own, parts
 
 
+# Letters that no letter of the other script imitates, stricter than _LOOKALIKE (italic shapes, letters that pass
+# for two Latin ones and look-alike digits count as imitations here): a part of a word that holds one of them
+# cannot be read as the other script.  Latin: ASCII only.  Russian: the small ve, em, en and te count, as small
+# capitals they imitate no small Latin letter.
+_LAT_OWN = frozenset("dfghijlqstvwzDFGIJLNQRSUVWZ")
+_CYR_OWN = frozenset("\u0431\u0432\u0434\u0436\u0437\u0439\u043b\u043c\u043d\u0442\u0444\u0446\u0447\u044d\u044f"
+                     "\u0411\u0413\u0414\u0416\u0417\u0418\u0419\u041b\u041f\u0424\u0426\u0427\u042d\u042f")
+# Stricter still, for a part inside a word: letters that do not even loosely pass for one of the other script
+# (an italic "g" for the Russian "de", "u" for "tse", "m" for "te" count as imitations here).
+_LAT_PLAIN = frozenset("dfijlqstvzDFGIJLQSVZ")
+_CYR_PLAIN = frozenset("\u0436\u0437\u043b\u0444\u0447\u044d\u044f\u0411\u0414\u0416\u0417\u041b\u0424\u0427\u042d")
+
+
+def _own_parts(word):
+    """True for a word of Russian and ASCII Latin letters only whose every part (a run of one script) holds a letter
+    the other script has no look-alike for (``_LAT_OWN``, ``_CYR_OWN``): no part can be read as the other script, so
+    the word imitates nothing.  1C names glued to a Latin word have this shape (a Russian file-name variable +
+    "json", "http" + a Russian "connection"); a look-alike typo or a spoof never does (a Russian word with a Latin
+    "e" inside, "Ignore" with a Cyrillic "o").  A last part of one Latin capital after a small Russian letter also
+    counts (the 1C coordinate names, a Russian "point" + "X"): it is read as the Russian letter in any case.  After
+    a capital it does not: a Russian word in capitals with a Latin last letter is a spoof."""
+    runs = []
+    for ch in word:
+        if ch.isascii() and ch.isalpha():
+            script = _LAT_OWN
+        elif ch in _RUSSIAN:
+            script = _CYR_OWN
+        else:
+            return False
+        if runs and runs[-1][0] is script:
+            runs[-1][1].append(ch)
+        else:
+            runs.append((script, [ch]))
+    if len(runs) < 2:
+        return False
+    for k, (own, letters) in enumerate(runs):
+        last_capital = (k == len(runs) - 1 and own is _LAT_OWN and len(letters) == 1 and letters[0].isupper()
+                        and runs[k - 1][1][-1].islower())
+        if not last_capital and not any(c in own for c in letters):
+            return False
+        plain = _LAT_PLAIN if own is _LAT_OWN else _CYR_PLAIN
+        if 0 < k < len(runs) - 1 and not runs[k + 1][1][0].isupper() and not (
+                len(letters) > 2 and any(c in plain for c in letters)):
+            return False  # a part inside the word ends at a capital (camel case) or is a word of its own
+    return True
+
+
 def _camel_mix(word):
     """True for a word that is an ordinary two-script identifier, not a look-alike: its script
     changes only at capitalised parts (``_camel_parts``), and a part spelled only with
@@ -446,7 +493,8 @@ def _lookalike_fix(word):
     no letter of the minority script imitates the majority script.
 
     ``quiet``: the word has the shape of an ordinary two-script identifier (``_camel_mix``, the
-    1C names) or of an abbreviation with a Russian case ending ("JSON" + ending).  Such a word is
+    1C names), of a Russian word glued to a Latin one where no part imitates the other script
+    (``_own_parts``) or of an abbreviation with a Russian case ending ("JSON" + ending).  Such a word is
     not reported, but it is still folded for the rules: in text written in capitals every change
     of script falls on a capital, so a word of an injection in capitals with a run of Russian
     look-alikes has exactly that shape (a folded 1C name matches no rule).  Invisible characters
@@ -459,7 +507,7 @@ def _lookalike_fix(word):
     if lat and as_latin != word and as_latin.isascii():
         # every Cyrillic or Greek letter imitates a Latin one: the word reads as Latin whatever
         # the majority is (a word in capitals may hold more look-alikes than Latin letters)
-        return as_latin, bool(_ABBR_SUFFIX.fullmatch(word)) or _camel_mix(word)
+        return as_latin, _quiet_shape(word)
     if lat >= cyr and lat >= grk:
         fixed = word.translate(_TO_LAT)
     elif cyr >= grk:
@@ -468,7 +516,16 @@ def _lookalike_fix(word):
         return None
     if fixed == word:
         return None
-    return fixed, bool(_ABBR_SUFFIX.fullmatch(word)) or _camel_mix(word)
+    return fixed, _quiet_shape(word)
+
+
+def _quiet_shape(word):
+    return (bool(_ABBR_SUFFIX.fullmatch(word) or _DATE_MASK.fullmatch(word)) or _camel_mix(word)
+            or _own_parts(word))
+
+
+# The ISO 8601 date mask written with Russian letters and the Latin "T" between date and time (1C format strings)
+_DATE_MASK = re.compile("[\u0414\u0434]{2}T[\u0427\u0447]{2}")
 
 
 def mixed_words(text):
@@ -493,6 +550,8 @@ def _mixed_scan(text):
         pos = e
         fixed = _lookalike_fix(text[s:e])
         if fixed is not None:
+            if not fixed[1] and _after_escape(text, s, e):
+                fixed = (fixed[0], True)  # folded whole as always, only not reported
             out.append((s, e) + fixed)
     else:
         if _MIX_RE.search(text, pos):
@@ -502,6 +561,99 @@ def _mixed_scan(text):
 
 
 _MIXED_CACHE = [None, None]
+# The letter of an escape written right before a word: "\t", "\n" in a string, "\b", "\s", "\w" in a regular
+# expression.  In 1C query text a Russian word follows one all the time (a tab, then SELECT in Russian).  No "a" or
+# "B": they imitate Russian letters themselves.
+_ESCAPE_LETTERS = frozenset("bfnrtvdDsSwW")
+
+
+def _after_escape(text, s, e):
+    """Is the mixed word text[s:e] an escape letter followed by an ordinary word: a quiet mixed word (a tab, then a
+    1C query function), or Russian letters only that hold a letter imitating no Latin one or are all capitals (1C
+    query words and table aliases)?  After a newline, tab or return escape any Russian word counts: the rules read
+    it without the escape letter too (``escape_view``).  Such a word is still folded whole for the rules; it is
+    only not reported."""
+    if not (s and text[s - 1] == "\\" and e - s > 1 and text[s] in _ESCAPE_LETTERS):
+        return False
+    rest = text[s + 1:e]
+    got = _lookalike_fix(rest)
+    if got is not None:
+        return got[1]
+    if not all(c in _RUSSIAN for c in rest):
+        return False
+    if text[s] in "nrt" or len(rest) == 1 and text[e:e + 1] == "-" and rest + text[e + 1:e + 2] in _RANGE_ENDS:
+        return True  # a newline, tab or return before a Russian word; a class escape before a Russian range
+    return rest.isupper() or any(c not in _LOOKALIKE for c in rest)
+
+
+# An escape letter glued to a word ("\nDo not ask" in a string): the rules also read the text with that letter
+# made a space, so the word after the escape is read on its own and not only glued to the letter.  Not in a path:
+# a token that starts with a drive, a share, a variable, a home folder or a dot before a backslash ("D:\repo" is a
+# folder, read as "D:\ epo" it would be the whole drive).  A newline, tab or return escape counts before any word,
+# the other escape letters only before a Russian word: "\bschtasks" in a pattern is a word boundary, no line
+# break before a command.
+_GLUED_ESCAPE = re.compile("(?<=\\\\)(?:[nrt](?=[^\\W\\d_])|[" + "".join(sorted(_ESCAPE_LETTERS - set("nrt")))
+                           + "](?=[^\\W\\d_A-Za-z]))")
+_PATH_TOKEN = re.compile(r"(?:[A-Za-z]:|\\|%[^%\s]{1,64}%|\$[\w:{}]{1,64}|~|\.{1,2})\\")
+_TOKEN_EDGE = re.compile(r"[\s\"'`([{<>=,;|]")
+_PATH_LOOK = 260  # characters read back for the start of a path token
+
+
+def escape_view(text):
+    """(view, map to ``text``) for the rules: the lines of ``text`` that hold an escape letter glued to a word,
+    that letter made a space (a newline escape before "Do" becomes a backslash and a space), or None when there
+    is none.  Only those lines, one after another: the whole text is read by the other views, and a second pass
+    over all of it cost a quarter more time on code full of newline escapes.  The view is cleaned as a text of
+    its own, so the word after the escape is folded on its own, not with the escape letter.  Cached by identity
+    like clean(), and made without touching the caches of clean() and mixed_words(): the other passes read
+    ``text`` itself."""
+    if "\\" not in text:
+        return None
+    if _ESCAPE_CACHE[0] is text:
+        return _ESCAPE_CACHE[1]
+    edges, pieces, starts, vstarts, size = None, [], [], [], 0
+    line_s = line_e = -1
+    chars = None
+    for m in _GLUED_ESCAPE.finditer(text):
+        p = m.start()
+        if edges is None:
+            edges = [t.end() for t in _TOKEN_EDGE.finditer(text)]
+        k = bisect_right(edges, p - 1) - 1
+        j = edges[k] if k >= 0 else 0
+        if p - 1 - j <= _PATH_LOOK and _PATH_TOKEN.match(text, j, p):
+            continue  # a backslash of a path
+        if p >= line_e:  # the first escape on its line
+            if chars is not None:
+                starts.append(line_s)
+                vstarts.append(size)
+                pieces.append("".join(chars))
+                size += line_e - line_s + 1
+            line_s = text.rfind("\n", 0, p) + 1
+            line_e = text.find("\n", p)
+            if line_e < 0:
+                line_e = len(text)
+            chars = list(text[line_s:line_e])
+        chars[p - line_s] = " "
+    result = None
+    if chars is not None:
+        starts.append(line_s)
+        vstarts.append(size)
+        pieces.append("".join(chars))
+
+        def pmap(q):
+            k = bisect_right(vstarts, q) - 1
+            return starts[k] + q - vstarts[k]
+        saved = _CLEAN_CACHE[:], _MIXED_CACHE[:]
+        try:
+            view, cmap = clean("\n".join(pieces))
+        finally:
+            _CLEAN_CACHE[:], _MIXED_CACHE[:] = saved
+        result = view, compose_maps([pmap, cmap])
+    _ESCAPE_CACHE[:] = [text, result]
+    return result
+
+
+_ESCAPE_CACHE = [None, None]
 
 
 def _fold_lookalikes(text):
@@ -867,14 +1019,32 @@ def _in_host(hosts, starts, s, e):
     return k >= 0 and e <= hosts[k][1]
 
 
+def _range_seam(text, s, e):
+    """Is the word text[s:e] the seam of two letter ranges of a regular expression, such as "z\u0410" in
+    "A-Za-z\u0410-\u042f\u0430-\u044f": at most 4 letters, a range ends on the first one ("a-z") and another
+    starts on the last one ("\u0410-\u042f"), each a whole alphabet (``_RANGE_ENDS``)."""
+    if e - s > 4 or s < 2 or e + 2 > len(text) or text[s - 1] != "-" or text[e] != "-":
+        return False
+    return text[s - 2] + text[s] in _RANGE_ENDS and text[e - 1] + text[e + 1] in _RANGE_ENDS
+
+
+# Whole alphabets as letter ranges: a-z, A-Z and the Russian ones (to the last letter, or to the letter yo).
+_RANGE_ENDS = frozenset(("az", "AZ", "Az", "\u0430\u044f", "\u0410\u042f", "\u0410\u044f", "\u0430\u0451",
+                         "\u0410\u0401", "\u0410\u0451"))
+
+
 def _mixed_findings(rel, text):
     hosts = _host_tokens(text)
     starts = [h[0] for h in hosts]
     high, medium = _host_spans(hosts, rel, text)
     words, stopped = _mixed_scan(text)
     for s, e, _fixed, quiet in words:
-        if not quiet:  # identifiers and abbreviations are folded for the rules, not reported
-            (high if _in_host(hosts, starts, s, e) else medium).append((s, e))
+        if quiet:  # identifiers and abbreviations are folded for the rules, not reported
+            continue
+        if _in_host(hosts, starts, s, e):
+            high.append((s, e))
+        elif not _range_seam(text, s, e):  # letter ranges of a regular expression
+            medium.append((s, e))
     if stopped is not None:
         extra = [Finding("UAS-EVADE-005", H, "evasion",
                          "Mixes alphabets inside words thousands of times, more than the scanner inspects",
@@ -1554,12 +1724,21 @@ def blob_findings(rel, text, scope, blobs):
 
 
 # ---- shell view: quoting that splits a word without changing it -------------------
-# Quoting that splits a word: a pair (or run) of empty quotes inside a word, and a backslash
-# before a letter inside a word.  Every alternative starts with a literal and checks its
-# context after it, so the regex engine can skip ahead and every match is an edit.
+# Quoting that splits a word: a pair (or run) of empty quotes inside a word, a backslash
+# before a letter inside a word, and a backslash where a command starts (it only skips an
+# alias; after any space it would make this view, a second pass over the whole text, for
+# every string with a newline escape).  Every alternative starts with a literal and checks
+# its context after it, so the regex engine can skip ahead and every match is an edit.
+# Where a command starts: the start of the text or a line, a pipe, a semicolon, an ampersand, a parenthesis
+# or a backtick, then up to four spaces or tabs; or a word that runs the next one (sudo and the like).  The
+# command is a word of two ASCII letters or more followed by a space, the end or an operator: not "(\d+)" in a
+# regular expression, not a newline escape after a semicolon in a string.
+_CMD_BEFORE = tuple("(?<=%s[ \\t]{%d}\\\\)" % (b, n) for b in ("\\A", "[|;&(`\\n]") for n in range(5)) + tuple(
+    "(?<=%s \\\\)" % w for w in ("sudo", "exec", "env", "nohup", "xargs", "then", "do"))
 _SHELL_SPLIT = re.compile(
     "((?:''(?<=[\\w/.-]'')|\"\"(?<=[\\w/.-]\"\"))(?:''|\"\")*(?=[\\w/.-])"
-    "|\\\\(?<=\\w\\\\)(?=[cdghijklmopqswyz]|u(?![0-9a-fA-F]{4})|x(?![0-9a-fA-F]{2})))")
+    "|\\\\(?<=\\w\\\\)(?=[cdghijklmopqswyz]|u(?![0-9a-fA-F]{4})|x(?![0-9a-fA-F]{2}))"
+    "|\\\\(?:" + "|".join(_CMD_BEFORE) + ")(?=[A-Za-z][A-Za-z0-9_.-]{1,40}(?:\\s|$|[;|&)`])))")
 # A quoted piece of a word directly followed by more of the word (the quotes disappear in a shell)
 _SHELL_PIECE = re.compile("((?:'[\\w./-]{1,40}'|\"[\\w./-]{1,40}\")(?=[A-Za-z0-9_]))")
 # ANSI-C quoting (a dollar sign before single quotes)
