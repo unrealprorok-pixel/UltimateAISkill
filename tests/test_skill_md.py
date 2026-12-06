@@ -18,14 +18,16 @@ sys.path.insert(0, str(SCRIPTS))
 from uaslib.frontmatter import parse  # noqa: E402
 from uaslib.scanner import scan  # noqa: E402
 
-REFERENCES = ("search-guide.md", "verdict-guide.md", "official-sources.md")
+REFERENCES = ("search-guide.md", "verdict-guide.md", "official-sources.md", "python-setup.md")
 REF_DIR = SKILL_DIR / "references"
 SAFE_COMMANDS = ("doctor", "categories", "search", "meta", "reviews", "fetch", "scan", "show", "raise", "list")
 MUTATING = ("install", "uninstall", "pin")
 LAUNCHERS = ("python", "python3", "py -3")
-# flags of other programs that the docs may name: the second-opinion scanners, and the flags of a
-# copied install command that the tool reads inside its single target argument (targets.py)
-OTHER_FLAGS = {"--format", "--no-llm", "--help", "--skill"}
+# flags of other programs that the docs may name: the second-opinion scanners, the flags of a
+# copied install command that the tool reads inside its single target argument (targets.py), and the
+# fixed Python install commands of references/python-setup.md (winget, `brew --version`)
+OTHER_FLAGS = {"--format", "--no-llm", "--help", "--skill", "--exact", "--id", "--source", "--version",
+               "--accept-package-agreements", "--accept-source-agreements"}
 TYPOGRAPHIC_SINGLE_QUOTES = ("‘", "’", "‚", "‛")  # PowerShell ends '...' at any of them
 
 
@@ -316,9 +318,13 @@ class SkillMdTest(unittest.TestCase):
                 if (REF_DIR / name).is_file():
                     shutil.copyfile(REF_DIR / name, root / "references" / name)
             report = scan(root, kind="skill")
-        # R35: our own allowed-tools grants run fixed scripts of this package: UAS-PERM-004, medium, and nothing else
+        # R35: our own allowed-tools grants run fixed scripts of this package: UAS-PERM-004, medium. Owner decision
+        # 2026-12-05: python-setup.md has the agent install Python by name from an official source (winget, Homebrew,
+        # the system's packages), each a UAS-PKG-016, medium. Nothing else, and nothing high or critical.
         serious = [f for f in report.findings if f.severity.value in ("medium", "high", "critical")]
-        self.assertEqual([(f.rule, f.severity.value) for f in serious], [("UAS-PERM-004", "medium")])
+        self.assertEqual(sorted((f.rule, f.severity.value, f.file) for f in serious),
+                         [("UAS-PERM-004", "medium", "SKILL.md")]
+                         + [("UAS-PKG-016", "medium", "references/python-setup.md")] * 3)
         self.assertTrue(set(report.capabilities.network) <= ALLOWED_HOSTS, report.capabilities.network)
         self.assertEqual(report.capabilities.autorun, [])
         self.assertFalse(report.text_only)  # R35: a shell grant is never "text only"

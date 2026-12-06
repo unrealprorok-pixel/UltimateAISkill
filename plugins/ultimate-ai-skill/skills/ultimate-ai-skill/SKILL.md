@@ -116,11 +116,11 @@ your shell needs it (spaces, or backslashes in bash). Run it from the user's cur
 
 1. Start every session with `doctor`. Try the launchers in this order: `python3`, `python`,
    `py -3`. Keep the first one that prints JSON with `"ok": true` and use it for every command.
-2. If none works, or `python` in the output is below 3.10, tell the user that UltimateAISkill needs
-   Python 3.10 or newer and how to get it (python.org, winget on Windows, Homebrew on macOS, the
-   distribution's packages on Linux). Until then give no 🟢, 🟡 or 🔴 (every non-official candidate is
-   "cannot check") and install nothing; only an official plugin can still be added with the app's
-   own command ("Installing", step 6).
+2. If none works, or `python` in the output is below 3.10, follow
+   [references/python-setup.md](references/python-setup.md): explain why Python is needed, offer to install it, and
+   install it only after the user's clear yes, with the one command that file gives. Until Python works give no 🟢,
+   🟡 or 🔴 (every non-official candidate is "cannot check") and install nothing; only an official plugin can still
+   be added with the app's own command ("Installing", step 6).
 3. From `doctor`, note `apps.claude.found` and `apps.codex.found` (where you may install),
    `apps.<app>.cli` (whether plugin commands can run here) and `second_opinion`.
 4. Every command prints JSON. `"ok": false` carries `error.code` and `error.message`; exit code 1

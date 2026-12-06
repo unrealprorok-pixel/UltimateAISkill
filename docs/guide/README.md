@@ -7,7 +7,7 @@ UltimateAISkill is a plugin for Claude Code and Codex. It finds skills and plugi
 ## What you need
 
 - **Claude Code or Codex** (or both).
-- **Python 3.10 or newer.** To check: `python --version`, on Windows also `py -3 --version`. If you have no Python: on Windows use python.org or `winget install Python.Python.3.12`, on macOS Homebrew, on Linux your distribution's packages. Without Python the agent can check and install nothing (except official plugins), and it tells you so.
+- **Python 3.10 or newer.** To check: `python --version`, on Windows also `py -3 --version`. If you have no Python, the agent notices it at your first request, explains what Python is and why it is needed, and after your yes installs it with one command from an official source: winget on Windows, Homebrew on macOS. On Linux it gives you the command to run yourself (it needs your password). You can also install Python yourself from python.org. Without Python the agent can check and install nothing (except official plugins).
 - **An internet connection.**
 - **Optional: a GitHub login** (`gh auth login`). Without it GitHub allows 60 requests per hour, and a search is sometimes incomplete; the agent warns you when that happens. Never paste a token into the chat.
 
@@ -133,7 +133,7 @@ The scanner would rather raise a false alarm than miss something dangerous. So a
 
 ## If something goes wrong
 
-- **"Python 3.10 or newer is needed"**: install Python (see "What you need") and start a new session.
+- **"Python 3.10 or newer is needed"**: say yes when the agent offers to install it, or install it yourself (see "What you need"). If the agent still cannot find Python after the install, restart Claude Code or Codex and repeat your request.
 - **"The search is incomplete", "GitHub limit"**: wait an hour or log in to GitHub: `gh auth login`.
 - **"A source did not answer"**: the search works with the other sources and says which ones were missing.
 - **Reviews are slow to collect**: this is normal: Habr allows one request every 10 seconds.

@@ -12,7 +12,7 @@ The most useful skills are usually written by ordinary people and published on G
 
 ## Install
 
-You need Python 3.10 or newer. No third-party packages: the skill uses only the standard library.
+You need Python 3.10 or newer. No third-party packages: the skill uses only the standard library. If Python is missing, the agent explains what it is and why it is needed and, after your yes, installs it with one command from an official source (winget on Windows, Homebrew on macOS); on Linux it gives you the command to run.
 
 ### Claude Code
 
