@@ -49,9 +49,20 @@ class PythonSetupTest(unittest.TestCase):
             self.assertIn(words, self.text)
 
     def test_after_install_paths_and_restart(self):
-        for words in (r"Programs\Python\Python314\python.exe", "LOCALAPPDATA", "`py -3`",
-                      "restart Claude Code or Codex"):
+        # final review I3: any per-user build (x64, arm64, 32-bit), and a restart that really refreshes PATH
+        for words in (r"Programs\Python\Python3*\python.exe", "LOCALAPPDATA", "`py -3`",
+                      "close this terminal and open a new one", "quit VS Code completely (reloading the window is "
+                      "not enough)", "quit the desktop app and open it again"):
             self.assertIn(words, self.text)
+
+    def test_an_installed_python_the_app_does_not_see_is_found_before_any_offer(self):
+        # final review I3: after a restart that kept the old PATH, Python is found, not installed a second time
+        when = self.text.split("## 2.", 1)[0]
+        self.assertIn(r"Programs\Python\Python3*\python.exe", when)
+        self.assertIn("offer no install", when)
+
+    def test_already_installed_is_not_a_failure(self):
+        self.assertIn("answers that Python is already installed, that is not a failure: go to step 4", self.text)
 
     def test_sudo_is_never_run_by_the_agent(self):
         self.assertIn("a command with `sudo` is always run by the user", self.text)

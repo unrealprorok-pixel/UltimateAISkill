@@ -133,7 +133,7 @@ The scanner would rather raise a false alarm than miss something dangerous. So a
 
 ## If something goes wrong
 
-- **"Python 3.10 or newer is needed"**: say yes when the agent offers to install it, or install it yourself (see "What you need"). If the agent still cannot find Python after the install, restart Claude Code or Codex and repeat your request.
+- **"Python 3.10 or newer is needed"**: say yes when the agent offers to install it, or install it yourself (see "What you need"). If the agent still cannot find Python after the install, restart the app so that it sees the new Python: in a terminal, close it and open a new one before starting `claude` or `codex`; in VS Code, quit VS Code completely (reloading the window is not enough); a desktop app, quit and open again. Then repeat your request.
 - **"The search is incomplete", "GitHub limit"**: wait an hour or log in to GitHub: `gh auth login`.
 - **"A source did not answer"**: the search works with the other sources and says which ones were missing.
 - **Reviews are slow to collect**: this is normal: Habr allows one request every 10 seconds.

@@ -287,6 +287,21 @@ class AutoCleanTest(_CleanHome):
         self.assertNotIn("cleaned", out)
         self.assertTrue(self.qdir("old-aaaa1111").exists())
 
+    def test_the_sweep_leaves_what_fetch_did_not_make(self):
+        # final review I1: fetch runs without asking, so it removes only quarantine folders that fetch itself made
+        qroot = self.home / "quarantine"
+        make_tree(qroot, {"notes.txt": "mine\n", "photos/a.txt": "mine\n", "x-0000aaaa/other.txt": "mine\n"})
+        t = time.time() - 2 * 86400
+        for p in (qroot / "notes.txt", qroot / "photos", qroot / "photos" / "a.txt", qroot / "x-0000aaaa",
+                  qroot / "x-0000aaaa" / "other.txt"):
+            os.utime(p, (t, t))
+        code, out = self.fetch()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["cleaned"]["removed"], 1)  # old-aaaa1111 only
+        self.assertFalse(self.qdir("old-aaaa1111").exists())
+        for rel in ("notes.txt", "photos/a.txt", "x-0000aaaa/other.txt"):
+            self.assertTrue((qroot / rel).exists(), rel)
+
     def test_a_refused_target_removes_nothing(self):
         code, out = run_cli("fetch", "not a link at all", env={"UAS_HOME": str(self.home)})
         self.assertEqual(code, 1, out)

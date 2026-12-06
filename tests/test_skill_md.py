@@ -233,10 +233,17 @@ class SkillMdTest(unittest.TestCase):
 
     def test_skill_md_says_a_gone_quarantine_is_fetched_and_scanned_again(self):
         # owner decision 2026-12-05: the quarantine cleans itself, so a qid shown earlier can be gone by now
+        # final review I2: the same version is fetched again, and a yes given for the old qid does not carry over
         body = " ".join(SKILL_MD.read_text("utf-8").split())
         for words in ("`quarantine_removed`", "`cleaned`", "not used for a day",
-                      "on its `not_found`, fetch and scan again and show the verdict and reasons again before any install"):
+                      "on its `not_found`, fetch the same version again (`--ref '<sha>'`",
+                      "`repo`, `sha` and `subpath` from `list`",
+                      "show the verdict and reasons and ask again: a yes or \"install anyway\" given for the old qid "
+                      "does not carry over"):
             self.assertIn(words, body)
+        guide = " ".join((REF_DIR / "verdict-guide.md").read_text("utf-8").split())
+        self.assertIn("fetch the same version again", guide)
+        self.assertIn("does not carry over", guide)
 
     def test_skill_md_is_concise(self):
         self.assertLessEqual(len(SKILL_MD.read_text("utf-8").splitlines()), 450)

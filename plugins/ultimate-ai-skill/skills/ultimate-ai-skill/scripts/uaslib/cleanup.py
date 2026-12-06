@@ -14,6 +14,7 @@ inside a quarantine is removed as a link and what it points to is left alone.  A
 import json
 import math
 import os
+import re
 import stat
 import tempfile
 import time
@@ -150,12 +151,30 @@ def _entries(folder: Path) -> list:
         return []
 
 
+# The name new_quarantine gives: a label of up to 40 characters, a hyphen and 8 hex digits.
+_MADE_BY_FETCH = re.compile(r"[a-z0-9-]{1,40}-[0-9a-f]{8}")
+
+
+def _made_by_fetch(entry) -> bool:
+    """A real folder (not a link) named as new_quarantine names one and holding its meta.json or files."""
+    if not _MADE_BY_FETCH.fullmatch(entry.name) or safefs.is_link(entry.path):
+        return False
+    try:
+        if not entry.is_dir(follow_symlinks=False):
+            return False
+    except OSError:
+        return False
+    return any(os.path.lexists(os.path.join(entry.path, n)) for n in ("meta.json", "files"))
+
+
 def clean(*, quarantines=None, older_than=None, cache=False, dry_run=False, ledger_entries=None,
-          now=time.time) -> dict:
+          now=time.time, only_made_by_fetch=False) -> dict:
     """Remove quarantines (``quarantines``: "all" or one id) and/or the request cache.
 
     ``older_than``: only what was last used at least that many days ago.  ``ledger_entries``: a
-    callable giving the journal entries (it may raise: then no quarantine is removed).  Returns
+    callable giving the journal entries (it may raise: then no quarantine is removed).
+    ``only_made_by_fetch``: leave anything in the quarantine folder that fetch did not make (the automatic
+    clean-ups, which run without asking).  Returns
     ``{"dry_run", "removed": [...], "kept": [...], "errors": [...], "bytes_freed"}``."""
     if older_than is not None and not (isinstance(older_than, (int, float)) and math.isfinite(older_than)
                                        and older_than >= 0):
@@ -196,6 +215,9 @@ def clean(*, quarantines=None, older_than=None, cache=False, dry_run=False, ledg
                 continue
             path = Path(entry.path)
             item = {"kind": "quarantine", "id": entry.name}
+            if only_made_by_fetch and not _made_by_fetch(entry):
+                kept.append(dict(item, reason="not a quarantine folder that fetch made"))
+                continue
             if entry.name in needed:
                 kept.append(dict(item, reason="an installed entry points into it"))
                 continue
@@ -248,12 +270,13 @@ def clean(*, quarantines=None, older_than=None, cache=False, dry_run=False, ledg
 def sweep_stale(*, ledger_entries, now=time.time) -> dict:
     """The quarantines not used for ``AUTO_CLEAN_DAYS``, removed with every safeguard of ``clean`` (run before
     each fetch).  ``{"removed": <count>, "bytes_freed", "errors"}``; a CleanError is passed on."""
-    got = clean(quarantines="all", older_than=AUTO_CLEAN_DAYS, ledger_entries=ledger_entries, now=now)
+    got = clean(quarantines="all", older_than=AUTO_CLEAN_DAYS, ledger_entries=ledger_entries, now=now,
+                only_made_by_fetch=True)
     return {"removed": len(got["removed"]), "bytes_freed": got["bytes_freed"], "errors": got["errors"]}
 
 
 def drop_quarantine(qid: str, *, ledger_entries) -> bool:
     """Remove one quarantine whose copy is now installed; True when it is gone.  Kept (False) when a journal entry
     points into it or removing it failed; a CleanError is passed on."""
-    got = clean(quarantines=qid, ledger_entries=ledger_entries)
+    got = clean(quarantines=qid, ledger_entries=ledger_entries, only_made_by_fetch=True)
     return not got["errors"] and any(i.get("id") == qid for i in got["removed"])
