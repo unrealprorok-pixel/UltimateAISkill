@@ -683,7 +683,12 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         self.assertEqual([i["app"] for i in out["installed"]], ["claude", "codex"])
         self.assertEqual(out["manual_commands"], [])
         self.assertTrue((self.home / ".agents/skills/xl/SKILL.md").exists())
+        self.assertIs(out["quarantine_removed"], True)
         code, out = run_cli("install", qid, "--target", "claude", env=self.env)
+        self.assertEqual((code, out["error"]["code"]), (1, "not_found"))  # installed: its quarantine is gone
+        code, f = run_cli("fetch", str(src), env=self.env)  # a fresh check of the same folder
+        self.assertEqual(run_cli("scan", f["quarantine_id"], env=self.env)[0], 0)
+        code, out = run_cli("install", f["quarantine_id"], "--target", "claude", env=self.env)
         self.assertEqual((code, out["error"]["code"]), (3, "exists_use_replace"))
         code, out = run_cli("list", env=self.env)
         self.assertEqual(code, 0, out)
@@ -696,6 +701,24 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
 
 
 class CliTest(_Base):
+    def test_install_removes_its_quarantine(self):
+        # owner decision 2026-12-05: once installed, the copy no longer needs its quarantine
+        qid = self.make_q()
+        code, out = run_cli("install", qid, "--target", "both", env=self.env)
+        self.assertEqual(code, 0, out)
+        self.assertIs(out["quarantine_removed"], True)
+        self.assertFalse((self.uas / "quarantine" / qid).exists())
+        self.assertTrue((self.home / ".claude/skills/xl/SKILL.md").exists())
+        self.assertTrue((self.home / ".agents/skills/xl/SKILL.md").exists())
+        code, out = run_cli("install", qid, "--target", "claude", env=self.env)
+        self.assertEqual((code, out["error"]["code"]), (1, "not_found"))
+
+    def test_refused_install_keeps_the_quarantine(self):
+        qid = self.make_q(verdict="red")
+        code, out = run_cli("install", qid, "--target", "claude", env=self.env)
+        self.assertEqual((code, out["error"]["code"]), (3, "red_requires_override"))
+        self.assertTrue((self.uas / "quarantine" / qid / "files" / "SKILL.md").exists())
+
     def test_cli_red_and_conflict_exit_3(self):
         qid = self.make_q(verdict="red")
         code, out = run_cli("install", qid, "--target", "claude", env=self.env)
@@ -706,6 +729,7 @@ class CliTest(_Base):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.L.get("xl").override_red, "my own test")
         make_tree(self.home / ".agents/skills/xl", {"SKILL.md": "mine"})
+        qid = self.make_q(verdict="red")  # the installed one's quarantine is gone: a fresh check of the same skill
         code, out = run_cli("install", qid, "--target", "codex", "--override-red", "x", env=self.env)
         self.assertEqual((code, out["error"]["code"]), (3, "name_conflict"))
 
@@ -717,6 +741,7 @@ class CliTest(_Base):
                             "--project-dir", str(proj), env=self.env)
         self.assertEqual(code, 0, out)
         self.assertTrue((proj / ".agents/skills/xl/SKILL.md").exists())
+        qid = self.make_q()  # the installed one's quarantine is gone
         code, out = run_cli("install", qid, "--target", "codex", "--project-dir", str(proj), env=self.env)
         self.assertEqual((code, out["error"]["code"]), (1, "usage"))
 

@@ -229,6 +229,13 @@ class SkillMdTest(unittest.TestCase):
         self.assertNotIn("nothing runs in that turn", row)
         self.assertIn("quick mark", row)
 
+    def test_skill_md_says_a_gone_quarantine_is_fetched_and_scanned_again(self):
+        # owner decision 2026-12-05: the quarantine cleans itself, so a qid shown earlier can be gone by now
+        body = " ".join(SKILL_MD.read_text("utf-8").split())
+        for words in ("`quarantine_removed`", "`cleaned`", "not used for a day",
+                      "on its `not_found`, fetch and scan again and show the verdict and reasons again before any install"):
+            self.assertIn(words, body)
+
     def test_skill_md_is_concise(self):
         self.assertLessEqual(len(SKILL_MD.read_text("utf-8").splitlines()), 450)
 

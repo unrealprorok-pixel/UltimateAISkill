@@ -409,11 +409,11 @@ stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was
   `missing`): nothing was removed there, the record is dropped.
 - For a plugin, show `manual_commands` as in "Installing"; `still_installed[]` lists apps where
   the removal failed (run `uninstall` again later), `untracked[]` the ones no longer recorded.
-- Disk space: every `fetch` stays in the quarantine (up to 100 MB) and nothing removes it. When the
-  user asks to free space, or after a 🔴 rejection (its files may bother an antivirus), show what
-  `uas.py clean --quarantine --dry-run` lists and run it without `--dry-run` once they agree
-  (`--quarantine <qid>`: one; `--older-than <days>`; `--cache`: cached answers). Installed copies,
-  `installed.json` and pinned versions are never touched.
+- Disk space: the quarantine cleans itself. A successful `install` removes its copy (`quarantine_removed`),
+  and every `fetch` first removes copies not used for a day (`cleaned`; no need to mention it). So a qid can be
+  gone later: on its `not_found`, fetch and scan again and show the verdict and reasons again before any install.
+  When the user asks to free space, show what `uas.py clean --quarantine --dry-run` lists and run it without `--dry-run`
+  once they agree (`--quarantine <qid>`: one; `--older-than <days>`; `--cache`: cached answers). Installed copies, `installed.json` and pinned versions are never touched.
 
 ## GitHub limits and tokens
 

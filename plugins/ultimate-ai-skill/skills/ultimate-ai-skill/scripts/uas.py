@@ -112,6 +112,20 @@ def _plugin_ref_error(target, lst):
                  % target.marketplace)
 
 
+def _autoclean():
+    """Before a new download: remove the quarantines not used for a day (owner decision 2026-12-05). Housekeeping
+    only, so it never stops the fetch: (``cleaned`` or None, warnings)."""
+    try:
+        got = cleanup.sweep_stale(ledger_entries=lambda: _ledger().entries())
+    except Exception as e:  # an unreadable journal, a linked folder, a locked file: the fetch goes on
+        why = getattr(e, "message", None) or "%s: %s" % (type(e).__name__, e)
+        got = {"removed": 0, "errors": [{"message": why}]}
+    cleaned = {"removed": got["removed"], "bytes_freed": got["bytes_freed"]} if got["removed"] else None
+    warnings = [{"code": "quarantine_autoclean_failed", "message": "Old downloads in the quarantine could not all "
+                 "be removed (%s); the fetch went on" % got["errors"][0]["message"]}] if got["errors"] else []
+    return cleaned, warnings
+
+
 def cmd_fetch(args) -> None:
     src = Path(args.target)
     if src.is_dir():
@@ -120,7 +134,7 @@ def cmd_fetch(args) -> None:
         why = local_source.refusal(src)  # fetch and show run without a prompt: never a private folder
         if why:
             jsonout.fail("local_folder_refused", why)
-        _fetch_local(src)
+        _fetch_local(src, *_autoclean())
         return
     if src.exists():
         jsonout.fail("bad_path", "A folder is expected, not a file: %s" % args.target)
@@ -138,7 +152,7 @@ def cmd_fetch(args) -> None:
     if args.ref:
         ref.ref = args.ref
     gh = _github()
-    warnings: list = []
+    cleaned, warnings = _autoclean()
     qid, meta = _remote(lambda: quarantine.fetch_github(
         gh, ref, official=official.is_official_repo(ref, lst), official_list=lst,
         popular=typosquat.load_popular(), third_party_http=getattr(gh, "http", None), warnings=warnings), ref.full)
@@ -147,6 +161,8 @@ def cmd_fetch(args) -> None:
            "rejected": meta.rejected}
     if meta.author:
         out["author"] = meta.author
+    if cleaned:
+        out["cleaned"] = cleaned
     if warnings:
         out["warnings"] = warnings
     jsonout.emit(out)
@@ -303,7 +319,7 @@ def cmd_search(args) -> None:
                   "hidden_unproven": result.hidden_unproven, "unproven": result.unproven})  # R49/R50
 
 
-def _fetch_local(src: Path) -> None:
+def _fetch_local(src: Path, cleaned=None, warnings=()) -> None:
     qid, fdir = quarantine.new_quarantine(src.resolve().name)
     try:
         rejected = quarantine.copy_local(src, fdir)
@@ -316,8 +332,13 @@ def _fetch_local(src: Path) -> None:
     except BaseException:  # any failure leaves no quarantine behind
         quarantine.discard(qid)
         raise
-    jsonout.emit({"quarantine_id": qid, "files_dir": fdir, "kind": kind, "sha": None,
-                  "tree_hash": thash, "official": False, "rejected": rejected})
+    out = {"quarantine_id": qid, "files_dir": fdir, "kind": kind, "sha": None,
+           "tree_hash": thash, "official": False, "rejected": rejected}
+    if cleaned:
+        out["cleaned"] = cleaned
+    if warnings:
+        out["warnings"] = list(warnings)
+    jsonout.emit(out)
 
 
 def _evaluate(qid, meta):
@@ -537,6 +558,15 @@ def cmd_install(args) -> None:
         _refused(e)
     except OSError as e:
         jsonout.fail("install_failed", "The install failed and was undone: %s" % e)
+    # owner decision 2026-12-05: the installed copy no longer needs its quarantine; after errors in an app it is
+    # kept, so the install can be run again
+    removed = False
+    if not result.get("errors"):
+        try:
+            removed = cleanup.drop_quarantine(args.qid, ledger_entries=lambda: _ledger().entries())
+        except Exception:  # housekeeping only: the install itself is done
+            removed = False
+    result["quarantine_removed"] = removed
     jsonout.emit(result)
 
 

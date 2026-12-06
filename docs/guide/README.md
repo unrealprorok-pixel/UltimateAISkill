@@ -116,7 +116,7 @@ Only what UltimateAISkill installed can be removed.
 
 ### 7. Free up space
 
-Every checked skill stays in the quarantine (up to 100 MB each), the rejected ones too. Say "free up space": the agent shows what will be deleted and deletes it after your yes. Installed skills and the ledger are not touched.
+The quarantine cleans itself: a checked skill's copy (up to 100 MB) is deleted once it is installed, and every new check first deletes the copies not used for a day, the rejected ones too. If you come back later than that to a skill you did not install, the agent downloads and checks it again. To clean up sooner, say "free up space": the agent shows what will be deleted and deletes it after your yes. Installed skills and the ledger are not touched.
 
 ## What the marks mean
 

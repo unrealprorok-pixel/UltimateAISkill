@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.helpers import ROOT, SKILL_MD, make_dir_link, make_tree, readmes, remove_dir_link, run_cli
 
@@ -14,7 +15,10 @@ def snapshot(root: Path) -> dict:
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-class CleanTest(unittest.TestCase):
+class _CleanHome(unittest.TestCase):
+    """A UltimateAISkill home with a journal, a local marketplace, a cache and two quarantines: old-aaaa1111 (last
+    used 30 days ago, 🔴) and new-bbbb2222 (just now)."""
+
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
         self.addCleanup(self._td.cleanup)
@@ -54,6 +58,8 @@ class CleanTest(unittest.TestCase):
             if rel.startswith(prefixes):
                 self.assertEqual(after.get(rel), data, rel)
 
+
+class CleanTest(_CleanHome):
     def test_nothing_selected_is_a_usage_error(self):
         before = snapshot(self.home)
         code, out = self.run_clean()
@@ -229,6 +235,77 @@ class CleanTest(unittest.TestCase):
     def test_an_empty_home_is_fine(self):
         code, out = run_cli("clean", "--quarantine", "--cache", env={"UAS_HOME": str(self.tmp / "nothing")})
         self.assertEqual((code, out["removed"], out["bytes_freed"]), (0, [], 0))
+
+
+class AutoCleanTest(_CleanHome):
+    """Owner decision 2026-12-05: every fetch first removes the downloads that were not used for a day."""
+
+    def fetch(self):
+        src = make_tree(self.tmp / "src" / "xl", {"SKILL.md": "---\nname: xl\ndescription: Spreadsheet helper.\n"
+                                                              "---\n\nConvert spreadsheets.\n"})
+        return run_cli("fetch", str(src), env={"UAS_HOME": str(self.home), "UAS_USER_HOME": str(self.tmp / "user")})
+
+    def age(self, qid, hours):
+        t = time.time() - hours * 3600
+        for p in (self.qdir(qid), self.qdir(qid) / "meta.json", self.qdir(qid) / "files"):
+            os.utime(p, (t, t))
+
+    def test_fetch_removes_downloads_unused_for_a_day(self):
+        before = snapshot(self.home)
+        code, out = self.fetch()
+        self.assertEqual(code, 0, out)
+        self.assertFalse(self.qdir("old-aaaa1111").exists())
+        self.assertTrue((self.qdir("new-bbbb2222") / "files" / "SKILL.md").exists())
+        self.assertTrue((self.qdir(out["quarantine_id"]) / "files" / "SKILL.md").exists())
+        self.assertEqual(out["cleaned"]["removed"], 1)
+        self.assertGreaterEqual(out["cleaned"]["bytes_freed"], 300)
+        self.assertNotIn("warnings", out)
+        self.assert_untouched(before, "installed.json", "marketplace/", "cache/")
+
+    def test_the_day_boundary(self):
+        self.q("recent-cccc3333", b"r", verdict="red")
+        self.age("recent-cccc3333", 23)
+        self.q("stale-dddd4444", b"s", verdict="red")
+        self.age("stale-dddd4444", 25)
+        code, out = self.fetch()
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.qdir("recent-cccc3333").exists())
+        self.assertFalse(self.qdir("stale-dddd4444").exists())
+
+    def test_unreadable_journal_removes_nothing_and_warns(self):
+        (self.home / "installed.json").write_text("{", encoding="utf-8")
+        code, out = self.fetch()
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.qdir("old-aaaa1111").exists())
+        self.assertNotIn("cleaned", out)
+        self.assertEqual([w["code"] for w in out["warnings"]], ["quarantine_autoclean_failed"])
+
+    def test_nothing_to_clean_adds_no_field(self):
+        self.age("old-aaaa1111", 1)
+        code, out = self.fetch()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("cleaned", out)
+        self.assertTrue(self.qdir("old-aaaa1111").exists())
+
+    def test_a_refused_target_removes_nothing(self):
+        code, out = run_cli("fetch", "not a link at all", env={"UAS_HOME": str(self.home)})
+        self.assertEqual(code, 1, out)
+        self.assertTrue(self.qdir("old-aaaa1111").exists())
+
+    def test_sweep_keeps_a_quarantine_a_journal_entry_points_into(self):
+        import sys
+        from tests.helpers import SCRIPTS
+        sys.path.insert(0, str(SCRIPTS))
+        from uaslib import cleanup
+        entry = {"name": "xl", "targets": [{"path": str(self.qdir("old-aaaa1111") / "files")}]}
+        with mock.patch.dict(os.environ, {"UAS_HOME": str(self.home)}):
+            got = cleanup.sweep_stale(ledger_entries=lambda: [entry])
+            self.assertEqual((got["removed"], got["errors"]), (0, []))
+            self.assertTrue(self.qdir("old-aaaa1111").exists())
+            self.assertFalse(cleanup.drop_quarantine("old-aaaa1111", ledger_entries=lambda: [entry]))
+            self.assertTrue(self.qdir("old-aaaa1111").exists())
+            self.assertTrue(cleanup.drop_quarantine("new-bbbb2222", ledger_entries=lambda: [entry]))
+            self.assertFalse(self.qdir("new-bbbb2222").exists())
 
 
 class CleanDocsTest(unittest.TestCase):

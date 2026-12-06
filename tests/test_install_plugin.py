@@ -1275,6 +1275,15 @@ class CliTest(_Base):
         with mock.patch.object(cli, "_runner", lambda: runner):
             return run_cli_inproc(cli, list(argv))
 
+    def test_plugin_install_with_app_errors_keeps_the_quarantine(self):
+        # neither app's program is here: the copy is in the local marketplace, but the install can be run again
+        qid = self.make_q()
+        code, out = self.cli(FakeRunner(), "install", qid, "--target", "both")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out["errors"])
+        self.assertIs(out["quarantine_removed"], False)
+        self.assertTrue((self.uas / "quarantine" / qid / "files").exists())
+
     def test_cli_plugin_install_end_to_end(self):
         src = make_tree(self.tmp / "src dir" / "xl", plugin_files())
         code, f = self.cli(FakeRunner(), "fetch", str(src))

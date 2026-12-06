@@ -24,6 +24,8 @@ from . import quarantine, safefs
 from .paths import uas_home
 
 DAY = 86400
+# Owner decision 2026-12-05: every fetch first removes the downloads not used for this many days.
+AUTO_CLEAN_DAYS = 1
 # Not a cache of answers: the count of requests already made today to a service with a daily limit.
 KEEP_IN_CACHE = frozenset(("skillsmp_budget.json",))
 
@@ -241,3 +243,17 @@ def clean(*, quarantines=None, older_than=None, cache=False, dry_run=False, ledg
 
     return {"dry_run": bool(dry_run), "removed": removed, "kept": kept, "errors": errors,
             "bytes_freed": sum(i["bytes"] for i in removed)}
+
+
+def sweep_stale(*, ledger_entries, now=time.time) -> dict:
+    """The quarantines not used for ``AUTO_CLEAN_DAYS``, removed with every safeguard of ``clean`` (run before
+    each fetch).  ``{"removed": <count>, "bytes_freed", "errors"}``; a CleanError is passed on."""
+    got = clean(quarantines="all", older_than=AUTO_CLEAN_DAYS, ledger_entries=ledger_entries, now=now)
+    return {"removed": len(got["removed"]), "bytes_freed": got["bytes_freed"], "errors": got["errors"]}
+
+
+def drop_quarantine(qid: str, *, ledger_entries) -> bool:
+    """Remove one quarantine whose copy is now installed; True when it is gone.  Kept (False) when a journal entry
+    points into it or removing it failed; a CleanError is passed on."""
+    got = clean(quarantines=qid, ledger_entries=ledger_entries)
+    return not got["errors"] and any(i.get("id") == qid for i in got["removed"])
