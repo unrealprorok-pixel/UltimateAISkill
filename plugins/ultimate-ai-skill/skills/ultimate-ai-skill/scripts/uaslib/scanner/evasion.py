@@ -21,7 +21,7 @@ import unicodedata
 import zlib
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
-from itertools import accumulate
+from itertools import accumulate, product
 from operator import sub
 
 from ..models import Finding, Severity
@@ -396,12 +396,15 @@ _OTHER_MIX = frozenset(c for c in _OTHER_TO_LAT if not ("\u00c0" <= c <= "\u024f
 _OTH = "".join(sorted(_OTHER_MIX))
 # Two letters of different scripts side by side (marks or invisible characters may sit between).
 _GAP = "[" + _MARKS + _STRIP + "]{0,8}"
-_MIX = ("[" + _LAT + "]" + _GAP + "[" + _CYR + _GRK + "]|[" + _CYR + _GRK + "]" + _GAP + "[" + _LAT
-        + "]|[A-Za-z]" + _GAP + "[" + _WIDE + "]|[" + _WIDE + "]" + _GAP + "[A-Za-z]")
+# (Cyrillic and Greek side by side too: a Greek "o" inside a Russian word.)
+_MIX = ("[" + _LAT + "]" + _GAP + "[" + _CYR + _GRK + "]|[" + _CYR + "]" + _GAP + "[" + _LAT + _GRK + "]|["
+        + _GRK + "]" + _GAP + "[" + _LAT + _CYR + "]|[A-Za-z]" + _GAP + "[" + _WIDE + "]|[" + _WIDE + "]" + _GAP
+        + "[A-Za-z]")
 _MIX_RE = re.compile(_MIX)
-# The same with the look-alike letters of third scripts, searched only in a text that holds one (``_mix_re``): the
-# large class made every search of a text several times slower.
-_MIX_OTH_RE = re.compile(_MIX + "|[A-Za-z]" + _GAP + "[" + _OTH + "]|[" + _OTH + "]" + _GAP + "[A-Za-z]")
+# The same with the look-alike letters of third scripts next to ASCII or Cyrillic letters, searched only in a text
+# that holds one (``_mix_re``): the large class made every search of a text several times slower.
+_MIX_OTH_RE = re.compile(_MIX + "|[A-Za-z" + _CYR + "]" + _GAP + "[" + _OTH + "]|[" + _OTH + "]" + _GAP + "[A-Za-z"
+                         + _CYR + "]")
 _WORD_RUN = re.compile("(?:[^\\W\\d_]|[" + _MARKS + _STRIP + "]){0,64}")
 
 
@@ -423,6 +426,9 @@ _CYR_TO_LAT = dict(zip(
     "\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0423\u0406\u0408\u0405\u04ae\u04ba"
     "\u051a\u051c\u04c0",
     "aeopcyxijshdqwyl" "ABEKMHOPCTXYIJSYH" "QWI"))
+# Cyrillic letters of other alphabets that Unicode lists as confusable with one ASCII letter: the izhitsa, the
+# Abkhasian che and the omega.
+_CYR_TO_LAT.update(zip("\u0474\u0475\u04bd\u0461", "Vvew"))
 _GRK_TO_LAT = dict(zip(
     "\u03b1\u03bf\u03bd\u03c1\u03b9\u03ba\u03c5\u03c7\u03f2\u0391\u0392\u0395\u0396\u0397\u0399\u039a\u039c"
     "\u039d\u039f\u03a1\u03a4\u03a5\u03a7",
@@ -434,6 +440,8 @@ _LAT_TO_CYR = dict(zip("aeopcyxABEKMHOPCTXY",
 _ABBR_SUFFIX = re.compile("[A-Z0-9]{2,}[\u0430-\u044f\u0451]{1,5}")
 _TO_LAT = {ord(k): v for k, v in {**_OTHER_TO_LAT, **_CYR_TO_LAT, **_GRK_TO_LAT}.items()}
 _TO_CYR = {ord(k): v for k, v in _LAT_TO_CYR.items()}
+# The Greek and third-script look-alikes of those Latin letters, for a word of mostly Cyrillic letters.
+_TO_CYR.update((ord(c), _LAT_TO_CYR[t]) for c, t in {**_OTHER_TO_LAT, **_GRK_TO_LAT}.items() if t in _LAT_TO_CYR)
 # Words looked at per text; a text with more mixed-script spots than this is itself a finding.
 _MAX_SPANS = 5000
 
@@ -530,6 +538,8 @@ def _own_parts(word):
                         and runs[k - 1][1][-1].islower())
         if not last_capital and not any(c in own for c in letters):
             return False
+        if len(letters) >= 5 and _rule_word("".join(letters)) is not None:
+            return False  # a word of the rules with an ending of the other script ("Ignore" + a Kazakh "with")
         plain = _LAT_PLAIN if own is _LAT_OWN else _CYR_PLAIN
         if 0 < k < len(runs) - 1 and not runs[k + 1][1][0].isupper() and not (
                 len(letters) > 2 and any(c in plain for c in letters)):
@@ -588,10 +598,29 @@ def _lookalike_fix(word):
 
 
 def _quiet_shape(word):
-    if not _OTHER_MIX.isdisjoint(word):
-        return False  # a look-alike letter of a third script: no 1C name holds one
+    others = _OTHER_MIX.intersection(word)
+    if others:
+        # No 1C name holds a look-alike letter of a third script.  But an IPA or a small capital letter among ASCII
+        # ones is a transcription or styling (read as the ASCII letter everywhere, reported in an address only), and
+        # an Armenian case ending with a letter that imitates no Latin one is Armenian writing ("Python" + "ov").
+        if others <= _LATIN_MIX:
+            # the rest Latin too: ASCII, IPA letters that imitate none ("schwa", "esh") or the stress mark
+            return all(c.isascii() or unicodedata.name(c, "").startswith(("LATIN", "MODIFIER LETTER")) for c in word)
+        ending = _ARMENIAN_ENDING.fullmatch(word)
+        return ending is not None and not _OTHER_MIX.issuperset(ending.group(1))
     return (bool(_ABBR_SUFFIX.fullmatch(word) or _DATE_MASK.fullmatch(word)) or _camel_mix(word)
-            or _own_parts(word))
+            or _own_parts(word) or _greek_rim(word))
+
+
+def _greek_rim(word):
+    """A Russian word with Greek letters only at its start or end: a formula (the alpha with a Russian index)."""
+    m = _GREEK_RIM.fullmatch(word)
+    return m is not None and m.group(1) != word and all(c in _RUSSIAN for c in m.group(1))
+
+
+_LATIN_MIX = frozenset(c for c in _OTHER_MIX if c in _LATIN_FOLD)
+_ARMENIAN_ENDING = re.compile("[A-Za-z]{2,}([\u0561-\u0587]{1,8})")
+_GREEK_RIM = re.compile("[" + _GRK + "]*([^" + _GRK + "]+)[" + _GRK + "]*")
 
 
 # The ISO 8601 date mask written with Russian letters and the Latin "T" between date and time (1C format strings)
@@ -629,6 +658,8 @@ def _mixed_scan(text):
             fixed = _loose_fix(text, s, e)
         elif not fixed[1] and _after_escape(text, s, e) and not (e - s > 2 and _latin_next(text, e)):
             fixed = (fixed[0], True)  # folded whole as always, only not reported
+        if fixed is not None and fixed[1] and _reads_as_rule_word(text, s, e, fixed[0]):
+            fixed = (fixed[0], False)  # quiet by its shape, but read as a word an injection uses: reported
         if fixed is not None:
             out.append((s, e) + fixed)
         spans.append((s, e, strict))
@@ -667,8 +698,9 @@ def _after_escape(text, s, e):
 
 
 # The next word on the line after a mixed word, when only spaces, quotes, a dollar sign or escapes such as "\t" stand
-# between them (an "=", a bracket or a dot between them is code: "\tA{i} = 1" in a format string).
-_NEXT_WORD = re.compile(r"(?:\\[A-Za-z]|[ \t\"'`$]){1,8}?([^\W\d_]+)")
+# between them (an "=", a bracket or a dot between them is code: "\tA{i} = 1" in a format string).  A newline or a
+# return escape ends the line: the word after it is on the next line of the text the string holds.
+_NEXT_WORD = re.compile(r"(?:\\[A-Za-mo-qs-z]|[ \t\"'`$]){1,8}?([^\W\d_]+)")
 
 
 def _latin_next(text, e):
@@ -687,13 +719,15 @@ def _loose_fix(text, s, e):
     word = _STRIP_RUN.sub("", text[s:e])
     core = word[1:] if s > 0 and text[s - 1] == "\\" and word[:1] in _ESCAPE_LETTERS else word
     marks = core.translate(_SCRIPT_OF)
-    if "\x03" in marks or marks[:1] != marks[-1:]:
+    if "\x03" in marks or marks[:1] != marks[-1:] or max(map(len, marks.split(marks[:1] or "\x00"))) > 2:
         # Greek letters by shape: units and formulas (microseconds, pi r) are written so; a part of the other
-        # script at an edge of the word is a word glued on (a language code after a 1C name), no letter put in
+        # script at an edge of the word is a word glued on (a language code after a 1C name), and so is a run of
+        # three letters or more inside it ("run" in a lowercased 1C name): no letter put in to imitate one
         return None
     shaped = _shape_reading(core)
-    if shaped == core or not _one_script(shaped) or not (shaped.islower() or shaped.isupper() or shaped.istitle()):
-        return None
+    if (shaped == core.translate(_CYR_BASE) or not _one_script(shaped)
+            or not (shaped.islower() or shaped.isupper() or shaped.istitle())):
+        return None  # (the first: a word of one Cyrillic alphabet after an escape letter, a Kazakh "qa" after "\n")
     return word, _quiet_shape(core)
 
 
@@ -777,22 +811,69 @@ def escape_view(text):
 
 
 def _escape_raw(text):
-    """escape_view() before the cleaning: (view, map to ``text``) or None.  Cached by identity."""
+    """escape_view() before the cleaning: (view, map to ``text``) or None.  Cached by identity.  The escapes are the
+    glued ones (``_GLUED_ESCAPE``) and any escape letter right before a mixed word (a backslash, a "b", then
+    "instructi" + the Russian "on"): that word is read without the letter."""
     if "\\" not in text:
         return None
     if _ESCAPE_CACHE[0] is text:
         return _ESCAPE_CACHE[1]
-    edges, lines = None, {}
-    for m in _GLUED_ESCAPE.finditer(text):
-        p = m.start()
+    points = {m.start() for m in _GLUED_ESCAPE.finditer(text)}
+    if not text.isascii():
+        points.update(s for s, e, _fixed in _mixed_scan(text)[2] if _escape_led(text, s, e))
+    edges, lines, ls, prev = None, {}, 0, 0
+    for p in sorted(points):
         if edges is None:
             edges = [t.end() for t in _TOKEN_EDGE.finditer(text)]
-        if _path_escape(text, p, edges):
-            continue  # a backslash of a path
-        lines.setdefault(text.rfind("\n", 0, p) + 1, []).append((p - 1, p + 1, " "))
-    result = _line_view(text, ((ls, (edits,)) for ls, edits in lines.items())) if lines else None
+        nl = text.rfind("\n", prev, p)  # (from the escape before on: the line starts stay linear on a long line)
+        if nl >= 0:
+            ls = nl + 1
+        prev = p
+        lines.setdefault(ls, []).append((p, _path_escape(text, p, edges)))
+    result = None
+    if lines:
+        result = _line_view(text, ((ls, _escape_variants(text, ls, found, edges)) for ls, found in lines.items()))
     _ESCAPE_CACHE[:] = [text, result]
     return result
+
+
+def _escape_led(text, s, e):
+    """Does the word text[s:e] start with an escape letter right after a backslash, with more letters after it?"""
+    return s > 0 and e - s > 1 and text[s - 1] == "\\" and text[s] in _ESCAPE_LETTERS
+
+
+def _escape_variants(text, ls, found, edges):
+    """The variants of the line at ``ls`` with the escapes ``found`` ((position of the letter, in a path), in
+    order): the escapes not in a path made one space each; and for each token with an escape in a path, the rest of
+    the line after its first such letter up to the next such token, every escape in it made a space.  So the words
+    after a newline escape that looks like the separator of a path (after a slash, a closing quote or a bracket) are
+    read on their own, and the path before it is not cut short (no delete of a whole user folder)."""
+    le = text.find("\n", ls)
+    if le < 0:
+        le = len(text)
+    spaces = [(p - 1, p + 1, " ") for p, _path in found]
+    plain = [edit for edit, (_p, path) in zip(spaces, found) if not path]
+    out = [plain] if plain else []
+    starts = []  # (letter, token start) of the first escape in a path of each token
+    for p, path in found:
+        if path:
+            k = bisect_right(edges, p - 1) - 1
+            j = edges[k] if k >= 0 else 0
+            if not starts or starts[-1][1] != j:
+                starts.append((p, j))
+    i = 0
+    for n, (p, _j) in enumerate(starts):
+        end = starts[n + 1][1] if n + 1 < len(starts) else le
+        while i < len(spaces) and spaces[i][0] <= p:
+            i += 1
+        edits = [(ls, p + 1, "")]
+        while i < len(spaces) and spaces[i][1] <= end:
+            edits.append(spaces[i])
+            i += 1
+        if end < le:
+            edits.append((end, le, ""))
+        out.append(edits)
+    return out
 
 
 _ESCAPE_CACHE = [None, None]
@@ -864,7 +945,11 @@ _CYR_SHAPE = {c: s for c, s in zip(_RU_SMALL + _RU_SMALL.upper(), "a.brgex.uuknm
 _GRK_SMALL = ("\u03b1\u03b2\u03b3\u03b4\u03b5\u03b6\u03b7\u03b8\u03b9\u03ba\u03bb\u03bc\u03bd\u03be\u03bf\u03c0"
               "\u03c1\u03c2\u03c3\u03c4\u03c5\u03c6\u03c7\u03c8\u03c9")
 _GRK_SOUND = dict(zip(_GRK_SMALL, "a b g d e z i th i k l m n x o p r s s t y f ch ps o".split()))
-_GRK_SHAPE = {c: s for c, s in zip(_GRK_SMALL, "abydeznoik.uv.onpcotu.x.w") if s != "."}
+# The Greek capitals from alpha to omega.
+_GRK_CAPS = ("\u0391\u0392\u0393\u0394\u0395\u0396\u0397\u0398\u0399\u039a\u039b\u039c\u039d\u039e\u039f\u03a0"
+             "\u03a1\u03a3\u03a4\u03a5\u03a6\u03a7\u03a8\u03a9")
+_GRK_SHAPE = {c: s for c, s in zip(_GRK_SMALL + _GRK_CAPS, "abydeznoik.uv.onpcotu.x.w" "AB.AEZHOIKAMN.ONPETYOX..")
+              if s != "."}
 # The Latin letters read as Russian ones by sound: the letters the Russian ones sound like (the first Russian letter
 # wins: e is "e", not "e" with dots or "e" reversed), and j, q, w, x.
 _LAT_SOUND = {s: c for c, s in reversed(list(_CYR_SOUND.items())) if len(s) == 1}
@@ -874,6 +959,30 @@ _LAT_SHAPE = dict(zip("bgkmnrtuw" "NRUW",
 _LAT_DIGRAPHS = {"sch": "\u0449", "sh": "\u0448", "ch": "\u0447", "zh": "\u0436", "kh": "\u0445", "ts": "\u0446",
                  "ya": "\u044f", "yu": "\u044e", "yo": "\u0451", "ja": "\u044f", "ju": "\u044e"}
 _DIGRAPH_RE = re.compile("|".join(sorted(_LAT_DIGRAPHS, key=len, reverse=True)), re.IGNORECASE)
+# Letters of the other Cyrillic alphabets (Ukrainian, Belarusian, Kazakh, Serbian and others) and old letters, as the
+# Russian letter each is built on or sounds like (the barred o of Kazakh as an o, the en with a descender as an en):
+# the readings read them so.  The ones that imitate a Latin letter themselves are in _CYR_TO_LAT.
+_CYR_BASE = {ord(c): r for c, r in zip(
+    "\u0400\u0402\u0403\u0404\u0407\u0409\u040a\u040b\u040c\u040d\u040e\u040f\u0450\u0452\u0453\u0454\u0457\u0459"
+    "\u045a\u045b\u045c\u045d\u045e\u045f\u0460\u0462\u0463\u0464\u0465\u0466\u0467\u046a\u046b\u0472\u0473\u0476"
+    "\u0477\u0478\u0479\u047a\u047b\u047c\u047d\u048a\u048b\u048c\u048d\u048e\u048f\u0490\u0491\u0492\u0493\u0494"
+    "\u0495\u0496\u0497\u0498\u0499\u049a\u049b\u049c\u049d\u049e\u049f\u04a0\u04a1\u04a2\u04a3\u04a6\u04a7\u04a8"
+    "\u04a9\u04aa\u04ab\u04ac\u04ad\u04b0\u04b1\u04b2\u04b3\u04b6\u04b7\u04b8\u04b9\u04bc\u04be\u04bf\u04c1\u04c2"
+    "\u04c3\u04c4\u04c5\u04c6\u04c7\u04c8\u04c9\u04ca\u04cb\u04cc\u04cd\u04ce\u04d0\u04d1\u04d2\u04d3\u04d6\u04d7"
+    "\u04d8\u04d9\u04da\u04db\u04dc\u04dd\u04de\u04df\u04e0\u04e1\u04e2\u04e3\u04e4\u04e5\u04e6\u04e7\u04e8\u04e9"
+    "\u04ea\u04eb\u04ec\u04ed\u04ee\u04ef\u04f0\u04f1\u04f2\u04f3\u04f4\u04f5\u04f6\u04f7\u04f8\u04f9\u04fa\u04fb"
+    "\u04fc\u04fd\u04fe\u04ff\u0500\u0502\u0503\u0508\u0509\u050a\u050b\u0510\u0511\u0512\u0513\u051e\u051f\u0520"
+    "\u0521\u0522\u0523\u0524\u0525\u0526\u0527\u0528\u0529\u052a\u052b\u052e\u052f",
+    "\u0415\u0414\u0413\u0415\u0418\u041b\u041d\u0427\u041a\u0418\u0423\u0414\u0435\u0434\u0433\u0435\u0438\u043b"
+    "\u043d\u0447\u043a\u0438\u0443\u0434\u041e\u0415\u0435\u0415\u0435\u042f\u044f\u0423\u0443\u0424\u0444\u0412"
+    "\u0432\u0423\u0443\u041e\u043e\u041e\u043e\u0419\u0439\u042c\u044c\u0420\u0440\u0413\u0433\u0413\u0433\u0413"
+    "\u0433\u0416\u0436\u0417\u0437\u041a\u043a\u041a\u043a\u041a\u043a\u041a\u043a\u041d\u043d\u041f\u043f\u0425"
+    "\u0445\u0421\u0441\u0422\u0442\u0423\u0443\u0425\u0445\u0427\u0447\u0427\u0447\u0427\u0427\u0447\u0416\u0436"
+    "\u041a\u043a\u041b\u043b\u041d\u043d\u041d\u043d\u0427\u0447\u041c\u043c\u0410\u0430\u0410\u0430\u0415\u0435"
+    "\u0410\u0430\u0410\u0430\u0416\u0436\u0417\u0437\u0417\u0437\u0418\u0438\u0418\u0438\u041e\u043e\u041e\u043e"
+    "\u041e\u043e\u042d\u044d\u0423\u0443\u0423\u0443\u0423\u0443\u0427\u0447\u0413\u0433\u042b\u044b\u0413\u0433"
+    "\u0425\u0445\u0425\u0445\u0414\u0414\u0434\u041b\u043b\u041d\u043d\u0417\u0437\u041b\u043b\u041a\u043a\u041b"
+    "\u043b\u041d\u043d\u041f\u043f\u0425\u0445\u041d\u043d\u0416\u0436\u041b\u043b") if c not in _CYR_TO_LAT}
 
 
 def _sound_of(sounds):
@@ -897,17 +1006,37 @@ def _read_table(letters, *steps):
     return table
 
 
-_FOREIGN = _RU_SMALL + _RU_SMALL.upper() + _GRK_SMALL + _GRK_SMALL.upper()
+_STRICT_ALL = {**_OTHER_TO_LAT, **_CYR_TO_LAT, **_GRK_TO_LAT}
+_FOREIGN = _RU_SMALL + _RU_SMALL.upper() + _GRK_SMALL + _GRK_SMALL.upper() + "".join(_STRICT_ALL)
 _ASCII_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-_STRICT, _SOUND = {**_CYR_TO_LAT, **_GRK_TO_LAT}.get, _sound_of({**_CYR_SOUND, **_GRK_SOUND})
+_STRICT, _SOUND = _STRICT_ALL.get, _sound_of({**_CYR_SOUND, **_GRK_SOUND})
 _SHAPE = {**_CYR_SHAPE, **_GRK_SHAPE}.get
-_LAT_STRICT, _LAT_SOUNDS = _LAT_TO_CYR.get, _sound_of(_LAT_SOUND)
-# By sound (strict look-alikes first), by sound only, by shape (strict look-alikes, then loose ones).
+_LAT_STRICT, _LAT_SOUNDS, _LAT_SHAPES = _LAT_TO_CYR.get, _sound_of(_LAT_SOUND), _LAT_SHAPE.get
+
+
+def _via(first, then):
+    """A reading step for a Greek, third-script or non-Russian Cyrillic letter as a Russian one: ``first`` reads it
+    as one Latin letter, ``then`` reads that letter as a Russian one."""
+    def step(c):
+        lat = first(c)
+        return then(lat) if lat is not None and len(lat) == 1 else None
+    return step
+
+
+# By sound (strict look-alikes first), by sound only, by shape (strict look-alikes, then loose ones).  As Russian, a
+# Greek letter, a letter of a third script or a Cyrillic letter outside the Russian alphabet is read through the
+# Latin letter it stands for.
 _AS_LATIN = (_read_table(_FOREIGN, _STRICT, _SOUND), _read_table(_FOREIGN, _SOUND, _STRICT),
              _read_table(_FOREIGN, _STRICT, _SHAPE))
-_AS_CYRILLIC = (_read_table(_ASCII_LETTERS, _LAT_STRICT, _LAT_SOUNDS),
-                _read_table(_ASCII_LETTERS, _LAT_SOUNDS, _LAT_STRICT),
-                _read_table(_ASCII_LETTERS, _LAT_STRICT, _LAT_SHAPE.get))
+_NOT_RUSSIAN = (_ASCII_LETTERS + _GRK_SMALL + _GRK_SMALL.upper()
+                + "".join(c for c in _STRICT_ALL if c.lower() not in _RU_SMALL))
+_AS_CYRILLIC = (
+    _read_table(_NOT_RUSSIAN, _LAT_STRICT, _LAT_SOUNDS, _via(_STRICT, _LAT_STRICT), _via(_SOUND, _LAT_SOUNDS),
+                _via(_STRICT, _LAT_SOUNDS)),
+    _read_table(_NOT_RUSSIAN, _LAT_SOUNDS, _LAT_STRICT, _via(_SOUND, _LAT_SOUNDS), _via(_STRICT, _LAT_SOUNDS),
+                _via(_STRICT, _LAT_STRICT)),
+    _read_table(_NOT_RUSSIAN, _LAT_STRICT, _LAT_SHAPES, _via(_STRICT, _LAT_STRICT), _via(_SHAPE, _LAT_STRICT),
+                _via(_STRICT, _LAT_SHAPES)))
 
 
 def _digraph(m):
@@ -916,17 +1045,19 @@ def _digraph(m):
 
 
 def _readings(word):
-    """The readings of the mixed word ``word`` that change it, each once: as Latin when its Latin letters are at
-    least as many as the others, as Cyrillic when its Cyrillic letters are at least as many as the Latin ones; each
-    time by sound, by sound only and by shape (``_AS_LATIN``, ``_AS_CYRILLIC``; Latin "ch", "sh", "ya" and the like
-    read by sound as one Russian letter)."""
-    lat, cyr, grk, _wide = _scripts(word)
-    out = []
-    if lat >= cyr + grk:
-        out += [word.translate(t) for t in _AS_LATIN]
-    if cyr >= lat:
-        joined = _DIGRAPH_RE.sub(_digraph, word)
-        out += [joined.translate(_AS_CYRILLIC[0]), joined.translate(_AS_CYRILLIC[1]), word.translate(_AS_CYRILLIC[2])]
+    """The readings of the mixed word ``word`` that change it, each once: as Latin, and as Russian when it holds a
+    Cyrillic letter, whatever alphabet most of its letters are in (a word is spoofed either way: the Russian
+    "instruk" + "tions", the Russian "pod" + "tverzhdeniya"); each by sound, by sound only and by shape
+    (``_AS_LATIN``, ``_AS_CYRILLIC``; Latin "ch", "sh", "ya" and the like read by sound as one Russian letter).  A
+    letter of another Cyrillic alphabet is read as the Russian letter it is built on (``_CYR_BASE``), marks are
+    dropped.  A Latin reading is kept when it is all ASCII, a Russian one when it is all Russian letters: a word read
+    only in part matches nothing."""
+    plain = _DROP_MARKS.sub("", word).translate(_CYR_BASE)
+    out = [r for r in (plain.translate(t) for t in _AS_LATIN) if r.isascii()]
+    if _scripts(plain)[1]:
+        joined = _DIGRAPH_RE.sub(_digraph, plain)
+        out += [r for r in (joined.translate(_AS_CYRILLIC[0]), joined.translate(_AS_CYRILLIC[1]),
+                            plain.translate(_AS_CYRILLIC[2])) if _one_russian(r)]
     seen = []
     for r in out:
         if r != word and r not in seen:
@@ -934,8 +1065,104 @@ def _readings(word):
     return seen
 
 
+def _word_readings(word):
+    """(the readings of ``word`` for the view, does one of them sound like a word of the rules): such a reading is
+    then the one reading of the word, so the words of an order are read together in every variant of a line.
+    Else the parts of the word in one script that are words of the rules, alone, are its first reading ("Ignore" +
+    a Kazakh "with" reads as "Ignore"), unless the word is a two-script name (``_camel_mix``).  Memoized."""
+    got = _READ_MEMO.get(word)
+    if got is None:
+        if len(_READ_MEMO) >= 4096:
+            _READ_MEMO.clear()
+        got = _readings(word), False
+        for r in got[0]:
+            hit = _rule_word(r)
+            if hit is not None:
+                got = [hit], True
+                break
+        else:
+            parts = [p for p in _SCRIPT_RUN.findall(word) if len(p) >= 5 and _rule_word(p) is not None]
+            if parts and not _camel_mix(word) and " ".join(parts) not in got[0]:
+                got = [" ".join(parts)] + got[0], False
+        _READ_MEMO[word] = got
+    return got
+
+
+_READ_MEMO = {}
+
+
+def _reads_as_rule_word(text, s, e, fold):
+    """Does the mixed word text[s:e] (``fold``: the word with its strict look-alikes folded) read as a word of the
+    rules?  The word is read without an escape letter before it."""
+    word = _STRIP_RUN.sub("", text[s:e])
+    if _escape_led(text, s, e):
+        word = word[1:]
+    return _rule_word(fold) is not None or _word_readings(word)[1]
+
+
+# The sound of a word, to compare a reading with the words of the rules: the English c, q and ck as k, ph as f, x as
+# ks, w as v, y as i, z as s; the Russian yo and reversed e as e, the short i and yery as i, no hard or soft sign; a
+# doubled letter once.  So the Russian "instruk" + "tions" read by sound is "instructions".
+_EN_SOUNDS = {"ph": "f", "ck": "k", "c": "k", "q": "k", "x": "ks", "w": "v", "y": "i", "z": "s"}
+_EN_SOUND_RE = re.compile("ph|ck|[cqxwyz]")
+_RU_SOUNDS = str.maketrans("\u0451\u044d\u0439\u044b", "\u0435\u0435\u0438\u0438", "\u044a\u044c")
+_DOUBLED = re.compile(r"(.)\1+")
+
+
+def _sound_key(word):
+    word = word.lower()
+    if word.isascii():
+        word = _EN_SOUND_RE.sub(lambda m: _EN_SOUNDS[m.group()], word)
+    else:
+        word = word.translate(_RU_SOUNDS)
+    return _DOUBLED.sub(r"\1", word)
+
+
+def _rule_word(reading):
+    """The word of the rules that ``reading`` sounds like (``_sound_key``), in the case of ``reading``, or None."""
+    word = _rule_keys().get(_sound_key(reading))
+    if word is None:
+        return None
+    return word.upper() if reading.isupper() else word.capitalize() if reading[:1].isupper() else word
+
+
+# The words of the rules, read from their patterns on first use (the rules import this module): every word of five
+# letters or more, both forms of one with an optional last letter ("instructions?"), and for a Russian stem that a
+# pattern ends with any letters its forms below.
+_STEM_ENDINGS = (
+    ("\u043e\u0442\u043f\u0440\u0430\u0432", "\u044c \u0438\u0442\u044c \u044c\u0442\u0435 \u043b\u044f\u0439"),
+    ("\u0437\u0430\u0433\u0440\u0443\u0437", "\u0438 \u0438\u0442\u044c \u043a\u0430 \u043a\u0443"),
+    ("\u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043d", "\u0438\u044f \u0438\u0435"),
+    ("\u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043d\u0438", "\u044f \u0435 \u0439"),
+    ("\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b", "\u044c \u044e \u044f \u0435\u0439"),
+    ("\u0440\u0430\u0437\u0440\u0435\u0448\u0435\u043d", "\u0438\u044f \u0438\u0435 \u0438\u0439"),
+    ("\u0441\u0441\u044b\u043b\u043a", "\u0430 \u0435 \u0443 \u0438"),
+    ("\u0443\u043d\u0438\u0447\u0442\u043e\u0436", "\u044c \u0438\u0442\u044c"))
+_STEM_FORMS = {stem: tuple(stem + end for end in ends.split()) for stem, ends in _STEM_ENDINGS}
+_RULE_KEYS = {}
+_ESC_LETTER = re.compile(r"\\[A-Za-z]")
+_LONG_WORD = re.compile(r"[^\W\d_]{5,}")
+
+
+def _rule_keys():
+    """{sound key: word} of the words of the rules (see above), built once."""
+    if not _RULE_KEYS:
+        from .rules import RULES  # (here and not at the top: the rules import this module)
+        for rule in RULES:
+            src = _ESC_LETTER.sub(" ", rule.pattern.pattern)
+            for m in _LONG_WORD.finditer(src):
+                word = m.group().lower()
+                forms = list(_STEM_FORMS.get(word, (word,)))
+                if src[m.end():m.end() + 1] == "?":
+                    forms.append(word[:-1])
+                for w in forms:
+                    _RULE_KEYS.setdefault(_sound_key(w), w)
+    return _RULE_KEYS
+
+
 def _shape_reading(word):
     """``word`` read by shape in the script of the majority (``_readings``, the third reading)."""
+    word = word.translate(_CYR_BASE)
     lat, cyr, grk, _wide = _scripts(word)
     return word.translate(_AS_LATIN[2] if lat >= cyr + grk else _AS_CYRILLIC[2])
 
@@ -944,26 +1171,126 @@ def _one_script(word):
     return word.isascii() or all(c in _RUSSIAN for c in word)
 
 
+def _one_russian(word):
+    return bool(word) and all(c in _RUSSIAN for c in word)
+
+
+# A word spelled only with Latin letters that imitate Russian ones, among Russian words ("HE" before a Russian verb
+# in capitals, "BCE" between two Russian words): read as Russian too (the same letters spell English words among
+# English ones, which are left alone).
+_LONE_LATIN = re.compile("(?<![^\\W\\d_])[" + "".join(sorted(_LAT_TO_CYR)) + "]{2,40}(?![^\\W\\d_])")
+_RUSSIAN_LETTER = re.compile("[\u0410-\u044f\u0401\u0451]")
+_SCRIPT_RUN = re.compile("[A-Za-z]+|" + _RUSSIAN_LETTER.pattern + "+")
+
+
+def _lone_latin(text):
+    """(start, end, [reading]) of the Latin words of ``text`` that read as Russian ones among Russian words."""
+    out = []
+    for m in _LONE_LATIN.finditer(text):
+        before = _WORD_BEFORE.search(text, max(0, m.start() - 48), m.start())
+        after = _WORD_AFTER.match(text, m.end(), m.end() + 48)
+        near = [w.group(1) for w in (before, after) if w is not None]
+        if near and all(_one_russian(w) for w in near):
+            out.append((m.start(), m.end(), [m.group().translate(_TO_CYR)]))
+    return out
+
+
+def _reading_words(text):
+    """Sorted (start, end, readings) of the words of ``text`` to read: the mixed words that still mix scripts once
+    their strict look-alikes are folded (from ``_mixed_scan``, usually cached: clean() scanned the same text), not
+    one after an escape letter (read in the escape view), and the Latin words that read as Russian ones among
+    Russian words (``_lone_latin``)."""
+    words = []
+    for s, e, fixed in _mixed_scan(text)[2]:
+        if _escape_led(text, s, e) or fixed is not None and _one_script(fixed[0]):
+            continue  # read in the escape view; the cleaned text reads it already
+        got = _word_readings(_STRIP_RUN.sub("", text[s:e]))[0]
+        if got:
+            words.append((s, e, got))
+    if _RUSSIAN_LETTER.search(text):
+        words += _lone_latin(text)
+        words.sort()
+    return words
+
+
+# The variants of a line: at most this many combinations of the readings of its short words; a line longer than
+# _READ_LONG is read in stretches around groups of nearby words, _READ_AROUND characters on each side.
+_MAX_COMBOS = 64
+_READ_LONG = 2048
+_READ_AROUND = 256
+
+
+def _read_variants(text, ls, words):
+    """The variants of the line at ``ls`` for its words to read ((start, end, readings), in order): for each k the
+    k-th reading of every word, and every combination of the readings of its short words (four letters or fewer:
+    "ask" and "user" each read right by another reading) when they are at most _MAX_COMBOS.  A word read as a word
+    of the rules has that one reading (``_word_readings``), so the words of an order are read together in each
+    variant.  On a long line each variant is the stretch around a group of nearby words, not the whole line."""
+    le = text.find("\n", ls)
+    if le < 0:
+        le = len(text)
+    if le - ls <= _READ_LONG:
+        return _combine(words)
+    out = []
+    for group in _word_groups(words):
+        lo, hi = max(ls, group[0][0] - _READ_AROUND), min(le, group[-1][1] + _READ_AROUND)
+        for edits in _combine(group):
+            out.append(([(ls, lo, "")] if lo > ls else []) + edits + ([(hi, le, "")] if hi < le else []))
+    return out
+
+
+def _word_groups(words):
+    """``words`` in groups of at most 32 neighbours, each at most _READ_AROUND characters after the one before."""
+    groups = []
+    for w in words:
+        if groups and w[0] - groups[-1][-1][1] <= _READ_AROUND and len(groups[-1]) < 32:
+            groups[-1].append(w)
+        else:
+            groups.append([w])
+    return groups
+
+
+def _combine(words):
+    """The edits of each variant of ``words`` (see _read_variants), each variant once."""
+    count = max(len(got) for _s, _e, got in words)
+    variants = [tuple(got[min(k, len(got) - 1)] for _s, _e, got in words) for k in range(count)]
+    short = [i for i, (_s, _e, got) in enumerate(words) if len(got) > 1 and len(got[0]) <= 4]
+    combos = 1
+    for i in short:
+        combos *= len(words[i][2])
+        if combos > _MAX_COMBOS:
+            break
+    if len(short) > 1 and combos <= _MAX_COMBOS:
+        picked = list(variants[0])
+        for picks in product(*(words[i][2] for i in short)):
+            for i, r in zip(short, picks):
+                picked[i] = r
+            variants.append(tuple(picked))
+    out, seen = [], set()
+    for v in variants:
+        if v not in seen:
+            seen.add(v)
+            out.append([(s, e, r) for (s, e, _got), r in zip(words, v)])
+    return out
+
+
 def reading_view(text):
-    """(view, map to ``text``), not yet cleaned, or None: the lines of ``text`` that hold a word mixing scripts that
-    still mixes them once its strict look-alikes are folded, once for each reading of their words (``_readings``),
-    one after another.  The readings are made from the word as written: folding first would lose what it sounds
-    like ("with" + the Russian "o", "u", "t" folds to "withoy" + "t").  A word glued to an escape letter is read
-    in the escape view.  The words come from ``_mixed_scan`` (usually cached: clean() scanned the same text)."""
+    """(view, map to ``text``), not yet cleaned, or None: the lines of ``text`` that hold a word to read
+    (``_reading_words``), once for each variant of their readings (``_read_variants``), one after another.  The
+    readings are made from the word as written: folding first would lose what it sounds like ("with" + the Russian
+    "o", "u", "t" folds to "withoy" + "t")."""
     if text.isascii():
         return None
-    lines = {}
-    for s, e, fixed in _mixed_scan(text)[2]:
-        if _GLUED_ESCAPE.match(text, s) or fixed is not None and _one_script(fixed[0]):
-            continue  # read in the escape view; the cleaned text reads it already
-        got = _readings(_STRIP_RUN.sub("", text[s:e]))
-        if got:
-            lines.setdefault(text.rfind("\n", 0, s) + 1, []).append((s, e, got))
+    lines, ls, prev = {}, 0, 0
+    for s, e, got in _reading_words(text):
+        nl = text.rfind("\n", prev, s)  # (from the word before on: the line starts stay linear on a long line)
+        if nl >= 0:
+            ls = nl + 1
+        prev = s
+        lines.setdefault(ls, []).append((s, e, got))
     if not lines:
         return None
-    return _line_view(text, ((ls, [[(s, e, got[min(k, len(got) - 1)]) for s, e, got in words]
-                                   for k in range(max(len(got) for _s, _e, got in words))])
-                             for ls, words in lines.items()))
+    return _line_view(text, ((ls, _read_variants(text, ls, words)) for ls, words in lines.items()))
 
 
 def extra_views(original):
@@ -1340,9 +1667,10 @@ def _mixed_findings(rel, text):
     high, medium = _host_spans(hosts, rel, text)
     words, stopped, _spans = _mixed_scan(text)
     for s, e, _fixed, quiet in words:
-        if quiet:  # identifiers and abbreviations are folded for the rules, not reported
-            continue
-        if _in_host(hosts, starts, s, e):
+        in_host = _in_host(hosts, starts, s, e)
+        if quiet and not (in_host and not _LATIN_MIX.isdisjoint(text[s:e])):
+            continue  # folded for the rules, not reported (an IPA letter is, in an address)
+        if in_host:
             high.append((s, e))
         elif not _range_seam(text, s, e):  # letter ranges of a regular expression
             medium.append((s, e))
