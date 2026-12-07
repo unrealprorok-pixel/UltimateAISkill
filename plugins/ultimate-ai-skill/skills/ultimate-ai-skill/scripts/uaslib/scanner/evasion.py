@@ -21,6 +21,7 @@ import unicodedata
 import zlib
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
+from heapq import merge
 from itertools import accumulate, product
 from operator import sub
 
@@ -442,8 +443,11 @@ _TO_LAT = {ord(k): v for k, v in {**_OTHER_TO_LAT, **_CYR_TO_LAT, **_GRK_TO_LAT}
 _TO_CYR = {ord(k): v for k, v in _LAT_TO_CYR.items()}
 # The Greek and third-script look-alikes of those Latin letters, for a word of mostly Cyrillic letters.
 _TO_CYR.update((ord(c), _LAT_TO_CYR[t]) for c, t in {**_OTHER_TO_LAT, **_GRK_TO_LAT}.items() if t in _LAT_TO_CYR)
-# Words looked at per text; a text with more mixed-script spots than this is itself a finding.
+# Words looked at per text; a text with more mixed-script spots than this is itself a finding.  _MAX_SPANS counts
+# the kinds of mixed words of old (no Armenian, IPA or small capital letters, no Greek rim of a Russian word: those
+# are words of their own writing), _MAX_ALL_SPANS all of them.
 _MAX_SPANS = 5000
+_MAX_ALL_SPANS = 4 * _MAX_SPANS
 
 
 def _word_span(text, i, j):
@@ -661,11 +665,14 @@ def _mixed_scan(text):
     ``_lookalike_fix`` of it))."""
     if _MIXED_CACHE[0] is text:
         return _MIXED_CACHE[1]
-    out, spans, pos, stopped = [], [], 0, None
+    out, spans, pos, stopped, counted = [], [], 0, None, 0
     mix = _mix_re(text)
-    for _ in range(_MAX_SPANS):
+    while True:
         m = mix.search(text, pos)
         if m is None:
+            break
+        if counted >= _MAX_SPANS or len(spans) >= _MAX_ALL_SPANS:
+            stopped = pos
             break
         s, e = _word_span(text, m.start(), m.end())
         pos = e
@@ -679,9 +686,8 @@ def _mixed_scan(text):
         if fixed is not None:
             out.append((s, e) + fixed)
         spans.append((s, e, strict))
-    else:
-        if mix.search(text, pos):
-            stopped = pos
+        if _OTHER_MIX.isdisjoint(text[s:e]) and not _greek_rim(text[s:e]):
+            counted += 1  # (a word with a third-script letter or a Greek rim was no mixed word before the readings)
     result = out, stopped, spans
     _MIXED_CACHE[:] = [text, result]
     return result
@@ -783,28 +789,54 @@ def _line_view(text, lines):
     """(view, map to ``text``) made of whole lines of ``text``: ``lines`` gives, in order, (line start, variants),
     each variant a sorted list of (start, end, replacement) edits of that line.  Every variant is one line of the
     view; its newline maps to the end of the line."""
+    def stretches():
+        for ls, variants in lines:
+            le = text.find("\n", ls)
+            if le < 0:
+                le = len(text)
+            for edits in variants:
+                yield ls, le, edits
+    return _stretch_view(text, stretches())
+
+
+def _stretch_view(text, stretches, fences=None):
+    """(view, map to ``text``) made of stretches of ``text``: ``stretches`` gives (start, end, edits), the edits a
+    sorted list of (start, end, replacement) inside the stretch.  Each stretch is followed by a newline of the view
+    that maps to its end.  ``fences`` (``_Fences``): each stretch is put in the fenced block of ``text`` it starts
+    in, and a block it leaves open is closed after it."""
     parts, vstarts, pieces, size = [], [], [], 0
-    for ls, variants in lines:
-        le = text.find("\n", ls)
-        if le < 0:
-            le = len(text)
-        for edits in variants:
-            pos = ls
-            for s, e, new in edits:
-                if s > pos:
-                    parts.append(text[pos:s])
-                    vstarts.append(size)
-                    pieces.append((pos, s - pos, s - pos))
-                    size += s - pos
-                parts.append(new)
+    for lo, hi, edits in stretches:
+        if fences is not None:
+            lo, head = fences.start(lo)
+            first = len(parts)
+            if head:  # (the fence lines map to the start and the end of the stretch)
+                parts.append(head)
                 vstarts.append(size)
-                pieces.append((s, len(new), e - s))
-                size += len(new)
-                pos = e
-            parts.append(text[pos:le] + "\n")
+                pieces.append((lo, len(head), 1))
+                size += len(head)
+        pos = lo
+        for s, e, new in edits:
+            if s > pos:
+                parts.append(text[pos:s])
+                vstarts.append(size)
+                pieces.append((pos, s - pos, s - pos))
+                size += s - pos
+            parts.append(new)
             vstarts.append(size)
-            pieces.append((pos, le - pos + 1, le - pos + 1))
-            size += le - pos + 1
+            pieces.append((s, len(new), e - s))
+            size += len(new)
+            pos = e
+        parts.append(text[pos:hi] + "\n")
+        vstarts.append(size)
+        pieces.append((pos, hi - pos + 1, hi - pos + 1))
+        size += hi - pos + 1
+        if fences is not None and (head or fences.marks(lo, hi)):
+            tail = fences.end("".join(parts[first:]))
+            if tail:
+                parts.append(tail)
+                vstarts.append(size)
+                pieces.append((hi, len(tail), 1))
+                size += len(tail)
 
     def omap(q):
         k = bisect_right(vstarts, q) - 1
@@ -814,6 +846,61 @@ def _line_view(text, lines):
             return o + d
         return o + min(d, olen - 1) if d < vlen else o + olen + d - vlen
     return "".join(parts), omap
+
+
+# Characters read for fence marks at the start of a stretch (network._FENCE reaches 385 before its run).
+_FENCE_LOOK = 512
+
+
+class _Fences:
+    """The fenced code blocks of a markdown text read in stretches (``_stretch_view``).  The rules tell a command in
+    a block (code) from one in a sentence (prose) by the fences of the view, read as a text of its own
+    (``network._Regions``): a stretch that started inside a block, or held one fence of a block and not the other,
+    made the prose after it code (a table of our guide that names runtimes read as commands that run them) and
+    the code in it prose."""
+
+    def __init__(self, text):
+        from .network import _FENCE, _Regions  # (network imports this module)
+        self.text, self.fence, self.regions = text, _FENCE, _Regions
+        self.blocks = _Regions(text).blocks
+        self.starts = [s for s, _e in self.blocks]
+
+    def start(self, lo):
+        """(the start of the stretch at ``lo``, moved past fence marks that start a line of the view only because
+        the stretch starts in the middle of a line, the opening fence line of the block it starts in (also on its
+        opening or closing line) to put before it, else "")."""
+        text = self.text
+        while lo and text[lo - 1] != "\n":
+            m = self.fence.match(text[lo:lo + _FENCE_LOOK])
+            if m is None:
+                break
+            lo += m.end()
+        k = bisect_right(self.starts, lo)
+        if k < len(self.starts):
+            ls = text.rfind("\n", 0, self.starts[k] - 1) + 1
+            if ls < lo:  # (on the opening line, past its fence)
+                return lo, self._opening(ls)
+        if k and lo <= self.blocks[k - 1][1]:
+            return lo, self._opening(text.rfind("\n", 0, self.starts[k - 1] - 1) + 1)
+        return lo, ""
+
+    def _opening(self, ls):
+        """The fence line that opens a block like the opening line at ``ls``, without its info string."""
+        m = self.fence.match(self.text, ls)
+        return m.group(1) + m.group(2) + (m.group(3) or "") + m.group(4) + "\n"
+
+    def marks(self, lo, hi):
+        """Are there fence marks in text[lo:hi]?"""
+        return self.text.find("```", lo, hi) >= 0 or self.text.find("~~~", lo, hi) >= 0
+
+    def end(self, view):
+        """The fence line that closes the block a stretch leaves open (``view``: its lines in the view, after the
+        fence line put before them), else ""."""
+        blocks = self.regions(view).blocks
+        if not blocks or blocks[-1][1] < len(view):
+            return ""
+        m = self.fence.match(view, view.rfind("\n", 0, blocks[-1][0] - 1) + 1)
+        return m.group(1) + m.group(2) + m.group(4) + "\n"
 
 
 def escape_view(text):
@@ -1246,23 +1333,28 @@ _RUSSIAN_LETTER = re.compile("[\u0410-\u044f\u0401\u0451]")
 
 
 def _lone_latin(text):
-    """(start, end, [reading]) of the Latin words of ``text`` that read as Russian ones among Russian words."""
+    """(start, end, [reading], [reading]) of the Latin words of ``text`` that read as Russian ones among Russian
+    words (``_reading_words``)."""
     out = []
     for m in _LONE_LATIN.finditer(text):
         before = _WORD_BEFORE.search(text, max(0, m.start() - 48), m.start())
         after = _WORD_AFTER.match(text, m.end(), m.end() + 48)
         near = [w.group(1) for w in (before, after) if w is not None]
         if near and all(_one_russian(w) for w in near):
-            out.append((m.start(), m.end(), [m.group().translate(_TO_CYR)]))
+            reading = [m.group().translate(_TO_CYR)]
+            out.append((m.start(), m.end(), reading, reading))
     return out
 
 
 def _reading_words(text):
-    """Sorted (start, end, readings) of the words of ``text`` to read: the mixed words that still mix scripts once
-    their strict look-alikes are folded (from ``_mixed_scan``, usually cached: clean() scanned the same text), not
-    one after an escape letter (read in the escape view), and the Latin words that read as Russian ones among
-    Russian words (``_lone_latin``).  A word glued from parts of different scripts has the readings of its parts
-    first (``_part_readings``), unless it reads as a word of the rules."""
+    """Sorted (start, end, readings, readings to combine) of the words of ``text`` to read: the mixed words that
+    still mix scripts once their strict look-alikes are folded (from ``_mixed_scan``, usually cached: clean() scanned
+    the same text), not one after an escape letter (read in the escape view), and the Latin words that read as
+    Russian ones among Russian words (``_lone_latin``).  A word glued from parts of different scripts has the
+    readings of its parts first (``_part_readings``), unless it reads as a word of the rules.  The readings to
+    combine with those of other words are the readings of the parts and those of four letters or fewer: a longer
+    reading of the whole word is no word of the rules (that one would be its only reading), so it reads as any
+    other word there."""
     words = []
     for s, e, fixed in _mixed_scan(text)[2]:
         if _escape_led(text, s, e):
@@ -1273,27 +1365,33 @@ def _reading_words(text):
             parts = _part_readings(text, s, e, word)
             if parts:
                 got = [r for r in parts if r != fixed[0]]
+            combo = got
         else:
             got, rule_word = _word_readings(word)
+            combo = [r for r in got if len(r) <= 4]
         if not rule_word:
             parts = _part_readings(text, s, e, word)
             if parts:
                 got = parts + [r for r in got if r not in parts]
+                combo = parts + [r for r in combo if r not in parts]
         if got:
-            words.append((s, e, got))
+            words.append((s, e, got, combo))
     if _RUSSIAN_LETTER.search(text):
         words += _lone_latin(text)
         words.sort()
     return words
 
 
-# The variants of a line: at most this many combinations of the readings of its words; a line longer than
-# _READ_LONG is read in stretches around groups of nearby words (``_word_groups``), _READ_AROUND characters on each
-# side.
+# The words to read are read in groups of nearby ones (``_word_groups``), across lines: a rule matches across a line
+# break as well (a sentence wrapped onto the next line).  _READ_AROUND: at least the longest match of a rule (some 885
+# characters): two words of one match are in one group, and each variant of a group is the stretch of text that far
+# on each side of it (out to a line start or end, or a space, at most _READ_EDGE characters further).  _READ_SPAN:
+# the span of a group, more than _READ_AROUND and the longest word together (the seams of ``_word_groups``).
+# _MAX_COMBOS: the most combinations of the readings of the words of a group that are read.
 _MAX_COMBOS = 128
-_READ_LONG = 2048
-_READ_AROUND = 256
-_READ_SPAN = 1024
+_READ_AROUND = 896
+_READ_EDGE = 128
+_READ_SPAN = 1280
 # The size of the variants of a text: the combinations of the words while they are at most _READ_BUDGET times the
 # text (plus _READ_SPARE characters), then the k-th readings while they are at most twice that, then the first ones.
 # A quiet word that loses readings or combinations so (or past _MAX_COMBOS) is reported (``_cut_readings``).
@@ -1301,32 +1399,72 @@ _READ_BUDGET = 2
 _READ_SPARE = 65536
 
 
-def _read_variants(text, ls, words, budget, cut):
-    """The variants of the line at ``ls`` for its words to read ((start, end, readings), in order): for each k the
-    k-th reading of every word, and every combination of the readings of its words of more than one reading ("ask"
-    and "user" each read right by another reading, "Hide" glued to a long Russian ending by its third one) when they
-    are at most _MAX_COMBOS.  A word read as a word of the rules has that one reading (``_word_readings``), so the
-    words of an order are read together in each variant.  On a long line each variant is the stretch around a group
-    of nearby words (``_word_groups``), not the whole line.  ``budget``: [characters left, the size of the text]; the
-    variants take from it (see _READ_BUDGET).  ``cut`` receives the (start, end) of the words that lost readings or
+def _read_stretches(text, words, budget, cut):
+    """(start, end, edits) of each variant of the groups of ``words`` (``_reading_words``): for each k the k-th
+    reading of every word, and every combination of the readings of its words of more than one reading ("ask" and
+    "user" each read right by another reading, "Hide" glued to a long Russian ending by its third one) when they are
+    at most _MAX_COMBOS.  A word read as a word of the rules has that one reading (``_word_readings``), so the words
+    of an order are read together in each variant.  ``budget``: [characters left, the size of the text]; the variants
+    take from it (see _READ_BUDGET).  ``cut`` receives the (start, end) of the words that lost readings or
     combinations of them."""
-    le = text.find("\n", ls)
-    if le < 0:
-        le = len(text)
-    if le - ls <= _READ_LONG:
-        out, lost = _combine(words, _read_level(budget))
-        budget[0] -= (le - ls + 1) * len(out)
-        cut.extend(words[i][:2] for i in lost)
-        return out
-    out = []
+    starts = [w[0] for w in words]
+
+    def firsts(lo, hi, inside=None):
+        """The first reading of each word in [lo, hi); with ``inside`` (the starts of a group), of the other words
+        of one reading only."""
+        return [(w[0], w[1], w[2][0]) for w in words[bisect_left(starts, lo):bisect_left(starts, hi)]
+                if w[1] <= hi and (inside is None or len(w[2]) == 1 and w[0] not in inside)]
+
+    run = None  # (groups of one variant: of words of one reading only, or past the budget; read once where they
+    # overlap, every word in its first reading)
     for group in _word_groups(words):
-        lo, hi = max(ls, group[0][0] - _READ_AROUND), min(le, group[-1][1] + _READ_AROUND)
-        variants, lost = _combine(group, _read_level(budget))
+        lo, hi = _stretch_bounds(text, group[0][0], group[-1][1])
+        level = _read_level(budget)
+        if not level or all(len(w[2]) == 1 for w in group):
+            cut.extend(w[:2] for w in group if len(w[2]) > 1)
+            if run is not None and lo <= run[1]:
+                run[1] = max(run[1], hi)
+                continue
+            if run is not None:
+                budget[0] -= run[1] - run[0] + 1
+                yield run[0], run[1], firsts(*run)
+            run = [lo, hi]
+            continue
+        variants, lost = _combine(group, level)
         budget[0] -= (hi - lo + 1) * len(variants)
         cut.extend(group[i][:2] for i in lost)
+        around = firsts(lo, hi, {w[0] for w in group})  # the other words of one reading in the stretch
         for edits in variants:
-            out.append(([(ls, lo, "")] if lo > ls else []) + edits + ([(hi, le, "")] if hi < le else []))
-    return out
+            yield lo, hi, list(merge(edits, around)) if around else edits
+    if run is not None:
+        budget[0] -= run[1] - run[0] + 1
+        yield run[0], run[1], firsts(*run)
+
+
+def _stretch_bounds(text, s, e):
+    """[start, end) of the stretch read around the words from ``s`` to ``e``: _READ_AROUND characters on each side,
+    out to the start or end of a line, else of a token (not in a word), when one is at most _READ_EDGE further."""
+    lo = s - _READ_AROUND
+    if lo <= 0:
+        lo = 0
+    else:
+        edge = max(0, lo - _READ_EDGE)
+        nl = text.rfind("\n", edge, lo)
+        if nl < 0:
+            nl = max(text.rfind(" ", edge, lo), text.rfind("\t", edge, lo))
+        if nl >= 0:
+            lo = nl + 1
+    hi = e + _READ_AROUND
+    if hi >= len(text):
+        hi = len(text)
+    else:
+        edge = hi + _READ_EDGE
+        nl = text.find("\n", hi, edge)
+        if nl < 0:
+            nl = min((p for p in (text.find(" ", hi, edge), text.find("\t", hi, edge)) if p >= 0), default=-1)
+        if nl >= 0:
+            hi = nl
+    return lo, hi
 
 
 def _read_level(budget):
@@ -1338,9 +1476,10 @@ def _read_level(budget):
 def _word_groups(words):
     """``words`` in groups of neighbours, each at most _READ_AROUND characters after the one before, that span at
     most _READ_SPAN characters (or one word), and where a group ends for its span, a seam group too: the words of
-    the group within _READ_AROUND characters before the next one and those of the next one within _READ_AROUND
-    characters after it.  So any two words at most _READ_AROUND characters apart are in a group together, and each
-    word in at most three."""
+    more than one reading of the group within _READ_AROUND characters before the next one and those of the next one
+    within _READ_AROUND characters after it, when there are such on both sides.  So any two words of more than one
+    reading at most _READ_AROUND characters apart are in a group together (a word of one reading is read in every
+    stretch around a group, ``_read_stretches``), and each word in at most three."""
     groups, seams = [], []
     for w in words:
         if groups and w[0] - groups[-1][-1][1] <= _READ_AROUND:
@@ -1351,64 +1490,61 @@ def _word_groups(words):
         groups.append([w])
     for i in seams:
         before, after = groups[i - 1], groups[i]
-        groups.append([x for x in before if after[0][0] - x[1] <= _READ_AROUND]
-                      + [x for x in after if x[0] - before[-1][1] <= _READ_AROUND])
+        tail = [x for x in before if after[0][0] - x[1] <= _READ_AROUND and len(x[2]) > 1]
+        head = [x for x in after if x[0] - before[-1][1] <= _READ_AROUND and len(x[2]) > 1]
+        if tail and head:
+            groups.append(tail + head)
     return groups
 
 
 def _combine(words, level=2):
     """(the edits of each variant of ``words``, each variant once; the indexes of the words that lost readings or
-    combinations of them): see _read_variants, ``level``: _read_level.  Without the combinations, also the variant
+    combinations of them): see _read_stretches, ``level``: _read_level.  Without the combinations, also the variant
     of every word in its first reading in Latin letters, and the one in its first in other letters."""
-    count = max(len(got) for _s, _e, got in words) if level else 1
-    variants = [tuple(got[min(k, len(got) - 1)] for _s, _e, got in words) for k in range(count)]
-    many = [i for i, (_s, _e, got) in enumerate(words) if len(got) > 1]
+    count = max(len(w[2]) for w in words) if level else 1
+    variants = [tuple(w[2][min(k, len(w[2]) - 1)] for w in words) for k in range(count)]
+    many = [i for i, w in enumerate(words) if len(w[3]) > 1]
     combos = 1
     for i in many:
-        combos *= len(words[i][2])
+        combos *= len(words[i][3])
         if combos > _MAX_COMBOS:
             break
     lost = []
-    if level == 2 and len(many) > 1 and combos <= _MAX_COMBOS:
+    if not level:
+        lost = [i for i, w in enumerate(words) if len(w[2]) > 1]
+    elif level == 2 and len(many) > 1 and combos <= _MAX_COMBOS:
         picked = list(variants[0])
-        for picks in product(*(words[i][2] for i in many)):
+        for picks in product(*(words[i][3] for i in many)):
             for i, r in zip(many, picks):
                 picked[i] = r
             variants.append(tuple(picked))
     else:
-        lost = many if len(many) > 1 or not level else []
-        if level:
-            for latin in (True, False):
-                variants.append(tuple(next((r for r in got if r.isascii() == latin), got[0])
-                                      for _s, _e, got in words))
+        lost = many if len(many) > 1 else []
+        for latin in (True, False):
+            variants.append(tuple(next((r for r in w[2] if r.isascii() == latin), w[2][0]) for w in words))
     out, seen = [], set()
     for v in variants:
         if v not in seen:
             seen.add(v)
-            out.append([(s, e, r) for (s, e, _got), r in zip(words, v)])
+            out.append([(w[0], w[1], r) for w, r in zip(words, v)])
     return out, lost
 
 
 def reading_view(text, cut=None):
-    """(view, map to ``text``), not yet cleaned, or None: the lines of ``text`` that hold a word to read
-    (``_reading_words``), once for each variant of their readings (``_read_variants``), one after another.  The
+    """(view, map to ``text``), not yet cleaned, or None: the stretches of ``text`` around the words to read
+    (``_reading_words``), once for each variant of their readings (``_read_stretches``), one after another.  The
     readings are made from the word as written: folding first would lose what it sounds like ("with" + the Russian
     "o", "u", "t" folds to "withoy" + "t").  ``cut``: a list that receives the (start, end) of the words that lost
     readings or combinations of them."""
     if text.isascii():
         return None
-    lines, ls, prev = {}, 0, 0
-    for s, e, got in _reading_words(text):
-        nl = text.rfind("\n", prev, s)  # (from the word before on: the line starts stay linear on a long line)
-        if nl >= 0:
-            ls = nl + 1
-        prev = s
-        lines.setdefault(ls, []).append((s, e, got))
-    if not lines:
+    words = _reading_words(text)
+    if not words:
         return None
     budget = [_READ_BUDGET * len(text) + _READ_SPARE, len(text)]
     cut = [] if cut is None else cut
-    return _line_view(text, ((ls, _read_variants(text, ls, words, budget, cut)) for ls, words in lines.items()))
+    fences = _Fences(text) if "```" in text or "~~~" in text else None
+    return _stretch_view(text, _read_stretches(text, words, budget, cut), fences)
 
 
 def extra_views(original):
