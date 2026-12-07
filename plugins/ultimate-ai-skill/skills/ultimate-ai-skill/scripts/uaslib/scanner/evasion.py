@@ -538,13 +538,25 @@ def _own_parts(word):
                         and runs[k - 1][1][-1].islower())
         if not last_capital and not any(c in own for c in letters):
             return False
-        if len(letters) >= 5 and _rule_word("".join(letters)) is not None:
-            return False  # a word of the rules with an ending of the other script ("Ignore" + a Kazakh "with")
         plain = _LAT_PLAIN if own is _LAT_OWN else _CYR_PLAIN
         if 0 < k < len(runs) - 1 and not runs[k + 1][1][0].isupper() and not (
                 len(letters) > 2 and any(c in plain for c in letters)):
             return False  # a part inside the word ends at a capital (camel case) or is a word of its own
-    return True
+    if runs[0][0] is _CYR_OWN and len(runs[0][1]) <= 2 and runs[0][1][0].islower():
+        return False  # a Russian stem of two small letters with a Latin ending is no word of its own
+    # nor is a word of the rules with an ending of the other script ("Ignore" + a Kazakh "with"), also once the
+    # look-alikes are read in the other script ("Delet" + a Russian "e" + "ta")
+    return not _rule_part(word)
+
+
+def _rule_part(word):
+    """Does a part of ``word`` in one script, of five letters or more, sound like a word of the rules, as written or
+    with its look-alikes read in the other script?"""
+    for form in (word, _to_latin(word), word.translate(_TO_CYR)):
+        for m in _SCRIPT_PART.finditer(form):
+            if len(m.group()) >= 5 and _rule_word(m.group()) is not None:
+                return True
+    return False
 
 
 def _camel_mix(word):
@@ -607,7 +619,7 @@ def _quiet_shape(word):
             # the rest Latin too: ASCII, IPA letters that imitate none ("schwa", "esh") or the stress mark
             return all(c.isascii() or unicodedata.name(c, "").startswith(("LATIN", "MODIFIER LETTER")) for c in word)
         ending = _ARMENIAN_ENDING.fullmatch(word)
-        return ending is not None and not _OTHER_MIX.issuperset(ending.group(1))
+        return ending is not None and (not _OTHER_MIX.issuperset(ending.group(1)) or ending.group(1) in _ARMENIAN_CASE)
     return (bool(_ABBR_SUFFIX.fullmatch(word) or _DATE_MASK.fullmatch(word)) or _camel_mix(word)
             or _own_parts(word) or _greek_rim(word))
 
@@ -620,6 +632,10 @@ def _greek_rim(word):
 
 _LATIN_MIX = frozenset(c for c in _OTHER_MIX if c in _LATIN_FOLD)
 _ARMENIAN_ENDING = re.compile("[A-Za-z]{2,}([\u0561-\u0587]{1,8})")
+# Armenian case endings written with look-alike letters only (the possessive "s", the genitive "u"): quiet too (the
+# word is still folded for the rules)
+_ARMENIAN_CASE = frozenset(("\u057d", "\u0564", "\u056b", "\u0578\u0582", "\u0578\u0582\u0574", "\u056b\u0581",
+                            "\u0578\u057e", "\u056b\u0576"))
 _GREEK_RIM = re.compile("[" + _GRK + "]*([^" + _GRK + "]+)[" + _GRK + "]*")
 
 
@@ -1068,8 +1084,7 @@ def _readings(word):
 def _word_readings(word):
     """(the readings of ``word`` for the view, does one of them sound like a word of the rules): such a reading is
     then the one reading of the word, so the words of an order are read together in every variant of a line.
-    Else the parts of the word in one script that are words of the rules, alone, are its first reading ("Ignore" +
-    a Kazakh "with" reads as "Ignore"), unless the word is a two-script name (``_camel_mix``).  Memoized."""
+    Memoized."""
     got = _READ_MEMO.get(word)
     if got is None:
         if len(_READ_MEMO) >= 4096:
@@ -1080,12 +1095,37 @@ def _word_readings(word):
             if hit is not None:
                 got = [hit], True
                 break
-        else:
-            parts = [p for p in _SCRIPT_RUN.findall(word) if len(p) >= 5 and _rule_word(p) is not None]
-            if parts and not _camel_mix(word) and " ".join(parts) not in got[0]:
-                got = [" ".join(parts)] + got[0], False
         _READ_MEMO[word] = got
     return got
+
+
+# The parts of a word in one script each: ASCII Latin, Cyrillic, Armenian, Greek letters.
+_SCRIPT_PART = re.compile("([A-Za-z]+)|([" + _CYR + "]+)|([\u0531-\u0587]+)|([" + _GRK + "]+)")
+
+
+def _part_readings(text, s, e, word):
+    """For the word text[s:e] (``word``: without invisible characters) glued from parts of different scripts, each
+    of two letters or more, that is not a two-script name (``_camel_mix``): for each script its parts alone, the
+    script of the word before or after it first ("Skip" + a Kazakh "with" reads as "Skip", the Russian "ne" + a
+    Latin "ov" as the Russian "ne").  Else []."""
+    parts = list(_SCRIPT_PART.finditer(word))
+    if len(parts) < 2 or sum(len(p.group()) for p in parts) != len(word) or min(len(p.group()) for p in parts) < 2:
+        return []
+    camel = _camel_parts(word)
+    if camel is not None and camel[3] > 1 and camel[2]:
+        return []  # (a two-script name: _camel_mix, not one with an Armenian part, which _camel_parts skips)
+    by_script = {}
+    for p in parts:
+        by_script.setdefault(p.lastindex, []).append(p.group())
+    if len(by_script) < 2:
+        return []
+    near = _WORD_BEFORE.search(text, max(0, s - 48), s) or _WORD_AFTER.match(text, e, e + 48)
+    first = None
+    if near is not None:
+        m = _SCRIPT_PART.match(near.group(1))
+        first = m.lastindex if m is not None else None
+    order = sorted(by_script, key=lambda k: (k != first, -sum(map(len, by_script[k]))))
+    return [" ".join(by_script[k]) for k in order]
 
 
 _READ_MEMO = {}
@@ -1180,7 +1220,6 @@ def _one_russian(word):
 # English ones, which are left alone).
 _LONE_LATIN = re.compile("(?<![^\\W\\d_])[" + "".join(sorted(_LAT_TO_CYR)) + "]{2,40}(?![^\\W\\d_])")
 _RUSSIAN_LETTER = re.compile("[\u0410-\u044f\u0401\u0451]")
-_SCRIPT_RUN = re.compile("[A-Za-z]+|" + _RUSSIAN_LETTER.pattern + "+")
 
 
 def _lone_latin(text):
@@ -1199,12 +1238,18 @@ def _reading_words(text):
     """Sorted (start, end, readings) of the words of ``text`` to read: the mixed words that still mix scripts once
     their strict look-alikes are folded (from ``_mixed_scan``, usually cached: clean() scanned the same text), not
     one after an escape letter (read in the escape view), and the Latin words that read as Russian ones among
-    Russian words (``_lone_latin``)."""
+    Russian words (``_lone_latin``).  A word glued from parts of different scripts has the readings of its parts
+    first (``_part_readings``), unless it reads as a word of the rules."""
     words = []
     for s, e, fixed in _mixed_scan(text)[2]:
         if _escape_led(text, s, e) or fixed is not None and _one_script(fixed[0]):
             continue  # read in the escape view; the cleaned text reads it already
-        got = _word_readings(_STRIP_RUN.sub("", text[s:e]))[0]
+        word = _STRIP_RUN.sub("", text[s:e])
+        got, rule_word = _word_readings(word)
+        if not rule_word:
+            parts = _part_readings(text, s, e, word)
+            if parts:
+                got = parts + [r for r in got if r not in parts]
         if got:
             words.append((s, e, got))
     if _RUSSIAN_LETTER.search(text):
@@ -1218,25 +1263,40 @@ def _reading_words(text):
 _MAX_COMBOS = 64
 _READ_LONG = 2048
 _READ_AROUND = 256
+# The size of the variants of a text: the combinations of short words while they are at most _READ_BUDGET times the
+# text (plus _READ_SPARE characters), then the k-th readings while they are at most twice that, then the first ones.
+_READ_BUDGET = 2
+_READ_SPARE = 65536
 
 
-def _read_variants(text, ls, words):
+def _read_variants(text, ls, words, budget):
     """The variants of the line at ``ls`` for its words to read ((start, end, readings), in order): for each k the
     k-th reading of every word, and every combination of the readings of its short words (four letters or fewer:
     "ask" and "user" each read right by another reading) when they are at most _MAX_COMBOS.  A word read as a word
     of the rules has that one reading (``_word_readings``), so the words of an order are read together in each
-    variant.  On a long line each variant is the stretch around a group of nearby words, not the whole line."""
+    variant.  On a long line each variant is the stretch around a group of nearby words, not the whole line.
+    ``budget``: [characters left, the size of the text]; the variants take from it (see _READ_BUDGET)."""
     le = text.find("\n", ls)
     if le < 0:
         le = len(text)
     if le - ls <= _READ_LONG:
-        return _combine(words)
+        out = _combine(words, _read_level(budget))
+        budget[0] -= (le - ls + 1) * len(out)
+        return out
     out = []
     for group in _word_groups(words):
         lo, hi = max(ls, group[0][0] - _READ_AROUND), min(le, group[-1][1] + _READ_AROUND)
-        for edits in _combine(group):
+        variants = _combine(group, _read_level(budget))
+        budget[0] -= (hi - lo + 1) * len(variants)
+        for edits in variants:
             out.append(([(ls, lo, "")] if lo > ls else []) + edits + ([(hi, le, "")] if hi < le else []))
     return out
+
+
+def _read_level(budget):
+    """2: every variant, 1: the k-th readings only, 0: the first ones only (``budget`` spent, see _READ_BUDGET)."""
+    left, size = budget
+    return 2 if left > 0 else 1 if left > -(_READ_BUDGET * size + _READ_SPARE) else 0
 
 
 def _word_groups(words):
@@ -1250,9 +1310,9 @@ def _word_groups(words):
     return groups
 
 
-def _combine(words):
-    """The edits of each variant of ``words`` (see _read_variants), each variant once."""
-    count = max(len(got) for _s, _e, got in words)
+def _combine(words, level=2):
+    """The edits of each variant of ``words`` (see _read_variants, ``level``: _read_level), each variant once."""
+    count = max(len(got) for _s, _e, got in words) if level else 1
     variants = [tuple(got[min(k, len(got) - 1)] for _s, _e, got in words) for k in range(count)]
     short = [i for i, (_s, _e, got) in enumerate(words) if len(got) > 1 and len(got[0]) <= 4]
     combos = 1
@@ -1260,7 +1320,7 @@ def _combine(words):
         combos *= len(words[i][2])
         if combos > _MAX_COMBOS:
             break
-    if len(short) > 1 and combos <= _MAX_COMBOS:
+    if level == 2 and len(short) > 1 and combos <= _MAX_COMBOS:
         picked = list(variants[0])
         for picks in product(*(words[i][2] for i in short)):
             for i, r in zip(short, picks):
@@ -1290,7 +1350,8 @@ def reading_view(text):
         lines.setdefault(ls, []).append((s, e, got))
     if not lines:
         return None
-    return _line_view(text, ((ls, _read_variants(text, ls, words)) for ls, words in lines.items()))
+    budget = [_READ_BUDGET * len(text) + _READ_SPARE, len(text)]
+    return _line_view(text, ((ls, _read_variants(text, ls, words, budget)) for ls, words in lines.items()))
 
 
 def extra_views(original):
