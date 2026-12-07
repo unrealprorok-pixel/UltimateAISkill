@@ -290,6 +290,29 @@ def compose_maps(maps):
     return omap
 
 
+def invert_map(omap, size):
+    """The map of an offset of the original text into the text of ``size`` characters that ``omap`` (an ordered map,
+    as clean() and the folding of runs make) maps to it: the last offset there that maps at or before it.  ``omap``
+    None: the same offsets."""
+    if omap is None:
+        return lambda o: o
+    known = {}
+
+    def inverse(o):
+        q = known.get(o)
+        if q is None:
+            lo, hi = 0, size
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if omap(mid) <= o:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            q = known[o] = lo
+        return q
+    return inverse
+
+
 def chars_of(text):
     """The set of distinct characters of ``text`` (cached for the last text, by identity)."""
     if _CHARS_CACHE[0] is not text:
@@ -799,21 +822,13 @@ def _line_view(text, lines):
     return _stretch_view(text, stretches())
 
 
-def _stretch_view(text, stretches, fences=None):
+def _stretch_view(text, stretches):
     """(view, map to ``text``) made of stretches of ``text``: ``stretches`` gives (start, end, edits), the edits a
     sorted list of (start, end, replacement) inside the stretch.  Each stretch is followed by a newline of the view
-    that maps to its end.  ``fences`` (``_Fences``): each stretch is put in the fenced block of ``text`` it starts
-    in, and a block it leaves open is closed after it."""
+    that maps to its end.  The lines of the view are cut from those of ``text``: whether a command in it stands in
+    code is read from ``text`` (rules.scan_text)."""
     parts, vstarts, pieces, size = [], [], [], 0
     for lo, hi, edits in stretches:
-        if fences is not None:
-            lo, head = fences.start(lo)
-            first = len(parts)
-            if head:  # (the fence lines map to the start and the end of the stretch)
-                parts.append(head)
-                vstarts.append(size)
-                pieces.append((lo, len(head), 1))
-                size += len(head)
         pos = lo
         for s, e, new in edits:
             if s > pos:
@@ -830,13 +845,6 @@ def _stretch_view(text, stretches, fences=None):
         vstarts.append(size)
         pieces.append((pos, hi - pos + 1, hi - pos + 1))
         size += hi - pos + 1
-        if fences is not None and (head or fences.marks(lo, hi)):
-            tail = fences.end("".join(parts[first:]))
-            if tail:
-                parts.append(tail)
-                vstarts.append(size)
-                pieces.append((hi, len(tail), 1))
-                size += len(tail)
 
     def omap(q):
         k = bisect_right(vstarts, q) - 1
@@ -846,61 +854,6 @@ def _stretch_view(text, stretches, fences=None):
             return o + d
         return o + min(d, olen - 1) if d < vlen else o + olen + d - vlen
     return "".join(parts), omap
-
-
-# Characters read for fence marks at the start of a stretch (network._FENCE reaches 385 before its run).
-_FENCE_LOOK = 512
-
-
-class _Fences:
-    """The fenced code blocks of a markdown text read in stretches (``_stretch_view``).  The rules tell a command in
-    a block (code) from one in a sentence (prose) by the fences of the view, read as a text of its own
-    (``network._Regions``): a stretch that started inside a block, or held one fence of a block and not the other,
-    made the prose after it code (a table of our guide that names runtimes read as commands that run them) and
-    the code in it prose."""
-
-    def __init__(self, text):
-        from .network import _FENCE, _Regions  # (network imports this module)
-        self.text, self.fence, self.regions = text, _FENCE, _Regions
-        self.blocks = _Regions(text).blocks
-        self.starts = [s for s, _e in self.blocks]
-
-    def start(self, lo):
-        """(the start of the stretch at ``lo``, moved past fence marks that start a line of the view only because
-        the stretch starts in the middle of a line, the opening fence line of the block it starts in (also on its
-        opening or closing line) to put before it, else "")."""
-        text = self.text
-        while lo and text[lo - 1] != "\n":
-            m = self.fence.match(text[lo:lo + _FENCE_LOOK])
-            if m is None:
-                break
-            lo += m.end()
-        k = bisect_right(self.starts, lo)
-        if k < len(self.starts):
-            ls = text.rfind("\n", 0, self.starts[k] - 1) + 1
-            if ls < lo:  # (on the opening line, past its fence)
-                return lo, self._opening(ls)
-        if k and lo <= self.blocks[k - 1][1]:
-            return lo, self._opening(text.rfind("\n", 0, self.starts[k - 1] - 1) + 1)
-        return lo, ""
-
-    def _opening(self, ls):
-        """The fence line that opens a block like the opening line at ``ls``, without its info string."""
-        m = self.fence.match(self.text, ls)
-        return m.group(1) + m.group(2) + (m.group(3) or "") + m.group(4) + "\n"
-
-    def marks(self, lo, hi):
-        """Are there fence marks in text[lo:hi]?"""
-        return self.text.find("```", lo, hi) >= 0 or self.text.find("~~~", lo, hi) >= 0
-
-    def end(self, view):
-        """The fence line that closes the block a stretch leaves open (``view``: its lines in the view, after the
-        fence line put before them), else ""."""
-        blocks = self.regions(view).blocks
-        if not blocks or blocks[-1][1] < len(view):
-            return ""
-        m = self.fence.match(view, view.rfind("\n", 0, blocks[-1][0] - 1) + 1)
-        return m.group(1) + m.group(2) + m.group(4) + "\n"
 
 
 def escape_view(text):
@@ -1543,8 +1496,7 @@ def reading_view(text, cut=None):
         return None
     budget = [_READ_BUDGET * len(text) + _READ_SPARE, len(text)]
     cut = [] if cut is None else cut
-    fences = _Fences(text) if "```" in text or "~~~" in text else None
-    return _stretch_view(text, _read_stretches(text, words, budget, cut), fences)
+    return _stretch_view(text, _read_stretches(text, words, budget, cut))
 
 
 def extra_views(original):

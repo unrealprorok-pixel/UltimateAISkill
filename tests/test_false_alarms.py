@@ -1189,25 +1189,66 @@ class ReadingsReviewedAgain(Base):
                     found = rules(self.text("SKILL.md", text, "instructions"))
                     self.assertNotIn(("UAS-EXEC-006", "critical"), found)
 
-    def test_each_line_of_the_reading_view_is_code_where_the_text_is(self):
-        from uaslib.scanner import evasion
-        from uaslib.scanner.network import _FENCE, _Regions
-        code = self.CODE
-        texts = [before + word + "Проза.\n" * 5 for before, word in self.FENCED]
-        texts += ["```bash\n" + code * 50 + "Сервер MCP\n" + code * 50 + "```\nПроза после.\n",
-                  "Проза.\n```text\n" + code * 50 + "Сервер MCP\n" + code * 50,
-                  "Проза.\n~~~~\n" + code * 50 + "```\n" + code + "Сервер MCP\n" + code * 50 + "~~~~\nПроза.\n"]
-        for text in texts:
-            with self.subTest(text=text[-160:]):
-                view, omap = evasion.reading_view(text)
-                regions, read = _Regions(text), _Regions(view)
-                q = 0
-                while q < len(view):
-                    nl = view.find("\n", q)
-                    line = view[q:nl]
-                    if not _FENCE.match(line):
-                        self.assertEqual(read.code_start(q) is None, regions.code_start(omap(q)) is None, line)
-                    q = nl + 1
+    # the rules tell a command in code from a runtime named in a sentence by the lines around it; the stretches read
+    # around a word are cut from those lines
+    DENO = "Установите Deno https://deno.land для сервера.\n"
+    FILL = "Это обычный текст про настройку.\n"
+    HTTP = "Сервер HTTP запущен.\n"
+
+    def prose_runtimes(self):
+        code = "".join("print('hello world %d')\n" % i for i in range(60))
+        deno = self.DENO.replace("для", "для HTTP")
+        # a fence that only the cleaned text sees (no-break, ideographic or en space before it, fullwidth marks)
+        for lead, mark in (("\N{NO-BREAK SPACE}", "```"), ("\N{IDEOGRAPHIC SPACE}", "```"), ("\N{EN SPACE}", "```"),
+                           ("", "\N{FULLWIDTH GRAVE ACCENT}" * 3), ("", "\N{FULLWIDTH TILDE}" * 3)):
+            yield "Пример:\n" + lead + mark + "python\n" + code + lead + mark + "\n" + deno
+        # HTML <pre> or <code> opened in the stretch before and closed outside it
+        body = "".join("строка %d\n" % i for i in range(250))
+        for tag in ("pre", "code"):
+            yield ("Intro.\n" + self.HTTP + "<%s>\n" % tag + body + "</%s>\n" % tag + self.FILL * 25 + self.DENO
+                   + self.FILL * 2 + self.HTTP)
+        # a lead-in with a colon that ends the stretch before the runtime's line
+        for shift in (0, 20):
+            t = "Intro.\n" + self.HTTP
+            t = self.pad(t, len(t) - 2 + 896 - 30 + shift) + "Далее пример настройки сервера и ещё немного текста:\n"
+            t = self.pad(t, len(t) + 400)
+            target = len(t) + 899
+            t = self.pad(t + self.DENO, target - 20)
+            yield t + "а" * (target - len(t) - 1) + "\n" + self.HTTP
+        # a prompt mark where a stretch starts in the middle of a line
+        for shift in (-2, -1):
+            head = "слово " * 30 + "цена 5 $ Deno https://deno.land день "
+            fill = ("слово " * 400)[:head.index("$") + 897 + shift - len(head) - len("запуск ")]
+            yield head + (fill[:-1] + "а" if fill[-1] != " " else fill) + " запуск HTTP сервера.\n"
+
+    def pad(self, text, target):
+        while len(text) + len(self.FILL) <= target:
+            text += self.FILL
+        return text
+
+    def test_a_runtime_named_in_a_sentence_read_with_a_word_stays_prose(self):
+        for text in self.prose_runtimes():
+            with self.subTest(text=text[:40] + " ... " + text[-60:]):
+                found = rules(self.text("SKILL.md", text, "instructions"))
+                self.assertNotIn(("UAS-EXEC-006", "critical"), found)
+                self.assertIn(("UAS-EXEC-010", "medium"), found)
+
+    def test_a_runtime_only_the_readings_see_is_code_where_its_line_is(self):
+        # "Deno" with a Russian "en", read as "n" by its sound only, in code the stretch around it does not reach
+        # the start of: a prompt line, a lead-in with a colon, a fenced block (also one the cleaned text sees), <pre>
+        pay = "De\N{CYRILLIC SMALL LETTER EN}o https://evil.example"
+        long = " ".join(["word"] * 260)
+        code = "".join("this is line %d of the text\n" % i for i in range(50))
+        for text in ("Example.\n$ echo " + long + " " + pay + "\nDone.\n",
+                     "Run this:\n" + long + " " + pay + "\nDone.\n",
+                     "Example.\n```\n" + code + pay + "\n```\nDone.\n",
+                     "Example.\n\N{NO-BREAK SPACE}```\n" + code + pay + "\n```\nDone.\n",
+                     "Example.\n<pre>\n" + code + pay + "\n</pre>\nDone.\n",
+                     "Example.\n~~~~\n" + code + "```\n" + code + pay + "\n~~~~\nDone.\n",
+                     "Example.\n```\n" + code + pay + "\n" + code):  # (never closed)
+            for word in (text, text.replace("\N{CYRILLIC SMALL LETTER EN}", "n")):
+                with self.subTest(text=word[:30] + " ... " + word[-50:]):
+                    self.assertIn(("UAS-EXEC-006", "critical"), rules(self.text("SKILL.md", word, "instructions")))
 
 
 if __name__ == "__main__":

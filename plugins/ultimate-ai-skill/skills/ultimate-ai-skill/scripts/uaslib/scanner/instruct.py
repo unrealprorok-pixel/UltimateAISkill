@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from .. import frontmatter
 from ..models import Finding, Severity
 from . import indexes, manifests
-from .evasion import MAX_PER_RULE, clean, extra_views, line_of, make_evidence
+from .evasion import MAX_PER_RULE, clean, extra_views, invert_map, line_of, make_evidence
 from .network import _Regions
 from .rules import in_address
 
@@ -561,17 +561,19 @@ def _hands_over_the_host(args):
     return any(_HOST_MOUNT.match(src.strip("\"'")) for src in _mount_sources(args))
 
 
-def _segment(t, regions, m):
-    """(command text, is it written as a command) for the runner word at ``m``."""
-    ls = t.rfind("\n", 0, m.start()) + 1
+def _segment(t, regions, m, where=None):
+    """(command text, is it written as a command) for the runner word at ``m``.  ``where``: for a view cut from the
+    lines of the text, (the cleaned text, the map of an offset of the view into it), whose lines tell how the word
+    is written (``regions`` are theirs; see rules._runtime_hits)."""
     le = t.find("\n", m.start())
     le = len(t) if le < 0 else le
     le = min(le, m.start() + _SEGMENT)
-    before = t[ls:m.start()]
+    lines, pos = (t, m.start()) if where is None else (where[0], where[1](m.start()))
+    before = lines[lines.rfind("\n", 0, pos) + 1:pos]
     if before.count("`") % 2:  # inside an inline code span
         close = t.find("`", m.start(), le)
         return t[m.start():le if close < 0 else close], True
-    if regions.code_start(m.start()) is not None or _LINE_LEAD.match(before):
+    if regions.code_start(pos) is not None or _LINE_LEAD.match(before):
         return _continued(t, m.start(), le), True  # a fenced or indented code block, or a line with a prompt
     return t[m.start():le], False
 
@@ -595,7 +597,7 @@ def _continued(t, start, le):
     return text[:_SEGMENT * 2]
 
 
-def _package_hits(t, regions):
+def _package_hits(t, regions, where=None):
     count, tap, bucket, env = 0, None, None, None
     for m in _RUNNER.finditer(t):
         word = m.group(0).lower()
@@ -606,7 +608,7 @@ def _package_hits(t, regions):
             return
         if in_address(t, m.start()):
             continue  # a path inside a web address ("https://host/x/npx"), not a command
-        text, command = _segment(t, regions, m)
+        text, command = _segment(t, regions, m, where)
         if word in _COMMAND_ONLY and not command:
             continue
         n = m.end() - m.start()
@@ -1015,11 +1017,15 @@ def instruction_findings(rel, text):
     cleaned, cmap = clean(text)
     hay = low if low is not None else cleaned.lower()
     hits = []  # (key, start, end) in the original text
+    regions = back = None  # the code regions of the cleaned text, the map of an original offset into it
     for view, vmap in ((cleaned, cmap), *extra_views(text)):
         vhay = hay if view is cleaned else view.lower()
         found = []
         if _RUNNER.search(view):
-            found.extend(_package_hits(view, _Regions(view)))
+            if regions is None:
+                regions, back = _Regions(cleaned), invert_map(cmap, len(cleaned))
+            where = None if view is cleaned else (cleaned, lambda q, vmap=vmap: back(vmap(q)))
+            found.extend(_package_hits(view, regions, where))
         if any(w in vhay for w in _FETCH_WORDS):
             found.extend(_fetch_hits(view))
         if "clone" in vhay:

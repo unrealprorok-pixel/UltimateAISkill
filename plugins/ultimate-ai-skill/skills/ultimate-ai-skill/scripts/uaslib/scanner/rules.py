@@ -34,7 +34,7 @@ from itertools import accumulate
 from ..models import Finding, Severity
 from . import indexes
 from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are re-exported)
-    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, extra_views, make_evidence, reveal, shell_view)
+    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, extra_views, invert_map, make_evidence, reveal, shell_view)
 from .network import _Regions
 
 SCOPES = ("instructions", "code", "config", "other")
@@ -1651,6 +1651,16 @@ _EVAL_READ = 400
 _PROSE_BACK = 2000  # characters looked back for the start of the line; further: code (fail closed)
 
 
+def _regions_of(text):
+    """network._Regions(text), kept for the last text (each view of it asks)."""
+    if _REGIONS_CACHE[0] is not text:
+        _REGIONS_CACHE[:] = [text, _Regions(text)]
+    return _REGIONS_CACHE[1]
+
+
+_REGIONS_CACHE = [None, None]
+
+
 def _in_prose(text, pos, in_code):
     """Is ``pos`` in prose (see _RUNTIME_PROSE)?  Not on a command line (A-fix2, item 8: a run verb right before it,
     HTML <pre> or <code>, a prompt also behind quote marks or C:\\>, a numbered step, a shell operator, a lead-in that
@@ -1678,21 +1688,28 @@ def _remote_word(w, remote_vars):
     return False
 
 
-def _runtime_hits(text, scope=None):
+def _runtime_hits(text, scope=None, where=None):
     """UAS-EXEC-006: deno or bun started on a web address (see runtime_words), or a command the reading limits
     did not finish with an address or an npm:/jsr: package in it (fail closed).  ``scope``: the scope of the
-    text ("instructions": only a fenced block is code)."""
+    text ("instructions": only a fenced block is code).  ``where``: for a view cut from the lines of the text (the
+    readings, the escape view), (the cleaned text, the map of an offset of the view into it): whether a command
+    stands in code or is named in a sentence is read from its lines there (round 7 review: a fence only the
+    cleaned text sees, an HTML element, a lead-in or a prompt mark cut off or made by the cut read prose as code)."""
     rule = _BY_ID["UAS-EXEC-006"]
     count = found = prose_found = 0  # (A-fix2, item 2: the medium prose hits are counted on their own)
     nxt = term = -1  # the next address or package specifier, and the next end of a command, at or after it
     facts = {}
+    lines, at = (text, None) if where is None else where
 
-    def in_code(pos):
+    def code(pos):  # (an offset of ``lines``)
         if scope != "instructions":
             return True
         if "regions" not in facts:
-            facts["regions"] = _Regions(text)
+            facts["regions"] = _regions_of(lines)
         return facts["regions"].code_start(pos) is not None
+
+    def in_code(pos):
+        return code(pos if at is None else at(pos))
 
     def remote_vars():
         if "vars" not in facts:  # the variables the text assigns an address to (one pass, on first use)
@@ -1755,7 +1772,7 @@ def _runtime_hits(text, scope=None):
                      and first and not first.startswith("-") and _remote_word(first, remote_vars)
                      and _HOME_PAGE.fullmatch(first) is not None  # A-fix3, item 8: never a path to a script
                      and not any(w.startswith("-") for w in words[1:])  # an option after it: a command (item 8)
-                     and _in_prose(text, m.start(), in_code))
+                     and _in_prose(lines, m.start() if at is None else at(m.start()), code))
             if prose:
                 prose_found += 1
                 prose = prose_found <= _MAX_HITS_PER_RULE  # past the cap: counts as the run (fail closed)
@@ -2700,10 +2717,10 @@ def _bare_crontab(text, s, e):
 _HIT_FILTERS = {"UAS-PERSIST-009": _memory_write_hit}
 
 
-def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None):
+def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None, where=None):
     """(rule, start, end) for every rule match in one normalized view of a text.  ``markup``: the text is a
     markup file or instruction text (G1: where a tag around a memory-file name is no write).  ``rel``: the path of
-    the file (a settings file of a package manager is read for its index lines)."""
+    the file (a settings file of a package manager is read for its index lines).  ``where``: see _runtime_hits."""
     low = _fold(text)
     low_chars = frozenset(low)
     # Folding ASCII never changes offsets, so per-window gating is exact there.
@@ -2772,7 +2789,7 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None):
                     for s, e, _eco, weighty in indexes.prose_hits(text))
     if ("deno" in low or "bun" in low or "dx" in text) and (":/" in text or ":%2f" in low or "npm:" in low
                                                             or "jsr:" in low or "%3a" in low):
-        hits.extend(_runtime_hits(text, scope))
+        hits.extend(_runtime_hits(text, scope, where))
     if scope in CODE and (".claude" in low or ".codex" in low):
         hits.extend(_settings_write_proximity(text, rel, markup))
     return hits
@@ -2783,15 +2800,17 @@ _HIT_FILTERS["UAS-PERSIST-004"] = _settings_write_hit
 
 
 def _views(original):
-    """(text, map to the original) pairs the rules run on: the cleaned text, its shell view when shell
+    """(text, map to the original, cut) triples the rules run on: the cleaned text, its shell view when shell
     quoting splits words, its escape view when an escape letter is glued to a word and the readings of words that
-    mix scripts (``extra_views``)."""
+    mix scripts (``extra_views``).  ``cut``: the view is cut from the lines of the text, which tell code from prose
+    only in the cleaned text."""
     cleaned, cmap = clean(original)
-    yield cleaned, cmap
+    yield cleaned, cmap, False
     view = shell_view(cleaned)
     if view is not None:
-        yield view[0], compose_maps([cmap, view[1]])
-    yield from extra_views(original)
+        yield view[0], compose_maps([cmap, view[1]]), False
+    for view, vmap in extra_views(original):
+        yield view, vmap, True
 
 
 def scan_text(rel, text, scope):
@@ -2805,10 +2824,16 @@ def scan_text(rel, text, scope):
     original = text
     hits = []  # (rule, start, end) in the original text
     markup = str(rel).lower().endswith(MARKUP_EXT)  # H1: markup code files only, never instruction text
-    for view, vmap in _views(original):
+    lines = None  # the cleaned text, normalized, and the map of an offset of the original into it
+    for view, vmap, cut in _views(original):
         norm, nmap = _normalize(view)
         omap = compose_maps([vmap, nmap])
-        for rule, s, e in _rule_hits(norm, scope, markup, rel, view, getattr(nmap, "inverse", None)):
+        if lines is None:
+            lines = (norm, invert_map(omap, len(norm)))
+        where = None
+        if cut:
+            where = (lines[0], lambda q, omap=omap, back=lines[1]: back(q if omap is None else omap(q)))
+        for rule, s, e in _rule_hits(norm, scope, markup, rel, view, getattr(nmap, "inverse", None), where):
             hits.append((rule, omap(s), omap(e)) if omap is not None else (rule, s, e))
 
     findings, seen, per_rule, extra = [], set(), {}, {}
