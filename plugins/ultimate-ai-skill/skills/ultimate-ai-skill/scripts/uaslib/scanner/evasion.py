@@ -811,7 +811,8 @@ def _path_escape(text, p, edges):
 def _line_view(text, lines):
     """(view, map to ``text``) made of whole lines of ``text``: ``lines`` gives, in order, (line start, variants),
     each variant a sorted list of (start, end, replacement) edits of that line.  Every variant is one line of the
-    view; its newline maps to the end of the line."""
+    view; its newline maps to the end of the line.  The variants of a line follow one another without _JOIN: the
+    pieces of a line cut at newline escapes are read in turn (_escape_variants)."""
     def stretches():
         for ls, variants in lines:
             le = text.find("\n", ls)
@@ -819,16 +820,29 @@ def _line_view(text, lines):
                 le = len(text)
             for edits in variants:
                 yield ls, le, edits
-    return _stretch_view(text, stretches())
+    return _stretch_view(text, stretches(), True)
 
 
-def _stretch_view(text, stretches):
+# The line between two stretches of a view that are not one after the other in the text: a shell operator, so a
+# command line that goes on in the next one (a backslash, a backtick) ends with its stretch (round 8 review: it read
+# the first line of a stretch far below as the rest of the command).  Not white space: the rules fold runs of it.
+_JOIN = ";\n"
+
+
+def _stretch_view(text, stretches, chained=False):
     """(view, map to ``text``) made of stretches of ``text``: ``stretches`` gives (start, end, edits), the edits a
     sorted list of (start, end, replacement) inside the stretch.  Each stretch is followed by a newline of the view
-    that maps to its end.  The lines of the view are cut from those of ``text``: whether a command in it stands in
-    code is read from ``text`` (rules.scan_text)."""
-    parts, vstarts, pieces, size = [], [], [], 0
+    that maps to its end, and by _JOIN when the next one does not start on the next line of ``text`` (``chained``:
+    nor where the one before starts or ends, or before).  The lines of the view are cut from those of ``text``:
+    whether a command in it stands in code is read from ``text`` (rules.scan_text)."""
+    parts, vstarts, pieces, size, last = [], [], [], 0, None
     for lo, hi, edits in stretches:
+        if last is not None and not (lo == last + 1 and text[last:lo] == "\n") and not (chained and lo <= last):
+            parts.append(_JOIN)
+            vstarts.append(size)
+            pieces.append((last, len(_JOIN), 1))
+            size += len(_JOIN)
+        last = hi
         pos = lo
         for s, e, new in edits:
             if s > pos:

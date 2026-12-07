@@ -1676,6 +1676,22 @@ def _in_prose(text, pos, in_code):
             and not _command_context(text, pos))
 
 
+def _view_command(view, pos, lines, at):
+    """Does a run verb or a colon right before the command word at ``pos`` of a view cut from lines (``lines`` and
+    ``at``: see _runtime_hits) make it a command (as in _command_context), read in the view on the line of the text
+    the word stands on?  A reading or the escape view may make them ("Ru" + a Russian "en", "Install it:" + an
+    escaped newline: round 8 review); the start of the line, the lines above and the code regions stay those of the
+    cleaned text."""
+    ls = view.rfind("\n", 0, pos) + 1
+    for pattern, reach in ((_CMD_RUN, 60), (_CMD_COLON, 40)):
+        m = pattern.search(view, max(ls, pos - reach), pos)
+        if m is not None:
+            a, b = at(m.start()), at(pos)
+            if a <= b and lines.find("\n", a, b) < 0:
+                return True
+    return False
+
+
 def _remote_word(w, remote_vars):
     """Is the word an address, a "$( ... )" with an address in it, or a variable the text assigns an address?"""
     if _REMOTE_WORD.match(w) is not None:
@@ -1772,7 +1788,8 @@ def _runtime_hits(text, scope=None, where=None):
                      and first and not first.startswith("-") and _remote_word(first, remote_vars)
                      and _HOME_PAGE.fullmatch(first) is not None  # A-fix3, item 8: never a path to a script
                      and not any(w.startswith("-") for w in words[1:])  # an option after it: a command (item 8)
-                     and _in_prose(lines, m.start() if at is None else at(m.start()), code))
+                     and _in_prose(lines, m.start() if at is None else at(m.start()), code)
+                     and (at is None or not _view_command(text, m.start(), lines, at)))
             if prose:
                 prose_found += 1
                 prose = prose_found <= _MAX_HITS_PER_RULE  # past the cap: counts as the run (fail closed)
