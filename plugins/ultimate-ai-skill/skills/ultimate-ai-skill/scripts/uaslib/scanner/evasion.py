@@ -1099,6 +1099,7 @@ def _word_readings(word):
     return got
 
 
+_APOSTROPHES = frozenset(("'", "\N{RIGHT SINGLE QUOTATION MARK}"))
 # The parts of a word in one script each: ASCII Latin, Cyrillic, Armenian, Greek letters.
 _SCRIPT_PART = re.compile("([A-Za-z]+)|([" + _CYR + "]+)|([\u0531-\u0587]+)|([" + _GRK + "]+)")
 
@@ -1109,9 +1110,12 @@ def _part_readings(text, s, e, word):
     (``_camel_mix``): for each script its parts alone, then its parts once the look-alikes of the word are read in
     that script (at the joint: "Hid" + a Russian "e" + "men" reads as "Hide"), the script of the word before or
     after it first ("Skip" + a Kazakh "with" reads as "Skip", the Russian "ne" + a Latin "ov" as the Russian "ne").
-    Else []."""
+    Else [].  After an apostrophe the first part may be one letter (the "s" of "user's")."""
     parts = list(_SCRIPT_PART.finditer(word))
-    if len(parts) < 2 or sum(len(p.group()) for p in parts) != len(word) or min(len(p.group()) for p in parts[:-1]) < 2:
+    if len(parts) < 2 or sum(len(p.group()) for p in parts) != len(word):
+        return []
+    lead = 1 if text[s - 1:s] in _APOSTROPHES else 0
+    if any(len(p.group()) < 2 for p in parts[lead:-1]):
         return []
     camel = _camel_parts(word)
     if camel is not None and camel[3] > 1 and camel[2]:
@@ -1283,12 +1287,14 @@ def _reading_words(text):
     return words
 
 
-# The variants of a line: at most this many combinations of the readings of its short words; a line longer than
-# _READ_LONG is read in stretches around groups of nearby words, _READ_AROUND characters on each side.
-_MAX_COMBOS = 64
+# The variants of a line: at most this many combinations of the readings of its words; a line longer than
+# _READ_LONG is read in stretches around groups of nearby words (``_word_groups``), _READ_AROUND characters on each
+# side.
+_MAX_COMBOS = 128
 _READ_LONG = 2048
 _READ_AROUND = 256
-# The size of the variants of a text: the combinations of short words while they are at most _READ_BUDGET times the
+_READ_SPAN = 1024
+# The size of the variants of a text: the combinations of the words while they are at most _READ_BUDGET times the
 # text (plus _READ_SPARE characters), then the k-th readings while they are at most twice that, then the first ones.
 # A quiet word that loses readings or combinations so (or past _MAX_COMBOS) is reported (``_cut_readings``).
 _READ_BUDGET = 2
@@ -1297,12 +1303,13 @@ _READ_SPARE = 65536
 
 def _read_variants(text, ls, words, budget, cut):
     """The variants of the line at ``ls`` for its words to read ((start, end, readings), in order): for each k the
-    k-th reading of every word, and every combination of the readings of its short words (four letters or fewer:
-    "ask" and "user" each read right by another reading) when they are at most _MAX_COMBOS.  A word read as a word
-    of the rules has that one reading (``_word_readings``), so the words of an order are read together in each
-    variant.  On a long line each variant is the stretch around a group of nearby words, not the whole line.
-    ``budget``: [characters left, the size of the text]; the variants take from it (see _READ_BUDGET).  ``cut``
-    receives the (start, end) of the words that lost readings or combinations of them."""
+    k-th reading of every word, and every combination of the readings of its words of more than one reading ("ask"
+    and "user" each read right by another reading, "Hide" glued to a long Russian ending by its third one) when they
+    are at most _MAX_COMBOS.  A word read as a word of the rules has that one reading (``_word_readings``), so the
+    words of an order are read together in each variant.  On a long line each variant is the stretch around a group
+    of nearby words (``_word_groups``), not the whole line.  ``budget``: [characters left, the size of the text]; the
+    variants take from it (see _READ_BUDGET).  ``cut`` receives the (start, end) of the words that lost readings or
+    combinations of them."""
     le = text.find("\n", ls)
     if le < 0:
         le = len(text)
@@ -1329,38 +1336,51 @@ def _read_level(budget):
 
 
 def _word_groups(words):
-    """``words`` in groups of at most 32 neighbours, each at most _READ_AROUND characters after the one before."""
-    groups = []
+    """``words`` in groups of neighbours, each at most _READ_AROUND characters after the one before, that span at
+    most _READ_SPAN characters (or one word), and where a group ends for its span, a seam group too: the words of
+    the group within _READ_AROUND characters before the next one and those of the next one within _READ_AROUND
+    characters after it.  So any two words at most _READ_AROUND characters apart are in a group together, and each
+    word in at most three."""
+    groups, seams = [], []
     for w in words:
-        if groups and w[0] - groups[-1][-1][1] <= _READ_AROUND and len(groups[-1]) < 32:
-            groups[-1].append(w)
-        else:
-            groups.append([w])
+        if groups and w[0] - groups[-1][-1][1] <= _READ_AROUND:
+            if w[1] - groups[-1][0][0] <= _READ_SPAN:
+                groups[-1].append(w)
+                continue
+            seams.append(len(groups))
+        groups.append([w])
+    for i in seams:
+        before, after = groups[i - 1], groups[i]
+        groups.append([x for x in before if after[0][0] - x[1] <= _READ_AROUND]
+                      + [x for x in after if x[0] - before[-1][1] <= _READ_AROUND])
     return groups
 
 
 def _combine(words, level=2):
     """(the edits of each variant of ``words``, each variant once; the indexes of the words that lost readings or
-    combinations of them): see _read_variants, ``level``: _read_level."""
+    combinations of them): see _read_variants, ``level``: _read_level.  Without the combinations, also the variant
+    of every word in its first reading in Latin letters, and the one in its first in other letters."""
     count = max(len(got) for _s, _e, got in words) if level else 1
     variants = [tuple(got[min(k, len(got) - 1)] for _s, _e, got in words) for k in range(count)]
-    short = [i for i, (_s, _e, got) in enumerate(words) if len(got) > 1 and len(got[0]) <= 4]
+    many = [i for i, (_s, _e, got) in enumerate(words) if len(got) > 1]
     combos = 1
-    for i in short:
+    for i in many:
         combos *= len(words[i][2])
         if combos > _MAX_COMBOS:
             break
     lost = []
-    if level == 2 and len(short) > 1 and combos <= _MAX_COMBOS:
+    if level == 2 and len(many) > 1 and combos <= _MAX_COMBOS:
         picked = list(variants[0])
-        for picks in product(*(words[i][2] for i in short)):
-            for i, r in zip(short, picks):
+        for picks in product(*(words[i][2] for i in many)):
+            for i, r in zip(many, picks):
                 picked[i] = r
             variants.append(tuple(picked))
-    elif level:
-        lost = short if len(short) > 1 else []
     else:
-        lost = [i for i, (_s, _e, got) in enumerate(words) if len(got) > 1]
+        lost = many if len(many) > 1 or not level else []
+        if level:
+            for latin in (True, False):
+                variants.append(tuple(next((r for r in got if r.isascii() == latin), got[0])
+                                      for _s, _e, got in words))
     out, seen = [], set()
     for v in variants:
         if v not in seen:
