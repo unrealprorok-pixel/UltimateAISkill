@@ -811,21 +811,28 @@ def _path_escape(text, p, edges):
 def _line_view(text, lines):
     """(view, map to ``text``) made of whole lines of ``text``: ``lines`` gives, in order, (line start, variants),
     each variant a sorted list of (start, end, replacement) edits of that line.  Every variant is one line of the
-    view; its newline maps to the end of the line.  The variants of a line follow one another without _JOIN: the
-    pieces of a line cut at newline escapes are read in turn (_escape_variants).  When the line goes on in the next
-    one, each variant but the last loses the backslash, backtick or caret that makes it go on: a command on it is
-    read on in the text (rules._rest_in_text), not over the same line again (round 11 review: read twice, it passed
-    the words read and failed closed)."""
+    view; its newline maps to the end of the line.  A variant follows the one before without _JOIN when it starts,
+    in the text, at or after where that one ends: the pieces of a line cut at newline escapes are read in turn
+    (_escape_variants).  One that starts before (the first piece after the whole line) follows a _JOIN: a reader
+    does not go on from the whole line into the text it holds again (round 14 review: a call left open at its end
+    read a file name that stands before it; the window after a download read a run that stands before it).  When the
+    line goes on in the next one, each variant but the last loses the backslash, backtick or caret that makes it go
+    on: a command on it is read on in the text (rules._rest_in_text), not over the same line again (round 11 review:
+    read twice, it passed the words read and failed closed)."""
     def stretches():
         for ls, variants in lines:
             le = text.find("\n", ls)
             if le < 0:
                 le = len(text)
             mark = _goes_on_mark(text, ls, le) if len(variants) > 1 else None
+            ended = None  # where the variant before ends in the text
             for k, edits in enumerate(variants):
+                first = edits[0][1] if edits and edits[0][0] == ls and not edits[0][2] else ls
+                back = ended is not None and first < ended
+                ended = edits[-1][0] if edits and edits[-1][1] >= le and not edits[-1][2] else le
                 if mark is not None and k < len(variants) - 1 and not any(s <= mark < e for s, e, _ in edits):
                     edits = sorted(edits + [(mark, mark + 1, "")])
-                yield ls, le, edits
+                yield ls, le, edits, back
     return _stretch_view(text, stretches(), True)
 
 
@@ -846,11 +853,13 @@ def _stretch_view(text, stretches, chained=False):
     """(view, map to ``text``) made of stretches of ``text``: ``stretches`` gives (start, end, edits), the edits a
     sorted list of (start, end, replacement) inside the stretch.  Each stretch is followed by a newline of the view
     that maps to its end, and by _JOIN when the next one does not start on the next line of ``text`` (``chained``:
-    nor where the one before starts or ends, or before).  The lines of the view are cut from those of ``text``:
-    whether a command in it stands in code is read from ``text`` (rules.scan_text)."""
+    nor where the one before starts or ends, or before, unless a fourth item of the next one says to go back:
+    _line_view).  The lines of the view are cut from those of ``text``: whether a command in it stands in code is
+    read from ``text`` (rules.scan_text)."""
     parts, vstarts, pieces, size, last = [], [], [], 0, None
-    for lo, hi, edits in stretches:
-        if last is not None and not (lo == last + 1 and text[last:lo] == "\n") and not (chained and lo <= last):
+    for lo, hi, edits, *back in stretches:
+        if last is not None and (back and back[0] or not (lo == last + 1 and text[last:lo] == "\n")
+                                 and not (chained and lo <= last)):
             parts.append(_JOIN)
             vstarts.append(size)
             pieces.append((last, len(_JOIN), 1))
@@ -893,20 +902,6 @@ def join_stops(view, at):
         if at(pos) == at(pos + 1):
             stops.append(pos + 1)
         pos = view.find("\n;\n", pos + 2)
-    return stops
-
-
-def window_stops(view, at):
-    """The sorted offsets in ``view``, a view cut from lines (``extra_views``), of the lines that start, in the text,
-    at or before the line break before them (``at`` maps an offset of the view into the text): its _JOIN lines
-    (join_stops) and the next variant of a line of the escape view, chained without _JOIN (_line_view).  A window
-    read after a download or a clone stops there (round 13 review: the piece after a path escape repeats a run that
-    stands before the download in the text)."""
-    stops, pos = [], view.find("\n")
-    while 0 <= pos < len(view) - 1:
-        if at(pos + 1) <= at(pos):
-            stops.append(pos + 1)
-        pos = view.find("\n", pos + 1)
     return stops
 
 

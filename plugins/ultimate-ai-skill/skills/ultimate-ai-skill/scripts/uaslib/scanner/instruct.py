@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from .. import frontmatter
 from ..models import Finding, Severity
 from . import indexes, manifests
-from .evasion import MAX_PER_RULE, clean, extra_views, invert_map, line_of, make_evidence, window_stops
+from .evasion import MAX_PER_RULE, clean, extra_views, invert_map, join_stops, line_of, make_evidence
 from .network import _Regions
 from .rules import in_address
 
@@ -897,9 +897,9 @@ def _saved_names(tool, words, seg=""):
 
 def _window(t, start, stops=()):
     """The text after a download or a clone in which it may be started: _WINDOW characters, _WINDOW_LINES lines, up to
-    the first of ``stops`` (evasion.window_stops: in a view cut from lines, the next stretch may be another reading
-    of the same one, from its start, round 10 review; the next line may be another variant of the same line, round
-    13 review)."""
+    the first of ``stops`` (evasion.join_stops: in a view cut from lines, the next stretch may be another reading of
+    the same one, from its start, round 10 review; the next line may be the first piece of the same line after its
+    whole variant, round 13 review)."""
     end = min(len(t), start + _WINDOW)
     k = bisect_right(stops, start)
     if k < len(stops):
@@ -1029,7 +1029,7 @@ def instruction_findings(rel, text):
     for view, vmap in ((cleaned, cmap), *extra_views(text)):
         vhay = hay if view is cleaned else view.lower()
         fetch, clone = any(w in vhay for w in _FETCH_WORDS), "clone" in vhay
-        stops = () if view is cleaned or vmap is None or not (fetch or clone) else window_stops(view, vmap)
+        stops = () if view is cleaned or vmap is None or not (fetch or clone) else join_stops(view, vmap)
         found = []
         if _RUNNER.search(view):
             if regions is None:
