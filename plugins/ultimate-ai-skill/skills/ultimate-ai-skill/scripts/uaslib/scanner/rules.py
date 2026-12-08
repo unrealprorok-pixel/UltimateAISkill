@@ -34,7 +34,8 @@ from itertools import accumulate
 from ..models import Finding, Severity
 from . import indexes
 from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are re-exported)
-    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, extra_views, invert_map, make_evidence, reveal, shell_view)
+    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, extra_views, invert_map, join_stops, make_evidence, reveal,
+    shell_view)
 from .network import _Regions
 
 SCOPES = ("instructions", "code", "config", "other")
@@ -1704,6 +1705,39 @@ def _remote_word(w, remote_vars):
     return False
 
 
+def _may_fetch(text, low):
+    """Does ``text`` (``low``: folded) name something a runtime can fetch: an address or a package specifier?"""
+    return ":/" in text or ":%2f" in low or "npm:" in low or "jsr:" in low or "%3a" in low
+
+
+def _fetch_ahead(lines, pos, reach, code):
+    """Does the command that goes on at ``pos`` of the cleaned text ``lines`` name something it can fetch (``reach``)
+    before it ends, or go on past what the reader reads (_RUNTIME_LINES lines of _RUNTIME_SPAN characters: fail
+    closed)?  Only that much is looked at, so a long command cut by many stretches is not read again in full."""
+    size = _RUNTIME_LINES * (_RUNTIME_SPAN + 1)
+    chunk = lines[pos:pos + size]
+    end = _command_end(chunk, 0, lambda p: code(pos + p))
+    return end >= size or reach.search(chunk, 0, end) is not None
+
+
+def _rest_in_text(text, term, where, stops):
+    """For a view cut from lines (``where``, see _runtime_hits): where the command that ends at ``term`` of ``text``
+    (_command_end) goes on in the cleaned text past the end of its stretch, else None.  ``stops``: _join_stops.  A
+    command goes on there when it ends at the join after its stretch or at the end of the view (its last line goes
+    on), or at the line break of a stretch that ends inside a line of the text (round 10 review: a command longer
+    than the lines a stretch takes, _goes_on)."""
+    lines, at = where
+    if term >= len(text) or term in stops:
+        if not text.endswith("\n"):
+            return None
+        q = at(len(text) - 1 if term >= len(text) else term)  # (the end of the stretch: its last line break)
+        return q + 1 if lines[q:q + 1] == "\n" else q
+    if text[term] == "\n" and (term + 1 == len(text) or term + 1 in stops):
+        q = at(term)
+        return None if q >= len(lines) or lines[q] == "\n" else q  # (a line of the text ends there too)
+    return None
+
+
 def _runtime_hits(text, scope=None, where=None):
     """UAS-EXEC-006: deno or bun started on a web address (see runtime_words), or a command the reading limits
     did not finish with an address or an npm:/jsr: package in it (fail closed).  ``scope``: the scope of the
@@ -1731,15 +1765,15 @@ def _runtime_hits(text, scope=None, where=None):
         if "vars" not in facts:  # the variables the text assigns an address to (one pass, on first use)
             facts["vars"] = {m.group(1).lower() for m in _REMOTE_ASSIGN.finditer(text)}
         return facts["vars"]
-    reach = None
+    reach = stops = None
     for m in _RUNTIME.finditer(text):
         if reach is None:  # a variable is something the command can fetch when the text assigns one an address
             reach = _REACHABLE_OR_VAR if remote_vars() else _REACHABLE
         if nxt < m.end():
             found_next = reach.search(text, m.end())
-            if found_next is None:
+            if found_next is None and at is None:
                 return  # no address or package anywhere further on
-            nxt = found_next.start()
+            nxt = len(text) + 1 if found_next is None else found_next.start()  # (a cut view: the rest may hold one)
         start = m.end()
         if _SUBST_PROGRAM.search(text, max(0, m.start() - 40), m.start()):
             close = _SUBST_PROGRAM_END.match(text, start)
@@ -1761,7 +1795,12 @@ def _runtime_hits(text, scope=None, where=None):
                 yield rule, m.start(), ev.end()
                 found += 1
                 continue
-        if nxt >= max(term, tick_end):
+        rest = None
+        if at is not None:  # a command cut off with its stretch is read on in the cleaned text
+            if stops is None:
+                stops = frozenset(_join_stops(text, where))
+            rest = _rest_in_text(text, term, where, stops)
+        if nxt >= max(term, tick_end) and (rest is None or not _fetch_ahead(lines, rest, reach, code)):
             continue  # nothing this command could fetch before it ends
         count += 1
         if count > _RUNTIME_MAX:  # too many commands to read one by one: fail closed
@@ -1774,6 +1813,11 @@ def _runtime_hits(text, scope=None, where=None):
         if text[start:start + 1] in ("\"", "'"):
             start += 1  # the closing quote of a quoted program word ("deno", '/usr/bin/bun'): the shell drops it
         words, end, unfinished = _command_words(text, start, in_code)
+        if rest is not None and not unfinished and end >= term:  # (the reading came to where the stretch ends)
+            more, _rest_end, unfinished = _command_words(lines, rest, code)
+            if more and words and not lines[rest - 1:rest].isspace() and not lines[rest:rest + 1].isspace():
+                more[0] = words.pop() + more[0]  # a word the end of the stretch cut in two
+            words = words + more
         program = remote = False
         for w, role in runtime_words(m.group(1), words + ["\0"] if tick_end >= 0 else words):
             if w == "\0":  # the backtick substitution is the program, or an option's value
@@ -2117,19 +2161,9 @@ def _split_top(val):
 
 def _join_stops(text, where):
     """The sorted offsets of the ";" lines that a view cut from lines (``where`` not None, see _runtime_hits) puts
-    between two stretches that are not one after the other in the text (evasion._JOIN): a ";" line of the view that
-    maps to no ";" of the cleaned text.  A reader that goes on over lines stops there (round 9 review: the rest of a
-    value or of a call read from a stretch far below)."""
-    if where is None:
-        return ()
-    lines, at = where
-    stops, pos = [], text.find("\n;\n")
-    while pos >= 0:
-        q = at(pos + 1)
-        if lines[q:q + 1] != ";":
-            stops.append(pos + 1)
-        pos = text.find("\n;\n", pos + 2)
-    return stops
+    between two stretches that are not one after the other in the text (evasion.join_stops).  A reader that goes on
+    over lines stops there (round 9 review: the rest of a value or of a call read from a stretch far below)."""
+    return () if where is None else join_stops(text, where[1])
 
 
 def _before_join(stops, pos, end):
@@ -2829,9 +2863,9 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None, where=
     if scope == "instructions" and ":/" in text:  # fable review F6: the same redirect as an order in prose
         hits.extend((_INDEX_SETTING if weighty else _INDEX_SETTING_WEAK, s, e)
                     for s, e, _eco, weighty in indexes.prose_hits(text))
-    if ("deno" in low or "bun" in low or "dx" in text) and (":/" in text or ":%2f" in low or "npm:" in low
-                                                            or "jsr:" in low or "%3a" in low):
-        hits.extend(_runtime_hits(text, scope, where))
+    if ("deno" in low or "bun" in low or "dx" in text) and (_may_fetch(text, low) or where is not None
+                                                            and _may_fetch(where[0], _fold(where[0]))):
+        hits.extend(_runtime_hits(text, scope, where))  # (a cut view: a command may go on in the text, round 10)
     if scope in CODE and (".claude" in low or ".codex" in low):
         hits.extend(_settings_write_proximity(text, rel, markup))
     return hits

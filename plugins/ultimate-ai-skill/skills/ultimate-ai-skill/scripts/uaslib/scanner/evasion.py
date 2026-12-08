@@ -870,6 +870,19 @@ def _stretch_view(text, stretches, chained=False):
     return "".join(parts), omap
 
 
+def join_stops(view, at):
+    """The sorted offsets in ``view``, a view cut from lines (``extra_views``), of its _JOIN lines: ``at`` maps an
+    offset of the view into the text.  The line break before such a line and its ";" both map to the end of the
+    stretch before it, while those of a ";" line of the text map apart (round 10 review: a stretch that ended right
+    before a ";" of the text made its join look like that ";").  A reader that goes on over lines stops there."""
+    stops, pos = [], view.find("\n;\n")
+    while pos >= 0:
+        if at(pos) == at(pos + 1):
+            stops.append(pos + 1)
+        pos = view.find("\n;\n", pos + 2)
+    return stops
+
+
 def escape_view(text):
     """(view, map to ``text``) for the rules: the lines of ``text`` that hold an escape letter glued to a word, each
     such backslash and letter made one space, or None when there is none.  Only those lines, one after another: the
@@ -1431,30 +1444,61 @@ def _stretch_bounds(text, s, e):
             nl = min((p for p in (text.find(" ", hi, edge), text.find("\t", hi, edge)) if p >= 0), default=-1)
         if nl >= 0:
             hi = nl
-    return lo, _goes_on(text, hi)
+    return _came_on(text, lo), _goes_on(text, hi)
 
 
-# A stretch that ends with a line that goes on in the next one (a backslash, a backtick or a caret at its end) takes
-# the lines it goes on over: at most _GOES_ON_LINES of them, each up to _GOES_ON_SPAN characters and one more (the
-# command reader of the rules reads as much, rules._RUNTIME_LINES and _RUNTIME_SPAN, and takes a longer line as cut
-# short).  So a command in the stretch is read to its end, as in the text (round 9 review: a hidden runtime whose
-# address stood past the end of its stretch).
+# A stretch whose edge falls in a command that goes on over lines (a backslash, a backtick or a caret at the end of a
+# line) takes the lines of the command around it: at most _GOES_ON_LINES of them on each side, each up to
+# _GOES_ON_SPAN characters and one more (the command reader of the rules reads as much, rules._RUNTIME_LINES and
+# _RUNTIME_SPAN, and takes a longer line as cut short), and out to the start or the end of the line an edge falls in.
+# So a command in the stretch is read whole, as in the text (round 9 review: a hidden runtime whose address stood past
+# the end of its stretch; round 10: a hidden address whose runtime stood before its start).  A command longer than
+# that is read on in the text by the rules (rules._rest_in_text).
 _GOES_ON_LINES, _GOES_ON_SPAN = 8, 400
+
+
+def _continued(text, le):
+    """Does the line of ``text`` that ends at ``le`` (its line break, or the end of the text) go on in the next one?"""
+    tail = text[max(0, le - _GOES_ON_SPAN):le]
+    return tail[tail.rfind("\n") + 1:].rstrip(" \t\r").endswith(("\\", "`", "^"))
 
 
 def _goes_on(text, hi):
     """The end of a stretch that ends at ``hi``, past the lines its last line goes on over (_GOES_ON_LINES)."""
+    if hi < len(text) and text[hi] != "\n":
+        nl = text.find("\n", hi, hi + _GOES_ON_SPAN)
+        if nl < 0 or not _continued(text, nl):
+            return hi  # (a line of prose, or one longer than what is read)
+        hi = nl
     for _ in range(_GOES_ON_LINES):
-        if text[hi:hi + 1] != "\n":
-            break
-        tail = text[max(0, hi - _GOES_ON_SPAN):hi]
-        if not tail[tail.rfind("\n") + 1:].rstrip(" \t\r").endswith(("\\", "`", "^")):
+        if text[hi:hi + 1] != "\n" or not _continued(text, hi):
             break
         nl = text.find("\n", hi + 1, hi + 1 + _GOES_ON_SPAN)
         if nl < 0:
             return min(len(text), hi + 2 + _GOES_ON_SPAN)  # the last line, or one longer than what is read
         hi = nl
     return hi
+
+
+def _came_on(text, lo):
+    """The start of a stretch that starts at ``lo``, back over the lines that go on into its first line
+    (_GOES_ON_LINES)."""
+    if lo > 0 and text[lo - 1] != "\n":
+        ls = text.rfind("\n", max(0, lo - _GOES_ON_SPAN), lo)
+        if ls < 0 and lo > _GOES_ON_SPAN:
+            return lo  # (a line longer than what is read)
+        nl = text.find("\n", lo, lo + _GOES_ON_SPAN)
+        if not ((nl >= 0 and _continued(text, nl)) or (ls >= 0 and _continued(text, ls))):
+            return lo  # (a line of prose)
+        lo = ls + 1
+    for _ in range(_GOES_ON_LINES):
+        if lo <= 0 or not _continued(text, lo - 1):
+            break
+        ls = text.rfind("\n", max(0, lo - 1 - _GOES_ON_SPAN), lo - 1)
+        if ls < 0 and lo - 1 > _GOES_ON_SPAN:
+            return lo - 1 - _GOES_ON_SPAN  # a line longer than what is read: as much of it as is read
+        lo = ls + 1
+    return lo
 
 
 def _read_level(budget):

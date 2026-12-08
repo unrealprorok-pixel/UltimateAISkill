@@ -26,13 +26,14 @@ SELF-SCAN SAFETY: no command line or web address is spelled out in this file; pr
 patterns are written with character classes.
 """
 import re
+from bisect import bisect_right
 from contextvars import ContextVar
 from dataclasses import dataclass
 
 from .. import frontmatter
 from ..models import Finding, Severity
 from . import indexes, manifests
-from .evasion import MAX_PER_RULE, clean, extra_views, invert_map, line_of, make_evidence
+from .evasion import MAX_PER_RULE, clean, extra_views, invert_map, join_stops, line_of, make_evidence
 from .network import _Regions
 from .rules import in_address
 
@@ -894,8 +895,14 @@ def _saved_names(tool, words, seg=""):
     return [n.strip("\"'") for n in out if n.strip("\"'") not in ("", "-", "/dev/null", "$null", "nul")]
 
 
-def _window(t, start):
+def _window(t, start, stops=()):
+    """The text after a download or a clone in which it may be started: _WINDOW characters, _WINDOW_LINES lines, up to
+    the first of ``stops`` (evasion.join_stops: in a view cut from lines, the next stretch may be another reading of
+    the same one, from its start; round 10 review)."""
     end = min(len(t), start + _WINDOW)
+    k = bisect_right(stops, start)
+    if k < len(stops):
+        end = min(end, stops[k])
     pos = start
     for _ in range(_WINDOW_LINES):
         nl = t.find("\n", pos, end)
@@ -937,7 +944,7 @@ def _started(name, window):
     return re.search(pattern, window, re.IGNORECASE | re.MULTILINE) is not None
 
 
-def _fetch_hits(t):
+def _fetch_hits(t, stops=()):
     count = looked = 0
     for m in _FETCH.finditer(t):
         looked += 1
@@ -949,7 +956,7 @@ def _fetch_hits(t):
         names = _saved_names(tool, t[m.end():end].split(), t[m.end():end])
         window = None
         if tool.lower().split()[0] in _SESSION_TOOLS:  # (fable review F1) the "get" lines of a session after it
-            window = _window(t, end)
+            window = _window(t, end, stops)
             for g in _SESSION_GET.finditer(window):
                 names += [n.strip("\"'") for n in (_last_part(g.group(1)), g.group(2) or "") if n.strip("\"'")]
                 if len(names) >= _MAX_NAMES:
@@ -959,7 +966,7 @@ def _fetch_hits(t):
         count += 1  # (only a command that names a saved file counts: fable review F1)
         if count > _MAX_COMMANDS:
             return
-        window = _window(t, end) if window is None else window
+        window = _window(t, end, stops) if window is None else window
         if any(_started(n, window) for n in names[:_MAX_NAMES]):
             yield "fetch_run", m.start(), end
 
@@ -986,7 +993,7 @@ def _clone_target(words):
     return True, name[:-4] if name.lower().endswith(".git") else name
 
 
-def _clone_hits(t):
+def _clone_hits(t, stops=()):
     count = 0
     for m in _CLONE.finditer(t):
         count += 1
@@ -997,7 +1004,7 @@ def _clone_hits(t):
         ok, folder = _clone_target(t[m.end():end].split())
         if not ok or not folder or not re.fullmatch(r"[\w.-]{1,100}", folder):
             continue
-        window = _window(t, end)
+        window = _window(t, end, stops)
         flags = re.IGNORECASE | re.MULTILINE
         d = re.escape(folder)
         entered = re.search(_CD % d, window, flags)
@@ -1020,6 +1027,7 @@ def instruction_findings(rel, text):
     regions = back = None  # the code regions of the cleaned text, the map of an original offset into it
     for view, vmap in ((cleaned, cmap), *extra_views(text)):
         vhay = hay if view is cleaned else view.lower()
+        stops = () if view is cleaned or vmap is None else join_stops(view, vmap)
         found = []
         if _RUNNER.search(view):
             if regions is None:
@@ -1027,9 +1035,9 @@ def instruction_findings(rel, text):
             where = None if view is cleaned else (cleaned, lambda q, vmap=vmap: back(vmap(q)))
             found.extend(_package_hits(view, regions, where))
         if any(w in vhay for w in _FETCH_WORDS):
-            found.extend(_fetch_hits(view))
+            found.extend(_fetch_hits(view, stops))
         if "clone" in vhay:
-            found.extend(_clone_hits(view))
+            found.extend(_clone_hits(view, stops))
         hits.extend((key, vmap(s), vmap(e)) if vmap is not None else (key, s, e) for key, s, e in found)
     out, seen, per_rule = [], set(), {}
     for key, s, e in hits:
