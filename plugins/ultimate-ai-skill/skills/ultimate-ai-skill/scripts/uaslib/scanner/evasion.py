@@ -952,7 +952,11 @@ def _escape_variants(text, ls, found, edges):
     order): the escapes not in a path made one space each; and for each token with an escape in a path, the rest of
     the line after its first such letter up to the next such token, every escape in it made a space.  So the words
     after a newline escape that looks like the separator of a path (after a slash, a closing quote or a bracket) are
-    read on their own, and the path before it is not cut short (no delete of a whole user folder)."""
+    read on their own, and the path before it is not cut short (no delete of a whole user folder).  The text of the
+    line before the word that holds its first such token is a variant of its own, before those pieces: what stands
+    there is read on into them (round 15 review: a download before the first path escape, its run hidden behind it,
+    was only in the whole line, or in no variant without a plain escape).  It ends before that whole word, so the
+    path is not cut short there either ("$HOME"\tmp)."""
     le = text.find("\n", ls)
     if le < 0:
         le = len(text)
@@ -966,6 +970,9 @@ def _escape_variants(text, ls, found, edges):
             j = edges[k] if k >= 0 else 0
             if not starts or starts[-1][1] != j:
                 starts.append((p, j))
+    head = _word_start(text, ls, starts[0][1]) if starts else ls
+    if head > ls and text[ls:head].strip():
+        out.append([edit for edit in spaces if edit[1] <= head] + [(head, le, "")])
     i = 0
     for n, (p, _j) in enumerate(starts):
         end = starts[n + 1][1] if n + 1 < len(starts) else le
@@ -979,6 +986,11 @@ def _escape_variants(text, ls, found, edges):
             edits.append((end, le, ""))
         out.append(edits)
     return out
+
+
+def _word_start(text, ls, pos):
+    """The start of the word of the line at ``ls`` that holds ``pos``: after the last blank before it."""
+    return max(ls, text.rfind(" ", ls, pos) + 1, text.rfind("\t", ls, pos) + 1)
 
 
 _ESCAPE_CACHE = [None, None]
