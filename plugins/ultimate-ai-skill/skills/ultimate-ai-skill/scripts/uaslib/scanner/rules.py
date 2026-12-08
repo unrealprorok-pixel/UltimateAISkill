@@ -2115,13 +2115,36 @@ def _split_top(val):
     return parts
 
 
-def _memory_vars(text):
+def _join_stops(text, where):
+    """The sorted offsets of the ";" lines that a view cut from lines (``where`` not None, see _runtime_hits) puts
+    between two stretches that are not one after the other in the text (evasion._JOIN): a ";" line of the view that
+    maps to no ";" of the cleaned text.  A reader that goes on over lines stops there (round 9 review: the rest of a
+    value or of a call read from a stretch far below)."""
+    if where is None:
+        return ()
+    lines, at = where
+    stops, pos = [], text.find("\n;\n")
+    while pos >= 0:
+        q = at(pos + 1)
+        if lines[q:q + 1] != ";":
+            stops.append(pos + 1)
+        pos = text.find("\n;\n", pos + 2)
+    return stops
+
+
+def _before_join(stops, pos, end):
+    """``end``, or the first offset in ``stops`` (_join_stops) after ``pos`` when that comes first."""
+    k = bisect_right(stops, pos)
+    return min(end, stops[k]) if k < len(stops) else end
+
+
+def _memory_vars(text, stops=()):
     """({variable name (lower case): ([offsets of its assignments], [does each hold a memory-file name])} for the
     variables of ``text`` that are assigned a memory-file name at least once, the offset of the assignment that
     passes _MAX_MEMORY_VARS distinct names or None).  A tuple target ("a, b = x, y", "for a, b in") gets its own
     part of the value when the parts can be told, else the whole value; a bare name as the value passes on what
     that name holds ("dst = src", "path, mode = path, 'a'"; A-fix2, item 4).  The parameters of a function are
-    bound only inside its body: _param_scopes."""
+    bound only inside its body: _param_scopes.  ``stops``: _join_stops."""
     seen, mem, over, current = {}, set(), None, {}
     for m in _VAR_ASSIGN.finditer(text):
         group = "val" if m.group("name") is not None else "items"
@@ -2130,7 +2153,7 @@ def _memory_vars(text):
         val = text[vs:ve]
         if _MEMORY_NAME.search(val) is None and (val.count("(") > val.count(")") or val.count("[") > val.count("]")
                                                  or val.rstrip().endswith(("\\", "`", "+", ","))):
-            stop = min(len(text), ve + 300)  # the value goes on over at most three more lines
+            stop = _before_join(stops, ve, min(len(text), ve + 300))  # at most three more lines, in its stretch
             for _ in range(3):
                 nl = text.find("\n", ve + 1, stop)
                 ve = stop if nl < 0 else nl
@@ -2320,12 +2343,14 @@ def _downloader_before(text, s):
     return True  # the command goes on past the lines followed: it may start with a download tool (A2 review, item 5)
 
 
-def _memory_var_hits(text, report, raw=None, to_norm=None):
+def _memory_var_hits(text, report, raw=None, to_norm=None, where=None):
     """``report`` for every write whose destination is a variable that holds a memory-file name (issue #28), and
     for every call whose destination argument names a memory file on a later line than the call (issue #29: the
     one-line forms are UAS-PERSIST-009's own).  The variables and the names are found once, and each call looks
-    them up by position (A2 review, item 1: one alternation of every name per call was quadratic)."""
-    mvars, over = _memory_vars(text)
+    them up by position (A2 review, item 1: one alternation of every name per call was quadratic).  ``where``: see
+    _runtime_hits; a value or a call is read in its stretch (_join_stops)."""
+    stops = _join_stops(text, where)
+    mvars, over = _memory_vars(text, stops)
     if over is not None:
         yield report, over, over + 1  # too many variables hold a memory-file name to follow each (fail closed)
         return
@@ -2351,7 +2376,7 @@ def _memory_var_hits(text, report, raw=None, to_norm=None):
     read = 0
     for m in _VAR_CALL.finditer(text):
         paren = m.end() - 1
-        reach = min(len(text), paren + _CALL_READ)
+        reach = _before_join(stops, paren, min(len(text), paren + _CALL_READ))
         k = bisect_left(var_at, paren)
         variable = k < len(var_at) and var_at[k] < reach
         k = bisect_left(name_at, paren)
@@ -2790,7 +2815,7 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None, where=
             hits.extend(_persistence_prose_hits(text))  # fable review F7
     if ("claude" in low or "agents" in low) and _MEMORY_NAME.search(text):  # issue #28: a path in a variable
         hits.extend(_memory_var_hits(text, _MEMORY_REQUEST if scope == "instructions" else _BY_ID["UAS-PERSIST-009"],
-                                     raw, to_norm))
+                                     raw, to_norm, where))
     if "$" in text:
         hits.extend(_var_command_hits(text))
     if any(w in low for w in ("cd", "chdir", "location", "pushd", "sl")) and any(w in low for w in _KEY_GATE + (".npmrc",)):

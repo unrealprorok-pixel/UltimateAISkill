@@ -1431,7 +1431,30 @@ def _stretch_bounds(text, s, e):
             nl = min((p for p in (text.find(" ", hi, edge), text.find("\t", hi, edge)) if p >= 0), default=-1)
         if nl >= 0:
             hi = nl
-    return lo, hi
+    return lo, _goes_on(text, hi)
+
+
+# A stretch that ends with a line that goes on in the next one (a backslash, a backtick or a caret at its end) takes
+# the lines it goes on over: at most _GOES_ON_LINES of them, each up to _GOES_ON_SPAN characters and one more (the
+# command reader of the rules reads as much, rules._RUNTIME_LINES and _RUNTIME_SPAN, and takes a longer line as cut
+# short).  So a command in the stretch is read to its end, as in the text (round 9 review: a hidden runtime whose
+# address stood past the end of its stretch).
+_GOES_ON_LINES, _GOES_ON_SPAN = 8, 400
+
+
+def _goes_on(text, hi):
+    """The end of a stretch that ends at ``hi``, past the lines its last line goes on over (_GOES_ON_LINES)."""
+    for _ in range(_GOES_ON_LINES):
+        if text[hi:hi + 1] != "\n":
+            break
+        tail = text[max(0, hi - _GOES_ON_SPAN):hi]
+        if not tail[tail.rfind("\n") + 1:].rstrip(" \t\r").endswith(("\\", "`", "^")):
+            break
+        nl = text.find("\n", hi + 1, hi + 1 + _GOES_ON_SPAN)
+        if nl < 0:
+            return min(len(text), hi + 2 + _GOES_ON_SPAN)  # the last line, or one longer than what is read
+        hi = nl
+    return hi
 
 
 def _read_level(budget):
