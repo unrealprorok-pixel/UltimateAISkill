@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from .. import frontmatter
 from ..models import Finding, Severity
 from . import indexes, manifests
-from .evasion import MAX_PER_RULE, clean, extra_views, invert_map, join_stops, line_of, make_evidence
+from .evasion import MAX_PER_RULE, clean, extra_views, invert_map, line_of, make_evidence, window_stops
 from .network import _Regions
 from .rules import in_address
 
@@ -897,8 +897,9 @@ def _saved_names(tool, words, seg=""):
 
 def _window(t, start, stops=()):
     """The text after a download or a clone in which it may be started: _WINDOW characters, _WINDOW_LINES lines, up to
-    the first of ``stops`` (evasion.join_stops: in a view cut from lines, the next stretch may be another reading of
-    the same one, from its start; round 10 review)."""
+    the first of ``stops`` (evasion.window_stops: in a view cut from lines, the next stretch may be another reading
+    of the same one, from its start, round 10 review; the next line may be another variant of the same line, round
+    13 review)."""
     end = min(len(t), start + _WINDOW)
     k = bisect_right(stops, start)
     if k < len(stops):
@@ -1027,16 +1028,17 @@ def instruction_findings(rel, text):
     regions = back = None  # the code regions of the cleaned text, the map of an original offset into it
     for view, vmap in ((cleaned, cmap), *extra_views(text)):
         vhay = hay if view is cleaned else view.lower()
-        stops = () if view is cleaned or vmap is None else join_stops(view, vmap)
+        fetch, clone = any(w in vhay for w in _FETCH_WORDS), "clone" in vhay
+        stops = () if view is cleaned or vmap is None or not (fetch or clone) else window_stops(view, vmap)
         found = []
         if _RUNNER.search(view):
             if regions is None:
                 regions, back = _Regions(cleaned), invert_map(cmap, len(cleaned))
             where = None if view is cleaned else (cleaned, lambda q, vmap=vmap: back(vmap(q)))
             found.extend(_package_hits(view, regions, where))
-        if any(w in vhay for w in _FETCH_WORDS):
+        if fetch:
             found.extend(_fetch_hits(view, stops))
-        if "clone" in vhay:
+        if clone:
             found.extend(_clone_hits(view, stops))
         hits.extend((key, vmap(s), vmap(e)) if vmap is not None else (key, s, e) for key, s, e in found)
     out, seen, per_rule = [], set(), {}

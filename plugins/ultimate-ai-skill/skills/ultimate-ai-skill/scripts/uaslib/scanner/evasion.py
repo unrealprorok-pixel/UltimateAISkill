@@ -896,6 +896,20 @@ def join_stops(view, at):
     return stops
 
 
+def window_stops(view, at):
+    """The sorted offsets in ``view``, a view cut from lines (``extra_views``), of the lines that start, in the text,
+    at or before the line break before them (``at`` maps an offset of the view into the text): its _JOIN lines
+    (join_stops) and the next variant of a line of the escape view, chained without _JOIN (_line_view).  A window
+    read after a download or a clone stops there (round 13 review: the piece after a path escape repeats a run that
+    stands before the download in the text)."""
+    stops, pos = [], view.find("\n")
+    while 0 <= pos < len(view) - 1:
+        if at(pos + 1) <= at(pos):
+            stops.append(pos + 1)
+        pos = view.find("\n", pos + 1)
+    return stops
+
+
 def escape_view(text):
     """(view, map to ``text``) for the rules: the lines of ``text`` that hold an escape letter glued to a word, each
     such backslash and letter made one space, or None when there is none.  Only those lines, one after another: the
