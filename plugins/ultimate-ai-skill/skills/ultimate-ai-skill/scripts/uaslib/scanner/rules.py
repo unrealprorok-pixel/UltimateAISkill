@@ -1727,14 +1727,16 @@ def _fetch_ahead(lines, pos, reach, code, memo):
     return found is not None
 
 
-def _rest_in_text(text, term, where, stops):
+def _rest_in_text(text, term, where, stops, code):
     """For a view cut from lines (``where``, see _runtime_hits): where the command that ends at ``term`` of ``text``
     (_command_end) goes on in the cleaned text past the end of its stretch, else None.  ``stops``: _join_stops.  A
     command goes on there when it ends at the join after its stretch or at the end of the view (its last line goes
     on), or at the line break of a stretch that ends inside a line of the text (round 10 review: a command longer
     than the lines a stretch takes, _goes_on), or at a line break that stands for the end of a line of the text that
     goes on in the next one (round 11 review: a variant of a line of the escape view, evasion._line_view; the line
-    break may stand for the space left of the backslash taken off, the view normalized)."""
+    break may stand for the space left of the backslash taken off, the view normalized).  ``code``: whether an
+    offset of the cleaned text is in code, where a backtick at the end of a line makes it go on (round 12 review:
+    in prose it closes an inline code span, as _command_end reads it)."""
     lines, at = where
     if term >= len(text) or term in stops:
         if not text.endswith("\n"):
@@ -1748,11 +1750,21 @@ def _rest_in_text(text, term, where, stops):
         return None
     le = lines.find("\n", q, q + _LINE_END_GAP)
     if le >= 0 and not lines[q:le].strip(" \t\r\\`^"):  # (the line break stands for the end of a line of the text)
-        return le + 1 if line_goes_on(lines, le) else None
+        return le + 1 if _goes_on_in(lines, le, code) else None
     return q if term + 1 == len(text) or term + 1 in stops else None  # (a stretch that ends inside a line)
 
 
 _LINE_END_GAP = 8  # what may stand between where a line break of a view maps to and the end of the line of the text
+
+
+def _goes_on_in(lines, le, code):
+    """Does the line of ``lines`` that ends at ``le`` go on in the next one (evasion.line_goes_on), a backtick at its
+    end only in code (``code``)?"""
+    if not line_goes_on(lines, le):
+        return False
+    lo = max(0, le - _RUNTIME_SPAN)
+    k = lo + len(lines[lo:le].rstrip(" \t\r")) - 1
+    return lines[k] != "`" or code(k)
 
 
 def _runtime_hits(text, scope=None, where=None):
@@ -1819,7 +1831,7 @@ def _runtime_hits(text, scope=None, where=None):
             if stops is None:
                 stops = frozenset(_join_stops(text, where))
             if last_rest[0] != term:  # (the runtime words of one command share its end)
-                last_rest = term, _rest_in_text(text, term, where, stops)
+                last_rest = term, _rest_in_text(text, term, where, stops, code)
             rest = last_rest[1]
         if nxt >= max(term, tick_end) and (rest is None or not _fetch_ahead(lines, rest, reach, code, ahead)):
             continue  # nothing this command could fetch before it ends
