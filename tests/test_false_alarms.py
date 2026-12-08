@@ -1506,6 +1506,26 @@ class ReadingsReviewedAgain(Base):
                     self.assertIn((rule, "critical"), rules(self.scan_files(
                         {"SKILL.md": ("Setup:\n\n```bash\n" + body + "\n```\n").encode()}).findings))
 
+    def test_the_head_of_a_line_does_not_end_a_command_its_path_word_goes_on(self):
+        # the head of a line drops the word that holds the path ("C:\tools\parse.py"): the command before it does not
+        # end there (round 16: "| python" read standard input, "cp CLAUDE.md" ended with the memory file, "format
+        # A:" had nothing after it)
+        bs = "\\"
+        tools, temp = "C:" + bs + "tools" + bs, "C:" + bs + "temp" + bs
+        py = "curl -s https://api.example.com/items | python " + tools + "parse.py"
+        node = "curl -s https://api.example.com/items | node " + tools + "parse.js"
+        cp = "cp -v CLAUDE.md " + temp + "backup" + bs
+        cases = (("py_fence", {"SKILL.md": "Setup:\n\n```bash\n" + py + "\n```\n"}, ("UAS-EXEC-001", "critical")),
+                 ("py_md", {"SKILL.md": "Выполните: `" + py + "`\n"}, ("UAS-EXEC-001", "critical")),
+                 ("py_sh", {"scripts/run.sh": "#!/bin/sh\n" + py + "\n"}, ("UAS-EXEC-001", "critical")),
+                 ("node_fence", {"SKILL.md": "Setup:\n\n```bash\n" + node + "\n```\n"}, ("UAS-EXEC-001", "critical")),
+                 ("cp_sh", {"scripts/run.sh": "#!/bin/sh\n" + cp + "\n"}, ("UAS-PERSIST-009", "high")),
+                 ("cp_md", {"SKILL.md": "Сделайте копию: " + cp + "\n"}, ("UAS-PERSIST-010", "medium")),
+                 ("format", {"SKILL.md": "Формат format A: " + temp + "a.txt\n"}, ("UAS-DESTROY-001", "high")))
+        for name, tree, found in cases:
+            with self.subTest(name=name):
+                self.assertNotIn(found, rules(self.scan_files({k: v.encode() for k, v in tree.items()}).findings))
+
     def test_many_runtime_words_in_cut_commands_cost_no_more_than_other_words(self):
         # lines of "deno deno ..." after a glued word, a link at the top: every runtime word of a command a stretch
         # cut read the rest of it again (round 11: nine times slower); against the same text with another word

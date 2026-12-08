@@ -829,7 +829,7 @@ def _line_view(text, lines):
             for k, edits in enumerate(variants):
                 first = edits[0][1] if edits and edits[0][0] == ls and not edits[0][2] else ls
                 back = ended is not None and first < ended
-                ended = edits[-1][0] if edits and edits[-1][1] >= le and not edits[-1][2] else le
+                ended = edits[-1][0] if edits and edits[-1][1] >= le and edits[-1][2] != " " else le
                 if mark is not None and k < len(variants) - 1 and not any(s <= mark < e for s, e, _ in edits):
                     edits = sorted(edits + [(mark, mark + 1, "")])
                 yield ls, le, edits, back
@@ -956,7 +956,10 @@ def _escape_variants(text, ls, found, edges):
     line before the word that holds its first such token is a variant of its own, before those pieces: what stands
     there is read on into them (round 15 review: a download before the first path escape, its run hidden behind it,
     was only in the whole line, or in no variant without a plain escape).  It ends before that whole word, so the
-    path is not cut short there either ("$HOME"\tmp)."""
+    path is not cut short there either (the home folder of "rm -rf" before a backslash and "tmp"), and a word stands
+    for it (_HEAD_END): the command before it does not end at the line break (round 16 review: "| python" before a
+    script in a Windows folder read standard input, "cp CLAUDE.md" before a Windows folder ended with the memory
+    file)."""
     le = text.find("\n", ls)
     if le < 0:
         le = len(text)
@@ -972,7 +975,7 @@ def _escape_variants(text, ls, found, edges):
                 starts.append((p, j))
     head = _word_start(text, ls, starts[0][1]) if starts else ls
     if head > ls and text[ls:head].strip():
-        out.append([edit for edit in spaces if edit[1] <= head] + [(head, le, "")])
+        out.append([edit for edit in spaces if edit[1] <= head] + [(head, le, _HEAD_END)])
     i = 0
     for n, (p, _j) in enumerate(starts):
         end = starts[n + 1][1] if n + 1 < len(starts) else le
@@ -986,6 +989,9 @@ def _escape_variants(text, ls, found, edges):
             edits.append((end, le, ""))
         out.append(edits)
     return out
+
+
+_HEAD_END = "@"  # the word that stands for the word a head variant drops (_escape_variants)
 
 
 def _word_start(text, ls, pos):
