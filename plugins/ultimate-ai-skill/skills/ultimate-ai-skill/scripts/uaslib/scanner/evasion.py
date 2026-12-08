@@ -991,7 +991,9 @@ def _escape_variants(text, ls, found, edges):
     return out
 
 
-_HEAD_END = "@"  # the word that stands for the word a head variant drops (_escape_variants)
+# The word that stands for the word a head variant drops (_escape_variants): a section sign, no part of a name, a
+# path, an address or a sentence stop for any reading (round 17 review: "@" was a file for crontab to install).
+_HEAD_END = "\u00a7"
 
 
 def _word_start(text, ls, pos):

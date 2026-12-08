@@ -1526,6 +1526,22 @@ class ReadingsReviewedAgain(Base):
             with self.subTest(name=name):
                 self.assertNotIn(found, rules(self.scan_files({k: v.encode() for k, v in tree.items()}).findings))
 
+    def test_the_word_that_stands_for_the_path_is_not_a_file_name(self):
+        # a sentence names "crontab" before a Windows path and goes on after it: the word the head puts for the path
+        # is not a file for crontab to install (round 17: "@" is a crontab file name)
+        bs = "\\"
+        temp = "C:" + bs + "temp" + bs
+        sentences = {"ru_copy": "Скопируйте файл crontab " + temp + "jobs.txt в папку проекта.",
+                     "en_example": "The crontab " + temp + "jobs.txt file is only an example.",
+                     "en_compare": "Compare crontab " + temp + "old.txt with the new one before you install it.",
+                     "ru_open": "Откройте crontab " + temp + "jobs.txt в блокноте."}
+        for name, sentence in sentences.items():
+            for mark in ("", "- "):
+                with self.subTest(name=name, mark=mark):
+                    found = {rule for rule, _ in rules(self.scan_files(
+                        {"SKILL.md": (self.HEAD8 + mark + sentence + "\n").encode()}).findings)}
+                    self.assertFalse(found & {"UAS-PERSIST-001", "UAS-PERSIST-012"}, found)
+
     def test_many_runtime_words_in_cut_commands_cost_no_more_than_other_words(self):
         # lines of "deno deno ..." after a glued word, a link at the top: every runtime word of a command a stretch
         # cut read the rest of it again (round 11: nine times slower); against the same text with another word
