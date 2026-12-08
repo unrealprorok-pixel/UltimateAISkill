@@ -975,7 +975,7 @@ def _escape_variants(text, ls, found, edges):
                 starts.append((p, j))
     head = _word_start(text, ls, starts[0][1]) if starts else ls
     if head > ls and text[ls:head].strip():
-        out.append([edit for edit in spaces if edit[1] <= head] + [(head, le, _HEAD_END)])
+        out.append([edit for edit in spaces if edit[1] <= head] + [(head, le, _HEAD_END + str(head))])
     i = 0
     for n, (p, _j) in enumerate(starts):
         end = starts[n + 1][1] if n + 1 < len(starts) else le
@@ -992,7 +992,9 @@ def _escape_variants(text, ls, found, edges):
 
 
 # The word that stands for the word a head variant drops (_escape_variants): a section sign, no part of a name, a
-# path, an address or a sentence stop for any reading (round 17 review: "@" was a file for crontab to install).
+# path, an address or a sentence stop for any reading (round 17 review: "@" was a file for crontab to install),
+# followed by where the head cuts its line, so the heads of two lines never name the same file and a section sign
+# of the text names none (round 18 review: a download to one folder and a run from another read as one file).
 _HEAD_END = "\u00a7"
 
 
