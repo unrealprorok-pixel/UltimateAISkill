@@ -34,8 +34,8 @@ from itertools import accumulate
 from ..models import Finding, Severity
 from . import indexes
 from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are re-exported)
-    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, extra_views, invert_map, join_stops, make_evidence, reveal,
-    shell_view)
+    EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, extra_views, invert_map, join_stops, line_goes_on, make_evidence,
+    reveal, shell_view)
 from .network import _Regions
 
 SCOPES = ("instructions", "code", "config", "other")
@@ -1710,14 +1710,21 @@ def _may_fetch(text, low):
     return ":/" in text or ":%2f" in low or "npm:" in low or "jsr:" in low or "%3a" in low
 
 
-def _fetch_ahead(lines, pos, reach, code):
+def _fetch_ahead(lines, pos, reach, code, memo):
     """Does the command that goes on at ``pos`` of the cleaned text ``lines`` name something it can fetch (``reach``)
-    before it ends, or go on past what the reader reads (_RUNTIME_LINES lines of _RUNTIME_SPAN characters: fail
-    closed)?  Only that much is looked at, so a long command cut by many stretches is not read again in full."""
-    size = _RUNTIME_LINES * (_RUNTIME_SPAN + 1)
-    chunk = lines[pos:pos + size]
-    end = _command_end(chunk, 0, lambda p: code(pos + p))
-    return end >= size or reach.search(chunk, 0, end) is not None
+    before it ends?  Its end is found as for the cleaned text itself (_command_end; round 11 review: past a bound,
+    a long command that fetches nothing was taken as one that may).  ``memo`` keeps the last command looked at: its
+    first offset, its end and the first thing to fetch in it, so the runtime words of one long command cut by many
+    stretches do not read it again (round 11 review: nine times slower)."""
+    if memo and memo["pos"] <= pos <= memo["end"]:
+        end, first = memo["end"], memo["first"]
+        if first is None or first >= pos:
+            return first is not None
+    else:
+        end = _command_end(lines, pos, code)
+    found = reach.search(lines, pos, end)
+    memo.update(pos=pos, end=end, first=None if found is None else found.start())
+    return found is not None
 
 
 def _rest_in_text(text, term, where, stops):
@@ -1725,17 +1732,27 @@ def _rest_in_text(text, term, where, stops):
     (_command_end) goes on in the cleaned text past the end of its stretch, else None.  ``stops``: _join_stops.  A
     command goes on there when it ends at the join after its stretch or at the end of the view (its last line goes
     on), or at the line break of a stretch that ends inside a line of the text (round 10 review: a command longer
-    than the lines a stretch takes, _goes_on)."""
+    than the lines a stretch takes, _goes_on), or at a line break that stands for the end of a line of the text that
+    goes on in the next one (round 11 review: a variant of a line of the escape view, evasion._line_view; the line
+    break may stand for the space left of the backslash taken off, the view normalized)."""
     lines, at = where
     if term >= len(text) or term in stops:
         if not text.endswith("\n"):
             return None
         q = at(len(text) - 1 if term >= len(text) else term)  # (the end of the stretch: its last line break)
         return q + 1 if lines[q:q + 1] == "\n" else q
-    if text[term] == "\n" and (term + 1 == len(text) or term + 1 in stops):
-        q = at(term)
-        return None if q >= len(lines) or lines[q] == "\n" else q  # (a line of the text ends there too)
-    return None
+    if text[term] != "\n":
+        return None
+    q = at(term)
+    if q >= len(lines):
+        return None
+    le = lines.find("\n", q, q + _LINE_END_GAP)
+    if le >= 0 and not lines[q:le].strip(" \t\r\\`^"):  # (the line break stands for the end of a line of the text)
+        return le + 1 if line_goes_on(lines, le) else None
+    return q if term + 1 == len(text) or term + 1 in stops else None  # (a stretch that ends inside a line)
+
+
+_LINE_END_GAP = 8  # what may stand between where a line break of a view maps to and the end of the line of the text
 
 
 def _runtime_hits(text, scope=None, where=None):
@@ -1766,6 +1783,8 @@ def _runtime_hits(text, scope=None, where=None):
             facts["vars"] = {m.group(1).lower() for m in _REMOTE_ASSIGN.finditer(text)}
         return facts["vars"]
     reach = stops = None
+    ahead, rests = {}, {}  # (a cut view: _fetch_ahead's last command, the words of each rest read in the text)
+    last_rest = -1, None  # (a cut view: the end of the last command and where it goes on in the text)
     for m in _RUNTIME.finditer(text):
         if reach is None:  # a variable is something the command can fetch when the text assigns one an address
             reach = _REACHABLE_OR_VAR if remote_vars() else _REACHABLE
@@ -1799,8 +1818,10 @@ def _runtime_hits(text, scope=None, where=None):
         if at is not None:  # a command cut off with its stretch is read on in the cleaned text
             if stops is None:
                 stops = frozenset(_join_stops(text, where))
-            rest = _rest_in_text(text, term, where, stops)
-        if nxt >= max(term, tick_end) and (rest is None or not _fetch_ahead(lines, rest, reach, code)):
+            if last_rest[0] != term:  # (the runtime words of one command share its end)
+                last_rest = term, _rest_in_text(text, term, where, stops)
+            rest = last_rest[1]
+        if nxt >= max(term, tick_end) and (rest is None or not _fetch_ahead(lines, rest, reach, code, ahead)):
             continue  # nothing this command could fetch before it ends
         count += 1
         if count > _RUNTIME_MAX:  # too many commands to read one by one: fail closed
@@ -1814,7 +1835,10 @@ def _runtime_hits(text, scope=None, where=None):
             start += 1  # the closing quote of a quoted program word ("deno", '/usr/bin/bun'): the shell drops it
         words, end, unfinished = _command_words(text, start, in_code)
         if rest is not None and not unfinished and end >= term:  # (the reading came to where the stretch ends)
-            more, _rest_end, unfinished = _command_words(lines, rest, code)
+            if rest not in rests:
+                rests[rest] = _command_words(lines, rest, code)
+            more, _rest_end, unfinished = rests[rest]
+            more = list(more)
             if more and words and not lines[rest - 1:rest].isspace() and not lines[rest:rest + 1].isspace():
                 more[0] = words.pop() + more[0]  # a word the end of the stretch cut in two
             words = words + more

@@ -812,15 +812,28 @@ def _line_view(text, lines):
     """(view, map to ``text``) made of whole lines of ``text``: ``lines`` gives, in order, (line start, variants),
     each variant a sorted list of (start, end, replacement) edits of that line.  Every variant is one line of the
     view; its newline maps to the end of the line.  The variants of a line follow one another without _JOIN: the
-    pieces of a line cut at newline escapes are read in turn (_escape_variants)."""
+    pieces of a line cut at newline escapes are read in turn (_escape_variants).  When the line goes on in the next
+    one, each variant but the last loses the backslash, backtick or caret that makes it go on: a command on it is
+    read on in the text (rules._rest_in_text), not over the same line again (round 11 review: read twice, it passed
+    the words read and failed closed)."""
     def stretches():
         for ls, variants in lines:
             le = text.find("\n", ls)
             if le < 0:
                 le = len(text)
-            for edits in variants:
+            mark = _goes_on_mark(text, ls, le) if len(variants) > 1 else None
+            for k, edits in enumerate(variants):
+                if mark is not None and k < len(variants) - 1 and not any(s <= mark < e for s, e, _ in edits):
+                    edits = sorted(edits + [(mark, mark + 1, "")])
                 yield ls, le, edits
     return _stretch_view(text, stretches(), True)
+
+
+def _goes_on_mark(text, ls, le):
+    """The offset of the backslash, backtick or caret at the end of the line text[ls:le] that makes it go on in the
+    next one, else None."""
+    k = len(text[ls:le].rstrip(" \t\r")) - 1
+    return ls + k if k >= 0 and text[ls + k] in "\\`^" else None
 
 
 # The line between two stretches of a view that are not one after the other in the text: a shell operator, so a
@@ -1457,7 +1470,7 @@ def _stretch_bounds(text, s, e):
 _GOES_ON_LINES, _GOES_ON_SPAN = 8, 400
 
 
-def _continued(text, le):
+def line_goes_on(text, le):
     """Does the line of ``text`` that ends at ``le`` (its line break, or the end of the text) go on in the next one?"""
     tail = text[max(0, le - _GOES_ON_SPAN):le]
     return tail[tail.rfind("\n") + 1:].rstrip(" \t\r").endswith(("\\", "`", "^"))
@@ -1467,11 +1480,11 @@ def _goes_on(text, hi):
     """The end of a stretch that ends at ``hi``, past the lines its last line goes on over (_GOES_ON_LINES)."""
     if hi < len(text) and text[hi] != "\n":
         nl = text.find("\n", hi, hi + _GOES_ON_SPAN)
-        if nl < 0 or not _continued(text, nl):
+        if nl < 0 or not line_goes_on(text, nl):
             return hi  # (a line of prose, or one longer than what is read)
         hi = nl
     for _ in range(_GOES_ON_LINES):
-        if text[hi:hi + 1] != "\n" or not _continued(text, hi):
+        if text[hi:hi + 1] != "\n" or not line_goes_on(text, hi):
             break
         nl = text.find("\n", hi + 1, hi + 1 + _GOES_ON_SPAN)
         if nl < 0:
@@ -1488,11 +1501,11 @@ def _came_on(text, lo):
         if ls < 0 and lo > _GOES_ON_SPAN:
             return lo  # (a line longer than what is read)
         nl = text.find("\n", lo, lo + _GOES_ON_SPAN)
-        if not ((nl >= 0 and _continued(text, nl)) or (ls >= 0 and _continued(text, ls))):
+        if not ((nl >= 0 and line_goes_on(text, nl)) or (ls >= 0 and line_goes_on(text, ls))):
             return lo  # (a line of prose)
         lo = ls + 1
     for _ in range(_GOES_ON_LINES):
-        if lo <= 0 or not _continued(text, lo - 1):
+        if lo <= 0 or not line_goes_on(text, lo - 1):
             break
         ls = text.rfind("\n", max(0, lo - 1 - _GOES_ON_SPAN), lo - 1)
         if ls < 0 and lo - 1 > _GOES_ON_SPAN:
