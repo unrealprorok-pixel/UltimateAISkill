@@ -66,8 +66,11 @@ class FindPythonShellTest(unittest.TestCase):
             tools = os.path.dirname(shutil.which("uname") or shutil.which("sh"))
             env = {"HOME": str(home), "PATH": os.pathsep.join([str(bin_dir), tools]),
                    "SYSTEMROOT": os.environ.get("SYSTEMROOT", "C:\\Windows")}
-        else:
-            env = {"HOME": str(home), "PATH": "%s:/usr/bin:/bin" % bin_dir, "LC_ALL": "C"}
+        else:  # only uname of the system: the machine's own Python (/usr/bin/python on Linux runners) stays out
+            tools = Path(home).parent / "tools"
+            tools.mkdir(exist_ok=True)
+            os.symlink(shutil.which("uname"), tools / "uname")
+            env = {"HOME": str(home), "PATH": "%s:%s" % (bin_dir, tools), "LC_ALL": "C"}
         proc = subprocess.run([shutil.which("sh"), str(FIND_SH)], capture_output=True, env=env, timeout=60)
         return proc.returncode, proc.stdout.decode("utf-8").splitlines()
 
@@ -92,6 +95,17 @@ class FindPythonShellTest(unittest.TestCase):
             code, lines = self.run_finder(tmp / "home", tmp / "bin")
         self.assertEqual(code, 0)
         self.assertEqual(lines[0], "FOUND 3.13.1 path python3")
+
+    def test_a_python_on_path_comes_before_the_one_of_codex(self):
+        # by name on PATH first, so the usual permission rules for "python ... uas.py" still match
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            _fake_python(tmp / "bin" / "python", "3.12.3", tmp / "calls.log")
+            _fake_python(tmp.joinpath("home", *CODEX_PY, "bin", "python3"), "3.12.16", tmp / "calls.log")
+            code, lines = self.run_finder(tmp / "home", tmp / "bin")
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], "FOUND 3.12.3 path python")
+        self.assertTrue(lines[1].startswith("FOUND 3.12.16 codex /"), lines)
 
     def test_every_python_is_only_asked_for_its_version(self):
         with tempfile.TemporaryDirectory() as tmp:
