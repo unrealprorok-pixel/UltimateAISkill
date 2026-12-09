@@ -7,7 +7,9 @@ import http.client
 import json
 import math
 import os
+import ssl
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -24,6 +26,17 @@ GITHUB_API_HOST = "api.github.com"
 BUILTIN_MIN_INTERVAL = {"habr.com": 10.0}
 BACKOFF_SECONDS = 60  # after HTTP 403 or 429 without a Retry-After
 CACHE_META_MAX_BYTES = 64 * 1024  # a cache meta file: the address, a stamp, a size and a digest
+
+
+RETRY_PAUSE = 2.0  # seconds before a dropped connection is asked again
+# A connection the other side dropped (the 3-PC test: "Connection reset by peer" once, then fine). A
+# certificate, name lookup, refusal or timeout is not asked again: a second try would end the same way.
+_DROPPED = (ConnectionResetError, ConnectionAbortedError, http.client.RemoteDisconnected, http.client.IncompleteRead)
+
+
+def _dropped(e: BaseException) -> bool:
+    reason = e.reason if isinstance(e, urllib.error.URLError) else e
+    return isinstance(reason, _DROPPED)
 
 
 class HttpError(Exception):
@@ -145,6 +158,46 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise HttpError("redirect refused", code, req.full_url)
 
 
+# The system's own certificate bundles: macOS (and BSD), Debian and Ubuntu, Fedora and RHEL.
+_SYSTEM_CA_BUNDLES = ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt")
+
+
+def system_ca_file(platform: str, paths, isfile=os.path.isfile, listdir=os.listdir) -> str | None:
+    """The system's certificate bundle when this Python has no certificates of its own, else None.
+
+    Python from python.org on macOS has none until "Install Certificates.command" runs, and then every
+    https request fails with CERTIFICATE_VERIFY_FAILED (macOS test, 2026-12-08). ``paths`` is
+    ``ssl.get_default_verify_paths()``: a certificate file that exists, or a folder with files in it, is kept
+    as it is (``SSL_CERT_FILE`` included). Windows reads its own certificate store."""
+    if platform.startswith("win"):
+        return None
+    if paths.cafile and isfile(paths.cafile):
+        return None
+    if paths.capath:
+        try:
+            if listdir(paths.capath):
+                return None
+        except OSError:
+            pass
+    for bundle in _SYSTEM_CA_BUNDLES:
+        if isfile(bundle):
+            return bundle
+    return None
+
+
+def ssl_context() -> ssl.SSLContext:
+    """The default context (certificates and host names checked), plus the system's bundle when this Python
+    has no certificates of its own (``system_ca_file``)."""
+    ctx = ssl.create_default_context()
+    bundle = system_ca_file(sys.platform, ssl.get_default_verify_paths())
+    if bundle:
+        try:
+            ctx.load_verify_locations(cafile=bundle)
+        except (OSError, ssl.SSLError):
+            pass
+    return ctx
+
+
 class Http:
     def __init__(self, *, cache_dir: Path | None, user_agent: str, github_token: str | None,
                  min_interval: dict[str, float], timeout: float = 20.0, ttl: int = 86400,
@@ -166,8 +219,11 @@ class Http:
         self._now = now
         self._last: dict[str, float] = {}
         self._blocked: dict[str, tuple[float, int]] = {}  # host -> (until, status): back off after 403/429
-        self._opener = urllib.request.build_opener(_SafeRedirect(github_host))
-        self._opener_no_redirect = urllib.request.build_opener(_NoRedirect())
+        context = ssl_context()
+        self._opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context),
+                                                   _SafeRedirect(github_host))
+        self._opener_no_redirect = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context),
+                                                               _NoRedirect())
 
     def _headers_for(self, url: str) -> dict[str, str]:
         headers = {"User-Agent": self.user_agent, "Accept": "*/*"}
@@ -267,6 +323,24 @@ class Http:
                 raise HttpError("backing off after HTTP %d" % blocked[1], blocked[1], url)
             del self._blocked[host]
         self._throttle(host)
+        for attempt in (1, 2):
+            try:
+                data = self._open(url, host, max_bytes, follow_redirects)
+                break
+            except (urllib.error.HTTPError, HttpError):
+                raise
+            except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
+                if attempt == 1 and _dropped(e):  # a dropped connection, once: asked again after a pause
+                    self._sleep(RETRY_PAUSE)
+                    continue
+                raise HttpError("request failed: %s" % e, None, url) from None
+        if len(data) > max_bytes:
+            raise TooLarge("response too large", None, url)
+        if use_cache:
+            self._cache_write(url, data)
+        return data
+
+    def _open(self, url: str, host: str, max_bytes: int, follow_redirects: bool) -> bytes:
         request = urllib.request.Request(url, headers=self._headers_for(url))
         try:
             opener = self._opener if follow_redirects else self._opener_no_redirect
@@ -275,7 +349,7 @@ class Http:
                 length = _int_or_none(resp.headers.get("Content-Length"))
                 if length is not None and length > max_bytes:
                     raise TooLarge("response too large", resp.status, url)
-                data = resp.read(max_bytes + 1)
+                return resp.read(max_bytes + 1)
         except urllib.error.HTTPError as e:
             e.close()
             self._note_headers(host, e.headers)
@@ -292,13 +366,6 @@ class Http:
                 wait = _retry_after_seconds(retry_after, self._now())
                 self._blocked[host] = (self._monotonic() + wait, e.code)
             raise HttpError("HTTP %d" % e.code, e.code, url) from None
-        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
-            raise HttpError("request failed: %s" % e, None, url) from None
-        if len(data) > max_bytes:
-            raise TooLarge("response too large", None, url)
-        if use_cache:
-            self._cache_write(url, data)
-        return data
 
     def _require_https(self, url: str) -> None:
         if not isinstance(url, str):  # bytes, None, ...: never parsed as an address
@@ -359,6 +426,14 @@ def _github_token() -> str | None:
         except (OSError, subprocess.SubprocessError):
             pass
     return None
+
+
+def github_token_source() -> str:
+    """Where a GitHub token would come from, never the token: "env" (GITHUB_TOKEN or GH_TOKEN), "gh" (the
+    GitHub CLI is here; its sign-in is used when it has one) or "none". Nothing is run."""
+    if any(os.environ.get(var, "").strip() for var in ("GITHUB_TOKEN", "GH_TOKEN")):
+        return "env"
+    return "gh" if _gh_program() else "none"
 
 
 def _gh_program() -> str | None:

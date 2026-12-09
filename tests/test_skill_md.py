@@ -27,7 +27,7 @@ LAUNCHERS = ("python", "python3", "py -3")
 # copied install command that the tool reads inside its single target argument (targets.py), and the
 # fixed Python install commands of references/python-setup.md (winget, `brew --version`)
 OTHER_FLAGS = {"--format", "--no-llm", "--help", "--skill", "--exact", "--id", "--source", "--version",
-               "--accept-package-agreements", "--accept-source-agreements"}
+               "--accept-package-agreements", "--accept-source-agreements", "--web", "--proto", "--check-signature"}
 TYPOGRAPHIC_SINGLE_QUOTES = ("‘", "’", "‚", "‛")  # PowerShell ends '...' at any of them
 
 
@@ -139,6 +139,8 @@ class SkillMdTest(unittest.TestCase):
         self.assertIsInstance(tools, list)
         want = {"Bash(%s ${CLAUDE_SKILL_DIR}/scripts/uas.py %s*)" % (launcher, cmd)
                 for launcher in LAUNCHERS for cmd in SAFE_COMMANDS}
+        # the Python finder only asks each Python for its version; exact, with no "*" (no arguments)
+        want.add("Bash(sh ${CLAUDE_SKILL_DIR}/scripts/find_python.sh)")
         self.assertEqual(set(tools), want)
         self.assertEqual(len(tools), len(want))  # no duplicates
         subs = _parser_options()

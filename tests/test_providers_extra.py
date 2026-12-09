@@ -25,7 +25,7 @@ from uaslib.search.providers_extra import (  # noqa: E402
     audit_url, claude_plugins_dev_url, claudepluginhub_url, parse_claude_plugins_dev_plugins,
     parse_claude_plugins_dev_skills, parse_claudepluginhub, parse_hol, parse_risk_flags, parse_skillsllm,
     parse_skillsmp, skill_names_from_paths, skillsllm_url, skillsmp_url, third_party_findings,
-    CLAUDE_PLUGINS_DEV_PLUGINS, CLAUDE_PLUGINS_DEV_SKILLS,
+    CLAUDE_PLUGINS_DEV_PLUGINS, CLAUDE_PLUGINS_DEV_SKILLS, SKILLS_SH_AUDIT,
 )
 from uaslib.search.registry import SourceSpec, build_providers, load_sources  # noqa: E402
 from uaslib.targets import parse_target  # noqa: E402
@@ -596,6 +596,29 @@ class MetaWiringTest(_Wiring):
         self.assertEqual([(f.category, f.severity) for f in res["findings"] if f.category == "third_party"],
                          [("third_party", Severity.CRITICAL)])
         self.assertNotIn("warnings", res)
+
+    def test_a_skill_of_a_collection_is_rated_alone_never_by_its_neighbours(self):
+        # the 3-PC test: one skill of a collection got a neighbour's critical rating (the audit was asked
+        # about every skill of the repository and every answer was laid on the one checked)
+        files = {"skills/fancy/SKILL.md": SKILL_MD, "skills/videos/SKILL.md": SKILL_MD, "README.md": "# c\n"}
+        routes = github_routes("acme", "coll", files)
+        routes[audit_url("acme/coll", ["fancy"])] = audit_body("safe", skill="fancy")
+        routes[audit_url("acme/coll", ["fancy", "videos"])] = {"fancy": {"snyk": {"risk": "safe"}},
+                                                               "videos": {"snyk": {"risk": "critical"}}}
+        routes[claudepluginhub_url("coll")] = {"items": []}
+        res = self.check("https://github.com/acme/coll/tree/main/skills/fancy", routes, third_party_http=True)
+        asked = [u for u in self.http.requests if u.startswith(SKILLS_SH_AUDIT)]
+        self.assertEqual(asked, [audit_url("acme/coll", ["fancy"])])
+        self.assertEqual([f for f in res["findings"] if f.category == "third_party"], [])
+        self.assertEqual(res["mark"], "green")
+
+    def test_a_whole_collection_is_still_rated_by_all_its_skills(self):
+        files = {"skills/fancy/SKILL.md": SKILL_MD, "skills/videos/SKILL.md": SKILL_MD, "README.md": "# c\n"}
+        routes = github_routes("acme", "coll", files)
+        routes[audit_url("acme/coll", ["fancy", "videos"])] = {"videos": {"snyk": {"risk": "critical"}}}
+        routes[claudepluginhub_url("coll")] = {"items": []}
+        res = self.check("https://github.com/acme/coll", routes, third_party_http=True)
+        self.assertEqual([f.severity for f in res["findings"] if f.category == "third_party"], [Severity.CRITICAL])
 
     def test_a_safe_rating_changes_nothing_in_meta(self):
         routes = self.routes(audit=audit_body("safe", skill="xl"), hub={"items": []})

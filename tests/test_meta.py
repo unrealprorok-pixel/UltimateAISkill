@@ -60,6 +60,33 @@ class MetaOfficialTest(_Base):
         self.assertTrue(res["reason"])
         self.assertEqual(self.http.requests, [GH_API + "/repos/anthropics/skills"])  # no tree, no download
 
+    # The 3-PC test: skills.sh names an official skill by its name alone (owner/repo/name); meta gave back that
+    # bare name, so neither the folder to fetch nor the plugin to install was known.
+    KWP = {"small-business/.claude-plugin/plugin.json": '{"name": "small-business"}',
+           "small-business/skills/invoice-chase/SKILL.md": "---\nname: invoice-chase\ndescription: d\n---\n",
+           ".claude-plugin/marketplace.json": '{"name": "knowledge-work-plugins", "plugins": []}'}
+
+    def test_an_official_skill_named_by_a_catalog_gets_its_folder_and_plugin(self):
+        routes = github_routes("anthropics", "knowledge-work-plugins", self.KWP)
+        res = self.check("https://skills.sh/anthropics/knowledge-work-plugins/invoice-chase", routes)
+        self.assertEqual(res["mark"], "official")
+        self.assertEqual((res["target"]["subpath"], res["target"]["sha"]),
+                         ("small-business/skills/invoice-chase", GH_SHA))
+        self.assertEqual(res["target"]["plugin"], {"folder": "small-business", "marketplace": "knowledge-work-plugins"})
+
+    def test_an_official_skill_no_longer_in_its_repository_is_not_found(self):
+        routes = github_routes("anthropics", "knowledge-work-plugins", self.KWP)
+        with self.assertRaises(TargetError) as e:
+            self.check("https://skills.sh/anthropics/knowledge-work-plugins/crm-cleanup", routes)
+        self.assertEqual(e.exception.code, "not_found")
+
+    def test_an_official_folder_link_still_reads_no_tree(self):
+        routes = github_routes("anthropics", "knowledge-work-plugins", self.KWP)
+        routes[GH_API + "/repos/anthropics/knowledge-work-plugins/compare/main..." + GH_SHA] = {"status": "identical"}
+        res = self.check("https://github.com/anthropics/knowledge-work-plugins/tree/main/small-business", routes)
+        self.assertEqual(res["mark"], "official")
+        self.assertFalse([u for u in self.http.requests if "/git/trees/" in u])
+
     def test_meta_official_branch_on_default_is_official(self):
         routes = github_routes("anthropics", "skills", TEXT_SKILL)
         routes[GH_API + "/repos/anthropics/skills/compare/main..." + GH_SHA] = {"status": "identical"}

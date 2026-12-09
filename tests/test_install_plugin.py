@@ -32,6 +32,8 @@ CODEX = InstallTarget("codex", "user")
 LIST_C = ["claude", "plugin", "marketplace", "list"]
 LIST_X = ["codex", "plugin", "marketplace", "list"]
 BOTH_CLIS = {"claude": "/usr/bin/claude", "codex": "/usr/bin/codex"}
+LIST_C_OFFICIAL = ["claude", "plugin", "marketplace", "list"]  # an official marketplace is looked up first
+ADD_C_OFFICIAL = ["claude", "plugin", "marketplace", "add", "anthropics/claude-plugins-official"]
 OFFICIAL_CLAUDE = RepoRef("anthropics", "claude-plugins-official", None, "plugins/xl")
 OFFICIAL_CODEX = RepoRef("openai", "plugins", None, "plugins/xl")
 
@@ -348,7 +350,8 @@ class OfficialPluginTest(_Base):
     def test_official_plugin_native_install(self):
         qid = self.make_q(verdict="official", official=True, repo=OFFICIAL_CLAUDE)
         res = self.install(qid, [CLAUDE])
-        self.assertEqual(self.runner.calls, [["claude", "plugin", "install", "xl@claude-plugins-official"]])
+        self.assertEqual(self.runner.calls, [LIST_C_OFFICIAL, ADD_C_OFFICIAL,
+                                             ["claude", "plugin", "install", "xl@claude-plugins-official"]])
         self.assertFalse(self.mkt.exists())  # no local copy, no manifest
         [item] = res["installed"]
         self.assertEqual((item["plugin"], item["marketplace"]), ("xl@claude-plugins-official", "claude-plugins-official"))
@@ -368,7 +371,8 @@ class OfficialPluginTest(_Base):
     def test_install_official_plugin_without_cli(self):
         res = install_official_plugin("claude", "xl", "claude-plugins-official", runner=FakeRunner())
         self.assertEqual(res["installed"], [])
-        self.assertEqual([m["posix"] for m in res["manual_commands"]], ["claude plugin install xl@claude-plugins-official"])
+        self.assertEqual([m["argv"] for m in res["manual_commands"]],
+                         [ADD_C_OFFICIAL, ["claude", "plugin", "install", "xl@claude-plugins-official"]])
 
     def test_install_official_plugin_refuses_other_marketplaces(self):
         runner = FakeRunner(found=BOTH_CLIS)
@@ -382,7 +386,8 @@ class OfficialPluginTest(_Base):
     def test_app_without_an_official_marketplace_gets_the_checked_copy(self):
         qid = self.make_q(verdict="official", official=True, repo=OFFICIAL_CLAUDE)
         res = self.install(qid, [CLAUDE, CODEX])
-        self.assertEqual(self.runner.calls, [["claude", "plugin", "install", "xl@claude-plugins-official"],
+        self.assertEqual(self.runner.calls, [LIST_C_OFFICIAL, ADD_C_OFFICIAL,
+                                             ["claude", "plugin", "install", "xl@claude-plugins-official"],
                                              LIST_X, ["codex", "plugin", "marketplace", "add", str(self.mkt)],
                                              x_add()])
         self.assertEqual(tree_hash(self.dest), quarantine.load_meta(qid).tree_hash)
@@ -395,6 +400,59 @@ class OfficialPluginTest(_Base):
         qid = self.make_q(verdict="official", official=True, repo=OFFICIAL_CODEX)
         self.install(qid, [CODEX])
         self.assertEqual(self.runner.calls, [["codex", "plugin", "add", "xl@openai-curated"]])
+
+    # The 3-PC test: `claude plugin install small-business@knowledge-work-plugins` fails until that official
+    # marketplace is added. The listing is read first: absent, it is added from its official repository;
+    # listed from another place, nothing is installed (that plugin would not be the official one).
+    KW = ["claude", "plugin", "install", "xl@knowledge-work-plugins"]
+    KW_ADD = ["claude", "plugin", "marketplace", "add", "anthropics/knowledge-work-plugins"]
+    LIST = ["claude", "plugin", "marketplace", "list"]
+    TEXT = ("Configured marketplaces:\n\n  \N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT} "
+            "claude-plugins-official\n    Source: GitHub (anthropics/claude-plugins-official)\n\n"
+            "  \N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT} knowledge-work-plugins\n"
+            "    Source: GitHub (%s)\n")
+
+    def official(self, listing):
+        runner = FakeRunner(found=BOTH_CLIS, results={tuple(self.LIST): (0, listing, "")})
+        return install_official_plugin("claude", "xl", "knowledge-work-plugins", runner=runner), runner
+
+    def test_an_official_marketplace_not_added_yet_is_added_from_its_official_repository(self):
+        listing = self.TEXT.split("\n\n  \N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT} knowledge")[0]
+        res, runner = self.official(listing)
+        self.assertEqual(runner.calls, [self.LIST, self.KW_ADD, self.KW])
+        self.assertEqual([i["plugin"] for i in res["installed"]], ["xl@knowledge-work-plugins"])
+
+    def test_an_official_marketplace_already_added_from_its_repository_is_used(self):
+        for listing in (self.TEXT % "anthropics/knowledge-work-plugins", json.dumps([
+                {"name": "knowledge-work-plugins", "source": "github", "repo": "anthropics/knowledge-work-plugins"}])):
+            with self.subTest(listing=listing[:30]):
+                res, runner = self.official(listing)
+                self.assertEqual(runner.calls, [self.LIST, self.KW])
+                self.assertEqual(len(res["installed"]), 1)
+
+    def test_an_official_name_added_from_elsewhere_installs_nothing(self):
+        for listing in (self.TEXT % "someone/knowledge-work-plugins", json.dumps([
+                {"name": "knowledge-work-plugins", "source": "github", "repo": "someone/kwp"}])):
+            with self.subTest(listing=listing[:30]):
+                res, runner = self.official(listing)
+                self.assertEqual(runner.calls, [self.LIST])
+                self.assertEqual((res["installed"], res["manual_commands"]), ([], []))
+                [error] = res["errors"]
+                self.assertEqual(error["reason"], "marketplace_conflict")
+                self.assertIn("anthropics/knowledge-work-plugins", error["message"])
+
+    def test_an_unreadable_listing_gives_both_commands(self):
+        for code, listing in ((0, "knowledge-work-plugins: ???"), (1, "")):
+            with self.subTest(code=code):
+                runner = FakeRunner(found=BOTH_CLIS, results={tuple(self.LIST): (code, listing, "boom")})
+                res = install_official_plugin("claude", "xl", "knowledge-work-plugins", runner=runner)
+                self.assertEqual(runner.calls, [self.LIST])
+                self.assertEqual([m["argv"] for m in res["manual_commands"]], [self.KW_ADD, self.KW])
+                self.assertIn("note", res["manual_commands"][0])
+
+    def test_without_the_cli_the_user_gets_the_marketplace_step_first(self):
+        res = install_official_plugin("claude", "xl", "knowledge-work-plugins", runner=FakeRunner())
+        self.assertEqual([m["argv"] for m in res["manual_commands"]], [self.KW_ADD, self.KW])
 
     def test_official_repo_name_alone_is_not_official(self):
         qid = self.make_q(verdict="green", official=False, repo=OFFICIAL_CLAUDE)  # e.g. a fork's commit
@@ -586,9 +644,12 @@ class SafetyTest(_Base):
 
     def test_scan_required(self):
         self.refused("scan_required", self.install, self.make_q(scanned=False))
-        self.refused("scan_required", self.install, self.make_q(official=True, verdict="official",
-                                                                 repo=OFFICIAL_CLAUDE, scanned=False))
         self.assertEqual(self.runner.calls, [])
+
+    def test_an_official_plugin_installs_without_a_scan(self):
+        self.install(self.make_q(official=True, verdict="official", repo=OFFICIAL_CLAUDE, scanned=False), [CLAUDE])
+        self.assertEqual(self.runner.calls[-1], ["claude", "plugin", "install", "xl@claude-plugins-official"])
+        self.assertEqual(self.L.get("xl").verdict, "official")
 
     def test_hash_mismatch(self):
         qid = self.make_q()
@@ -731,6 +792,37 @@ class RunnerTest(unittest.TestCase):
         self._td = tempfile.TemporaryDirectory()
         self.addCleanup(self._td.cleanup)
         self.tmp = Path(self._td.name)
+
+    # The 3-PC test: Claude Code came inside the Claude desktop app on macOS, not on PATH, so every
+    # install ended in commands for the user. Its own copy is found when PATH has none.
+    def bundled(self, *parts):
+        exe = self.tmp.joinpath("Library", "Application Support", "Claude", *parts, "claude.app", "Contents",
+                                "MacOS", "claude")
+        exe.parent.mkdir(parents=True)
+        exe.write_text("#!/bin/sh\n", encoding="ascii")
+        os.chmod(exe, 0o755)
+        return str(exe)
+
+    def test_the_newest_claude_of_the_desktop_app_is_found(self):
+        self.bundled("claude-code", "2.1.9", "aaa")
+        newest = self.bundled("claude-code", "2.1.335", "bbb")
+        self.bundled("claude-code-fixed", "a")
+        self.assertEqual(procrun.app_bundled_claude(self.tmp), newest)
+
+    def test_the_fixed_copy_is_the_fallback(self):
+        fixed = self.bundled("claude-code-fixed", "a")
+        self.assertEqual(procrun.app_bundled_claude(self.tmp), fixed)
+        self.assertIsNone(procrun.app_bundled_claude(self.tmp / "nobody"))
+
+    def test_the_app_copy_is_looked_for_only_on_macos_only_for_claude_and_only_after_path(self):
+        newest = self.bundled("claude-code", "2.1.335", "bbb")
+        with mock.patch.dict(os.environ, {"PATH": str(self.tmp / "empty")}), \
+                mock.patch.object(procrun.Path, "home", lambda: self.tmp):
+            with mock.patch.object(procrun.sys, "platform", "darwin"):
+                self.assertEqual(procrun.find_program("claude"), newest)
+                self.assertIsNone(procrun.find_program("codex"))
+            with mock.patch.object(procrun.sys, "platform", "win32"):
+                self.assertIsNone(procrun.find_program("claude"))
 
     def test_timeout_is_about_two_minutes_and_reported(self):
         self.assertEqual(Runner.timeout, 120)
@@ -1255,6 +1347,37 @@ class DispatchTest(_Base):
         uninstall("xl", runner=runner, ledger=self.L)
         self.assertEqual(runner.calls[0][:3], ["claude", "plugin", "uninstall"])
 
+    # The 3-PC test: a skill folder that also carries a plugin manifest (and nothing a plugin loads)
+    # installed into Codex as a plugin with no skill in it. It is installed as the skill it is.
+    BARE = {".claude-plugin/plugin.json": '{"name": "xl", "version": "1.0.0", "description": "d"}',
+            "SKILL.md": "---\nname: xl\ndescription: d\n---\n", "references/a.md": "notes"}
+
+    def test_a_plugin_that_is_one_skill_at_its_root_is_installed_as_that_skill(self):
+        runner = FakeRunner(found=BOTH_CLIS)
+        res = install(self.make_q(dict(self.BARE)), [CLAUDE, CODEX], replace=False, override_red=None,
+                      runner=runner, ledger=self.L)
+        self.assertEqual(runner.calls, [])
+        self.assertTrue((self.home / ".claude/skills/xl/SKILL.md").exists())
+        self.assertTrue((self.home / ".agents/skills/xl/references/a.md").exists())
+        self.assertEqual(self.L.get("xl").kind, "skill")
+        self.assertTrue(res["installed_as_skill"])
+
+    def test_a_plugin_with_anything_a_plugin_loads_stays_a_plugin(self):
+        extras = {"skills/a/SKILL.md": "---\nname: a\ndescription: d\n---\n", "commands/c.md": "c",
+                  "hooks/hooks.json": "{}", ".mcp.json": "{}", "bin/tool": "x", "agents/a.md": "a"}
+        for rel, text in extras.items():
+            with self.subTest(rel=rel):
+                runner = FakeRunner(found=BOTH_CLIS)
+                files = dict(self.BARE, **{rel: text})
+                install(self.make_q(files), [CLAUDE], replace=True, override_red=None, runner=runner, ledger=self.L)
+                self.assertEqual(runner.calls[-1], c_install())
+        for manifest in ('{"name": "xl", "hooks": {}}', '{"name": "xl", "mcpServers": {}}', '{"name": "xl", "x": 1}'):
+            with self.subTest(manifest=manifest):
+                runner = FakeRunner(found=BOTH_CLIS)
+                files = dict(self.BARE, **{".claude-plugin/plugin.json": manifest})
+                install(self.make_q(files), [CLAUDE], replace=True, override_red=None, runner=runner, ledger=self.L)
+                self.assertEqual(runner.calls[-1], c_install())
+
     def test_marketplace_and_unknown_kinds(self):
         mq = self.make_q({".claude-plugin/marketplace.json": '{"name": "m", "plugins": []}'}, kind="marketplace")
         err = self.refused("pick_a_plugin", install, mq, [CLAUDE], replace=False, override_red=None,
@@ -1274,6 +1397,43 @@ class CliTest(_Base):
         cli = load_cli()
         with mock.patch.object(cli, "_runner", lambda: runner):
             return run_cli_inproc(cli, list(argv))
+
+    # The 3-PC test: the user ran the given commands, and `list` still said manual_pending. The apps'
+    # own records (files, read only; no program is started) settle it.
+    def app_records(self, claude=None, codex=None):
+        if claude is not None:
+            path = self.home / ".claude/plugins/installed_plugins.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"version": 2, "plugins": claude}), encoding="utf-8")
+        if codex is not None:
+            path = self.home / ".codex/config.toml"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(codex, encoding="utf-8")
+
+    def statuses_listed(self):
+        code, out = self.cli(FakeRunner(), "list")
+        self.assertEqual(code, 0, out)
+        return [(t["app"], t["status"]) for t in out["entries"][0]["targets"]]
+
+    def test_list_confirms_a_plugin_the_user_installed_with_the_given_commands(self):
+        self.install(self.make_q(), [CLAUDE, CODEX], runner=FakeRunner())
+        self.assertEqual(self.statuses_listed(), [("claude", "manual_pending"), ("codex", "manual_pending")])
+        self.app_records(claude={"xl@ultimateaiskill-local": [{"scope": "user", "version": "1"}]},
+                         codex='model = "x"\n\n[plugins."xl@ultimateaiskill-local"]\nenabled = true\n')
+        self.assertEqual(self.statuses_listed(), [("claude", "installed"), ("codex", "installed")])
+        self.assertEqual(self.statuses(), {("claude", "user"): "installed", ("codex", "user"): "installed"})
+
+    def test_list_confirms_nothing_another_record_shows(self):
+        self.install(self.make_q(), [CLAUDE, CODEX], runner=FakeRunner())
+        self.app_records(claude={"xl@other": [{"scope": "user"}], "xl@ultimateaiskill-local": [{"scope": "project"}],
+                                 "yl@ultimateaiskill-local": [{"scope": "user"}]},
+                         codex='# [plugins."xl@ultimateaiskill-local"]\n[plugins."xl@ultimateaiskill-local2"]\n')
+        self.assertEqual(self.statuses_listed(), [("claude", "manual_pending"), ("codex", "manual_pending")])
+        for broken in ("{", "[]", '{"plugins": []}', "x" * 3_000_000):
+            with self.subTest(broken=broken[:10]):
+                path = self.home / ".claude/plugins/installed_plugins.json"
+                path.write_text(broken, encoding="utf-8")
+                self.assertEqual(self.statuses_listed()[0], ("claude", "manual_pending"))
 
     def test_plugin_install_with_app_errors_keeps_the_quarantine(self):
         # neither app's program is here: the copy is in the local marketplace, but the install can be run again

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from .. import about, popularity
 from ..explain import MAX_WHY, WARNINGS, clean_categories, plain, warning
-from ..http import RateLimited
+from ..http import HttpError, RateLimited
 from ..models import Candidate, RepoRef
 from ..official import is_official_repo, load_official
 from . import matching
@@ -230,8 +230,33 @@ def _warning(code: str, message: str, **extra) -> dict:
 
 
 def _describe(e: Exception) -> str:
+    """The error's type and HTTP status; a request that got no answer also says why (a certificate check, a
+    name lookup, a timeout). Only Http's own text is quoted, never a stranger's: other errors give their type."""
     status = getattr(e, "status", None)
-    return type(e).__name__ + (" (HTTP %d)" % status if isinstance(status, int) else "")
+    if isinstance(status, int):
+        return type(e).__name__ + " (HTTP %d)" % status
+    if not isinstance(e, HttpError):
+        return type(e).__name__
+    reason = str(e).replace("<urlopen error", " ").replace("<", " ").replace(">", " ")
+    reason = clean_text(reason, MAX_REASON)
+    return type(e).__name__ + (": " + reason if reason else "")
+
+
+MAX_REASON = 160
+NO_SOURCE_CAUSES = ("tls", "network", "other")
+
+
+def failure_cause(warnings) -> str:
+    """Why no source answered, from the ``source_failed`` warnings: ``tls`` (this Python could not check the
+    sites' certificates), ``network`` (no answer at all: no network, a sandbox without network, a proxy)
+    or ``other`` (the sources answered with errors)."""
+    texts = [w.get("message", "").lower() for w in warnings if isinstance(w, dict) and w.get("code") == "source_failed"
+             and isinstance(w.get("message"), str)]
+    if any("certificate" in t or "ssl:" in t for t in texts):
+        return "tls"
+    if any("request failed" in t for t in texts):
+        return "network"
+    return "other"
 
 
 def _distinct_queries(queries) -> list[str]:

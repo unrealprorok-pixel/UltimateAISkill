@@ -269,8 +269,16 @@ class InstallSkillTest(_Base):
     def test_scan_required(self):
         qid = self.make_q(scanned=False)
         self.refused("scan_required", self.install, qid)
+
+    def test_an_official_copy_installs_without_a_scan(self):
+        # the 3-PC test: an official source is not scanned (scan only says "skipped"), so install does not
+        # ask for one; the copy must still be the fetched one
         qid = self.make_q(official=True, verdict="official", scanned=False)
-        self.refused("scan_required", self.install, qid)
+        self.install(qid, [CLAUDE])
+        self.assertEqual(self.L.get("xl").verdict, "official")
+        qid = self.make_q(official=True, verdict="official", scanned=False)
+        (quarantine.files_dir(qid) / "SKILL.md").write_text(skill_md(body="changed"), encoding="utf-8")
+        self.refused("hash_mismatch", self.install, qid, replace=True)
 
     def test_stale_scan_requires_new_scan(self):
         qid = self.make_q()
@@ -806,6 +814,24 @@ class DetectAppsTest(_Base):
         self.assertEqual(out["second_opinion"], {"skill-scanner": None, "skillspector": "/opt/skillspector"})
         self.assertEqual(runner.calls, [])  # doctor only looks programs up, it runs nothing
         self.assertIn("skill-scanner", runner.which_calls)
+
+    def test_doctor_says_where_a_github_token_would_come_from_never_the_token(self):
+        # the 3-PC test: the advice to sign in came after the limit cut a search short; doctor tells the
+        # agent first. Nothing is run for it: the GitHub CLI is only looked up.
+        from uaslib import http as uhttp
+        cli = load_cli()
+        cases = (({"GITHUB_TOKEN": "SECRET-1"}, None, "env"), ({"GH_TOKEN": "SECRET-2"}, None, "env"),
+                 ({}, "/usr/bin/gh", "gh"), ({}, None, "none"))
+        for env, gh, expected in cases:
+            with self.subTest(expected=expected, env=sorted(env)):
+                clean = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_TOKEN")}
+                with mock.patch.dict(os.environ, dict(clean, **env), clear=True), \
+                        mock.patch.object(uhttp, "_gh_program", lambda: gh), \
+                        mock.patch.object(uhttp.subprocess, "run", side_effect=AssertionError("ran")), \
+                        mock.patch.object(cli, "_runner", lambda: FakeRunner()):
+                    code, out = run_cli_inproc(cli, ["doctor"])
+                self.assertEqual((code, out["github_token"]), (0, expected))
+                self.assertNotIn("SECRET", json.dumps(out))
 
 
 class IncompleteUndoTest(_Base):

@@ -16,8 +16,10 @@
   On POSIX the program leads a new session and its whole process group is killed.
 """
 import os
+import re
 import signal
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -83,7 +85,40 @@ def find_program(name) -> "str | None":
         for n in names:
             if _runnable(folder / n):
                 return str(folder / n)
+    if name == "claude" and sys.platform == "darwin":  # after PATH: the desktop app's own copy
+        return app_bundled_claude(Path.home())
     return None
+
+
+_VERSION = re.compile(r"\d+(?:\.\d+)*")
+_APP_CLI = ("claude.app", "Contents", "MacOS", "claude")
+
+
+def app_bundled_claude(home) -> "str | None":
+    """Claude Code inside the Claude desktop app on macOS (the 3-PC test: not on PATH, so every install
+    ended in commands for the user): the newest ``claude-code/<version>/<build>/claude.app/Contents/MacOS/
+    claude`` under ``~/Library/Application Support/Claude``, else a ``claude-code-fixed/<build>/`` one. Only
+    folder names are read; nothing is started here."""
+    base = Path(home) / "Library" / "Application Support" / "Claude"
+    found = []
+    try:
+        versions = [d for d in (base / "claude-code").iterdir() if d.is_dir() and _VERSION.fullmatch(d.name)]
+    except OSError:
+        versions = []
+    for d in sorted(versions, key=lambda d: tuple(int(x) for x in d.name.split(".")), reverse=True):
+        found += _builds(d)
+        if found:
+            return found[0]
+    found = _builds(base / "claude-code-fixed")
+    return found[0] if found else None
+
+
+def _builds(folder: Path) -> list:
+    try:
+        builds = sorted(d for d in folder.iterdir() if d.is_dir())
+    except OSError:
+        return []
+    return [str(d.joinpath(*_APP_CLI)) for d in builds if _runnable(d.joinpath(*_APP_CLI))]
 
 
 # ---- Windows: a job object for the whole process tree ---------------------------------------------

@@ -128,7 +128,11 @@ def checked_quarantine(qid: str, kind: str = "skill"):
     if meta.kind != kind:
         raise InstallError("not_a_%s" % kind, "This quarantine holds a %s, not a %s" % (meta.kind, kind))
     if not isinstance(meta.scan, dict) or "verdict" not in meta.scan:
-        raise InstallError("scan_required", "Run scan on this quarantine first: only a scanned copy is installed")
+        if not meta.official:
+            raise InstallError("scan_required", "Run scan on this quarantine first: only a scanned copy is installed")
+        # an official source is not checked (spec 7.3: scan only says "skipped"), so it needs no scan: its
+        # verdict is official, and the agent's raise still applies (stored_verdict); the hash is checked below
+        meta.scan = {"verdict": Verdict.OFFICIAL.value}
     fdir = quarantine.files_dir(qid)
     try:
         plain = fdir.is_dir() and plain_tree(fdir)
@@ -200,6 +204,40 @@ def _manifest(path: Path):
         return None if len(raw) > _MAX_MANIFEST else json.loads(raw.decode("utf-8-sig"))
     except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return None
+
+
+# What a plugin loads besides its manifest (Claude Code, Codex): a folder with one of these is a plugin.
+_PLUGIN_PARTS = ("skills", "commands", "agents", "hooks", "output-styles", "bin", "monitors", ".mcp.json",
+                 ".lsp.json", ".app.json", "hooks.json", "settings.json")
+# Manifest keys that only describe a plugin; any other key may load something.
+_DESCRIPTIVE = frozenset({"$schema", "name", "version", "description", "author", "homepage", "repository",
+                          "license", "keywords", "displayName", "category", "tags"})
+
+
+def one_skill_plugin(fdir: Path) -> bool:
+    """A skill folder that also carries a plugin manifest and nothing a plugin loads: its own SKILL.md at the
+    root, no component folder or file, manifests that only describe it. Neither app reads a skill at a
+    plugin's root (the 3-PC test: Codex listed the plugin with no skill in it), so it is installed as the
+    skill it is; the scan that judged it saw these same files."""
+    try:
+        if not (fdir / "SKILL.md").is_file():
+            return False
+        names = {c.name.lower() for c in fdir.iterdir()}  # a case-insensitive disk reads Skills/ as skills/
+    except OSError:
+        return False
+    if any(p in names for p in _PLUGIN_PARTS):
+        return False
+    found = False
+    for rel in _PLUGIN_MANIFESTS:
+        if not (fdir / rel).is_file():
+            continue
+        data = _manifest(fdir / rel)
+        if rel == "plugin.json" and not (isinstance(data, dict) and "agent-plugins" in str(data.get("$schema", ""))):
+            continue
+        if not isinstance(data, dict) or not set(data) <= _DESCRIPTIVE:
+            return False
+        found = True
+    return found
 
 
 def plugin_name(fdir: Path) -> str:

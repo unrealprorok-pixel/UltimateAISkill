@@ -1,9 +1,11 @@
+import http.client
 import json
 import os
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -660,3 +662,118 @@ class FakeHttpTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SystemCertificatesTest(unittest.TestCase):
+    """macOS test (2026-12-08): Python from python.org has no certificates of its own until "Install
+    Certificates.command" runs, so every source failed with CERTIFICATE_VERIFY_FAILED. The system's own bundle
+    is used then; a Python that has certificates keeps them."""
+
+    @staticmethod
+    def paths(cafile=None, capath=None):
+        return mock.Mock(cafile=cafile, capath=capath)
+
+    def test_a_mac_python_without_certificates_uses_the_system_bundle(self):
+        got = uhttp.system_ca_file("darwin", self.paths(), lambda p: p == "/etc/ssl/cert.pem", lambda p: [])
+        self.assertEqual(got, "/etc/ssl/cert.pem")
+
+    def test_a_python_with_its_own_certificate_file_keeps_it(self):
+        got = uhttp.system_ca_file("darwin", self.paths(cafile="/opt/homebrew/etc/openssl@3/cert.pem"),
+                                   lambda p: True, lambda p: [])
+        self.assertIsNone(got)
+
+    def test_a_certificate_folder_with_files_is_enough(self):
+        got = uhttp.system_ca_file("linux", self.paths(capath="/usr/lib/ssl/certs"), lambda p: True,
+                                   lambda p: ["ca.pem"])
+        self.assertIsNone(got)
+
+    def test_linux_without_certificates_uses_the_first_bundle_there_is(self):
+        bundle = "/etc/ssl/certs/ca-certificates.crt"
+        got = uhttp.system_ca_file("linux", self.paths(capath="/usr/lib/ssl/certs"), lambda p: p == bundle,
+                                   lambda p: [])
+        self.assertEqual(got, bundle)
+
+    def test_windows_uses_its_own_certificate_store(self):
+        self.assertIsNone(uhttp.system_ca_file("win32", self.paths(), lambda p: True, lambda p: []))
+
+    def test_no_bundle_on_the_system_changes_nothing(self):
+        self.assertIsNone(uhttp.system_ca_file("darwin", self.paths(), lambda p: False, lambda p: []))
+
+    def test_the_openers_check_certificates_with_that_context(self):
+        with mock.patch.object(uhttp, "system_ca_file", return_value=None):
+            h = Http(cache_dir=None, user_agent="t", github_token=None, min_interval={})
+        for opener in (h._opener, h._opener_no_redirect):
+            handlers = [x for x in opener.handlers if isinstance(x, urllib.request.HTTPSHandler)]
+            self.assertEqual(len(handlers), 1)
+            ctx = handlers[0]._context
+            self.assertIsNotNone(ctx)
+            self.assertTrue(ctx.check_hostname)
+
+
+class _OkResp:
+    status, headers = 200, {}
+
+    def read(self, n=-1):
+        return b"ok"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class TransientRetryTest(unittest.TestCase):
+    """The 3-PC test: one "Connection reset by peer" from api.github.com ended a fetch that a second try
+    finished. A dropped connection is asked once more, after a pause; nothing else is."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.slept = []
+        self.http = Http(cache_dir=None, user_agent="UltimateAISkill/0.1.0 (+x)", github_token=None,
+                         min_interval={}, sleep=self.slept.append)
+
+    def get(self, *failures):
+        answers = list(failures) + [_OkResp()]
+        calls = []
+
+        def open_(*a, **k):
+            calls.append(a)
+            answer = answers.pop(0)
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+        with mock.patch.object(self.http._opener, "open", side_effect=open_):
+            try:
+                return self.http.get_bytes("https://api.github.com/x", use_cache=False), len(calls)
+            except HttpError as e:
+                return e, len(calls)
+
+    def test_a_dropped_connection_is_asked_once_more(self):
+        for failure in (ConnectionResetError(54, "Connection reset by peer"),
+                        urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer")),
+                        http.client.RemoteDisconnected("Remote end closed connection without response"),
+                        ConnectionAbortedError(10053, "aborted")):
+            with self.subTest(failure=type(failure).__name__):
+                self.slept.clear()
+                self.assertEqual(self.get(failure), (b"ok", 2))
+                self.assertEqual(len(self.slept), 1)
+                self.assertGreater(self.slept[0], 0)
+
+    def test_only_once(self):
+        reset = ConnectionResetError(54, "Connection reset by peer")
+        got, calls = self.get(reset, reset)
+        self.assertIsInstance(got, HttpError)
+        self.assertEqual(calls, 2)
+
+    def test_other_failures_are_not_asked_again(self):
+        import ssl
+        for failure in (urllib.error.URLError(ssl.SSLCertVerificationError("certificate verify failed")),
+                        urllib.error.URLError(OSError(11001, "getaddrinfo failed")), TimeoutError("timed out"),
+                        urllib.error.URLError(PermissionError(10013, "forbidden by its access permissions"))):
+            with self.subTest(failure=repr(failure)[:40]):
+                got, calls = self.get(failure)
+                self.assertIsInstance(got, HttpError)
+                self.assertEqual(calls, 1)

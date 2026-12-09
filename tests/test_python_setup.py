@@ -11,6 +11,10 @@ WINGET = ("winget install --exact --id Python.Python.3.14 --source winget --scop
 RU = ("«Чтобы проверять скиллы, UltimateAISkill нужен Python — бесплатная программа, на которой написан наш "
       "проверщик. Без неё я не смогу проверить ни один скилл и ничего не установлю, кроме официальных плагинов. "
       "Python ставится один раз, одной командой, из официального источника: {source}. Поставить?»")
+MAC_PKG = ("`curl -fsSL --proto '=https' -o \"$HOME/Downloads/python-<v>-macos11.pkg\" "
+           "'https://www.python.org/ftp/python/<v>/python-<v>-macos11.pkg' && pkgutil --check-signature "
+           "\"$HOME/Downloads/python-<v>-macos11.pkg\" | grep -q 'Developer ID Installer: Python Software Foundation' "
+           "&& echo SIGNED_BY_PSF`")
 EN = ('"To check skills, UltimateAISkill needs Python, a free program our checker is written in. Without it I '
       'cannot check any skill or install anything except official plugins. Python is installed once, with one '
       'command, from an official source: {source}. Shall I install it?"')
@@ -40,9 +44,28 @@ class PythonSetupTest(unittest.TestCase):
         self.assertIn("Run nothing until the user clearly says yes", self.text)
 
     def test_no_download_and_run_commands(self):
-        low = self.text.lower()
+        low = self.text.lower().replace(MAC_PKG.lower(), "")  # the one download, checked by its signature
         for word in ("curl", "wget", "iwr", "invoke-webrequest", "| sh", "| bash", "iex"):
             self.assertIsNone(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(word), low), word)
+
+    def test_a_mac_without_homebrew_gets_python_orgs_signed_installer_in_one_command(self):
+        # owner decision 2026-12-08: on a Mac without Homebrew, after one yes, the python.org installer is
+        # downloaded, opened only when Apple's signature check names the PSF, and the user clicks through it
+        self.assertEqual(self.text.count(MAC_PKG), 1)
+        for words in ("exactly `3.14.` followed by digits", "python.org/downloads/macos/", "When it prints "
+                      "`SIGNED_BY_PSF`", "they type their password there, never in the chat",
+                      "You never open or run it yourself", "must not be opened"):
+            self.assertIn(words, self.text)
+
+    def test_one_question_only(self):
+        for words in ("That one yes covers the whole install: ask nothing more about it",
+                      "Ask more than the one question of step 2."):
+            self.assertIn(words, self.text)
+
+    def test_a_python_the_finder_finds_is_never_installed_again(self):
+        when = self.text.split("## 2.", 1)[0]
+        for words in ("the one that comes with Codex", "Whatever it prints as `FOUND` is used: offer no install"):
+            self.assertIn(words, when)
 
     def test_store_stub_is_named(self):
         for words in ("9009", "Microsoft Store", "Never run `python` with no arguments"):

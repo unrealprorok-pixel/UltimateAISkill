@@ -891,6 +891,47 @@ class CliSearchTest(unittest.TestCase):
         code, out = self.search("excel", "--limit", "0")
         self.assertEqual((code, out["error"]["code"]), (1, "usage"))
 
+    TLS = "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate"
+
+    def search_down(self, reason, *argv):
+        """Every request fails the way the network fails (python.org's macOS Python without certificates,
+        a sandbox without network): the agent must hear it, not see an empty list."""
+        return run_cli_inproc(self.cli, ["search", *argv], gh=GitHub(DownHttp(reason)))
+
+    def test_no_source_answering_is_an_error_not_an_empty_list(self):
+        code, out = self.search_down(self.TLS, "excel")
+        self.assertEqual((code, out["ok"]), (1, False), out)
+        error = out["error"]
+        self.assertEqual((error["code"], error["cause"]), ("no_source_answered", "tls"))
+        self.assertIn("certificate", error["message"].lower())
+        self.assertTrue({"github", "aitmpl", "skills_sh_sitemap"} <= set(error["missing_sources"]), error)
+
+    def test_a_network_failure_names_the_network(self):
+        code, out = self.search_down("[Errno 11001] getaddrinfo failed", "excel")
+        self.assertEqual((code, out["error"]["code"], out["error"]["cause"]), (1, "no_source_answered", "network"))
+        self.assertIn("network", out["error"]["message"].lower())
+
+    def test_a_category_search_with_no_source_answering_is_an_error_too(self):
+        code, out = self.search_down(self.TLS, "--category", "video.shorts")
+        self.assertEqual((code, out["error"]["code"], out["error"]["cause"]), (1, "no_source_answered", "tls"))
+
+    def test_a_failed_source_says_why_in_its_warning(self):
+        code, out = self.search_down(self.TLS, "excel")
+        github = [w for w in out["error"]["warnings"] if w.get("source") == "github"]
+        self.assertEqual(len(github), 1, out)
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", github[0]["message"])
+        self.assertLessEqual(len(github[0]["message"]), 300)
+
+
+class DownHttp(FakeHttp):
+    def __init__(self, reason):
+        super().__init__({})
+        self.reason = reason
+
+    def get_bytes(self, url, **kw):
+        self.requests.append(url)
+        raise HttpError("request failed: <urlopen error %s>" % self.reason, None, url)
+
 
 if __name__ == "__main__":
     unittest.main()

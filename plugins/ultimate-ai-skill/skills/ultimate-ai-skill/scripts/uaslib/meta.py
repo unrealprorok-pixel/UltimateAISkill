@@ -817,6 +817,31 @@ def _plugin_ref(target, official_list) -> dict:
     return out
 
 
+def _official_folder(gh, ref, sha, default_branch: str, lst) -> dict:
+    """Where an official skill that a catalog names by its name alone (skills.sh: owner/repo/name) really is,
+    and the official plugin it is part of (the 3-PC test: meta gave back the bare name, so neither the folder
+    to fetch nor the plugin to install was known). A name that is not in the repository any more (a stale
+    catalog entry) raises not_found. Only the file list is read, never a file of the skill but its name."""
+    sha = sha or gh.resolve_ref(ref.owner, ref.repo, ref.ref, default_branch=default_branch)
+    try:
+        entries = gh.tree(ref.owner, ref.repo, sha)
+    except TreeTruncated:
+        return {"sha": sha}
+    sub = locate_subpath(entries, ref.subpath, skill_name_reader(gh, ref.owner, ref.repo, sha, entries))
+    found = {"sha": sha, "subpath": sub}
+    blobs = {e.path for e in entries if e.type == "blob"}
+    parts = sub.split("/")
+    for i in range(len(parts) - 1, 0, -1):  # the plugin's folder holds the skill's folder
+        folder = "/".join(parts[:i])
+        if folder + "/.claude-plugin/plugin.json" in blobs:
+            market = next((m for m in sorted(lst.marketplaces.get("claude", ()))
+                           if official_marketplace_repo(m, lst) == ref.full.lower()), None)
+            if market is not None:
+                found["plugin"] = {"folder": folder, "marketplace": market}
+            break
+    return found
+
+
 def quick_check(target, gh, *, official_list=None, popular=None, official_marketplace_index=None,
                 now: datetime | None = None, third_party_http=None, settle_proven: bool = True) -> dict:
     """The quick check of a GitHub target or a plugin reference, with the fields of the CLI table.
@@ -855,6 +880,9 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
             official = False
     if official:
         out["target"]["sha"] = sha
+        # meta of a skill a catalog names (no branch, a name, not a folder path): where it really is
+        if settle_proven and ref.ref is None and ref.subpath and "/" not in ref.subpath:
+            out["target"].update(_official_folder(gh, ref, sha, info.default_branch, lst))
         out.update(official=True, mark="official", proven=True,
                    reason="Official source %s: not checked by design" % info.full_name)
         return out
@@ -891,10 +919,13 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         findings += _file_findings(entries, sub, files, kind) + found
     if third_party_http is not None:
         from .search.providers_extra import skill_names_from_paths
-        paths = [e.path for e in entries if e.type == "blob"] if entries is not None else []
+        # a skill in a folder is asked about alone (with the skills inside its folder), never with its
+        # neighbours: their ratings are not its own (the 3-PC test); a whole repository, by all its skills
+        prefix = sub + "/" if sub else ""
+        paths = [e.path[len(prefix):] for e in entries or () if e.type == "blob" and e.path.startswith(prefix)]
         warnings: list = []
-        findings += third_party_lookup(third_party_http, ref.full, skill_names_from_paths(paths, sub or asked, ref.repo),
-                                       warnings)
+        names = skill_names_from_paths(paths, sub or asked, "" if sub else ref.repo)
+        findings += third_party_lookup(third_party_http, ref.full, names, warnings)
         if warnings:
             out["warnings"] = warnings
     out["target"].update(sha=sha, subpath=sub)

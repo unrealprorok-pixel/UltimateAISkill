@@ -26,9 +26,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import quarantine
 from .install_checks import (check_ours, check_parents, check_source, checked_quarantine, hash_or_none,
-                             named_exactly, quarantine_meta, real_dest, red_override, skill_name, stored_verdict,
-                             unsafe)
+                             named_exactly, one_skill_plugin, quarantine_meta, real_dest, red_override, skill_name,
+                             stored_verdict, unsafe)
 from .ledger import (APP_DIRS, InstallError, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove,  # noqa: F401
                      skills_dir, valid_name)
 from .models import Verdict
@@ -262,8 +263,9 @@ def _left_behind(step: _Step, trash) -> list:
 
 @holding_lock  # issue #21: parallel runs never interleave between reading and writing the ledger
 def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str | None",
-                  ledger: Ledger) -> dict:
-    meta, fdir, thash = checked_quarantine(qid)
+                  ledger: Ledger, kind: str = "skill") -> dict:
+    """``kind``: what the quarantine holds; "plugin" only for one that is a skill (``one_skill_plugin``)."""
+    meta, fdir, thash = checked_quarantine(qid, kind)
     verdict = stored_verdict(meta)
     reason = red_override(verdict, override_red)
     name = skill_name(fdir)
@@ -383,6 +385,11 @@ def install(qid: str, targets: list, *, replace: bool, override_red: "str | None
     kind = quarantine_meta(qid).kind
     if kind == "skill":
         return install_skill(qid, targets, replace=replace, override_red=override_red, ledger=ledger)
+    if kind == "plugin" and one_skill_plugin(quarantine.files_dir(qid)):  # a skill with a plugin manifest
+        result = install_skill(qid, targets, replace=replace, override_red=override_red, ledger=ledger,
+                               kind="plugin")
+        result["installed_as_skill"] = True
+        return result
     if kind == "plugin":
         from .plugin_installer import install_plugin  # it builds on this module
         return install_plugin(qid, targets, replace=replace, override_red=override_red, runner=runner,

@@ -7,6 +7,17 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+if sys.version_info < (3, 10):  # uaslib needs 3.10: say so in JSON before importing it (no traceback)
+    import json
+
+    _version = "%d.%d.%d" % tuple(sys.version_info[:3])
+    print(json.dumps({"ok": False, "error": {
+        "code": "python_too_old", "python": _version, "executable": sys.executable,
+        "message": "Python %s is too old: UltimateAISkill needs Python 3.10 or newer. Find a newer one with "
+                   "scripts/find_python.sh (macOS, Linux) or scripts/find_python.cmd (Windows), or install one as "
+                   "references/python-setup.md says." % _version}}, indent=2))
+    sys.exit(1)
+
 sys.dont_write_bytecode = True  # no .pyc files in the plugin folder; set before uaslib is imported
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -21,6 +32,7 @@ from uaslib import local_source  # noqa: E402
 from uaslib import search as finder  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
+from uaslib import http as uhttp  # noqa: E402
 from uaslib.http import HttpError, RateLimited  # noqa: E402
 from uaslib.ledger import InstallError, Ledger  # noqa: E402
 from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict  # noqa: E402
@@ -56,6 +68,7 @@ def cmd_doctor(args) -> None:
         "uas_home": str(paths.uas_home()),
         "apps": installer.detect_apps(runner),
         "second_opinion": {exe: runner.which(exe) for exe in installer.SECOND_OPINION},
+        "github_token": uhttp.github_token_source(),  # where one would come from; never the token
     }
     if args.echo is not None:
         info["echo"] = args.echo
@@ -241,6 +254,31 @@ def cmd_categories(args) -> None:
 CATEGORY_QUICK_CHECK = 10  # a category list is shown after the quick check, red ones hidden
 
 
+NO_SOURCE_HINTS = {
+    "tls": ("this Python could not check the sites' HTTPS certificates: it finds no trusted certificates, or a "
+            "proxy or antivirus replaces them. Run the search with another Python (the finder script lists "
+            "them); never turn the certificate check off"),
+    "network": ("the network could not be reached. In a sandbox without network (Codex), run the same command "
+                "again with network access; otherwise check the internet connection or proxy"),
+    "other": "the sources answered with errors; try again later",
+}
+
+
+def _fail_if_no_source_answered(main, result) -> None:
+    """Every main source failed and nothing was found: an error, never an empty list that reads as
+    "nothing exists" (the 3-PC test: a Python without certificates searched and found nothing)."""
+    asked = {p.id for p in main}
+    if not asked or not asked <= set(result.missing_sources):
+        return
+    if result.candidates or result.unproven or result.hidden_red or result.hidden_unproven:
+        return
+    cause = finder.failure_cause(result.warnings)
+    first = next((w["message"] for w in result.warnings if w.get("code") == "source_failed"), "")
+    jsonout.fail("no_source_answered", "No source answered the search: %s. First failure: %s"
+                 % (NO_SOURCE_HINTS[cause], first or "none recorded"), cause=cause,
+                 missing_sources=result.missing_sources, warnings=result.warnings)
+
+
 def cmd_search(args) -> None:
     queries = [q for q in args.query if q.strip()]
     sub = None
@@ -310,6 +348,7 @@ def cmd_search(args) -> None:
                                    quick_check_fn=check if count else None, extra_providers=extra,
                                    hide_red=hide_red, official_list=lst, curated=curated, quick_check_budget=cap)
     result.warnings.extend(curated_warnings)
+    _fail_if_no_source_answered(main, result)
     if count < min(quick_requested, args.limit):  # only the budget cap is worth a warning
         result.warnings.append({"code": "quick_check_capped", "message": (
             "The quick check was limited to %d candidates to stay within GitHub's request limit; sign in "
@@ -571,6 +610,11 @@ def cmd_install(args) -> None:
 
 
 def cmd_list(args) -> None:
+    from uaslib.plugin_installer import confirm_from_apps
+    try:
+        confirm_from_apps(_ledger())  # what the user installed with the given commands (only files are read)
+    except (InstallError, OSError):
+        pass  # the list itself says what is wrong with the ledger
     try:
         entries = _ledger().entries()
     except InstallError as e:

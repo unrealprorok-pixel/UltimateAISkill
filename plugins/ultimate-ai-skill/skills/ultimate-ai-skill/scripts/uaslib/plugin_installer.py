@@ -29,6 +29,7 @@ from .procrun import batch_safe, is_batch
 from .ledger import (APP_DIRS, LOCAL_MARKETPLACE, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove,
                      official_marketplace_of, plugins_dir, valid_name)
 from .models import Verdict
+from .paths import user_home
 from .safefs import is_link, plain_tree, remove_tree, rename, resolved, same_path, sibling
 from .verdict import apply_raise
 
@@ -430,6 +431,64 @@ def _install_local(app: str, name: str, routes: list, mroot: Path, runner, refre
     return set()
 
 
+# ---- the apps' own records ------------------------------------------------------------------------
+_RECORD_MAX = 2 * 1024 * 1024
+_APP_HOMES = {"claude": ".claude", "codex": ".codex"}  # each app's own folder in the home folder
+_CODEX_SETTINGS = "config.toml"  # read only, for the plugins it lists
+
+
+def _read_record(path: Path) -> str:
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(_RECORD_MAX + 1)
+    except OSError:
+        return ""
+    return "" if len(raw) > _RECORD_MAX else raw.decode("utf-8", errors="replace")
+
+
+def _claude_has(records, plugin: str, scope: str, project_dir) -> bool:
+    rows = records.get(plugin) if isinstance(records, dict) else None
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or row.get("scope") != scope:
+            continue
+        where = row.get("projectPath")
+        if scope == "user" or (isinstance(where, str) and project_dir is not None
+                               and os.path.normcase(os.path.normpath(where)) ==
+                               os.path.normcase(os.path.normpath(project_dir))):
+            return True
+    return False
+
+
+def confirm_from_apps(ledger: Ledger) -> None:
+    """A plugin target left ``manual_pending`` (the user was given the commands) becomes ``installed`` when
+    its app's own record shows it (the 3-PC test: the user ran them, and ``list`` still said pending):
+    Claude Code's list of installed plugins (``installed_plugins.json`` in its plugins folder), Codex's
+    ``[plugins."name@marketplace"]`` tables in its own settings file. These files are only read, no program
+    is started; anything unreadable confirms nothing."""
+    pending = [e for e in ledger.entries() if e.kind == "plugin"
+               and any(t["status"] == "manual_pending" for t in e.targets)]
+    if not pending:
+        return
+    home = user_home()
+    try:
+        data = json.loads(_read_record(home / _APP_HOMES["claude"] / "plugins" / "installed_plugins.json") or "null")
+    except (ValueError, RecursionError):
+        data = None
+    claude = data.get("plugins") if isinstance(data, dict) else None
+    codex = {line.strip() for line in _read_record(home / _APP_HOMES["codex"] / _CODEX_SETTINGS).splitlines()}
+    for e in pending:
+        targets, changed = [], False
+        for t in e.targets:
+            plugin = "%s@%s" % (e.name, t["marketplace"])
+            seen = (_claude_has(claude, plugin, t["scope"], t["project_dir"]) if t["app"] == "claude"
+                    else '[plugins."%s"]' % plugin in codex)
+            if t["status"] == "manual_pending" and seen:
+                t, changed = dict(t, status="installed"), True
+            targets.append(t)
+        if changed:
+            ledger.upsert(replace(e, targets=targets))
+
+
 def install_official_plugin(app: str, name: str, marketplace: str, *, runner, scope: str = "user",
                             project_dir=None) -> dict:
     """Install ``name`` natively from ``marketplace``, an official marketplace of ``app`` (spec 8):
@@ -447,13 +506,92 @@ def install_official_plugin(app: str, name: str, marketplace: str, *, runner, sc
         argv = [app, "plugin", "add", route.plugin(name)]
     cmds = [(argv, route.project_dir, route)]
     out = {"installed": [], "manual_commands": [], "errors": []}
-    why = _cannot_run(app, runner.which(app), [argv])
+    if app == "claude":  # Codex's one official marketplace comes with Codex; Claude Code's are added
+        cmds = _official_marketplace_step(marketplace, runner, cmds, out)
+        if cmds is None:
+            return out
+    why = _cannot_run(app, runner.which(app), [c[0] for c in cmds])
     if why:
         out["errors"].append(why)
-        _give(app, cmds, out)
+        _give(app, cmds, out, add_note=_EXISTS_NOTE)
     elif _run_cmds(app, cmds, runner, out):
         out["installed"].append(_item(route, name, False))
     return out
+
+
+def _official_marketplace_step(marketplace: str, runner, cmds: list, out: dict) -> "list | None":
+    """Claude Code installs ``name@marketplace`` only from a marketplace it has added (the 3-PC test:
+    knowledge-work-plugins was not). Its listing is read first: absent, ``marketplace add <official
+    repository>`` goes before ``cmds``; added from that repository, ``cmds`` alone; the name added from
+    another place, None and an error (an install from it would not be the official plugin); a listing that
+    fails or cannot be read, both commands for the user. Returns the commands to run, or None."""
+    home = official.official_marketplace_repo(marketplace, official.load_official())
+    add = ["claude", "plugin", "marketplace", "add", home]
+    probe = ["claude", "plugin", "marketplace", "list"]
+    if not home or _cannot_run("claude", runner.which("claude"), [probe, add] + [c[0] for c in cmds]):
+        return [(add, None, None)] + cmds if home else cmds  # the caller says why and gives them
+    code, shown, stderr = runner.run(probe)
+    state = _official_listing(shown, marketplace, home) if code == 0 else None
+    if state == "ours":
+        return cmds
+    if state == "absent":
+        return [(add, None, None)] + cmds
+    if state == "other":
+        out["errors"].append({"app": "claude", "reason": "marketplace_conflict", "message": (
+            "Claude Code already has a marketplace named %s added from another place, not from the official "
+            "repository %s, so nothing was installed: a plugin from it would not be the official one. Tell "
+            "the user; the plugin can be installed after that marketplace is removed and %s is added"
+            % (marketplace, home, home))})
+        return None
+    if state is None:
+        out["errors"].append({"app": "claude", "reason": "command_failed", "command": " ".join(probe),
+                              "exit_code": code, "stderr": (stderr or "")[-_STDERR_MAX:]})
+    else:
+        out["errors"].append({"app": "claude", "reason": "listing_unrecognised", "message": (
+            "`%s` mentions %s, but where it was added from could not be read, so nothing was run. Check that "
+            "it shows %s, then run these commands" % (" ".join(probe), marketplace, home))})
+    _give("claude", [(add, None, None)] + cmds, out, add_note=_EXISTS_NOTE)
+    return None
+
+
+_GITHUB_SOURCE = re.compile(r"GitHub \(([^()\s]{3,200})\)")
+
+
+def _official_listing(text, name: str, repo: str) -> str:
+    """What ``claude plugin marketplace list`` (its text, or JSON) says about the marketplace ``name``:
+    "ours" (added from ``repo``), "other" (added from another place), "absent", or "unrecognised" (the name
+    shows up, where it was added from cannot be read)."""
+    text = text if isinstance(text, str) else ""
+    token = re.compile(r"(?<![\w.\-/\\@])%s(?![\w.\-/\\@])" % re.escape(name))
+    try:
+        data = json.loads(text) if text.strip()[:1] in ("[", "{") else None
+    except (ValueError, RecursionError):
+        data = None
+    if isinstance(data, (list, dict)):
+        rows = data if isinstance(data, list) else data.get("marketplaces")
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and row.get("name") == name:
+                got = row.get("repo")
+                if not isinstance(got, str):
+                    return "unrecognised"
+                return "ours" if got.strip().lower() == repo.lower() else "other"
+        return "unrecognised" if token.search(text) else "absent"
+    lines = text.replace("\r\n", "\n").split("\n")
+    state = "absent"
+    for i, line in enumerate(lines):
+        if not token.search(line):
+            continue
+        state = "unrecognised"
+        indent = len(line) - len(line.lstrip())
+        entry = [line]
+        for below in lines[i + 1:]:
+            if below.strip() and len(below) - len(below.lstrip()) <= indent:
+                break
+            entry.append(below)
+        found = _GITHUB_SOURCE.search(" ".join(entry))
+        if found:
+            return "ours" if found.group(1).lower() == repo.lower() else "other"
+    return state
 
 
 # ---- install --------------------------------------------------------------------------------------
