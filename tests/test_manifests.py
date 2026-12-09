@@ -31,7 +31,7 @@ class ManifestsTest(unittest.TestCase):
     def test_plugin_json(self):
         p = json.loads(ROOT.joinpath("plugins/ultimate-ai-skill/.claude-plugin/plugin.json").read_text("utf-8"))
         self.assertEqual(p["name"], "ultimate-ai-skill")
-        self.assertEqual(p["version"], "0.1.0")
+        self.assertEqual(p["version"], "0.2.0")
         self.assertEqual(p["license"], "MIT")
 
     def test_plugin_has_no_autorun_components(self):

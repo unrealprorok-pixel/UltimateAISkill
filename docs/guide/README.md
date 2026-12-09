@@ -1,13 +1,13 @@
 # UltimateAISkill: how to use it
 
-A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.1.0.
+A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.2.0.
 
 UltimateAISkill is a plugin for Claude Code and Codex. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
 ## What you need
 
 - **Claude Code or Codex** (or both).
-- **Python 3.10 or newer.** To check: `python --version`, on Windows also `py -3 --version`. If you have no Python, the agent notices it at your first request, explains what Python is and why it is needed, and after your yes installs it with one command from an official source: winget on Windows, Homebrew on macOS. On Linux it gives you the command to run yourself (it needs your password). You can also install Python yourself from python.org. Without Python the agent can check and install nothing (except official plugins).
+- **Python 3.10 or newer.** To check: `python --version`, on Windows also `py -3 --version`. At your first request the agent looks for a Python already on your computer, including the one that comes with Codex, and uses it without asking; it only says which one. If there is none, it explains what Python is and why it is needed, asks once, and after your yes installs it from an official source: winget on Windows, Homebrew on macOS; on a Mac without Homebrew it downloads the python.org installer, checks its signature, and you open it. On Linux it gives you the command to run yourself (it needs your password). You can also install Python yourself from python.org. Without Python the agent can check and install nothing (except official plugins).
 - **An internet connection.**
 - **Optional: a GitHub login** (`gh auth login`). Without it GitHub allows 60 requests per hour, and a search is sometimes incomplete; the agent warns you when that happens. Never paste a token into the chat.
 
@@ -66,8 +66,8 @@ For example: "find a skill for working with Excel", "what should I install to ed
 What you will see:
 
 - 5 candidates, the closest in meaning first, each with one or two paragraphs: what it does and what it is good for;
-- a mark on each (✔, 🟢, 🟡 or 🔴, see below), and for 🟡 and 🔴 a reason and a warning;
-- on "more", the next 5, at most 10 in all;
+- a numbered list with a mark on each (✔, 🟢, 🟡 or 🔴, see below; ⚪ if it could not be checked), and for 🟡 and 🔴 a reason and a warning;
+- on "more", the next 5, and 5 more each time you ask, while candidates remain;
 - little-known skills (fewer than 20 installs and 5 stars, and not in a curated list) are hidden: the agent says how many there are and shows them when you ask.
 
 A mark in the list is preliminary: the agent has looked only at the list of files, not at the code. A full check always comes before installing.
@@ -136,6 +136,7 @@ The scanner would rather raise a false alarm than miss something dangerous. So a
 - **"Python 3.10 or newer is needed"**: say yes when the agent offers to install it, or install it yourself (see "What you need"). If the agent still cannot find Python after the install, restart the app so that it sees the new Python: in a terminal, close it and open a new one before starting `claude` or `codex`; in VS Code, quit VS Code completely (reloading the window is not enough); a desktop app, quit and open again. Then repeat your request.
 - **"The search is incomplete", "GitHub limit"**: wait an hour or log in to GitHub: `gh auth login`.
 - **"A source did not answer"**: the search works with the other sources and says which ones were missing.
+- **"No source answered"**: there is no network, or this Python cannot check the sites' certificates; the agent says which. In Codex, allow network access when the agent asks for it.
 - **Reviews are slow to collect**: this is normal: Habr allows one request every 10 seconds.
 - **The agent does not use UltimateAISkill**: restart the session and name it: "use UltimateAISkill to…".
 
