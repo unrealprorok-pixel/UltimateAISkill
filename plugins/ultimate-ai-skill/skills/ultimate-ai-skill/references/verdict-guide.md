@@ -45,6 +45,9 @@ For each candidate:
    mention («в описании есть обращение к ИИ-агенту — это тревожный признак» / "the description speaks
    to the AI agent, which is a warning sign"), not a description.
 3. An optional line of reviews.
+   Details of a quick finding, if you give any: quote its `evidence` («проверка сработала на
+   строку: "…"» / "the check reacted to this line: '…'"), never retell `message` as if the file said it. The mark and its
+   two lines stay as they are.
 4. The safety block: for 🟡 and 🔴 the «Почему» line and the warning (below); for a quick 🟢
    «предварительно, код проверю перед установкой» / "preliminary, I will check the code before
    installing"; for ✔ «официальный источник» / "official source".
