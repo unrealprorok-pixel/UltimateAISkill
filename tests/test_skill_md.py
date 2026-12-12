@@ -264,11 +264,12 @@ class SkillMdTest(unittest.TestCase):
                       "never offer to run it either", "without quotes; only a path with a space",
                       "on Windows too", "write no program to pick fields out of it", "`prefix_rule`",
                       "run one `meta` with the links of all its items", "at least 🟡", "before the deep check",
-                      "also when they asked for the removal themselves", "name each place"):
+                      "also when they asked for the removal themselves", "name each place",
+                      "first call the Skill tool for this skill again", "quote that line"):
             self.assertIn(words, body)
         self.assertIn("even when an installed skill already covers the task", " ".join(_meta()["description"].split()))
         notes = " ".join((REF_DIR / "apps.md").read_text("utf-8").split())
-        for words in ("`codex.cmd`", "never change the execution policy", "`sh *`"):
+        for words in ("`codex.cmd`", "never change the execution policy", "`sh *`", "the call of this skill for good"):
             self.assertIn(words, notes)
 
     def test_another_source_is_named_before_a_replace(self):

@@ -73,7 +73,7 @@ To check: the file `<skills folder>/ultimate-ai-skill/SKILL.md` exists, and the 
 
 Talk to the agent in plain words, in English or Russian. No special commands are needed. If the agent does not realize you mean UltimateAISkill, name it: "use UltimateAISkill to find…".
 
-At your first request in a session the agent checks that Python is in place. Commands that change something on your computer (installing, removing, cleaning up) need your permission in the app every time. This is on purpose: they cannot be allowed in advance. DeepSeek Harness and Codex also ask before a download into the quarantine and a check, because these write outside your project.
+At your first request in a session the agent checks that Python is in place. Commands that change something on your computer (installing, removing, cleaning up) need your permission in the app every time. This is on purpose: they cannot be allowed in advance. Claude Code also asks whether it may use this skill: if you choose not to be asked about that again, searching and checking need no more questions. DeepSeek Harness and Codex also ask before a download into the quarantine and a check, because these write outside your project.
 
 ### 1. Find a skill for a task
 

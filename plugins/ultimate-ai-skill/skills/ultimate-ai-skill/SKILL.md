@@ -191,8 +191,11 @@ current folder.
 6. Run each command alone, in exactly this form: `<launcher> <skill folder>/scripts/uas.py <command>
    <arguments>`, one per call: no `cd`, variables, `$(...)`, environment prefix, `&&`, `;`, pipes or
    redirects, nothing before or after it. Claude Code pre-approves only this form of the read-only
-   commands (Bash and PowerShell); any other form makes the app ask the user again. Read the answer as it
-   comes, whole: write no program to pick fields out of it.
+   commands (Bash and PowerShell); any other form makes the app ask the user again. That approval ends with
+   the user's next message: in Claude Code, when a later message («ещё», "check the second one") needs
+   commands, first call the Skill tool for this skill again (one question at most, instead of one for every
+   command), then go on from where you were. Read the answer as it comes, whole: write no program to pick
+   fields out of it.
 7. In a sandbox (Codex, DeepSeek Harness) a command that needs the network or UltimateAISkill's own folder
    needs permission: ask for it with one plain sentence of why, as apps.md says for your app. Codex: give the
    `prefix_rule` `[<launcher>, <skill folder>/scripts/uas.py, <command>]`, without the arguments, with each

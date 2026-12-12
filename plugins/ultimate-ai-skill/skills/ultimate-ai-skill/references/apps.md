@@ -70,8 +70,10 @@ Tell the user once per session; the security check is the same as everywhere.
 Say in one plain sentence why a command needs permission. A denied command stays denied: ask the user, never
 look for a way around.
 
-- **Claude Code**: the read-only commands are approved in advance in the form of "Running the scripts"; for
-  `install`, `uninstall`, `pin` and `clean` the app asks.
+- **Claude Code**: the read-only commands are approved in advance in the form of "Running the scripts", until
+  the user's next message; calling the Skill tool again renews that. For `install`, `uninstall`, `pin` and
+  `clean` the app asks. Its "don't ask again" remembers a command only word for word, but the call of this skill
+  for good: when the user complains about many questions, say so.
 - **Codex**: the sandbox has no network and cannot write to UltimateAISkill's own folder (`uas_home`), so ask
   for permission (escalation) at once. When your shell tool takes a `prefix_rule`, suggest
   `[<launcher>, <skill folder>/scripts/uas.py, <command>]` for a read-only command, so the user can allow that
