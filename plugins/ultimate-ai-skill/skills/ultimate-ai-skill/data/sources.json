@@ -142,7 +142,7 @@
       "documented": true,
       "enabled": true,
       "single_author": true,
-      "note": "Google's own skills (index.json, 233) and plugins (.agents/plugins/marketplace.json, 19), read from the repository; Apache-2.0 (checked 2026-12-11). Its plugins carry manifests for Claude Code, Codex and Antigravity"
+      "note": "Google's own skills (index.json, 233; official, data/official.json) and plugins (.agents/plugins/marketplace.json, 19), read from the repository; Apache-2.0 (checked 2026-12-11). Its plugins carry manifests for Claude Code, Codex and Antigravity; those kept in other repositories are checked"
     },
     {
       "id": "gemini_extensions",

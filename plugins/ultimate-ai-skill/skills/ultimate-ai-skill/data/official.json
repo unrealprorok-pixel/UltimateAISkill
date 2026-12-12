@@ -3,7 +3,8 @@
     "anthropics/skills",
     "anthropics/claude-plugins-official",
     "anthropics/knowledge-work-plugins",
-    "openai/plugins"
+    "openai/plugins",
+    "google/skills"
   ],
   "marketplaces": {
     "claude": ["claude-plugins-official", "anthropic-agent-skills", "knowledge-work-plugins"],

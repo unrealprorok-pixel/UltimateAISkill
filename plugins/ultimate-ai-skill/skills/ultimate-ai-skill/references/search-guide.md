@@ -172,8 +172,8 @@ In use:
 - Community marketplaces on GitHub: anthropics/claude-plugins-community, wshobson/agents,
   alirezarezvani/claude-skills, sickn33/agentic-awesome-skills, trailofbits/skills,
   jeremylongshore/tons-of-skills-marketplace, obra/superpowers-marketplace,
-  hashgraph-online/awesome-ai-plugins, google/skills (Google's own skills and plugins; not "official" here,
-  so they are checked like any other).
+  hashgraph-online/awesome-ai-plugins; and google/skills (official; the plugins it only lists from other
+  repositories are checked).
 - For one app only, asked when the search is for that app (`--app`), each read whole and searched on this
   computer, so your phrases are not sent there: Kilo-Org/kilo-marketplace (Kilo Code),
   yzfly/awesome-dsh-skills and awesome-dsh-plugin.com (DeepSeek Harness), the gallery of Gemini CLI

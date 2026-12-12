@@ -8,7 +8,7 @@ One skill for Claude Code, Codex, Kilo Code, DeepSeek Harness and (experimental)
 
 People install skills and plugins on the advice of a short video: "install this skill". But a skill is instructions for an agent and often scripts, and a plugin can contain hooks and MCP servers that run code on their own. In 2026 this is already a mass problem: 341 malicious skills out of 2,857 were found in the ClawHub catalog (the ClawHavoc campaign, February 2026), and Snyk found critical issues in 13.4% of 3,984 skills it checked (the ToxicSkills study). The typical attack is a "Prerequisites" section: "before you start, install this", and the link leads to an info-stealer.
 
-The most useful skills are usually written by ordinary people and published on GitHub, Habr and in catalogs, and the risk is there too. UltimateAISkill lets you use them without installing something malicious. Official sources (Anthropic, OpenAI) are not scanned: the agent installs them the normal way.
+The most useful skills are usually written by ordinary people and published on GitHub, Habr and in catalogs, and the risk is there too. UltimateAISkill lets you use them without installing something malicious. Official sources (Anthropic, OpenAI and Google's `google/skills`) are not scanned: the agent installs them the normal way.
 
 ## Install
 
@@ -97,7 +97,7 @@ This is where the agent looks for skills and plugins and what it learns about th
 
 ### Official catalogs
 
-Skills and plugins from Anthropic and OpenAI get the ✔ mark and are installed the normal way, without a scan: [anthropics/skills](https://github.com/anthropics/skills), [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official), [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) and [openai/plugins](https://github.com/openai/plugins).
+Skills and plugins from the official repositories of Anthropic, OpenAI and Google get the ✔ mark and are installed the normal way, without a scan: [anthropics/skills](https://github.com/anthropics/skills), [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official), [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins), [openai/plugins](https://github.com/openai/plugins) and [google/skills](https://github.com/google/skills). Plugins that `google/skills` only lists and that live in other repositories are scanned like any other.
 
 ### Catalogs and search
 
@@ -129,7 +129,6 @@ The agent reads each marketplace's list of plugins straight from its GitHub repo
 - [alirezarezvani/claude-skills](https://github.com/alirezarezvani/claude-skills)
 - [sickn33/agentic-awesome-skills](https://github.com/sickn33/agentic-awesome-skills)
 - [trailofbits/skills](https://github.com/trailofbits/skills): from a security company
-- [google/skills](https://github.com/google/skills): Google's own skills and plugins, for Claude Code, Codex and Antigravity; scanned like any other
 - [jeremylongshore/tons-of-skills-marketplace](https://github.com/jeremylongshore/tons-of-skills-marketplace)
 - [obra/superpowers-marketplace](https://github.com/obra/superpowers-marketplace)
 - [hashgraph-online/awesome-ai-plugins](https://github.com/hashgraph-online/awesome-ai-plugins): plugins for Codex

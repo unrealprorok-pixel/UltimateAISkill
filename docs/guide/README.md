@@ -140,7 +140,7 @@ The quarantine cleans itself: a checked skill's copy (up to 100 MB) is deleted o
 
 | Mark | Meaning |
 |---|---|
-| ✔ | an official source (Anthropic, OpenAI), no check is made |
+| ✔ | an official source (Anthropic, OpenAI, Google's `google/skills`), no check is made |
 | 🟢 | text instructions only, nothing suspicious |
 | 🟡 | has executable code or something questionable: read the reasons. Code from an unofficial author never gets 🟢 |
 | 🔴 | a serious finding, or the check could not be done: installing is not recommended |

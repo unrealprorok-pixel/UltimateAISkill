@@ -10,7 +10,9 @@ sys.path.insert(0, str(SCRIPTS))
 from uaslib import apps, verdict  # noqa: E402
 from uaslib.github import GitHub  # noqa: E402
 from uaslib.http import HttpError  # noqa: E402
+from uaslib.official import load_official  # noqa: E402
 from uaslib.popularity import of_candidate as popularity_of  # noqa: E402
+from uaslib.search import run_search  # noqa: E402
 from uaslib.search.providers_apps import (DSH_PLUGINS_URL, DSH_SKILLS_URL, EXTENSIONS_URL, GOOGLE_INDEX_URL,  # noqa: E402
                                           KILO_URL, parse_kilo_yaml)
 from uaslib.search.providers_main import topics_for  # noqa: E402
@@ -67,9 +69,14 @@ class GoogleTest(unittest.TestCase):
         with self.assertRaises(HttpError):
             ask(GOOGLE, {GOOGLE_INDEX_URL: {"x": 1}, marketplace_url("google/skills", True): []})
 
-    def test_google_is_an_author_not_a_collection_and_not_official(self):
+    def test_its_own_repository_is_official_and_what_it_only_lists_is_not(self):  # owner decision 2026-12-11
         self.assertFalse(verdict.is_aggregator("google", "skills"))
-        self.assertFalse(any(c.official for c in ask(GOOGLE, self.routes())))
+        self.assertFalse(any(c.official for c in ask(GOOGLE, self.routes())))  # the source itself never says so
+        http = FakeHttp(self.routes())
+        provider = build_providers([SPECS[GOOGLE]], http, None, tiers={"marketplace"})[0]
+        res = run_search(["excel"], [provider], limit=10, official_list=load_official())
+        self.assertEqual({c.name: c.official for c in res.candidates + res.unproven},
+                         {"sheets-excel": True, "excel-cloud": True, "excel-db": False})
 
 
 class ExtensionsTest(unittest.TestCase):

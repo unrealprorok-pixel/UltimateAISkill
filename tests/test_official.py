@@ -27,6 +27,12 @@ class OfficialTest(unittest.TestCase):
                      ("anthropics", "skills "), ("xanthropics", "skills")]:
             self.assertFalse(is_official_repo(RepoRef(o, r), self.lst), (o, r))
 
+    def test_google_skills_and_nothing_else_of_google(self):  # owner decision 2026-12-11
+        self.assertTrue(is_official_repo(RepoRef("Google", "skills"), self.lst))
+        for o, r in (("GoogleCloudPlatform", "bigquery-data-analytics-plugin"), ("google", "skills-extra"),
+                     ("google-gemini", "skills"), ("g00gle", "skills"), ("google", "gemini-cli")):
+            self.assertFalse(is_official_repo(RepoRef(o, r), self.lst), (o, r))
+
     def test_unicode_lookalikes_not_official(self):
         for o, r in [("anthropics", "sKills"), ("аnthropics", "skills"),
                      ("anthropics", "skіlls")]:

@@ -1,7 +1,7 @@
 # Official sources
 
 Official sources get ✔, are shown first among equal matches and are **not checked**: the project's author decided so,
-because they come from the makers of the apps. Everything else is checked, however popular.
+because they come from the makers of the apps and their models. Everything else is checked, however popular.
 
 ## What is official
 
@@ -11,6 +11,7 @@ because they come from the makers of the apps. Everything else is checked, howev
 | `anthropics/claude-plugins-official` | Claude Code's official marketplace `claude-plugins-official` |
 | `anthropics/knowledge-work-plugins` | Anthropic's plugins by profession: sales, finance, legal, marketing, HR, support, small business; its marketplace is `knowledge-work-plugins` |
 | `openai/plugins` | OpenAI's plugins, home of Codex's official marketplace `openai-curated` |
+| `google/skills` | Google's skills and the plugins kept in that repository; no marketplace of it counts |
 
 The list lives in the skill's `data/official.json` and changes only with an update of
 UltimateAISkill. You never decide officiality yourself: only the tool's answer counts
@@ -40,6 +41,8 @@ UltimateAISkill. You never decide officiality yourself: only the tool's answer c
 - **anthropics/claude-plugins-community.** Anthropic's community mirror: its plugins passed
   Anthropic's automatic checks, which adds to their reputation, but automatic scanners can be
   bypassed, so they are checked like any other.
+- **Google's other repositories**, for example the GoogleCloudPlatform plugins that the marketplace file of
+  `google/skills` lists: they are checked like any other.
 - **An external plugin's own repository**, even when the official marketplace lists it. A direct
   link to it is checked as usual. When `meta` shows `official_alternative`
   (`<name>@claude-plugins-official`), offer to install it through the official marketplace
@@ -50,7 +53,7 @@ the user meant, or the user's link points to a fork), stop and tell the user bef
 
 ## How official sources are installed
 
-- **Skills** (for example a folder of `anthropics/skills`): `fetch` the folder link (it comes back
+- **Skills** (for example a folder of `anthropics/skills` or `google/skills`): `fetch` the folder link (it comes back
   with `official: true`), `scan` answers `"skipped": "official"`, and `install` copies exactly that
   commit.
 - **Plugins from an official marketplace** use the app's own command: in Claude Code
