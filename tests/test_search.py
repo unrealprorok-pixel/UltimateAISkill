@@ -538,6 +538,41 @@ class OneRepositoryTest(unittest.TestCase):
         self.assertEqual([c.repo.lower() for c in ranked], ["a/sql"] * 3 + ["b/sql"] + [""] * 5 + ["a/sql"])
 
 
+class OwnCatalogTest(unittest.TestCase):
+    """The self-test of 0.3.0: in Kilo Code "csv" gave csv-query of Kilo's own catalog place 42, because that
+    catalog knows neither stars nor installs."""
+
+    def cands(self):
+        return [cand("a/csv", matched=hit("name"), installs=9000), cand("b/csv", matched=hit("name"), stars=800),
+                cand("Kilo-Org/kilo-marketplace", "skills/csv-query", sources=["mkt_kilo"], matched=hit("name")),
+                cand("Kilo-Org/kilo-marketplace", "skills/chdb", sources=["mkt_kilo"], matched=hit("description")),
+                cand("anthropics/skills", "skills/xlsx", matched=hit("name"), official=True)]
+
+    def order(self, **kw):
+        return [c.subpath or c.repo for c in rank(self.cands(), NOW, **kw)]
+
+    def test_a_name_match_in_the_app_s_own_catalog_follows_the_official_ones(self):
+        self.assertEqual(self.order(for_apps=["kilo"]),
+                         ["skills/xlsx", "skills/csv-query", "a/csv", "b/csv", "skills/chdb"])
+
+    def test_for_other_apps_and_without_an_app_nothing_moves(self):
+        plain = ["skills/xlsx", "a/csv", "b/csv", "skills/csv-query", "skills/chdb"]
+        for apps_ in (None, (), ["claude"], ["codex", "dsh"]):
+            self.assertEqual(self.order(for_apps=apps_), plain, apps_)
+
+    def test_at_most_three_of_the_catalog_are_lifted(self):
+        own = [cand("Kilo-Org/kilo-marketplace", "skills/csv-%d" % i, sources=["mkt_kilo"], matched=hit("name"))
+               for i in range(5)]
+        ranked = rank(own + [cand("a/csv", matched=hit("name"), stars=5)], NOW, for_apps=["kilo"])
+        self.assertEqual([c.subpath or c.repo for c in ranked],
+                         ["skills/csv-0", "skills/csv-1", "skills/csv-2", "a/csv", "skills/csv-3", "skills/csv-4"])
+
+    def test_the_search_passes_its_app_on(self):
+        provs = [Fake(pid, [c for c in self.cands() if c.sources == [pid]]) for pid in ("x", "mkt_kilo")]
+        res = run(["q"], provs, for_apps=["kilo"], limit=2)
+        self.assertEqual([c.subpath for c in res.candidates], ["skills/xlsx", "skills/csv-query"])
+
+
 class GoneTest(unittest.TestCase):
     """A catalog remembers skills that their repositories no longer have (self-test of 0.3.0: 3 of 15 for "excel")."""
 

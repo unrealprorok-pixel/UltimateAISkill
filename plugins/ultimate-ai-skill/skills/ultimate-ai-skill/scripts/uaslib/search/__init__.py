@@ -43,6 +43,7 @@ RELEVANCE_CAP = 2.0
 TIERS = {"name": 1, "description": 1, "keywords": 2, "repo": 2, "readme": 3, "source": 3}
 LAST_TIER = 3  # also for a candidate with no usable matched information
 MAX_PER_REPO = 3  # candidates of one repository that rank before the others of their tier
+OWN_CATALOGS = {"kilo": "mkt_kilo"}  # the source that an app's own team keeps
 # Sources that name a skill by its skills.sh slug (subpath "xlsx") where others give its folder ("skills/xlsx").
 BARE_SLUG_SOURCES = ("skills_sh_sitemap", "skills_sh")
 
@@ -222,14 +223,22 @@ def score(c: Candidate, now: datetime) -> float:
     return total + relevance(c)
 
 
-def rank(cands: list[Candidate], now: datetime) -> list[Candidate]:
+def _own_catalog(c: Candidate, for_apps) -> bool:
+    """A name match in the catalog that the app's own team keeps (it knows neither stars nor installs, so the
+    score alone put it at the end of the list)."""
+    return (any(OWN_CATALOGS.get(a) in c.sources for a in for_apps or ())
+            and any(isinstance(m, dict) and m.get("field") == "name" for m in c.matched or []))
+
+
+def rank(cands: list[Candidate], now: datetime, for_apps=None) -> list[Candidate]:
     """By relevance tier first (R36: meaning before popularity, and before "official"), then official ones
-    first inside a tier (R36b), then by descending score; ties by repository, subpath and name.  Inside a tier
+    first inside a tier (R36b), then name matches of the own catalog of an app in ``for_apps``, then by
+    descending score; ties by repository, subpath and name.  Inside a tier
     only the first ``MAX_PER_REPO`` of one repository keep their places, its others follow the rest of the tier:
     a large collection (one official repository gave 29 of 30 places for "sql") never fills the pages alone."""
     scored = [(c, score(c, now)) for c in cands]
-    scored.sort(key=lambda p: (tier(p[0]), not p[0].official, -p[1], p[0].repo.lower(), p[0].subpath.lower(),
-                               p[0].name.lower()))
+    scored.sort(key=lambda p: (tier(p[0]), not p[0].official, not _own_catalog(p[0], for_apps), -p[1],
+                               p[0].repo.lower(), p[0].subpath.lower(), p[0].name.lower()))
     seen: dict[tuple[int, str], int] = {}
     placed = []
     for c, _s in scored:
@@ -527,7 +536,7 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
     A candidate that the quick check did not find in its repository (a catalog still lists it) is left out of every
     list and named in the warning ``candidates_gone``."""
     warnings = warnings if warnings is not None else []
-    ranked = rank(merged, now)
+    ranked = rank(merged, now, for_apps)
     for c in ranked:
         c.formats = apps.formats_of(c.kind, c.formats)
         c.fits = apps.fits(c.kind, c.formats)

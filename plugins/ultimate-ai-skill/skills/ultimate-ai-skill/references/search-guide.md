@@ -179,7 +179,8 @@ In use:
   hashgraph-online/awesome-ai-plugins; and google/skills (official; the plugins it only lists from other
   repositories are checked).
 - For one app only, asked when the search is for that app (`--app`), each read whole and searched on this
-  computer, so your phrases are not sent there: Kilo-Org/kilo-marketplace (Kilo Code),
+  computer, so your phrases are not sent there: Kilo-Org/kilo-marketplace (Kilo Code; it gives no stars or
+  installs, so in a search for Kilo Code its name matches come right after the official ones),
   yzfly/awesome-dsh-skills and awesome-dsh-plugin.com (DeepSeek Harness), the gallery of Gemini CLI
   extensions on geminicli.com (Antigravity).
 - Curated lists, as a reputation flag: ComposioHQ/awesome-claude-skills,
