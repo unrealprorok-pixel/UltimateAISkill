@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/unrealprorok-pixel/UltimateAISkill/actions/workflows/test.yml/badge.svg)](https://github.com/unrealprorok-pixel/UltimateAISkill/actions/workflows/test.yml)
 
-One skill for Claude Code and Codex that **finds** skills and plugins for your task, **checks** the one you choose for malicious code and hostile instructions aimed at the AI agent, and **installs** exactly the copy it checked.
+One skill for Claude Code, Codex, Kilo Code, DeepSeek Harness and (experimental) Google Antigravity that **finds** skills and plugins for your task, **checks** the one you choose for malicious code and hostile instructions aimed at the AI agent, and **installs** exactly the copy it checked. It knows which of these apps it runs in and offers only what works there.
 
 ## Why
 
@@ -30,7 +30,35 @@ codex plugin marketplace add unrealprorok-pixel/UltimateAISkill
 codex plugin add ultimate-ai-skill@ultimateaiskill
 ```
 
-The plugin works in a new session. You can also skip the plugin: copy the folder `plugins/ultimate-ai-skill/skills/ultimate-ai-skill` into `~/.agents/skills/` (for one project, `.agents/skills/` in its root). The same works for Claude Code with `~/.claude/skills/`.
+The plugin works in a new session.
+
+### Kilo Code, DeepSeek Harness, Antigravity
+
+In these apps the skill is a copied folder. [Download this repository](https://github.com/unrealprorok-pixel/UltimateAISkill/archive/refs/heads/main.zip) (or clone it) and copy `plugins/ultimate-ai-skill/skills/ultimate-ai-skill` into the app's skills folder, so that `SKILL.md` ends up in `<skills folder>/ultimate-ai-skill/`. `~` is your home folder (on Windows `C:\Users\<you>`):
+
+| App | Skills folder | Then |
+|---|---|---|
+| Kilo Code (VS Code, with DeepSeek or any other model) | `~/.kilo/skills/` | type `/reload` or start a new chat |
+| DeepSeek Harness | `~/.dsh/skills/` | it appears by itself |
+| Antigravity: the app and the VS Code extension (experimental) | `~/.gemini/config/skills/` | start a new chat |
+
+**Antigravity is experimental:** support was built from its documentation and files, and nobody has tried it in the app's own chat yet. If something does not work there, please open an issue. Candidates are scanned there exactly as everywhere else.
+
+The same copying works for Claude Code (`~/.claude/skills/`) and Codex (`~/.agents/skills/`; for one project, `.agents/skills/` in its root) if you do not want the plugin.
+
+### What works in which app
+
+A skill (a folder with `SKILL.md`) works in all five apps. Plugins differ:
+
+| App | Plugins |
+|---|---|
+| Claude Code | its own; of another app's plugin only the skills and other parts it knows |
+| Codex | its own and Claude Code's |
+| Antigravity (experimental) | its own, Gemini CLI extensions and Claude Code's |
+| DeepSeek Harness | its own are npm packages: UltimateAISkill finds and checks them, you install them on the app's Plugins page |
+| Kilo Code | none of this kind: skills only |
+
+A search shows what fits the app you are in and says how many finds it left out because they are for other apps; you can ask to see them.
 
 ### Optional: a GitHub token
 
@@ -75,11 +103,22 @@ Skills and plugins from Anthropic and OpenAI get the ✔ mark and are installed 
 
 | Source | What it gives |
 |---|---|
-| [GitHub](https://github.com) | repositories with the topics `claude-skills`, `agent-skills`, `claude-code-plugin` |
+| [GitHub](https://github.com) | repositories with the topics `claude-skills`, `agent-skills`, `claude-code-plugin`; for DeepSeek Harness also `dsh-skill` and `dsh-plugin`, for Antigravity `antigravity-plugin` and `antigravity-skills` |
 | [skills.sh](https://www.skills.sh) | its catalog, read through the site's public sitemap; install counts from the skill pages |
 | [aitmpl.com](https://www.aitmpl.com) | its catalog of skills and plugins |
 | [claudepluginhub](https://claudepluginhub.com) | its catalog of plugins |
 | [HOL](https://hol.org) | its registry; it holds few skills so far |
+
+### For one app only
+
+These are asked only when you work in that app, because their entries suit no other. Each is one public file that is downloaded whole and searched on your computer, so your query is not sent there.
+
+| Source | App | What it gives |
+|---|---|---|
+| [kilo-marketplace](https://github.com/Kilo-Org/kilo-marketplace) | Kilo Code | the skills of Kilo Code's own marketplace |
+| [awesome-dsh-skills](https://github.com/yzfly/awesome-dsh-skills) | DeepSeek Harness | a community list of repositories with skills |
+| [awesome-dsh-plugin.com](https://awesome-dsh-plugin.com) | DeepSeek Harness | a community index of its plugins |
+| [geminicli.com](https://geminicli.com/extensions/) | Antigravity | the gallery of Gemini CLI extensions |
 
 ### Community marketplaces
 
@@ -90,6 +129,7 @@ The agent reads each marketplace's list of plugins straight from its GitHub repo
 - [alirezarezvani/claude-skills](https://github.com/alirezarezvani/claude-skills)
 - [sickn33/agentic-awesome-skills](https://github.com/sickn33/agentic-awesome-skills)
 - [trailofbits/skills](https://github.com/trailofbits/skills): from a security company
+- [google/skills](https://github.com/google/skills): Google's own skills and plugins, for Claude Code, Codex and Antigravity; scanned like any other
 - [jeremylongshore/tons-of-skills-marketplace](https://github.com/jeremylongshore/tons-of-skills-marketplace)
 - [obra/superpowers-marketplace](https://github.com/obra/superpowers-marketplace)
 - [hashgraph-online/awesome-ai-plugins](https://github.com/hashgraph-online/awesome-ai-plugins): plugins for Codex
@@ -126,7 +166,7 @@ Support for these sources is written and tested, but they stay off until the sit
 
 ### Source policy
 
-Only sites whose robots.txt and terms allow it are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand on 2026-12-01 and 2026-12-02, as recorded in `data/sources.json`. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
+Only sites whose robots.txt and terms allow it are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand between 2026-12-01 and 2026-12-11, as recorded in `data/sources.json`. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
 
 ## Privacy
 
@@ -156,7 +196,7 @@ You:   the second one
 Agent: excel-pro (version a1b2c3d) — 🟡 Caution
        • scripts/convert.py runs an external program — expected for conversion
        • no network requests, no access to passwords or keys
-       This is a risk assessment, not a guarantee. Install into Claude Code, Codex or both?
+       This is a risk assessment, not a guarantee. Install it into Claude Code?
 ```
 
 **2. Check a link**
@@ -190,7 +230,7 @@ You can ask for the rest in plain words: "what did UltimateAISkill install?", "r
 
 - **Claude Code:** `claude plugin marketplace update ultimateaiskill`, then `claude plugin update ultimate-ai-skill@ultimateaiskill`. Uninstall: `claude plugin uninstall ultimate-ai-skill@ultimateaiskill`.
 - **Codex:** `codex plugin marketplace upgrade ultimateaiskill`, then `codex plugin add ultimate-ai-skill@ultimateaiskill` (running `add` again reinstalls the plugin). Uninstall: `codex plugin remove ultimate-ai-skill@ultimateaiskill`. If you added the marketplace from a local folder, skip `upgrade`: Codex answers that it is not a Git marketplace.
-- **Copied folder:** replace or delete the `ultimate-ai-skill` folder in `~/.agents/skills/` or `~/.claude/skills/`.
+- **Copied folder** (Kilo Code, DeepSeek Harness, Antigravity, or any app without the plugin): replace or delete the `ultimate-ai-skill` folder in the app's skills folder. If you use several apps, update it in all of them: they share one install ledger, and versions before 0.3.0 do not know the new apps.
 - **Disk space.** The quarantine `~/.ultimateaiskill/quarantine/` cleans itself: a downloaded candidate (up to 100 MB) is removed once it is installed, and every new check first removes the downloads not used for a day, the ones rejected as 🔴 included. Answers from the sources are cached. To clean up sooner, ask the agent to "free the space", or run `python <skill folder>/scripts/uas.py clean --quarantine --dry-run` to see what would go and the same without `--dry-run` to remove it. `--older-than 30` removes only what was not used for 30 days: alone it applies to the quarantine, and `--older-than 30 --cache` to only the cache (add `--quarantine` for both); `--quarantine <id>` removes one download, `--cache` the cached answers. Installed skills and plugins and the ledger are never touched.
 - Skills and plugins that UltimateAISkill installed do not update on their own: this protects against a swap after the check. To update one, ask the agent and it will scan the new version again. Say "show what is installed" or "remove X": the agent does it and, if the app will not run a command from inside a session, gives you ready-made commands.
 

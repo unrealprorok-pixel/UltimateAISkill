@@ -124,6 +124,31 @@ class NoPluginsTest(_Base):
         e = self.refused("plugin_not_for_app", self.install, self.make_q(files), [KILO])
         self.assertEqual((e.extra["skills"], e.extra["links"]), ([], []))
 
+    def test_a_plugin_of_deepseek_harness_is_installed_by_the_harness(self):
+        # it is an npm package: its own Plugins page installs it, from npm and not from the checked folder
+        def go(package, more=None, **kw):
+            qid = self.make_q(dict({"package.json": package}, **(more or {})), kind="unknown", **kw)
+            return self.refused("installed_by_dsh", install, qid, [DSH], replace=False, override_red=None,
+                                runner=FakeRunner(), ledger=self.L)
+        e = go('{"name": "@o/dsh-note", "version": "1.2.0", "dsh": {"entry": "x.js"}}')
+        self.assertEqual((e.extra["npm_package"], e.extra["version"], e.extra["skills"]), ("@o/dsh-note", "1.2.0", []))
+        self.assertIn("npm", e.message)
+        e = go('{"name": "dsh-note", "engines": {"dsh": ">=0.2"}}', {"skills/one/SKILL.md": "---\nname: one\n---\n"},
+               repo=RepoRef("o", "r", None, "plugins/xl"))
+        self.assertEqual((e.extra["npm_package"], e.extra["version"], e.extra["skills"]), ("dsh-note", None, ["skills/one"]))
+        self.assertEqual(e.extra["links"], ["https://github.com/o/r/tree/%s/plugins/xl/skills/one" % ("1" * 40)])
+        # a name or a version that is not one is not repeated: the agent could run it
+        e = go('{"name": "x; rm -rf ~", "version": "$(id)", "dsh": {}}')
+        self.assertEqual((e.extra["npm_package"], e.extra["version"]), (None, None))
+        self.assertEqual(self.L.entries(), [])
+
+    def test_another_npm_package_is_not_taken_for_one(self):
+        for package in ('{"name": "x"}', "[", "[]", '{"name": "x", "dsh": true}', '{"name": "x", "engines": {"node": "20"}}',
+                        '{"name": "x", "engines": 5}'):
+            qid = self.make_q({"package.json": package}, kind="unknown")
+            self.refused("not_installable", install, qid, [DSH], replace=False, override_red=None,
+                         runner=FakeRunner(), ledger=self.L)
+
     def test_antigravity_does_not_load_a_plugin_made_for_codex_only(self):
         # agy 1.5.29: "no plugin.json found at the plugin root"
         files = {".codex-plugin/plugin.json": '{"name": "xl"}', "skills/one/SKILL.md": "---\nname: one\n---\n"}

@@ -634,15 +634,18 @@ class RegistryTest(unittest.TestCase):
 
 
 def marketplace_routes(readmes=None, empty_index=True, site=True):
-    """FakeHttp routes for the eight community marketplaces (no plugins), the six curated READMEs and
-    (``site``) skills.sh's robots.txt and sitemaps from the recorded samples."""
+    """FakeHttp routes for the community marketplaces asked for every app (no plugins), the six curated READMEs
+    and (``site``) skills.sh's robots.txt and sitemaps from the recorded samples."""
+    from uaslib.search.providers_apps import GOOGLE_INDEX_URL
     from uaslib.search.providers_mkt import (curated_readme_url, marketplace_url, sickn33_index_url)
     routes = dict(skills_sh_site_routes()) if site else {}
     for spec in load_sources():
         repo = spec.url.split("github.com/")[1] if "github.com/" in spec.url else ""
-        if spec.tier == "marketplace":
-            codex = repo.lower() == "hashgraph-online/awesome-ai-plugins"
+        if spec.tier == "marketplace" and not spec.apps:
+            codex = repo.lower() in ("hashgraph-online/awesome-ai-plugins", "google/skills")
             routes[marketplace_url(repo, codex)] = {"name": "m", "plugins": []}
+            if repo.lower() == "google/skills":
+                routes[GOOGLE_INDEX_URL] = {"skills": [{"name": "unrelated"}]}
             if repo.lower() == "sickn33/agentic-awesome-skills":
                 routes[sickn33_index_url(repo)] = []
         elif spec.tier == "curated":
@@ -806,7 +809,8 @@ class CliSearchTest(unittest.TestCase):
         self.assertEqual(out["missing_sources"], [])
         self.assertEqual([w["source"] for w in out["warnings"] if w["code"] == "source_failed"], ["curated_travisvn"])
         raw = [u for u in http.requests if u.startswith("https://raw.githubusercontent.com/")]
-        self.assertEqual(len(raw), 8 + 6)  # 8 marketplace files (sickn33: its index), 6 READMEs: one request each
+        # 8 marketplace files (sickn33: its index), Google's two, 6 READMEs: one request each
+        self.assertEqual(len(raw), 8 + 2 + 6)
 
     def test_a_curated_failure_never_ends_the_search(self):
         routes = dict(self.routes)

@@ -296,7 +296,7 @@ def _path_findings(rel, kind):
         out.append(("UAS-SETTINGS-001", "Contains a settings file of an AI coding agent that can change its permissions"))
     if in_dir(".codex") and name == "config.toml":
         out.append(("UAS-SETTINGS-002", "Contains a configuration file of an AI coding agent that can change its permissions"))
-    if name in _MCP_NAMES and not (kind == "plugin" and len(parts) == 1):
+    if name in _MCP_NAMES and not (kind == "plugin" and (len(parts) == 1 or "/".join(parts) in manifests.BESIDE)):
         out.append(("UAS-SETTINGS-003", "Contains an MCP server configuration outside the root of a plugin"))
     return out
 

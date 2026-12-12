@@ -55,6 +55,7 @@ class SourceSpec:
     documented: bool
     enabled: bool
     min_interval: float = 0.0
+    apps: tuple = ()  # the only apps its entries suit: asked for them only (empty: for every app)
 
 
 class Provider(Protocol):
@@ -74,13 +75,15 @@ def _spec(item) -> SourceSpec | None:
         return None
     sid, tier, url = item.get("id"), item.get("tier"), item.get("url")
     documented, enabled = item.get("documented"), item.get("enabled", True)
-    interval = item.get("min_interval", 0)
+    interval, only = item.get("min_interval", 0), item.get("apps")
+    if only is not None and (not isinstance(only, list) or not only or any(a not in apps.IDS for a in only)):
+        return None
     if (not isinstance(sid, str) or not _ID_RE.match(sid) or tier not in TIERS
             or not isinstance(url, str) or not url.startswith("https://")
             or not isinstance(documented, bool) or not isinstance(enabled, bool)
             or isinstance(interval, bool) or not isinstance(interval, (int, float)) or not 0 <= interval <= 3600):
         return None
-    return SourceSpec(sid, tier, url, documented, enabled, float(interval))
+    return SourceSpec(sid, tier, url, documented, enabled, float(interval), tuple(only or ()))
 
 
 def load_sources(path: Path | None = None) -> list[SourceSpec]:
@@ -104,7 +107,7 @@ def load_sources(path: Path | None = None) -> list[SourceSpec]:
 # ---- provider registration ------------------------------------------------------------------------
 PROVIDER_CLASSES: dict[str, type] = {}
 # Modules that register providers on import; later tasks add theirs here.
-_PROVIDER_MODULES = ("providers_main", "providers_mkt", "providers_extra", "providers_skills_sh")
+_PROVIDER_MODULES = ("providers_main", "providers_mkt", "providers_extra", "providers_skills_sh", "providers_apps")
 
 
 def register(source_id: str):
@@ -119,15 +122,21 @@ def _load_builtin() -> None:
         importlib.import_module("%s.%s" % (__package__, name))
 
 
-def build_providers(specs: list[SourceSpec], http, gh, *, tiers: set[str]) -> list[Provider]:
+def build_providers(specs: list[SourceSpec], http, gh, *, tiers: set[str], for_apps=None) -> list[Provider]:
     """Providers of the enabled sources in ``tiers``, in the order of ``specs``. A source without a
-    registered provider class is skipped silently."""
+    registered provider class is skipped silently, and so is one whose entries suit only apps that are not in
+    ``for_apps`` (None: the app is not known, so the catalogs of one app are not asked). A provider that searches
+    by the app has an attribute ``for_apps``, set here."""
     _load_builtin()
     out = []
     for spec in specs:
         cls = PROVIDER_CLASSES.get(spec.id)
-        if spec.enabled and spec.tier in tiers and cls is not None:
-            out.append(cls(spec, http, gh))
+        if spec.enabled and spec.tier in tiers and cls is not None and (
+                not spec.apps or set(spec.apps) & set(for_apps or ())):
+            provider = cls(spec, http, gh)
+            if hasattr(provider, "for_apps"):
+                provider.for_apps = for_apps
+            out.append(provider)
     return out
 
 

@@ -112,6 +112,8 @@ PLUGIN_MANIFESTS = ((".claude-plugin/plugin.json", "claude"), (".codex-plugin/pl
                     (".antigravity-plugin/plugin.json", "antigravity"), (".gemini-plugin/plugin.json", "antigravity"))
 EXTENSION = "gemini-extension.json"  # a Gemini CLI extension
 _PLUGIN_MANIFESTS = tuple(rel for rel, _format in PLUGIN_MANIFESTS)
+# MCP servers next to the manifest of one app, which names them there (Google's plugins do): always read
+BESIDE = tuple(rel.replace("plugin.json", name) for rel in _PLUGIN_MANIFESTS for name in (".mcp.json", "mcp.json"))
 _MARKETPLACES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
 
 
@@ -1116,7 +1118,7 @@ _FILE_KINDS = {
 }
 _DEFAULTS = (("hooks/hooks.json", "hooks"), ("hooks.json", "hooks"), (".mcp.json", "mcp"), ("mcp.json", "mcp"),
              ("mcp_config.json", "mcp"), (".lsp.json", "lsp"), ("monitors/monitors.json", "monitors"),
-             (".app.json", "apps"))
+             (".app.json", "apps")) + tuple((rel, "mcp") for rel in BESIDE)
 
 
 def _component_file(inv, rel, field):

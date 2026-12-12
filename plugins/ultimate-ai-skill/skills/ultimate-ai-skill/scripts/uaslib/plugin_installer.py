@@ -29,7 +29,7 @@ from pathlib import Path
 
 from . import apps, official
 from .install_checks import (check_ours, check_source, checked_quarantine, hash_or_none, named_exactly, plugin_name,
-                             real_dest, red_override, stored_verdict, unsafe)
+                             real_dest, red_override, skills_inside, stored_verdict, unsafe)
 from .installer import IncompleteUndo, InstallError, PartialUninstall, _now, _rollback, _Step, _swap_in
 from .procrun import batch_safe, is_batch
 from .ledger import (LOCAL_MARKETPLACE, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove,
@@ -659,7 +659,6 @@ def _official_marketplace(app: str, meta) -> "str | None":
                  if official.official_marketplace_repo(m, lst) == repo), None)
 
 
-MAX_SKILLS_NAMED = 50
 
 
 def _refuse_wrong_app(meta, fdir: Path, targets: list, formats: list) -> None:
@@ -672,16 +671,11 @@ def _refuse_wrong_app(meta, fdir: Path, targets: list, formats: list) -> None:
                    % " and ".join(apps.short(f) for f in formats))
     if not why:
         return
-    skills = sorted(p.parent.relative_to(fdir).as_posix() for p in fdir.rglob("SKILL.md"))[:MAX_SKILLS_NAMED]
-    links = []
-    if meta.repo is not None and meta.sha:
-        base = "https://github.com/%s/tree/%s" % (meta.repo.full, meta.sha)
-        links = ["/".join(x for x in (base, (meta.subpath or "").strip("/"), s if s != "." else "") if x)
-                 for s in skills]
+    inside = skills_inside(meta, fdir)
     raise InstallError("plugin_not_for_app", "%s, so nothing was installed. %s"
                        % ("; ".join(why), "The skills inside this plugin can be fetched, scanned and installed "
-                          "there one by one" if skills else "There is no skill inside this plugin"),
-                       skills=skills, links=links)
+                          "there one by one" if inside["skills"] else "There is no skill inside this plugin"),
+                       **inside)
 
 
 def _other_app_warnings(targets: list, formats: list) -> list:

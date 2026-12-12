@@ -1684,7 +1684,8 @@ _VS_SUSPECT = (
     "|[\ufe00-\ufe0d\U000e0100-\U000e01ef](?<=[" + _EMOJI_CLASS + "][\ufe00-\ufe0d\U000e0100-\U000e01ef])")
 _JOIN_NEAR = _EMOJI_CLASS + "\u0590-\u1dff"
 _ZW_SUSPECT = (
-    "[" + _ZW + "]{2,}|[\u200b\u2060-\u2064\u180e\u034f\u206a-\u206f\ufeff]"
+    # one zero-width space between "#" and a digit: release tools write it so that GitHub makes no link
+    "[" + _ZW + "]{2,}|[\u200b](?!(?<=#\u200b)[0-9])|[\u2060-\u2064\u180e\u034f\u206a-\u206f\ufeff]"
     "|[\u200c\u200d](?<![" + _JOIN_NEAR + "\ufe0f][\u200c\u200d])|[\u200c\u200d](?![" + _JOIN_NEAR + "])")
 _HIDDEN_KINDS = (
     ("UAS-HIDDEN-001", re.compile(_ZW_SUSPECT),

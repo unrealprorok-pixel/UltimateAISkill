@@ -32,6 +32,9 @@ MARKETPLACE_IDS = (
     "mkt_trailofbits_skills", "mkt_jeremylongshore_tons_of_skills", "mkt_obra_superpowers",
     "mkt_hashgraph_awesome_ai_plugins",
 )
+# A marketplace an app's own team keeps: a place in it counts like a place in a curated list (the stars of a
+# collection say nothing about one entry, see popularity)
+APP_MARKETPLACES = ("mkt_kilo",)
 SICKN33_ID = "mkt_sickn33_agentic_awesome_skills"
 HOSTS = ("raw.githubusercontent.com",)
 
@@ -181,6 +184,18 @@ def _candidate(entry: dict, repo: str, sub: str, kind: str, source_id: str, mark
         flags=dict(flags or {}, community_marketplace=market), matched=list(matched)), HOSTS)
 
 
+# HOL's "ecosystems": what each of them is here. The others (MCP servers, other programs) are not installed here.
+ECOSYSTEMS = {"codex": "codex", "claude-code": "claude", "agent-skills": "skill", "deepseek-harness": "dsh"}
+
+
+def _ecosystem_formats(entry) -> list:
+    """The formats of an entry of a Codex marketplace; [] when it names only ecosystems we cannot use."""
+    named = entry.get("ecosystems")
+    if not isinstance(named, list) or not named:
+        return ["codex"]
+    return list(dict.fromkeys(ECOSYSTEMS[e] for e in named if isinstance(e, str) and e in ECOSYSTEMS))
+
+
 # ---- marketplace.json -----------------------------------------------------------------------------
 def _plugins(data):
     """The ``plugins`` list of a marketplace file, or None when the shape is something else."""
@@ -206,11 +221,13 @@ def parse_marketplace(data, query: str, limit: int, source_id: str, market: str,
         if isinstance(policy, dict) and policy.get("installation") == "NOT_AVAILABLE":
             continue  # the Codex marketplace says it cannot be installed
         where = _source_location(entry, market, codex)
-        if where is None:
+        formats = _ecosystem_formats(entry) if codex else []
+        if where is None or codex and not formats:
             continue
-        c = _candidate(entry, where[0], where[1], "plugin", source_id, market,
+        c = _candidate(entry, where[0], where[1], "skill" if formats == ["skill"] else "plugin", source_id, market,
                        matched=[{"query": query, "field": f} for f in fields])
         if c is not None:
+            c.formats = formats
             scored.append((pts, c))
     return _finish(scored, limit)
 
@@ -377,6 +394,8 @@ def curated_repos(http, specs, warnings: list | None = None) -> dict[str, list[s
     ``source_failed`` warning; the other lists are not affected."""
     found: dict[str, list[str]] = {}
     for spec in specs if isinstance(specs, (list, tuple)) else []:
+        if getattr(spec, "id", None) in APP_MARKETPLACES and getattr(spec, "enabled", False):
+            found.setdefault(_spec_repo(spec.url).lower(), []).append(spec.id)
         if getattr(spec, "tier", None) != "curated" or not getattr(spec, "enabled", False):
             continue
         try:

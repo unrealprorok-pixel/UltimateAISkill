@@ -79,7 +79,7 @@ class UrlTest(unittest.TestCase):
 
     def test_sources_are_registered(self):
         ids = [p.id for p in build_providers(list(SPECS.values()), FakeHttp({}), None, tiers={"marketplace"})]
-        self.assertEqual(len(ids), 8)
+        self.assertEqual(len(ids), 9)  # Kilo Code's own is asked for Kilo Code only (test_providers_apps)
         self.assertIn(SICK, ids)
         self.assertTrue(all(i.startswith("mkt_") for i in ids))
         # curated lists are not providers: they only add a flag

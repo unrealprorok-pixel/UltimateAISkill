@@ -84,7 +84,8 @@ NAME_BY_ID = {
     "skills_sh_sitemap": "skills.sh", "skills_sh_pages": "skills.sh", "skills_sh_audit": "skills.sh",
     "aitmpl": "aitmpl.com", "github": "GitHub", "claudepluginhub": "claudepluginhub", "hol": "HOL",
     "habr_rss": "Habr", "habr_comments": "Habr", "hn": "Hacker News", "devto": "dev.to",
-    "github_issues": "GitHub",
+    "github_issues": "GitHub", "mkt_google_skills": "google/skills", "gemini_extensions": "geminicli.com",
+    "dsh_skills": "awesome-dsh-skills", "dsh_plugins": "awesome-dsh-plugin.com",
 }
 
 

@@ -336,7 +336,8 @@ class NarrowedOwnAndAggregators(unittest.TestCase):
         doc = _json.loads((data_dir() / "sources.json").read_text(encoding="utf-8"))
         marked = {s["url"] for s in doc["sources"] if s.get("single_author") is True}
         self.assertEqual(marked, {"https://github.com/trailofbits/skills", "https://github.com/obra/superpowers-marketplace",
-                                  "https://github.com/wshobson/agents", "https://github.com/alirezarezvani/claude-skills"})
+                                  "https://github.com/wshobson/agents", "https://github.com/alirezarezvani/claude-skills",
+                                  "https://github.com/google/skills"})
         self.assertTrue(all(s.get("tier") == "marketplace" for s in doc["sources"] if s.get("single_author") is True))
         # anything but a true value (a string, 1) leaves a marketplace a collection (fail closed)
         for value in ("true", 1, None):

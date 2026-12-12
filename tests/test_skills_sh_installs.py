@@ -176,7 +176,7 @@ class SearchListTest(_Base):
 
     def search(self, cand, routes):
         with mock.patch.object(self.cli.finder, "build_providers",
-                               side_effect=lambda specs, http, gh, tiers: [self.Fake([cand])] if "main" in tiers else []), \
+                               side_effect=lambda specs, http, gh, tiers, for_apps=None: [self.Fake([cand])] if "main" in tiers else []), \
                 mock.patch.object(self.cli, "curated_repos", return_value={}), \
                 mock.patch.object(self.cli, "_official_index", return_value={}):
             out = self.cli_run(["search", "helper", "--quick-check", "1"], routes)

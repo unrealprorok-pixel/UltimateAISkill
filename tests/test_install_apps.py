@@ -139,6 +139,15 @@ class CliTest(_Base):
         self.assertEqual(code, 0, out)
         self.assertEqual([i["app"] for i in out["installed"]], ["kilo", "dsh"])
 
+    def test_an_experimental_app_is_named_in_the_result(self):
+        code, out = self.run_cli("install", self.make_q(), "--target", "claude,antigravity")
+        self.assertEqual((code, len(out["warnings"])), (0, 1), out)
+        self.assertIn("Antigravity is experimental", out["warnings"][0])
+        code, out = self.run_cli("install", self.make_q(), "--target", "kilo,dsh")
+        self.assertNotIn("warnings", out)
+        self.assertEqual([a for a, info in self.run_cli("doctor")[1]["apps"].items() if info.get("experimental")],
+                         ["antigravity"])
+
     def test_an_unknown_app_is_a_usage_error(self):
         code, out = self.run_cli("install", self.make_q(), "--target", "cursor")
         self.assertEqual((code, out["error"]["code"]), (1, "usage"))

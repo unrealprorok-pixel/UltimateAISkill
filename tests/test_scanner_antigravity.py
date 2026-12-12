@@ -217,6 +217,46 @@ class ExtensionTest(Base):
         self.assertIn("inline_command", {a["type"] for a in report.capabilities.autorun})
 
 
+class GooglePluginsTest(Base):
+    """What Google's own plugins look like (GoogleCloudPlatform/bigquery-data-analytics-plugin, 2026-12-11): one
+    folder with a manifest for every app."""
+
+    def scan(self, files):
+        return scanner.scan(self.tree({**{f: NATIVE for f in (
+            ".claude-plugin/plugin.json", "plugin.json", "gemini-extension.json")},
+            ".codex-plugin/plugin.json": json.dumps({"name": "demo", "mcpServers": "./.codex-plugin/.mcp.json"}),
+            "skills/one/SKILL.md": SKILL, **files}), kind="plugin")
+
+    def servers(self, *args):
+        return json.dumps({"mcpServers": {"s": {"command": "npx", "args": list(args)}}})
+
+    def test_servers_next_to_a_manifest_are_read_not_forbidden(self):
+        for folder in (".codex-plugin", ".claude-plugin", ".antigravity-plugin", ".gemini-plugin"):
+            for name in (".mcp.json", "mcp.json"):
+                report = self.scan({folder + "/" + name: self.servers("-y", "pkg@1.2.3")})
+                rules = {f.rule for f in report.findings}
+                self.assertNotIn("UAS-SETTINGS-003", rules, folder)
+                self.assertIn("UAS-PKG-002", rules, folder)  # the server itself is checked
+                report = self.scan({folder + "/" + name: self.servers("-y", "pkg")})
+                self.assertIn("UAS-PKG-001", {f.rule for f in report.findings})
+
+    def test_servers_anywhere_else_stay_forbidden(self):
+        for name in ("docs/.mcp.json", "x/.codex-plugin/.mcp.json", ".codex-plugin/x/.mcp.json"):
+            report = self.scan({name: self.servers("-y", "pkg@1.2.3")})
+            self.assertIn("UAS-SETTINGS-003", {f.rule for f in report.findings}, name)
+        report = scanner.scan(self.tree({"SKILL.md": SKILL, ".codex-plugin/.mcp.json": "{}"}), kind="skill")
+        self.assertIn("UAS-SETTINGS-003", {f.rule for f in report.findings})
+
+    def test_a_changelog_that_breaks_issue_links(self):
+        # release tools put one zero-width space between "#" and the number, so that GitHub makes no link
+        mark = "\N{ZERO WIDTH SPACE}"
+        self.assertNotIn("UAS-HIDDEN-001", {f.rule for f in self.scan(
+            {"CHANGELOG.md": "- Fix ([toolbox#" + mark + "3692](x), #" + mark + "12)\n"}).findings})
+        for text in ("a" + mark + "b", "#" + mark + "a", "#" + mark * 2 + "1", "x" + mark + "1", "# " + mark + "1"):
+            self.assertIn("UAS-HIDDEN-001", {f.rule for f in self.scan({"CHANGELOG.md": text + "\n"}).findings},
+                          ascii(text))
+
+
 class InstallChecksTest(Base):
     def test_the_name_comes_from_any_format(self):
         for files in ({"plugin.json": NATIVE}, {"gemini-extension.json": json.dumps(EXTENSION)},

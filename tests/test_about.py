@@ -208,7 +208,7 @@ class SearchAboutTest(unittest.TestCase):
         routes = github_routes("acme", "xl", {"SKILL.md": SKILL, "README.md": "Readme prose.\n"})
         cand = Candidate(name="xl", kind="skill", repo="acme/xl", sources=["github"], stars=50)
         with mock.patch.object(cli.finder, "build_providers",
-                               side_effect=lambda specs, http, gh, tiers: [self.Fake([cand])] if "main" in tiers else []), \
+                               side_effect=lambda specs, http, gh, tiers, for_apps=None: [self.Fake([cand])] if "main" in tiers else []), \
                 mock.patch.object(cli, "curated_repos", return_value={}), \
                 mock.patch.object(cli, "_official_index", return_value={}):
             code, out = run_cli_inproc(cli, ["search", "xl", "--quick-check", "1"], gh=GitHub(FakeHttp(routes)))

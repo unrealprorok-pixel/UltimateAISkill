@@ -149,6 +149,15 @@ class CliTest(unittest.TestCase):
         self.assertEqual([w["code"] for w in out["warnings"]], ["app_unknown"])
         self.assertIn("--app", out["warnings"][0]["message"])
 
+    def test_an_app_not_tried_live_is_called_experimental(self):  # owner decision 2026-12-11
+        for argv, want in ((["--app", "antigravity"], ["app_experimental"]), (["--app", "claude,gemini"], ["app_experimental"]),
+                           (["--app", "kilo,dsh"], []), (["--app", "any"], [])):
+            _code, out, _ = self.search(*argv)
+            self.assertEqual([w["code"] for w in out["warnings"]], want, argv)
+        _code, out, _ = self.search("--app", "antigravity")
+        self.assertIn("experimental", out["warnings"][0]["message"])
+        self.assertIn("Antigravity", out["warnings"][0]["message"])
+
     def test_an_unknown_name_is_a_usage_error(self):
         code, out, _ = self.search("--app", "cursor")
         self.assertEqual((code, out["error"]["code"]), (1, "usage"))

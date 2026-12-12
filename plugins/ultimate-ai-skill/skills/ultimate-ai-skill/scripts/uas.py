@@ -303,12 +303,15 @@ APP_UNKNOWN = {"code": "app_unknown", "message": (
     "`fits`. Name your own app to see only what suits it: --app %s" % ", ".join(apps.IDS))}
 
 
-def _for_apps(args) -> "tuple[list | None, list]":
-    """The apps a search is for (``--app``, else the app that runs it; None: any) and the warnings about it."""
-    if args.app is not None:
-        return (None if args.app == "any" else args.app), []
-    here = _running_in()["app"]
-    return ([here], []) if here else (None, [dict(APP_UNKNOWN)])
+def _for_apps(args) -> "tuple[list | None, list | None, list]":
+    """The apps a search is for (``--app``, else the app that runs it; None: any), the apps whose own catalogs are
+    asked (None: no such catalog) and the warnings about it."""
+    if args.app == "any":
+        return None, list(apps.IDS), []
+    asked = args.app if args.app is not None else [a for a in (_running_in()["app"],) if a]
+    if not asked:
+        return None, None, [dict(APP_UNKNOWN)]
+    return asked, asked, [{"code": "app_experimental", "message": m} for m in apps.experimental(asked)]
 
 
 def cmd_search(args) -> None:
@@ -338,13 +341,13 @@ def cmd_search(args) -> None:
     gh = _github()
     http = gh.http
     specs = finder.load_sources()
-    main = finder.build_providers(specs, http, gh, tiers={"main", "marketplace"})
-    extra = finder.build_providers(specs, http, gh, tiers={"extra"})
+    for_apps, asked_for, app_warnings = _for_apps(args)
+    main = finder.build_providers(specs, http, gh, tiers={"main", "marketplace"}, for_apps=asked_for)
+    extra = finder.build_providers(specs, http, gh, tiers={"extra"}, for_apps=asked_for)
     lst = official.load_official()
     cap = QUICK_CHECK_CAP_TOKEN if getattr(http, "github_token", None) else QUICK_CHECK_CAP_ANONYMOUS
     count = min(quick_requested, cap, args.limit)  # never more than the list can show
     popular, state = typosquat.load_popular(), {}
-    for_apps, app_warnings = _for_apps(args)
 
     def check(c):  # the candidate's own repository and subpath only: the query never gets here
         owner, repo = c.repo.split("/")
@@ -373,7 +376,7 @@ def cmd_search(args) -> None:
     if sub is not None:  # the category search: the subcategory's own queries, GitHub in Russian too (R11)
         result = categories.category_search(
             sub, main, github_providers=[p for p in main if p.id == "github"],
-            marketplace_providers=finder.build_providers(specs, http, gh, tiers={"marketplace"}),
+            marketplace_providers=finder.build_providers(specs, http, gh, tiers={"marketplace"}, for_apps=asked_for),
             extra_providers=extra, limit=args.limit, quick_check=count, quick_check_fn=check if count else None,
             hide_red=hide_red, official_list=lst, curated=curated, quick_check_budget=cap, for_apps=for_apps)
     else:  # the cap bounds every quick check, also those of hidden candidates ranked above the shown ones

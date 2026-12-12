@@ -11,6 +11,7 @@ Every refusal is an ``InstallError``; nothing here writes or deletes anything.
 """
 import json
 import os
+import re
 from pathlib import Path
 
 from . import frontmatter, quarantine
@@ -250,6 +251,38 @@ def one_skill_plugin(fdir: Path, names=None) -> bool:
             return False
         found = True
     return found
+
+
+MAX_SKILLS_NAMED = 50
+
+
+def skills_inside(meta, fdir: Path) -> dict:
+    """``skills``: the folders of the skills in the quarantine; ``links``: the link to fetch each, from GitHub."""
+    skills = sorted(p.parent.relative_to(fdir).as_posix() for p in fdir.rglob("SKILL.md"))[:MAX_SKILLS_NAMED]
+    links = []
+    if meta.repo is not None and meta.sha:
+        base = "https://github.com/%s/tree/%s" % (meta.repo.full, meta.sha)
+        links = ["/".join(x for x in (base, (meta.subpath or "").strip("/"), s if s != "." else "") if x)
+                 for s in skills]
+    return {"skills": skills, "links": links}
+
+
+_NPM_NAME = re.compile(r"(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*", re.ASCII)
+_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?", re.ASCII)
+
+
+def harness_package(fdir: Path) -> "dict | None":
+    """``{"npm_package", "version"}`` of a plugin of DeepSeek Harness (an npm package that says so), else None.
+    A name or a version npm would not take is None: it is a stranger's text that may end up in a command."""
+    data = _manifest(fdir / "package.json")
+    if not isinstance(data, dict):
+        return None
+    engines = data.get("engines")
+    if not isinstance(data.get("dsh"), dict) and not (isinstance(engines, dict) and isinstance(engines.get("dsh"), str)):
+        return None
+    name, version = data.get("name"), data.get("version")
+    return {"npm_package": name if isinstance(name, str) and len(name) <= 214 and _NPM_NAME.fullmatch(name) else None,
+            "version": version if isinstance(version, str) and len(version) <= 64 and _VERSION.fullmatch(version) else None}
 
 
 def plugin_name(fdir: Path, targets=()) -> str:

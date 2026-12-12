@@ -26,6 +26,7 @@ class App:
     marks: tuple  # environment variables the app sets for the commands it runs
     names: tuple  # other names people use for it
     hint: str  # what to do when an installed skill does not show up
+    experimental: bool = False  # built and tested without the app's own chat: nobody has tried it there yet
 
     def folder(self, scope: str) -> tuple:
         return self.user if scope == "user" else self.project
@@ -43,7 +44,8 @@ _APPS = {a.id: a for a in (
     App("antigravity", "Antigravity (the app, the VS Code extension, the agy CLI)", (".gemini", "config"),
         (".agents",), "agy", ((".gemini", "config"), (".gemini", "antigravity"), (".gemini", "antigravity-cli")),
         ("ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_TRAJECTORY_ID"),
-        ("gemini", "agy", "google"), "если не появился — начните новый чат Antigravity (в CLI — `/skills reload`)"),
+        ("gemini", "agy", "google"), "если не появился — начните новый чат Antigravity (в CLI — `/skills reload`)",
+        experimental=True),
 )}
 IDS = tuple(_APPS)
 BOTH = ("claude", "codex")  # what ``--target both`` has always meant
@@ -73,6 +75,13 @@ def get(app) -> "App | None":
 def short(app: str) -> str:
     """The app's name in a sentence, without the list of its variants."""
     return _APPS[app].title.split(" (")[0]
+
+
+def experimental(asked) -> list:
+    """What to say about each app of ``asked`` that is supported only as an experiment."""
+    return ["Support for %s is experimental: it was built from the app's documentation and files and not tried in "
+            "its chat yet, so check that what was installed shows up there. The security scan is the same as for the "
+            "other apps" % short(a) for a in dict.fromkeys(asked) if a in _APPS and _APPS[a].experimental]
 
 
 def parse_names(text: str) -> list:

@@ -24,6 +24,28 @@ SKILLS_SH_API = "https://www.skills.sh/api/search"
 GITHUB_TOPICS = (("claude-skills", "skill"), ("agent-skills", "skill"), ("claude-code-plugin", "plugin"))
 # GitHub repository search looks at name, description and topics by default; README text only when asked
 # (docs.github.com "Searching for repositories", the in: qualifier, checked 2026-12-01).
+
+
+def topics_for(for_apps, has_token: bool) -> tuple:
+    """(topic, kind, plugin format or None) of the topic searches for these apps: the skills of every app, the
+    Claude Code plugins for the apps that take them, and the app's own topics. Without a token at most three (see
+    below), so for Antigravity its own plugins come before Claude Code's."""
+    skills, plugins = tuple((t, k, None) for t, k in GITHUB_TOPICS[:2]), tuple((t, k, None) for t, k in GITHUB_TOPICS[2:])
+    asked = set(for_apps or ())
+    if not asked or asked & {"claude", "codex"}:
+        return skills + plugins
+    if "dsh" in asked:  # its skills list is ours already: its plugins get their stars here
+        return skills[1:] + (("dsh-skill", "skill", None), ("dsh-plugin", "plugin", "dsh")) + (
+            skills[:1] if has_token else ()) + ((("antigravity-plugin", "plugin", "antigravity"),)
+                                                if has_token and "antigravity" in asked else ())
+    out = skills
+    if "antigravity" in asked:
+        out += (("antigravity-plugin", "plugin", "antigravity"),)
+        if has_token:
+            out += plugins + (("antigravity-skills", "skill", None),)
+    return out if has_token else out[:3]
+
+
 GITHUB_IN = "in:name,description,topics,readme"
 # Phrases one search run sends to GitHub: each costs len(GITHUB_TOPICS) = 3 searches, and GitHub allows 10
 # searches a minute without a token (3 phrases = 9) and 30 with one (6 phrases = 18).
@@ -109,6 +131,7 @@ class GitHubSearch:
         self.has_token = bool(getattr(http, "github_token", None))
         self.max_phrases = GITHUB_PHRASES_TOKEN if self.has_token else GITHUB_PHRASES_ANONYMOUS
         self._asked: list[str] = []
+        self.for_apps = None  # set by registry.build_providers
 
     def search(self, query: str, limit: int) -> list[Candidate]:
         self.warnings = []
@@ -125,7 +148,7 @@ class GitHubSearch:
         found: list[Candidate] = []
         failure: HttpError | None = None
         succeeded = 0
-        for topic, kind in GITHUB_TOPICS:
+        for topic, kind, plugin_format in topics_for(self.for_apps, self.has_token):
             try:
                 items = self.gh.search_repos('"%s" %s topic:%s' % (phrase, GITHUB_IN, topic), per_page=limit,
                                              sort="stars")
@@ -140,6 +163,7 @@ class GitHubSearch:
             for item in items:
                 c = self._candidate(item, kind, query, prepared)
                 if c is not None:
+                    c.formats = [plugin_format] if plugin_format else []
                     found.append(c)
         if failure is not None:
             if not succeeded:

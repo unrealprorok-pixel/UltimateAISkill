@@ -27,9 +27,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import apps, quarantine
-from .install_checks import (check_ours, check_parents, check_source, checked_quarantine, hash_or_none,
-                             named_exactly, one_skill_plugin, quarantine_meta, real_dest, red_override, skill_name,
-                             stored_verdict, unsafe)
+from .install_checks import (check_ours, check_parents, check_source, checked_quarantine, harness_package,
+                             hash_or_none, named_exactly, one_skill_plugin, quarantine_meta, real_dest, red_override,
+                             skill_name, skills_inside, stored_verdict, unsafe)
 from .ledger import (InstallError, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove, skill_root,  # noqa: F401
                      skills_dir, valid_name)
 from .models import Verdict
@@ -84,6 +84,9 @@ def detect_apps(runner) -> dict:
     legacy = home / ".codex" / "skills"  # still read by Codex, no longer documented (spec 8.2)
     if legacy.is_dir():
         out["codex"]["legacy_skills_dir"] = str(legacy)
+    for app in apps.IDS:
+        if apps.get(app).experimental:
+            out[app]["experimental"] = True
     moved = os.environ.get("DSH_HOME")
     if moved and not same_path(os.path.abspath(moved), home / ".dsh"):
         out["dsh"]["warning"] = ("DSH_HOME moves DeepSeek Harness's folder to %s, and skills are installed into %s: "
@@ -388,7 +391,16 @@ def install(qid: str, targets: list, *, replace: bool, override_red: "str | None
     """``install``: a skill is copied into the apps' skills folders; a plugin goes through the local
     marketplace, or natively from its official marketplace when meta.official says the source is
     official (plugin_installer decides per app); a marketplace is a list to pick a plugin from."""
-    kind = quarantine_meta(qid).kind
+    result = _install(qid, targets, replace=replace, override_red=override_red, runner=runner, ledger=ledger)
+    notes = apps.experimental(t.app for t in targets)
+    if notes:
+        result["warnings"] = result.get("warnings", []) + notes
+    return result
+
+
+def _install(qid, targets, *, replace, override_red, runner, ledger) -> dict:
+    meta = quarantine_meta(qid)
+    kind = meta.kind
     if kind == "skill":
         return install_skill(qid, targets, replace=replace, override_red=override_red, ledger=ledger)
     if kind == "plugin" and one_skill_plugin(quarantine.files_dir(qid)):  # a skill with a plugin manifest
@@ -403,6 +415,12 @@ def install(qid: str, targets: list, *, replace: bool, override_red: "str | None
     if kind == "marketplace":
         raise InstallError("pick_a_plugin", "This is a marketplace, a list of plugins, not one plugin: "
                            "choose a plugin from it, then fetch, scan and install that plugin's folder")
+    harness = harness_package(quarantine.files_dir(qid))
+    if harness is not None:
+        raise InstallError("installed_by_dsh", "This is a plugin of DeepSeek Harness, an npm package: only DeepSeek "
+                           "Harness installs it, by the user's hand on its Plugins page. It takes the package from "
+                           "npm, and that copy was not checked here: it may differ from the checked files",
+                           **harness, **skills_inside(meta, quarantine.files_dir(qid)))
     raise InstallError("not_installable", "This is neither a skill nor a plugin, so it cannot be installed")
 
 

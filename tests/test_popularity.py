@@ -229,7 +229,7 @@ class CliShapeTest(unittest.TestCase):
         cli = load_cli()
         cands = [cand("a/popular", installs=100), cand("a/new", installs=1, stars=0)]
         with mock.patch.object(cli.finder, "build_providers",
-                               side_effect=lambda specs, http, gh, tiers: [Fake(cands)] if "main" in tiers else []), \
+                               side_effect=lambda specs, http, gh, tiers, for_apps=None: [Fake(cands)] if "main" in tiers else []), \
                 mock.patch.object(cli, "curated_repos", return_value={}):
             code, out = run_cli_inproc(cli, ["search", "x"], gh=GitHub(FakeHttp({})))
         self.assertEqual(code, 0, out)
@@ -253,7 +253,7 @@ class CliShapeTest(unittest.TestCase):
             calls.append(target.repo.full)
             return {"mark": "green", "reason": "ok", "repo": {"stars": 1}}
         with mock.patch.object(cli.finder, "build_providers",
-                               side_effect=lambda specs, http, gh, tiers: [Fake(cands)] if "main" in tiers else []), \
+                               side_effect=lambda specs, http, gh, tiers, for_apps=None: [Fake(cands)] if "main" in tiers else []), \
                 mock.patch.object(cli, "curated_repos", return_value={}), \
                 mock.patch.object(cli.quick, "quick_check", fake), \
                 mock.patch.object(cli, "_official_index", return_value={}):
@@ -343,7 +343,7 @@ class MetaProvenTest(unittest.TestCase):
             seen.append(kw.get("for_proven"))
             return {"login": owner, "age_days": 2000, "stars": 90_000, "installs": None, "state": "neither"}
         with _mock.patch.object(cli.finder, "build_providers",
-                                side_effect=lambda specs, http, gh, tiers: [Fake(cands)] if "main" in tiers else []), \
+                                side_effect=lambda specs, http, gh, tiers, for_apps=None: [Fake(cands)] if "main" in tiers else []), \
                 _mock.patch.object(cli, "curated_repos", return_value={}), \
                 _mock.patch.object(cli, "_official_index", return_value={}), \
                 _mock.patch.object(cli.quick, "author_history", spy):

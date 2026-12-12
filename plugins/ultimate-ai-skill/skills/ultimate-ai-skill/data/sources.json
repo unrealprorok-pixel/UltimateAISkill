@@ -1,5 +1,5 @@
 {
-  "_comment": "Sources for search and reviews. Data only: nothing here is run. tier: main | marketplace | extra | curated | reviews. min_interval: seconds between requests to the host. documented=false: an unofficial API, its failure never breaks a search. single_author=true (a marketplace only): the repository holds its owner's own skills, not a collection of other authors' skills, so its owner can be an established author (issue #13).",
+  "_comment": "Sources for search and reviews. Data only: nothing here is run. tier: main | marketplace | extra | curated | reviews. min_interval: seconds between requests to the host. documented=false: an unofficial API, its failure never breaks a search. apps: the only apps whose users this source is asked for (none: every app), because its entries suit no other. single_author=true (a marketplace only): the repository holds its owner's own skills, not a collection of other authors' skills, so its owner can be an established author (issue #13).",
   "sources": [
     {
       "id": "skills_sh",
@@ -134,6 +134,51 @@
       "documented": true,
       "enabled": true,
       "note": "marketplace.json read from the repository; for Codex"
+    },
+    {
+      "id": "mkt_google_skills",
+      "tier": "marketplace",
+      "url": "https://github.com/google/skills",
+      "documented": true,
+      "enabled": true,
+      "single_author": true,
+      "note": "Google's own skills (index.json, 233) and plugins (.agents/plugins/marketplace.json, 19), read from the repository; Apache-2.0 (checked 2026-12-11). Its plugins carry manifests for Claude Code, Codex and Antigravity"
+    },
+    {
+      "id": "gemini_extensions",
+      "tier": "main",
+      "url": "https://geminicli.com/extensions.json",
+      "documented": true,
+      "enabled": true,
+      "apps": ["antigravity"],
+      "note": "the gallery of Gemini CLI extensions as one file (7,000 repositories with stars), searched locally: the query is never sent. Antigravity installs such extensions. geminicli.com has no robots.txt (404, checked 2026-12-11)"
+    },
+    {
+      "id": "dsh_skills",
+      "tier": "main",
+      "url": "https://github.com/yzfly/awesome-dsh-skills",
+      "documented": true,
+      "enabled": true,
+      "apps": ["dsh"],
+      "note": "data/skills.json read from the repository: 1,365 repositories for DeepSeek Harness, 873 with the paths of their SKILL.md files; CC0 (checked 2026-12-11)"
+    },
+    {
+      "id": "dsh_plugins",
+      "tier": "main",
+      "url": "https://awesome-dsh-plugin.com/index.json",
+      "documented": true,
+      "enabled": true,
+      "apps": ["dsh"],
+      "note": "the community index of DeepSeek Harness plugins as one file (8,117 npm packages with their GitHub repositories), searched locally. robots.txt allows everything; CC0 (checked 2026-12-11). Found and checked here, installed by DeepSeek Harness itself"
+    },
+    {
+      "id": "mkt_kilo",
+      "tier": "marketplace",
+      "url": "https://github.com/Kilo-Org/kilo-marketplace",
+      "documented": true,
+      "enabled": true,
+      "apps": ["kilo"],
+      "note": "skills/marketplace.yaml read from the repository: the 191 skills of Kilo Code's marketplace, all kept there (checked 2026-12-11). kilo.ai and api.kilo.ai are not read: their terms forbid it"
     },
     {
       "id": "skillsmp",
