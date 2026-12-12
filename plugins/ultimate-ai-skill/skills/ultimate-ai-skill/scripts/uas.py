@@ -207,19 +207,48 @@ def _official_index(gh) -> dict:
         return {}
 
 
-def cmd_meta(args) -> None:
-    target = parse_target(args.target)
-    lst = official.load_official()
+MAX_META_TARGETS = 5  # one page of a list
+
+
+def _quick_check_of(text: str, lst, state: dict) -> dict:
+    """The quick check of one target; ``state`` keeps the GitHub client and the official index between targets."""
+    target = parse_target(text)
     gh, index = None, {}
     if target.kind == "repo":
-        gh = _github()
+        if "gh" not in state:
+            state["gh"] = _github()
+        gh = state["gh"]
         if not official.is_official_repo(target.repo, lst):
-            index = _official_index(gh)
-    what = target.repo.full if target.repo else args.target
-    result = _remote(lambda: quick.quick_check(target, gh, official_list=lst, popular=typosquat.load_popular(),
-                                               official_marketplace_index=index,
-                                               third_party_http=getattr(gh, "http", None)), what)
-    jsonout.emit(result)
+            if "index" not in state:
+                state["index"] = _official_index(gh)
+            index = state["index"]
+    what = target.repo.full if target.repo else text
+    return _remote(lambda: quick.quick_check(target, gh, official_list=lst, popular=typosquat.load_popular(),
+                                             official_marketplace_index=index,
+                                             third_party_http=getattr(gh, "http", None)), what)
+
+
+def cmd_meta(args) -> None:
+    """The quick check of one target (its fields), or of up to MAX_META_TARGETS (``results[]``, each with the
+    target as ``asked`` and its fields or its ``error``)."""
+    lst, state = official.load_official(), {}
+    if len(args.target) == 1:
+        jsonout.emit(_quick_check_of(args.target[0], lst, state))
+        return
+    if len(args.target) > MAX_META_TARGETS:
+        jsonout.fail("usage", "meta takes at most %d targets at once" % MAX_META_TARGETS)
+    results, limited = [], None
+    for text in args.target:
+        try:
+            if limited:  # GitHub answers no more: the rest would only fail the same way
+                raise jsonout.Failed(limited)
+            with jsonout.collecting():
+                results.append({"asked": text, **_quick_check_of(text, lst, state)})
+        except jsonout.Failed as e:
+            results.append({"asked": text, "error": e.error})
+            if e.error["code"] == "github_rate_limited":
+                limited = e.error
+    jsonout.emit({"results": results})
 
 
 def cmd_reviews(args) -> None:
@@ -699,7 +728,8 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--echo", default=None, help=argparse.SUPPRESS)
     doctor.set_defaults(func=cmd_doctor)
     meta = sub.add_parser("meta", help="quick check of a GitHub link or plugin name, without downloading it")
-    meta.add_argument("target")
+    meta.add_argument("target", nargs="+", help="a link, owner/repo or name@marketplace; up to %d at once"
+                      % MAX_META_TARGETS)
     meta.set_defaults(func=cmd_meta)
     rev = sub.add_parser("reviews", help="reviews and complaints about a GitHub repository (Habr, HN, dev.to, issues)")
     rev.add_argument("target")

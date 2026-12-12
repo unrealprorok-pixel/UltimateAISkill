@@ -832,6 +832,42 @@ class CliMetaTest(unittest.TestCase):
                 code, out = self.run_meta(text, routes)
                 self.assertEqual((code, out["error"]["code"]), (1, want), out)
 
+    def run_several(self, targets, routes):
+        http = FakeHttp(routes)
+        return (*run_cli_inproc(self.cli, ["meta", *targets], GitHub(http)), http)
+
+    def test_several_links_in_one_call(self):
+        # a page of a list is five candidates: one command, one permission prompt (self-test of 0.3.0)
+        routes = {**github_routes("acme", "xl", TEXT_SKILL), **github_routes("acme", "two", TEXT_SKILL)}
+        code, out, http = self.run_several(["acme/xl", "https://github.com/acme/two"], routes)
+        self.assertEqual((code, set(out)), (0, {"ok", "results"}), out)
+        self.assertEqual([r["asked"] for r in out["results"]], ["acme/xl", "https://github.com/acme/two"])
+        self.assertEqual([r["repo"]["full_name"] for r in out["results"]], ["acme/xl", "acme/two"])
+        alone = self.run_meta("acme/xl", github_routes("acme", "xl", TEXT_SKILL))[1]
+        self.assertEqual({k: v for k, v in out["results"][0].items() if k != "asked"},
+                         {k: v for k, v in alone.items() if k != "ok"})
+        self.assertEqual(http.requests.count(INDEX_URL), 1)  # the official index is read once
+
+    def test_one_bad_link_does_not_lose_the_others(self):
+        routes = dict(github_routes("acme", "xl", TEXT_SKILL))
+        routes[GH_API + "/repos/acme/gone"] = HttpError("HTTP 404", 404)
+        code, out, _http = self.run_several(["acme/gone", "nonsense words", "foo@community", "acme/xl"], routes)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([r.get("error", {}).get("code") for r in out["results"]],
+                         ["not_found", "bad_target", "marketplace_unknown", None])
+        self.assertEqual(set(out["results"][0]), {"asked", "error"})
+        self.assertEqual(out["results"][3]["mark"], "green")
+
+    def test_no_request_after_github_said_stop(self):
+        routes = {GH_API + "/repos/acme/one": RateLimited("rl", 403)}
+        _code, out, http = self.run_several(["acme/one", "acme/two", "acme/three"], routes)
+        self.assertEqual([r["error"]["code"] for r in out["results"]], ["github_rate_limited"] * 3)
+        self.assertFalse([u for u in http.requests if "acme/two" in u or "acme/three" in u])
+
+    def test_at_most_a_page_of_links(self):
+        code, out, http = self.run_several(["acme/r%d" % i for i in range(6)], {})
+        self.assertEqual((code, out["error"]["code"], http.requests), (1, "usage", []))
+
     def test_cli_meta_official_plugin_ref(self):
         code, out = self.run_meta("xlsx@claude-plugins-official", {})
         self.assertEqual((code, out["mark"], out["official"]), (0, "official", True))

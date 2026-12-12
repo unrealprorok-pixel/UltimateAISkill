@@ -1,6 +1,7 @@
 """JSON output helpers: always UTF-8, regardless of the console encoding."""
 import json
 import sys
+from contextlib import contextmanager
 from typing import NoReturn
 
 from .models import to_jsonable
@@ -36,9 +37,34 @@ def emit(payload: dict) -> None:
     _write(out)
 
 
+class Failed(Exception):
+    """What ``fail`` raises inside ``collecting``; ``error`` is what it would have printed."""
+
+    def __init__(self, error: dict):
+        super().__init__(error["code"])
+        self.error = error
+
+
+_collecting = False
+
+
+@contextmanager
+def collecting():
+    """Inside, ``fail`` raises ``Failed`` instead of printing and leaving: one of several targets failed, the
+    others go on."""
+    global _collecting
+    before, _collecting = _collecting, True
+    try:
+        yield
+    finally:
+        _collecting = before
+
+
 def fail(code: str, message: str, exit_code: int = 1, **extra) -> NoReturn:
     """Print the error (``extra`` fields go next to code and message) and exit with ``exit_code``."""
     error = {"code": code, "message": message}
     error.update(extra)
+    if _collecting:
+        raise Failed(error)
     _write({"ok": False, "error": error})
     raise SystemExit(exit_code)
