@@ -99,6 +99,10 @@ class Candidate:
     # R48: what the candidate says about itself, from its quick check ({"description", "readme"}); None when it
     # was not quick-checked. Never taken from a provider.
     about: dict | None = None
+    # what it holds by the sources, then by its files once quick-checked: "skill" or plugin formats (apps.FORMATS),
+    # and the apps that take it (worked out by the search, never taken from a provider)
+    formats: list[str] = field(default_factory=list)
+    fits: list[str] = field(default_factory=list)
 
 
 def to_jsonable(obj: Any) -> Any:

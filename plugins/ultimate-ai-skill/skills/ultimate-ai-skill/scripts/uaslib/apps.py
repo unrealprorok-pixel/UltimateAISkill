@@ -62,8 +62,8 @@ _PLACES = (((".claude", "plugins"), ("claude",)), ((".claude", "skills"), ("clau
 
 # The plugin formats and the apps that load them; a plugin of an unknown format counts as Claude Code's, the
 # format of every marketplace and catalog that does not say otherwise
-FORMATS = {"claude": ("claude", "codex", "antigravity"), "codex": ("codex",), "antigravity": ("antigravity",),
-           "dsh": ("dsh",)}
+FORMATS = {"skill": IDS, "claude": ("claude", "codex", "antigravity"), "codex": ("codex",),
+           "antigravity": ("antigravity",), "dsh": ("dsh",)}
 
 
 def get(app) -> "App | None":
@@ -125,9 +125,13 @@ def running_in(script, env) -> dict:
     return {"app": None, "how": None, "possible": both or list(readers or IDS)}
 
 
+def formats_of(kind: str, formats) -> list:
+    """The known ones of ``formats``, each once; without any, a skill is "skill" and a plugin Claude Code's."""
+    known = [f for f in formats if isinstance(f, str) and f in FORMATS] if isinstance(formats, (list, tuple)) else []
+    return list(dict.fromkeys(known)) or ["claude" if kind == "plugin" else "skill"]
+
+
 def fits(kind: str, formats) -> list:
     """The apps a candidate works in: a skill in all, a plugin by its formats (``FORMATS``)."""
-    if kind != "plugin":
-        return list(IDS)
-    known = [f for f in (formats or ()) if f in FORMATS] or ["claude"]
+    known = formats_of(kind, formats)
     return [a for a in IDS if any(a in FORMATS[f] for f in known)]

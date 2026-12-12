@@ -53,11 +53,20 @@ class _Parser(argparse.ArgumentParser):
         jsonout.fail("usage", message)
 
 
+def _app_names_or_any(text: str):
+    return "any" if text.strip().lower() == "any" else _app_names(text)
+
+
 def _app_names(text: str) -> list:
     try:
         return apps.parse_names(text)
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e)) from None
+
+
+def _running_in() -> dict:
+    """Which app runs this command (``apps.running_in``)."""
+    return apps.running_in(Path(__file__).resolve(), os.environ)
 
 
 def _runner():
@@ -75,7 +84,7 @@ def cmd_doctor(args) -> None:
         "python": sys.version.split()[0],
         "uas_home": str(paths.uas_home()),
         "apps": installer.detect_apps(runner),
-        "running_in": apps.running_in(Path(__file__).resolve(), os.environ),
+        "running_in": _running_in(),
         "second_opinion": {exe: runner.which(exe) for exe in installer.SECOND_OPINION},
         "github_token": uhttp.github_token_source(),  # where one would come from; never the token
     }
@@ -279,13 +288,27 @@ def _fail_if_no_source_answered(main, result) -> None:
     asked = {p.id for p in main}
     if not asked or not asked <= set(result.missing_sources):
         return
-    if result.candidates or result.unproven or result.hidden_red or result.hidden_unproven:
+    if (result.candidates or result.unproven or result.hidden_red or result.hidden_unproven
+            or result.hidden_other_app):
         return
     cause = finder.failure_cause(result.warnings)
     first = next((w["message"] for w in result.warnings if w.get("code") == "source_failed"), "")
     jsonout.fail("no_source_answered", "No source answered the search: %s. First failure: %s"
                  % (NO_SOURCE_HINTS[cause], first or "none recorded"), cause=cause,
                  missing_sources=result.missing_sources, warnings=result.warnings)
+
+
+APP_UNKNOWN = {"code": "app_unknown", "message": (
+    "Which app this runs in could not be told, so nothing was left out: each candidate names the apps it fits in "
+    "`fits`. Name your own app to see only what suits it: --app %s" % ", ".join(apps.IDS))}
+
+
+def _for_apps(args) -> "tuple[list | None, list]":
+    """The apps a search is for (``--app``, else the app that runs it; None: any) and the warnings about it."""
+    if args.app is not None:
+        return (None if args.app == "any" else args.app), []
+    here = _running_in()["app"]
+    return ([here], []) if here else (None, [dict(APP_UNKNOWN)])
 
 
 def cmd_search(args) -> None:
@@ -321,6 +344,7 @@ def cmd_search(args) -> None:
     cap = QUICK_CHECK_CAP_TOKEN if getattr(http, "github_token", None) else QUICK_CHECK_CAP_ANONYMOUS
     count = min(quick_requested, cap, args.limit)  # never more than the list can show
     popular, state = typosquat.load_popular(), {}
+    for_apps, app_warnings = _for_apps(args)
 
     def check(c):  # the candidate's own repository and subpath only: the query never gets here
         owner, repo = c.repo.split("/")
@@ -351,12 +375,13 @@ def cmd_search(args) -> None:
             sub, main, github_providers=[p for p in main if p.id == "github"],
             marketplace_providers=finder.build_providers(specs, http, gh, tiers={"marketplace"}),
             extra_providers=extra, limit=args.limit, quick_check=count, quick_check_fn=check if count else None,
-            hide_red=hide_red, official_list=lst, curated=curated, quick_check_budget=cap)
+            hide_red=hide_red, official_list=lst, curated=curated, quick_check_budget=cap, for_apps=for_apps)
     else:  # the cap bounds every quick check, also those of hidden candidates ranked above the shown ones
         result = finder.run_search(queries, main, limit=args.limit, quick_check=count,
                                    quick_check_fn=check if count else None, extra_providers=extra,
-                                   hide_red=hide_red, official_list=lst, curated=curated, quick_check_budget=cap)
-    result.warnings.extend(curated_warnings)
+                                   hide_red=hide_red, official_list=lst, curated=curated, quick_check_budget=cap,
+                                   for_apps=for_apps)
+    result.warnings.extend(curated_warnings + app_warnings)
     _fail_if_no_source_answered(main, result)
     if count < min(quick_requested, args.limit):  # only the budget cap is worth a warning
         result.warnings.append({"code": "quick_check_capped", "message": (
@@ -364,7 +389,8 @@ def cmd_search(args) -> None:
             "with gh auth login or set GITHUB_TOKEN (or GH_TOKEN) to check more" % count)})
     jsonout.emit({"candidates": result.candidates, "missing_sources": result.missing_sources,
                   "warnings": result.warnings, "hidden_red": result.hidden_red,
-                  "hidden_unproven": result.hidden_unproven, "unproven": result.unproven})  # R49/R50
+                  "hidden_unproven": result.hidden_unproven, "unproven": result.unproven,  # R49/R50
+                  "for_apps": for_apps, "hidden_other_app": result.hidden_other_app, "other_app": result.other_app})
 
 
 def _fetch_local(src: Path, cleaned=None, warnings=()) -> None:
@@ -685,6 +711,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="quick check of the first N shown (default 0; 10 with --category)")
     search.add_argument("--limit", type=int, default=10)
     search.add_argument("--hide-red", action="store_true", help="drop candidates whose quick check is red")
+    search.add_argument("--app", default=None, type=_app_names_or_any, metavar="APPS",
+                        help="only what fits these apps (%s; several: kilo,dsh), or any (default: the app that runs "
+                             "this)" % ", ".join(apps.IDS))
     search.set_defaults(func=cmd_search)
     cats = sub.add_parser("categories", help="the category groups, or the subcategories of one group")
     cats.add_argument("group", nargs="?", default=None, help="group number, id or name")

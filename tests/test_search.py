@@ -739,7 +739,8 @@ class CliSearchTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertTrue(out["ok"])
         self.assertEqual(set(out) - {"ok"}, {"candidates", "missing_sources", "warnings", "hidden_red",
-                                             "hidden_unproven", "unproven"})  # R49/R50
+                                             "hidden_unproven", "unproven", "hidden_other_app",
+                                             "other_app", "for_apps"})  # R49/R50
         self.assertLessEqual(len(out["candidates"]), 10)
         self.assertGreaterEqual(len(out["candidates"]), 5)
         first = out["candidates"][0]

@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
-from .. import about, popularity
+from .. import about, apps, popularity
 from ..explain import MAX_WHY, WARNINGS, clean_categories, plain, warning
 from ..http import HttpError, RateLimited
 from ..models import Candidate, RepoRef
@@ -30,6 +30,7 @@ MAX_PER_PROVIDER = 200
 RECENT_DAYS, STALE_DAYS = 180, 365
 PARTIAL_CODES = ("github_rate_limited", "source_partial", "source_budget_exhausted", "github_queries_capped")
 MARKS = ("official", "green", "yellow", "red")
+MAX_OTHER_APP = 10  # candidates for other apps that are listed in ``other_app`` (all of them are counted)
 MAX_UNPROVEN = 20  # R50: hidden candidates that are listed in ``unproven`` (all of them are counted)
 # Whose description wins when sources disagree: skill-level catalogs before repository-level text.
 DESCRIPTION_ORDER = ("aitmpl", "skillselion", "claudeskills_info", "skillsmp", "claude_plugins_dev",
@@ -58,6 +59,9 @@ class SearchResult:
     # R49/R50: candidates below the popularity floor, counted, and the first MAX_UNPROVEN of them, ranked
     hidden_unproven: int = 0
     unproven: list[Candidate] = field(default_factory=list)
+    # proven candidates that do not fit the apps the search is for: counted, and the first MAX_OTHER_APP, ranked
+    hidden_other_app: int = 0
+    other_app: list[Candidate] = field(default_factory=list)
 
 
 # ---- merge ----------------------------------------------------------------------------------------
@@ -154,6 +158,9 @@ def merge(cands: list[Candidate]) -> list[Candidate]:
             merged.url = merged.url or m.url
             merged.quick_check = merged.quick_check or m.quick_check
         merged.matched = _best_first(merged.matched)
+        merged.formats = []
+        for m in members:  # a skill to one source and a plugin to another: both
+            merged.formats = _union(merged.formats, apps.formats_of(m.kind, m.formats))
         merged.installs = _max_count(m.installs for m in members)
         merged.stars = _max_count(m.stars for m in members)
         merged.updated_at = _latest(m.updated_at for m in members)
@@ -388,6 +395,10 @@ def _check_one(c, fn, warnings) -> bool:
         warnings.append(_warning("quick_check_failed", "The quick check gave no usable result", repo=c.repo))
         return True
     c.about = about.clean(result.get("about"))  # R48: the candidate's own words, cleaned again
+    seen = result.get("formats")
+    if isinstance(seen, (list, tuple)) and any(isinstance(f, str) and f in apps.FORMATS for f in seen):
+        c.formats = apps.formats_of(c.kind, seen)  # what its files are beats what the sources say
+        c.fits = apps.fits(c.kind, c.formats)
     repo = result.get("repo") if isinstance(result.get("repo"), dict) else {}
     stars = count_or_none(repo.get("stars"))
     if c.stars is None and stars is not None:  # R49: the stars of its own repository, read by the quick check
@@ -416,7 +427,7 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
                quick_check_fn=None, extra_providers=(), hide_red: bool = False,
                now: datetime | None = None, official_list=None,
                curated: dict[str, list[str]] | None = None, floor: bool = True,
-               quick_check_budget: int | None = None) -> SearchResult:
+               quick_check_budget: int | None = None, for_apps=None) -> SearchResult:
     """Ask the providers in order, merge, rank, run the quick check on the top ``quick_check`` that are shown
     (at most ``quick_check_budget`` checks; see ``finish``).
 
@@ -424,7 +435,8 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
     ``hide_red`` drops candidates whose quick check is red and counts them in ``hidden_red``.
     ``curated`` maps a lowercase ``owner/repo`` to the ids of the curated lists that name it (from
     ``curated_repos``): it alone sets ``flags["curated"]`` (a list of ids), so a provider's own
-    ``curated`` flag never counts.  ``floor``: apply the popularity floor (R49; see ``finish``)."""
+    ``curated`` flag never counts.  ``floor``: apply the popularity floor (R49; see ``finish``).
+    ``for_apps``: app ids; only what fits all of them is listed (see ``finish``)."""
     now = now or datetime.now(timezone.utc)
     limit = limit if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else 10
     qs = _queries(queries)
@@ -435,7 +447,7 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
                                                    "telling ones first" % MAX_QUERIES))
     found = _collect(qs, providers, limit, missing, warnings)
     merged = merge(found)
-    if len(merged) < MIN_MAIN and extra_providers:
+    if sum(_fits_apps(c, for_apps) for c in merged) < MIN_MAIN and extra_providers:
         merged = merge(found + _collect(qs, extra_providers, limit, missing, warnings))
     if official_list is None:
         try:
@@ -446,16 +458,20 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
     _apply_curated(merged, curated)
     return finish(merged, now=now, limit=limit, quick_check=quick_check, quick_check_fn=quick_check_fn,
                   hide_red=hide_red, missing=missing, warnings=warnings, floor=floor,
-                  quick_check_budget=quick_check_budget)
+                  quick_check_budget=quick_check_budget, for_apps=for_apps)
 
 
 def _red(c: Candidate) -> bool:
     return bool(c.quick_check and c.quick_check["mark"] == "red")
 
 
+def _fits_apps(c: Candidate, for_apps) -> bool:
+    return all(a in apps.fits(c.kind, c.formats) for a in for_apps or ())
+
+
 def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: int = 0, quick_check_fn=None,
            hide_red: bool = False, missing=None, warnings=None, floor: bool = True,
-           quick_check_budget: int | None = None) -> SearchResult:
+           quick_check_budget: int | None = None, for_apps=None) -> SearchResult:
     """Rank merged candidates, quick-check them so that the first ``quick_check`` shown carry a mark, apply the
     popularity floor, hide the red ones (when asked) and cut to ``limit``. The tail of ``run_search``; the
     category search calls it on the merge of several runs (and its single runs with ``floor=False``).
@@ -466,17 +482,30 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
     ``unproven``.  An unknown one that turns out unproven, or a red one that is hidden, does not use up a
     place: the checks go on in rank order until ``quick_check`` of the checked ones stay in the list, at most
     ``quick_check_budget`` checks in all (default ``quick_check``: GitHub's request limit is the caller's).
-    When the budget ran out first, ``quick_check_unfinished`` says how many of the first shown have no mark."""
+    When the budget ran out first, ``quick_check_unfinished`` says how many of the first shown have no mark.
+
+    ``for_apps``: a candidate that does not fit every one of these apps (``apps.fits``: a Claude Code plugin in
+    Kilo Code, say) is neither listed nor quick-checked; the proven ones among them are counted in
+    ``hidden_other_app`` and the first MAX_OTHER_APP, ranked, are listed in ``other_app``. The quick check can
+    move one there too: what its files are beats what the sources say."""
     warnings = warnings if warnings is not None else []
     ranked = rank(merged, now)
+    for c in ranked:
+        c.formats = apps.formats_of(c.kind, c.formats)
+        c.fits = apps.fits(c.kind, c.formats)
     tried, stopped = None, False
     if quick_check_fn is not None and quick_check > 0:
-        eligible = [c for c in ranked if popularity.of_candidate(c) is not False] if floor else ranked
+        eligible = [c for c in ranked if _fits_apps(c, for_apps)
+                    and (not floor or popularity.of_candidate(c) is not False)]
 
-        def stays(c):  # in the list after the floor and hiding red ones
-            return (not floor or popularity.of_candidate(c) is True) and not (hide_red and _red(c))
+        def stays(c):  # in the list after the app, the floor and hiding red ones
+            return (_fits_apps(c, for_apps) and (not floor or popularity.of_candidate(c) is True)
+                    and not (hide_red and _red(c)))
         tried, stopped = _quick_checks(eligible, quick_check, quick_check_fn, warnings, budget=quick_check_budget,
                                        shown=stays)
+    others = [c for c in ranked if not _fits_apps(c, for_apps) and not (hide_red and _red(c))
+              and (not floor or popularity.of_candidate(c) is True)]
+    ranked = [c for c in ranked if _fits_apps(c, for_apps)]
     unproven: list[Candidate] = []
     if floor:
         shown = []
@@ -497,4 +526,5 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
                 "allows went to candidates ranked above them that are hidden (below the popularity floor or red). "
                 "Say they are not checked yet, or run meta on the ones you show" % (len(left),
                                                                                    min(quick_check, len(shown_list))))))
-    return SearchResult(shown_list, list(missing or []), warnings, hidden, len(unproven), unproven[:MAX_UNPROVEN])
+    return SearchResult(shown_list, list(missing or []), warnings, hidden, len(unproven), unproven[:MAX_UNPROVEN],
+                        len(others), others[:MAX_OTHER_APP])

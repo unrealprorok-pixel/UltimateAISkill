@@ -410,7 +410,8 @@ class CliTest(unittest.TestCase):
         self.assertIn("aitmpl", seen["ids"])
         self.assertTrue(seen["mkt"] and all(i.startswith("mkt_") for i in seen["mkt"]))
         self.assertEqual(set(out) - {"ok"}, {"candidates", "missing_sources", "warnings", "hidden_red",
-                                             "hidden_unproven", "unproven"})  # R49/R50
+                                             "hidden_unproven", "unproven", "hidden_other_app",
+                                             "other_app", "for_apps"})  # R49/R50
 
     def test_search_category_options(self):
         cli = load_cli()

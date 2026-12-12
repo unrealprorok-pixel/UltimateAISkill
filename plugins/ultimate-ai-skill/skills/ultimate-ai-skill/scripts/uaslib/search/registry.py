@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol
 
+from .. import apps
 from ..models import Candidate
 from ..paths import data_dir
 from ..targets import _OWNER, _REPO, _SUB_OK, _safe_path
@@ -294,4 +295,6 @@ def sanitize_candidate(c, extra_hosts=()) -> Candidate | None:
         url=safe_url(c.url, hosts) or "https://github.com/" + c.repo,
         description=clean_text(c.description, DESCRIPTION_LIMIT), sources=sources,
         installs=count_or_none(c.installs), stars=count_or_none(c.stars), updated_at=stamp, official=False,
-        categories=categories, flags=_flags(c.flags), quick_check=None, matched=clean_matched(c.matched))
+        categories=categories, flags=_flags(c.flags), quick_check=None, matched=clean_matched(c.matched),
+        formats=apps.formats_of("", c.formats) if c.formats and isinstance(c.formats, (list, tuple)) and any(
+            isinstance(f, str) and f in apps.FORMATS for f in c.formats) else [])

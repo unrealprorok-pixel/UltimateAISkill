@@ -234,7 +234,8 @@ class CliShapeTest(unittest.TestCase):
             code, out = run_cli_inproc(cli, ["search", "x"], gh=GitHub(FakeHttp({})))
         self.assertEqual(code, 0, out)
         self.assertEqual(set(out) - {"ok"}, {"candidates", "missing_sources", "warnings", "hidden_red",
-                                             "hidden_unproven", "unproven"})
+                                             "hidden_unproven", "unproven", "hidden_other_app",
+                                             "other_app", "for_apps"})
         self.assertEqual([c["repo"] for c in out["candidates"]], ["a/popular"])
         self.assertEqual(out["hidden_unproven"], 1)
         self.assertEqual([c["repo"] for c in out["unproven"]], ["a/new"])
@@ -256,7 +257,7 @@ class CliShapeTest(unittest.TestCase):
                 mock.patch.object(cli, "curated_repos", return_value={}), \
                 mock.patch.object(cli.quick, "quick_check", fake), \
                 mock.patch.object(cli, "_official_index", return_value={}):
-            code, out = run_cli_inproc(cli, ["search", "x", "--quick-check", "5"], gh=GitHub(FakeHttp({})))
+            code, out = run_cli_inproc(cli, ["search", "x", "--app", "claude", "--quick-check", "5"], gh=GitHub(FakeHttp({})))
         self.assertEqual(code, 0, out)
         self.assertEqual(len(calls), 11)  # 6 hidden ones ranked above, then the 5 shown
         self.assertTrue(all(c["quick_check"] for c in out["candidates"][:5]))
