@@ -267,7 +267,10 @@ class SkillMdTest(unittest.TestCase):
                       "also when they asked for the removal themselves", "name each place",
                       "first call the Skill tool for this skill again", "quote that line"):
             self.assertIn(words, body)
-        self.assertIn("even when an installed skill already covers the task", " ".join(_meta()["description"].split()))
+        about = " ".join(_meta()["description"].split())
+        self.assertIn("even when an installed skill already covers the task", about)
+        # Codex took "check the skill in this folder" for a review of its style and tried the skill out
+        self.assertIn("whether it is safe, not how well it is written", about)
         notes = " ".join((REF_DIR / "apps.md").read_text("utf-8").split())
         for words in ("`codex.cmd`", "never change the execution policy", "`sh *`", "the call of this skill for good"):
             self.assertIn(words, notes)

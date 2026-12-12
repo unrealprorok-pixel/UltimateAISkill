@@ -4,12 +4,13 @@ description: >
   Finds, security-checks and installs skills and plugins. Use it for every request like «найди скилл
   для…», «подбери плагин», "find a skill for…", "what should I install for…" («что установить для…»),
   even when an installed skill already covers the task: the user wants to see what the catalogs offer.
-  Use it also to check a skill, plugin, GitHub link or install command before installing it («проверь
-  скилл», «безопасен ли этот плагин», "is this safe"), to browse skill categories («категории
-  скиллов»), and to list or remove what was installed. Works in Claude Code, Codex, Kilo Code,
-  DeepSeek Harness and Antigravity. It searches catalogs and GitHub, downloads the chosen candidate
-  into a quarantine, scans it with a built-in static scanner and installs only the checked copy,
-  after the user confirms.
+  Use it first for every request to check or install a skill or plugin («проверь скилл», «безопасен ли
+  этот плагин», «установи скилл», "check this skill", "is this safe"), be it a folder on this computer,
+  a GitHub link or an install command: the question is whether it is safe, not how well it is written,
+  so it is scanned here before a skill for writing, testing or installing skills opens, tries or copies
+  it. Also to browse skill categories («категории скиллов») and to list or remove skills. Works in
+  Claude Code, Codex, Kilo Code, DeepSeek Harness and Antigravity. It scans a copy in a quarantine with
+  a built-in static scanner and installs only that copy, after the user confirms.
 allowed-tools:
   - Read(${CLAUDE_SKILL_DIR}/**)
   - Bash(sh ${CLAUDE_SKILL_DIR}/scripts/find_python.sh)
