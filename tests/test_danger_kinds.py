@@ -203,7 +203,6 @@ class DocsTest(unittest.TestCase):
         text = " ".join(SKILL_MD.read_text("utf-8").split())
         self.assertIn("`categories`", text)
         self.assertRegex(text, r"never drop(?:ping)? a kind of danger")
-        self.assertLessEqual(len(SKILL_MD.read_text("utf-8").splitlines()), 450)
 
 
 if __name__ == "__main__":

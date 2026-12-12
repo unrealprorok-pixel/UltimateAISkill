@@ -24,14 +24,18 @@ company data out of them.
 The tool helps in two ways. It splits names (`video-clipper`, `ExcelTools`), reads word forms
 (`tests`, `testing`, `tested`) and knows a small table of synonyms with Russian equivalents
 (`таблица` finds `excel` and `xlsx`; `нарезка видео` finds `video-clipper`). And every candidate
-says how it was found: `matched` lists `{"query", "field"}`, where `field` is `name`, `keywords`
-(tags, topics, categories), `repo`, `description`, or `readme` and `source` when the source found
+says how it was found: `matched` names the phrases under the best field each one matched: `name`,
+`description`, `keywords` (tags, topics, categories), `repo`, or `readme` and `source` when the source found
 the phrase in text you do not see. A hit in the name is strong; `readme` or `source` alone is weak.
 
 The list is already ordered by meaning first: candidates with a hit in the `name` or
 `description`, then those with a hit only in `keywords` or `repo`, then the rest (`readme`, `source`,
 or nothing known). Inside each group official ones come first, then the more installed, starred, fresh
-or curated. Popularity and official status never lift a candidate over a better match.
+or curated. Popularity and official status never lift a candidate over a better match. At most 3 of one
+repository come first in a group; its other ones follow the rest of the group.
+
+The answer is kept short enough to come whole: an empty field is left out, long descriptions are cut ("…"),
+and of the hidden lists (`unproven[]`, `other_app[]`) only the first ones are named, the counts are complete.
 
 The popularity floor (soft): `candidates[]` holds only proven ones. Official ones always are; any
 other is proven with at least 20 installs (from any source), at least 5 stars of its own repository

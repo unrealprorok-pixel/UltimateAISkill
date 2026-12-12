@@ -76,14 +76,17 @@ look for a way around.
   for permission (escalation) at once. When your shell tool takes a `prefix_rule`, suggest
   `[<launcher>, <skill folder>/scripts/uas.py, <command>]` for a read-only command, so the user can allow that
   kind of command once. Never suggest one for `install`, `uninstall`, `pin` or `clean`, and never a shorter
-  prefix.
+  prefix. In Windows PowerShell `codex` and `claude` may be blocked scripts ("running scripts is disabled"):
+  write `codex.cmd` and `claude.cmd`; never change the execution policy.
 - **DeepSeek Harness**: the sandbox has network, but writes only inside the project. `doctor`, `categories`,
   `search`, `meta`, `reviews` and `list` work in it as they are. `fetch`, `scan`, `raise`, `pin`, `install`,
   `uninstall` and `clean` write to `uas_home`: when the answer says that file access was denied, run the same
   command once more with the `sandbox_permissions` value that message offers and your sentence in
   `justification`; the app asks the user. On Windows the shell is PowerShell: use `find_python.cmd`.
 - **Kilo Code**: it asks before a command that its settings do not allow yet. The user may allow a read-only
-  command for good there; never suggest that for `install`, `uninstall`, `pin` or `clean`.
+  command for good there; never suggest that for `install`, `uninstall`, `pin` or `clean`. Its window may offer
+  to remember a whole program (`sh *`, `python *`): tell the user once not to choose that, it would allow
+  everything that program can do.
 - **Antigravity**: it asks before a command as its terminal setting says.
 
 ## After installing

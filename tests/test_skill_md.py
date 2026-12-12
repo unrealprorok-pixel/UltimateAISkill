@@ -139,6 +139,12 @@ class SkillMdTest(unittest.TestCase):
         self.assertIsInstance(tools, list)
         want = {"Bash(%s ${CLAUDE_SKILL_DIR}/scripts/uas.py %s*)" % (launcher, cmd)
                 for launcher in LAUNCHERS for cmd in SAFE_COMMANDS}
+        # Claude Code on Windows runs them with its PowerShell tool, whose rules are its own (self-test of 0.3.0:
+        # 17-53 prompts a chat); a path with a space is quoted, and the quotes are part of the rule
+        want |= {"PowerShell(%s %s %s*)" % (launcher, path, cmd) for launcher in ("python", "py -3")
+                 for path in ("${CLAUDE_SKILL_DIR}/scripts/uas.py", "'${CLAUDE_SKILL_DIR}/scripts/uas.py'")
+                 for cmd in SAFE_COMMANDS}
+        want.add("Read(${CLAUDE_SKILL_DIR}/**)")  # its own references, nothing else
         # the Python finder only asks each Python for its version; exact, with no "*" (no arguments)
         want.add("Bash(sh ${CLAUDE_SKILL_DIR}/scripts/find_python.sh)")
         self.assertEqual(set(tools), want)
@@ -248,7 +254,22 @@ class SkillMdTest(unittest.TestCase):
         self.assertIn("does not carry over", guide)
 
     def test_skill_md_is_concise(self):
-        self.assertLessEqual(len(SKILL_MD.read_text("utf-8").splitlines()), 450)
+        # the text the agent works by; the list of approved commands above it has its own exact test
+        _meta_part, body = parse(SKILL_MD.read_text("utf-8"))
+        self.assertLessEqual(len(body.splitlines()), 430)
+
+    def test_the_lessons_of_the_self_test_stay_in_the_text(self):
+        body = " ".join(SKILL_MD.read_text("utf-8").split())
+        for words in ("Write every reply in the user's language, from the first to the last",
+                      "never offer to run it either", "without quotes; only a path with a space",
+                      "on Windows too", "write no program to pick fields out of it", "`prefix_rule`",
+                      "run one `meta` with the links of all its items", "at least 🟡", "before the deep check",
+                      "also when they asked for the removal themselves", "name each place"):
+            self.assertIn(words, body)
+        self.assertIn("even when an installed skill already covers the task", " ".join(_meta()["description"].split()))
+        notes = " ".join((REF_DIR / "apps.md").read_text("utf-8").split())
+        for words in ("`codex.cmd`", "never change the execution policy", "`sh *`"):
+            self.assertIn(words, notes)
 
     def test_another_source_is_named_before_a_replace(self):
         # review F3: the agent names both sources and asks; --replace only on the user's yes

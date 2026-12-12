@@ -32,8 +32,8 @@ Add it to every verdict, once.
 Show pages of 5: the best 5 first; on «ещё» / "more" the next 5, and 5 more on every further «ещё»,
 with no limit while candidates remain (when they run out, run the same search with `--limit 50` and go on
 after the ones shown). A numbered list, numbers running on across pages; never a table and never grouped
-by topic. Among equal matches official ones first, then by reputation. Every item has its mark: run
-`meta` on each one without `quick_check` before you show the page; if `meta` fails, ⚪ with the reason.
+by topic. Among equal matches official ones first, then by reputation. Every item has its mark: before you
+show the page run one `meta` with the links of all items without `quick_check` (up to 5); if it fails for one, ⚪ with the reason.
 For each candidate:
 
 1. One line: the number, the name, the author or reputation, and the mark.
@@ -96,8 +96,9 @@ Which one should I check and install?
 ### Why and the warning (every 🟡 and 🔴)
 
 The script gives `explanation` for every yellow and red verdict or mark: in `scan`, in `meta` and in
-`quick_check` of a search candidate, and in `raise` and `pin` for the verdict they leave (show that one:
-it is what a new `scan` would give). `why` is 1 to 3 detailed reasons, the most severe first;
+`quick_check` of a search candidate (only what a list shows: `categories`, `warning` and `plain.short`), and in
+`raise` and `pin` for the verdict they leave (show that one: it is what a new `scan` would give). `why` is 1
+to 3 detailed reasons, the most severe first;
 `categories` is up to 3 kinds of danger; `warning` names those kinds in a fixed frame; `plain` tells
 them in plain words (below). All of it is always shown, in the user's language, never shortened or
 softened, never dropping a kind of danger.
