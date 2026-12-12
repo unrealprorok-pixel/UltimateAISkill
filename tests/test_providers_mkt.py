@@ -371,8 +371,8 @@ class Sickn33Test(unittest.TestCase):
         self.assertEqual(sorted(got), ["w1", "w5"])
         self.assertEqual(got["w1"].categories, ["data"])
         self.assertEqual(got["w5"].categories, [])
-        self.assertEqual(got["w5"].flags.get("third_party_risk"), ["%s:critical" % SICK])
-        self.assertNotIn("third_party_risk", got["w1"].flags)
+        # its "risk" says what the skill does (critical: "modifies state"), by its own author: no rating of danger
+        self.assertNotIn("third_party_risk", got["w5"].flags)
 
     def test_fallback_to_the_marketplace_file_on_404(self):
         mp = marketplace_url("sickn33/agentic-awesome-skills")

@@ -7,7 +7,7 @@ from tests.helpers import SCRIPTS, SKILL_DIR, SKILL_MD
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import explain, search as finder  # noqa: E402
-from uaslib.models import Finding, Severity  # noqa: E402
+from uaslib.models import Candidate, Finding, Severity  # noqa: E402
 from uaslib.verdict import apply_author, author_record  # noqa: E402
 
 M, H, C = Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL
@@ -47,6 +47,9 @@ class CategoryTest(unittest.TestCase):
             (f("UAS-PKG-018", M, "packages", "SKILL.md"), "popular_but_updates"),
             (f("UAS-NET-001", M, "network", "a.py"), "network"),
             (f("UAS-SCAN-001", H, "unscannable", "big.bin"), "unchecked"),
+            (f("UAS-REPO-001", H, "repojacking"), "moved_repository"),
+            (f("UAS-REPO-002", H, "repojacking"), "foreign_commit"),
+            (f("UAS-REPO-003", H, "repojacking"), "foreign_commit"),
         )
         for finding, want in cases:
             with self.subTest(rule=finding.rule, file=finding.file):
@@ -123,6 +126,50 @@ class WarningTest(unittest.TestCase):
     def test_an_agent_raise_alone(self):
         e = explain.explanation("red", [], agent_raise="red")
         self.assertEqual(e["categories"], ["agent_review"])
+
+
+class SelfTestFindingsTest(unittest.TestCase):
+    """The self-test of 0.3.0: reasons that told the user nothing."""
+
+    def test_what_was_found_goes_before_what_could_not_be_read(self):
+        fs = [f("UAS-SCAN-001", H, "unscannable", "deep.xml"), f("UAS-PERM-001", H, "permissions", "SKILL.md"),
+              f("UAS-PKG-011", H, "packages", "a.md")]
+        e = explain.explanation("red", fs, text_only=False)
+        self.assertEqual(e["categories"], ["runs_commands", "swappable_installer", "unchecked"])
+        self.assertIn("(SKILL.md)", e["why"][0])
+        self.assertIn("(deep.xml)", e["why"][2])
+        worse = explain.explanation("red", [f("UAS-SCAN-001", C, "unscannable", "x.bin"), fs[1]], text_only=False)
+        self.assertEqual(worse["categories"][0], "unchecked")  # only among equals
+
+    def test_a_quick_check_that_did_not_read_everything_says_so(self):
+        e = explain.explanation("yellow", [], inventory={"files": 19, "kind": "unknown"}, unread=True)
+        self.assertEqual(e["categories"], ["not_read_yet"])
+        self.assertNotIn("other risky", e["warning"])
+        e = explain.explanation("yellow", [], inventory={"files": 19, "kind": "unknown", "code": 2}, unread=True)
+        self.assertEqual(e["categories"], ["has_code"])  # a danger that was seen says more
+
+
+class OtherServicesInTheListTest(unittest.TestCase):
+    """A catalog rates it high or critical and the list showed a green mark next to it."""
+
+    def mark(self, flags, mark="green"):
+        c = Candidate(name="x", kind="skill", repo="a/x", flags=flags)
+        result = {"mark": mark, "reason": "Only text"}
+        finder._check_one(c, lambda _c: result, [])
+        return c.quick_check
+
+    def test_a_high_or_critical_rating_is_at_least_yellow(self):
+        for rating in ("aitmpl:critical", "skillselion:high"):
+            got = self.mark({"third_party_risk": [rating]})
+            self.assertEqual((got["mark"], got["explanation"]["categories"]), ("yellow", ["third_party_rating"]), rating)
+            self.assertIn("our quick check", got["reason"])
+            self.assertEqual(got["explanation"]["warning"], explain.warning("yellow", ["third_party_rating"]))
+
+    def test_anything_else_keeps_the_mark(self):
+        for flags in ({}, {"third_party_risk": ["aitmpl:low", "x:medium"]}, {"third_party_risk": "critical"}):
+            self.assertEqual(self.mark(flags)["mark"], "green", flags)
+        for mark in ("official", "red"):
+            self.assertEqual(self.mark({"third_party_risk": ["aitmpl:critical"]}, mark)["mark"], mark)
 
 
 class SearchCandidateTest(unittest.TestCase):

@@ -42,6 +42,9 @@ REASONS = {
     "too_big": "it is too big to check in full; the unchecked files will not be installed",
     "has_code": "contains code that runs on your computer",
     "agent_memory": "it writes permanent instructions into your agent's memory files",
+    "moved_repository": "its repository has moved, and someone else can take over the old address",
+    "foreign_commit": "this version may come from someone else's copy of the repository",
+    "not_read_yet": "the quick check did not read all of it yet",  # the quick check alone, when it saw no danger
     "agent_review": "the agent's own review raised the risk",
     "other": "other risky findings",
 }
@@ -57,10 +60,10 @@ _BY_CATEGORY = {
     "agent_instructions": "agent_instructions",
     "secrets": "secrets", "exfiltration": "data_exfiltration", "network": "network",
     "permissions": "runs_commands", "autorun": "has_code",
-    "typosquat": "lookalike_name", "third_party": "third_party_rating", "unscannable": "unchecked",
+    "typosquat": "lookalike_name", "repojacking": "foreign_commit", "third_party": "third_party_rating", "unscannable": "unchecked",
 }
 # Rules whose kind differs from their family's.
-_BY_RULE = {"UAS-PKG-018": "popular_but_updates", "UAS-DESTROY-002": "agent_instructions",
+_BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_updates", "UAS-DESTROY-002": "agent_instructions",
             "UAS-PERM-005": "unclear_permissions",  # R44: allowed-tools that could not be read
             "UAS-SCAN-010": "too_big",  # R45: files over the limits, not downloaded and not installed
             "UAS-PERSIST-009": "agent_memory", "UAS-PERSIST-010": "agent_memory",  # R46
@@ -272,6 +275,34 @@ PLAIN = {
                "start of every session.",
                "These instructions keep working in all your future sessions, even after the skill is removed."),
     },
+    "moved_repository": {
+        "ru": ("Репозиторий переехал на другой адрес, а старый может занять кто угодно.",
+               "GitHub открывает этот репозиторий под другим именем: его переименовали или перенесли.",
+               "Если старое имя займёт злоумышленник, по прежней ссылке придёт уже его код. Надёжнее брать скилл по "
+               "новому адресу."),
+        "en": ("The repository has moved, and anyone can take over its old address.",
+               "GitHub serves this repository under another name: it was renamed or transferred.",
+               "If someone else takes the old name, the old link will bring their code. It is safer to use the new "
+               "address."),
+    },
+    "foreign_commit": {
+        "ru": ("Эта версия может быть не авторской, а из чужой копии репозитория.",
+               "Мы не смогли подтвердить, что версия по ссылке лежит в основной ветке репозитория автора: GitHub "
+               "показывает под его именем и правки из чужих копий.",
+               "Так под видом известного репозитория можно подсунуть посторонний код."),
+        "en": ("This version may come from someone else's copy of the repository, not from the author.",
+               "We could not confirm that the version in the link is on the main branch of the author's repository: "
+               "GitHub also shows changes from other people's copies under its name.",
+               "That is a way to pass off someone's code as a well-known repository."),
+    },
+    "not_read_yet": {
+        "ru": ("Быстрая проверка прочитала ещё не всё.",
+               "Это набор из нескольких частей: быстрая проверка увидела список файлов, но открыла не каждую часть.",
+               "Опасного в списке файлов не нашлось, а полная проверка перед установкой прочитает всё."),
+        "en": ("The quick check has not read all of it yet.",
+               "It is a set of several parts: the quick check saw the list of files but did not open every part.",
+               "Nothing dangerous was in the list of files, and the full check before installing reads everything."),
+    },
     "agent_review": {
         "ru": ("Ваш агент при собственном разборе счёл скилл более рискованным.",
                "Автоматическая проверка не нашла серьёзного, но агент, прочитав скилл, увидел признаки риска и "
@@ -320,6 +351,11 @@ _LEVELS = frozenset(("high", "critical"))
 _LEAST = frozenset(("UAS-NET-001",))
 
 
+def _says_little(finding) -> int:
+    """Among equals: what was found goes first, then what could not be read, then the mention of a site."""
+    return 2 if finding.rule in _LEAST else 1 if finding.category == "unscannable" else 0
+
+
 def message(finding) -> str:
     """The rule's own message; anything that does not look like one of ours gives the rule id instead."""
     msg = finding.message if isinstance(finding.message, str) else ""
@@ -351,7 +387,7 @@ def _grouped(findings) -> list:
     groups = {}
     for f in findings:
         groups.setdefault(f.rule, []).append(f)
-    ranked = sorted(groups.values(), key=lambda g: (-_ORDER[severity_of(g[0])], g[0].rule in _LEAST))
+    ranked = sorted(groups.values(), key=lambda g: (-_ORDER[severity_of(g[0])], _says_little(g[0])))
     out = []
     for g in ranked:
         place = where(g[0])
@@ -457,12 +493,14 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     # the kinds of danger: what makes it red first, then the rest of medium and above, most severe first
     severe = red_findings(findings) if colour == "red" else []
     rest = [f for f in findings if f not in severe and _ORDER[severity_of(f)] >= 1]
-    ranked = sorted(severe, key=lambda f: -_ORDER[severity_of(f)]) + sorted(rest, key=lambda f: (
-        -_ORDER[severity_of(f)], f.rule in _LEAST))
+    ranked = [f for group in (severe, rest)
+              for f in sorted(group, key=lambda f: (-_ORDER[severity_of(f)], _says_little(f)))]
     kinds = [category_of(f) for f in ranked]
     if has_code is True or (has_code is None and text_only is False) or inventory_runs(inventory):
         kinds.append("has_code")
     if raised == colour and not kinds:
         kinds.append("agent_review")
+    if unread and not kinds:
+        kinds.append("not_read_yet")
     kinds = clean_categories(kinds)
     return {"why": why, "categories": kinds, "warning": warning(colour, kinds), "plain": plain(kinds)}

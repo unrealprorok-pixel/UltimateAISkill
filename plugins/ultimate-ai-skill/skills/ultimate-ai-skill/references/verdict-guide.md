@@ -129,6 +129,9 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `too_big` | «слишком большой для полной проверки; непроверенные файлы не будут установлены» | "it is too big to check in full; the unchecked files will not be installed" |
 | `has_code` | «содержит код, который запускается на вашем компьютере» | "contains code that runs on your computer" |
 | `agent_memory` | «вписывает постоянные инструкции в файлы памяти вашего агента» | "it writes permanent instructions into your agent's memory files" |
+| `moved_repository` | «репозиторий переехал, а старый адрес может занять кто угодно» | "its repository has moved, and someone else can take over the old address" |
+| `foreign_commit` | «эта версия может быть из чужой копии репозитория» | "this version may come from someone else's copy of the repository" |
+| `not_read_yet` | «быстрая проверка прочитала ещё не всё» | "the quick check did not read all of it yet" |
 | `agent_review` | «ваш агент при собственной проверке повысил риск» | "the agent's own review raised the risk" |
 | `other` | «другие рискованные находки» | "other risky findings" |
 

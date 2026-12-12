@@ -389,6 +389,20 @@ def _check_result(result) -> dict | None:
     return out
 
 
+def _other_services(c) -> None:
+    """A green quick mark becomes yellow when a catalog of the search rates the candidate high or critical: a list
+    never shows "rated critical" next to a green mark (self-test of 0.3.0). It only raises a mark."""
+    ratings = c.flags.get("third_party_risk") if isinstance(c.flags, dict) else None
+    bad = [r.partition(":") for r in (ratings if isinstance(ratings, list) else [])
+           if isinstance(r, str) and r.rpartition(":")[2] in ("high", "critical", "malicious")]
+    if not bad or c.quick_check["mark"] != "green":
+        return
+    said = ", ".join("%s: %s" % (clean_text(source, 40), level) for source, _sep, level in bad[:MAX_WHY])
+    c.quick_check = _check_result({"mark": "yellow", "reason": "Rated by another service (%s); our quick check found "
+                                   "nothing that confirms it" % said, "explanation": {
+                                       "categories": ["third_party_rating"]}})
+
+
 def _check_one(c, fn, warnings) -> bool:
     """Quick-check one candidate; False when GitHub has no more requests (then nothing more is asked)."""
     try:
@@ -404,6 +418,7 @@ def _check_one(c, fn, warnings) -> bool:
     if c.quick_check is None:
         warnings.append(_warning("quick_check_failed", "The quick check gave no usable result", repo=c.repo))
         return True
+    _other_services(c)
     c.about = about.clean(result.get("about"))  # R48: the candidate's own words, cleaned again
     seen = result.get("formats")
     if isinstance(seen, (list, tuple)) and any(isinstance(f, str) and f in apps.FORMATS for f in seen):

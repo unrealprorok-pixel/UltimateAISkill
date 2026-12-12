@@ -18,7 +18,7 @@ import urllib.parse
 from ..http import HttpError
 from ..models import Candidate
 from . import matching
-from .providers_main import _github_ref, _json_or_none, _query_text, _risk, _str
+from .providers_main import _github_ref, _json_or_none, _query_text, _str
 from .registry import normalize_repo, register, sanitize_candidate, valid_repo, valid_subpath
 
 RAW_HOST = "https://raw.githubusercontent.com"
@@ -274,8 +274,9 @@ def _index_entries(data):
 
 def parse_sickn33_index(data, query: str, limit: int, source_id: str, market: str) -> list[Candidate]:
     """``skills_index.json``: a list of ``{id, path, category, name, description, risk, tags}`` whose
-    ``path`` is a folder of the repository itself. ``category`` becomes ``categories``; the index's own
-    ``risk`` word is kept as ``third_party_risk`` information (it can only raise caution)."""
+    ``path`` is a folder of the repository itself. ``category`` becomes ``categories``. The index's own
+    ``risk`` word is not kept: it says what the skill does, as its contributor declared it (``critical``: "modifies
+    state, deletes files, pushes to production"), and is no rating of danger."""
     prepared = matching.prepare(_query_text(query))
     entries = _index_entries(data)
     if prepared is None or entries is None or not valid_repo(market):
@@ -289,9 +290,8 @@ def parse_sickn33_index(data, query: str, limit: int, source_id: str, market: st
         sub = _folder(entry["path"], need_dot_slash=False)
         if not pts or not sub:  # an empty path would be the whole repository, not one skill
             continue
-        risk = _risk(source_id, entry.get("risk"))
         c = _candidate(dict(entry, name=_str(entry.get("name")) or _str(entry.get("id"))), market, sub, "skill",
-                       source_id, market, {"third_party_risk": risk} if risk else None,
+                       source_id, market,
                        matched=[{"query": query, "field": f} for f in fields])
         if c is not None:
             scored.append((pts, c))
