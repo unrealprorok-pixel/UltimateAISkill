@@ -87,6 +87,9 @@ def find_program(name) -> "str | None":
                 return str(folder / n)
     if name == "claude" and sys.platform == "darwin":  # after PATH: the desktop app's own copy
         return app_bundled_claude(Path.home())
+    if name == "agy":  # after PATH: Antigravity's own folder, which it does not put on PATH on Windows
+        own = Path.home() / ".gemini" / "bin" / ("agy.exe" if os.name == "nt" else "agy")
+        return str(own) if _runnable(own) else None
     return None
 
 
@@ -300,7 +303,7 @@ def _read(f, tail: bool) -> str:
 
 
 class Runner:
-    """Starts ``claude`` and ``codex`` for plugin installs: never through a shell, never from the
+    """Starts ``claude``, ``codex`` and ``agy`` for plugin installs: never through a shell, never from the
     current folder, never waiting for input, never longer than ``timeout`` seconds with everything
     it started (a timeout is a failure: the caller then gives the user the commands to run)."""
 

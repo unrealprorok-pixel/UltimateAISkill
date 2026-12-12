@@ -2,6 +2,7 @@
 """UltimateAISkill command line entry point. Every command prints JSON (UTF-8)."""
 import argparse
 import math
+import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -27,7 +28,7 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-from uaslib import categories, cleanup, explain, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
+from uaslib import apps, categories, cleanup, explain, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
 from uaslib import local_source  # noqa: E402
 from uaslib import search as finder  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
@@ -52,6 +53,13 @@ class _Parser(argparse.ArgumentParser):
         jsonout.fail("usage", message)
 
 
+def _app_names(text: str) -> list:
+    try:
+        return apps.parse_names(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
 def _runner():
     """The program runner of a command (tests replace this factory with FakeRunner)."""
     return installer.Runner()
@@ -67,6 +75,7 @@ def cmd_doctor(args) -> None:
         "python": sys.version.split()[0],
         "uas_home": str(paths.uas_home()),
         "apps": installer.detect_apps(runner),
+        "running_in": apps.running_in(Path(__file__).resolve(), os.environ),
         "second_opinion": {exe: runner.which(exe) for exe in installer.SECOND_OPINION},
         "github_token": uhttp.github_token_source(),  # where one would come from; never the token
     }
@@ -586,8 +595,7 @@ def cmd_install(args) -> None:
     project = None
     if args.scope == "project":
         project = Path(args.project_dir) if args.project_dir is not None else Path.cwd()
-    apps = ["claude", "codex"] if args.target == "both" else [args.target]
-    targets = [installer.InstallTarget(app, args.scope, project) for app in apps]
+    targets = [installer.InstallTarget(app, args.scope, project) for app in args.target]
     try:  # by the quarantine's kind: a skill, or a plugin (local marketplace, or official natively)
         result = installer.install(args.qid, targets, replace=args.replace, override_red=args.override_red,
                                    runner=_runner(), ledger=_ledger())
@@ -700,9 +708,10 @@ def build_parser() -> argparse.ArgumentParser:
     rais.add_argument("--to", required=True, choices=["yellow", "red"])
     rais.add_argument("--reason", required=True)
     rais.set_defaults(func=cmd_raise)
-    install = sub.add_parser("install", help="install a scanned skill or plugin into Claude Code and/or Codex")
+    install = sub.add_parser("install", help="install a scanned skill or plugin into the named apps")
     install.add_argument("qid")
-    install.add_argument("--target", required=True, choices=["claude", "codex", "both"])
+    install.add_argument("--target", required=True, type=_app_names, metavar="APPS",
+                         help="where to: %s, a list like kilo,dsh, or both (claude and codex)" % ", ".join(apps.IDS))
     install.add_argument("--scope", default="user", choices=["user", "project"])
     install.add_argument("--project-dir", default=None, help="project folder (default: the current one)")
     install.add_argument("--replace", action="store_true", help="reinstall over a copy installed earlier")

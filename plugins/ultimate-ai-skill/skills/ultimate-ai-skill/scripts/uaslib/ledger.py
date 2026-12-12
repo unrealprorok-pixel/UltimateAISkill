@@ -27,14 +27,13 @@ import time
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-from . import official, safefs
+from . import apps, official, safefs
 from .models import Verdict
 from .paths import uas_home, user_home
 from .safefs import is_link, resolved, same_path
 
 VERSION = 1
 _MAX_BYTES = 10 * 1024 * 1024  # a ledger of real installs is a few kilobytes
-APP_DIRS = {"claude": ".claude", "codex": ".agents"}  # <root>/<dir>/skills/<name> (spec 8.1, 8.2)
 SCOPES = ("user", "project")
 _NAME_RE = re.compile(r"[a-z0-9-]{1,64}")  # fullmatch: a trailing newline does not slip through
 _HASH_RE = re.compile(r"[0-9a-f]{64}")
@@ -75,15 +74,28 @@ def valid_name(name) -> bool:
 
 def skills_dir(app: str, scope: str, project_dir=None) -> Path:
     """The skills folder of ``app`` for ``scope``: the user's home or ``project_dir``."""
-    if app not in APP_DIRS or scope not in SCOPES:
-        raise InstallError("bad_target", "Unknown app or scope (apps: claude, codex; scopes: user, project)")
+    if apps.get(app) is None or scope not in SCOPES:
+        raise InstallError("bad_target", "Unknown app or scope (apps: %s; scopes: user, project)"
+                           % ", ".join(apps.IDS))
     if scope == "user":
         root = user_home()
     elif project_dir is None:
         raise InstallError("bad_project_dir", "A project install needs the project folder")
     else:
         root = Path(project_dir)
-    return Path(os.path.abspath(root)) / APP_DIRS[app] / "skills"
+    return Path(os.path.abspath(root)).joinpath(*apps.get(app).folder(scope)) / "skills"
+
+
+def skill_root(dest: Path, app: str, scope: str) -> "Path | None":
+    """The home or project folder that ``dest`` = <root>/<app folder>/skills/<name> is in; None when the folders
+    above ``dest`` are not those of ``app`` and ``scope``."""
+    folder = apps.get(app).folder(scope)
+    above = dest.parents  # skills, the app's folder (one or two levels), the root
+    if len(above) < len(folder) + 2 or above[0].name != "skills":
+        return None
+    if not all(same_path(above[i + 1].name, part) for i, part in enumerate(reversed(folder))):
+        return None
+    return above[len(folder) + 1]
 
 
 def plugins_dir() -> Path:
@@ -136,7 +148,7 @@ def _check_skill_target(name: str, t) -> "str | None":
     if not isinstance(t, dict) or set(t) != _TARGET_KEYS:
         return "a target has wrong fields"
     app, scope, path, real = t["app"], t["scope"], t["path"], t["real_path"]
-    if app not in APP_DIRS or scope not in SCOPES or not isinstance(path, str) or not isinstance(real, str):
+    if apps.get(app) is None or scope not in SCOPES or not isinstance(path, str) or not isinstance(real, str):
         return "a target has an unknown app or scope, or no path"
     if not isinstance(t["installed_at"], str):
         return "a target has a wrong date"
@@ -144,10 +156,9 @@ def _check_skill_target(name: str, t) -> "str | None":
     if any(not x.is_absolute() or ".." in x.parts for x in (p, r)) or len(p.parts) < 4:
         return "a recorded path is not absolute"
     # <root>/<app dir>/skills/<name>, root being the home (user) or the project folder
-    if (p.name != name or not same_path(r.name, name) or p.parent.name != "skills"
-            or not same_path(p.parent.parent.name, APP_DIRS[app])):
+    root = skill_root(p, app, scope)
+    if p.name != name or not same_path(r.name, name) or root is None:
         return "a recorded path is not a %s skill folder named %s" % (app, name)
-    root = None if scope == "user" else p.parents[2]
     here, expected = resolved(p.parent), resolved(skills_dir(app, scope, root))
     if here is None or expected is None or not same_path(here, expected):
         return "a recorded path leads outside the %s %s skills folder" % (app, scope)
@@ -160,7 +171,7 @@ def _check_plugin_target(name: str, t) -> "str | None":
     if not isinstance(t, dict) or set(t) != _PLUGIN_TARGET_KEYS:
         return "a target has wrong fields"
     app, scope, proj, mkt = t["app"], t["scope"], t["project_dir"], t["marketplace"]
-    if (app not in APP_DIRS or scope not in SCOPES or t["status"] not in PLUGIN_STATUSES
+    if (app not in apps.PLUGIN_APPS or scope not in SCOPES or t["status"] not in PLUGIN_STATUSES
             or not isinstance(t["installed_at"], str)):
         return "a target has an unknown app, scope or status"
     if scope == "user" and proj is not None:

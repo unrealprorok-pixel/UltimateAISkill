@@ -25,9 +25,9 @@ def unsafe(path, why: str) -> InstallError:
 
 
 def check_parents(dest: Path) -> None:
-    """The app and skills folders above ``dest``, when they exist, must be folders; they may be the
-    user's own links to folders (R25a), but not dangling links or files."""
-    for d in (dest.parent.parent, dest.parent):
+    """The app and skills folders above ``dest`` (an app's folder may be two levels deep), when they exist, must
+    be folders; they may be the user's own links to folders (R25a), but not dangling links or files."""
+    for d in (dest.parent.parent.parent, dest.parent.parent, dest.parent):
         if os.path.lexists(d) and not d.is_dir():
             raise unsafe(d, "this is not a folder, or a link that leads to no folder")
 

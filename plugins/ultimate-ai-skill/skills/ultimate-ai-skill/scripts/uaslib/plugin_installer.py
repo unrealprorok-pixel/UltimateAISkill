@@ -1,10 +1,14 @@
-"""Installing checked plugins into Claude Code and Codex (spec 8, ruling R26).
+"""Installing checked plugins into Claude Code, Codex and Antigravity (spec 8, ruling R26).
 
 - A plugin goes through the local marketplace ``<uas_home>/marketplace`` ("ultimateaiskill-local"),
   one for both apps: the checked copy from the quarantine is put in ``plugins/<name>`` with the
   skills' checks (stored scan, tree hash, copy hash, link-safe swap and rollback, red only with a
   reason), both manifests list every plugin the ledger records there, and the apps install it from
-  that folder. So exactly the scanned version is installed, never what its author has now.
+  that folder. So exactly the scanned version is installed, never what its author has now. Antigravity
+  takes the same checked folder with ``agy plugin install <folder>`` and copies it, converting Claude Code's
+  format; it replaces a plugin of the same name without asking, so one that is not ours stops the install.
+- Kilo Code and DeepSeek Harness take no plugins of this kind: the refusal names the skills inside, each of
+  which can be fetched, scanned and installed on its own.
 - An official plugin (meta.official: name and repository official) is installed natively from the
   app's official marketplace for its repository, with no copy. An app that has no official
   marketplace for that repository gets the checked copy, as an official skill does.
@@ -21,12 +25,12 @@ import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import official
+from . import apps, official
 from .install_checks import (check_ours, check_source, checked_quarantine, hash_or_none, named_exactly, plugin_name,
                              real_dest, red_override, stored_verdict, unsafe)
 from .installer import IncompleteUndo, InstallError, PartialUninstall, _now, _rollback, _Step, _swap_in
 from .procrun import batch_safe, is_batch
-from .ledger import (APP_DIRS, LOCAL_MARKETPLACE, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove,
+from .ledger import (LOCAL_MARKETPLACE, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove,
                      official_marketplace_of, plugins_dir, valid_name)
 from .models import Verdict
 from .paths import user_home
@@ -37,7 +41,8 @@ __all__ = ["LOCAL_MARKETPLACE", "install_official_plugin", "install_plugin", "ma
            "uninstall_plugin", "write_local_marketplace"]
 
 HINTS = {"claude": "выполните `/reload-plugins` или перезапустите Claude Code",
-         "codex": "плагин заработает в новой сессии Codex"}
+         "codex": "плагин заработает в новой сессии Codex",
+         "antigravity": "плагин заработает в новом чате Antigravity"}
 CODEX_CATEGORY = "Productivity"  # a category from the Codex docs; one neutral bucket for any plugin
 _CODEX_POLICY = {"installation": "AVAILABLE", "authentication": "ON_USE"}
 _MANIFESTS = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
@@ -155,7 +160,14 @@ class _Route:
         return self.marketplace == LOCAL_MARKETPLACE
 
     def plugin(self, name: str) -> str:
-        return "%s@%s" % (name, self.marketplace)
+        return name if self.app == "antigravity" else "%s@%s" % (name, self.marketplace)  # it keeps no marketplace
+
+    def remove_argv(self, name: str) -> list:
+        if self.app == "antigravity":
+            return ["agy", "plugin", "uninstall", name]
+        if self.app == "claude":
+            return ["claude", "plugin", "uninstall", self.plugin(name), "--scope", self.scope]
+        return ["codex", "plugin", "remove", self.plugin(name)]
 
 
 def _key(t: dict):
@@ -165,7 +177,7 @@ def _key(t: dict):
 def _cannot_run(app: str, exe, argvs: list) -> "dict | None":
     """Why the app's commands are given to the user instead of run, or None."""
     if not exe:
-        return {"app": app, "reason": "cli_not_found", "message": "%s is not on PATH here" % app}
+        return {"app": app, "reason": "cli_not_found", "message": "%s is not on PATH here" % apps.get(app).cli}
     if is_batch(exe) and not all(batch_safe([str(exe)] + list(a[1:])) for a in argvs):
         return {"app": app, "reason": "unsafe_launcher",
                 "message": "%s is a .cmd/.bat launcher, and cmd.exe could misread a path or name in "
@@ -379,6 +391,32 @@ def _item(r: _Route, name: str, replaced: bool) -> dict:
     return item
 
 
+def _antigravity_plugin(name: str) -> Path:
+    """Where Antigravity keeps its copy of the plugin ``name``."""
+    return user_home().joinpath(*apps.get("antigravity").user) / "plugins" / name
+
+
+def _check_antigravity(name: str, old, routes: list) -> None:
+    """``agy plugin install`` replaces a plugin of the same name without a word (checked with agy 1.5.29), so one
+    that UltimateAISkill did not install there stops the install before anything is written."""
+    if not any(r.app == "antigravity" for r in routes):
+        return
+    theirs = _antigravity_plugin(name)
+    if os.path.lexists(theirs) and not any(t["app"] == "antigravity" for t in (old.targets if old else [])):
+        raise InstallError("name_conflict", "Antigravity already has a plugin named %s (%s) that was not installed by "
+                           "UltimateAISkill; it is left as it is" % (name, theirs))
+
+
+def _install_antigravity(name: str, routes: list, runner, out: dict) -> set:
+    cmds = [(["agy", "plugin", "install", str(plugins_dir() / name)], None, r) for r in routes]
+    why = _cannot_run("antigravity", runner.which("agy"), [c[0] for c in cmds])
+    if why:
+        out["errors"].append(why)
+        _give("antigravity", cmds, out)
+        return set()
+    return _run_cmds("antigravity", cmds, runner, out)
+
+
 def _install_local(app: str, name: str, routes: list, mroot: Path, runner, refresh: set, out: dict) -> set:
     """Claude: ``marketplace list``, ``add`` unless it shows ours, ``install --scope``. Codex: the same
     with ``plugin add``; Codex keeps its own copy, so a replaced copy is removed there and added again.
@@ -459,6 +497,17 @@ def _claude_has(records, plugin: str, scope: str, project_dir) -> bool:
     return False
 
 
+def _antigravity_has(name: str) -> bool:
+    """Antigravity's own list of installed plugins names it, and its copy is there."""
+    try:
+        data = json.loads(_read_record(_antigravity_plugin(name).parent.parent / "import_manifest.json") or "null")
+    except (ValueError, RecursionError):
+        return False
+    rows = data.get("imports") if isinstance(data, dict) else None
+    return (any(isinstance(r, dict) and r.get("name") == name for r in (rows if isinstance(rows, list) else []))
+            and (_antigravity_plugin(name) / "plugin.json").is_file())
+
+
 def confirm_from_apps(ledger: Ledger) -> None:
     """A plugin target left ``manual_pending`` (the user was given the commands) becomes ``installed`` when
     its app's own record shows it (the 3-PC test: the user ran them, and ``list`` still said pending):
@@ -481,6 +530,7 @@ def confirm_from_apps(ledger: Ledger) -> None:
         for t in e.targets:
             plugin = "%s@%s" % (e.name, t["marketplace"])
             seen = (_claude_has(claude, plugin, t["scope"], t["project_dir"]) if t["app"] == "claude"
+                    else _antigravity_has(e.name) if t["app"] == "antigravity"
                     else '[plugins."%s"]' % plugin in codex)
             if t["status"] == "manual_pending" and seen:
                 t, changed = dict(t, status="installed"), True
@@ -495,7 +545,7 @@ def install_official_plugin(app: str, name: str, marketplace: str, *, runner, sc
     ``claude plugin install <name>@<marketplace>`` / ``codex plugin add <name>@<marketplace>``."""
     if not valid_name(name):
         raise InstallError("invalid_name", "A plugin name is 1-64 characters: a-z, 0-9 and '-'")
-    if app not in APP_DIRS or scope not in ("user", "project") or not official_marketplace_of(app, marketplace):
+    if app not in apps.PLUGIN_APPS or scope not in ("user", "project") or not official_marketplace_of(app, marketplace):
         raise InstallError("bad_target", "%s is not an official plugin marketplace of %s" % (marketplace, app))
     if scope == "project" and (app == "codex" or project_dir is None):
         raise InstallError("bad_scope", "A project install is for claude, with its project folder")
@@ -606,18 +656,40 @@ def _official_marketplace(app: str, meta) -> "str | None":
                  if official.official_marketplace_repo(m, lst) == repo), None)
 
 
+MAX_SKILLS_NAMED = 50
+
+
+def _refuse_skills_only(meta, fdir: Path, targets: list) -> None:
+    """Kilo Code and DeepSeek Harness: ``app_has_no_plugins`` with the folders of the skills inside (``skills``)
+    and, for a plugin from GitHub, the links to fetch each of them (``links``)."""
+    names = [apps.get(t.app).title for t in targets if apps.get(t.app) is not None and t.app not in apps.PLUGIN_APPS]
+    if not names:
+        return
+    skills = sorted(p.parent.relative_to(fdir).as_posix() for p in fdir.rglob("SKILL.md"))[:MAX_SKILLS_NAMED]
+    links = []
+    if meta.repo is not None and meta.sha:
+        base = "https://github.com/%s/tree/%s" % (meta.repo.full, meta.sha)
+        links = ["/".join(x for x in (base, (meta.subpath or "").strip("/"), s if s != "." else "") if x)
+                 for s in skills]
+    raise InstallError("app_has_no_plugins", "%s takes skills, not plugins, so nothing was installed. %s"
+                       % (" and ".join(dict.fromkeys(names)), "The skills inside this plugin can be fetched, scanned "
+                          "and installed there one by one" if skills else "There is no skill inside this plugin"),
+                       skills=skills, links=links)
+
+
 def _routes(meta, targets: list) -> list:
     if not targets:
         raise InstallError("bad_target", "No target app given")
     routes, seen = [], set()
     for t in targets:
-        if t.app not in APP_DIRS or t.scope not in ("user", "project"):
-            raise InstallError("bad_target", "Unknown app or scope (apps: claude, codex; scopes: user, project)")
+        if t.app not in apps.PLUGIN_APPS or t.scope not in ("user", "project"):
+            raise InstallError("bad_target", "Unknown app or scope (apps: %s; scopes: user, project)"
+                               % ", ".join(apps.PLUGIN_APPS))
         proj = None
         if t.scope == "project":
-            if t.app == "codex":
-                raise InstallError("bad_scope", "Codex installs plugins for the user only: install for codex "
-                                   "with scope user")
+            if t.app != "claude":
+                raise InstallError("bad_scope", "%s installs plugins for the user only: install for %s "
+                                   "with scope user" % (apps.get(t.app).title, t.app))
             if t.project_dir is None or not Path(t.project_dir).is_dir():
                 raise InstallError("bad_project_dir", "The project folder does not exist: %s" % t.project_dir)
             proj = os.path.abspath(t.project_dir)
@@ -703,8 +775,10 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
     old = ledger.get(name)  # reads and checks the whole ledger before anything is written
     if old is not None and old.kind != "plugin":
         raise InstallError("name_conflict", "The name %s is recorded for an installed %s" % (name, old.kind))
+    _refuse_skills_only(meta, fdir, targets)
     previous = check_source(name, old, meta, replace)
     routes = _routes(meta, targets)
+    _check_antigravity(name, old, routes)
     _check_recorded(name, old, routes, thash, replace)
     local = any(r.local for r in routes)
     step, real = _plan_copy(name, old, thash, replace) if local else (None, None)
@@ -772,10 +846,12 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
     refresh = {r.key for r in routes  # Codex may hold the old copy: remove it there, then add this one
                if step is not None and recorded_status.get(r.key) in ("installed", "removal_pending")}
     statuses = {}
-    for app in APP_DIRS:
+    for app in apps.PLUGIN_APPS:
         mine = [r for r in routes if r.app == app]
         done = set()
-        if any(r.local for r in mine):
+        if app == "antigravity" and mine:
+            done |= _install_antigravity(name, mine, runner, result)
+        elif any(r.local for r in mine):
             done |= _install_local(app, name, [r for r in mine if r.local], mroot, runner, refresh, result)
         for r in (r for r in mine if not r.local):
             got = install_official_plugin(app, name, r.marketplace, runner=runner, scope=r.scope,
@@ -834,11 +910,10 @@ def uninstall_plugin(name: str, *, runner, ledger: Ledger) -> dict:
     kept = []  # targets still installed in their app: they stay recorded
     for t in entry.targets:
         r = _Route(t["app"], t["scope"], t["project_dir"], t["marketplace"])
-        argv = ([r.app, "plugin", "uninstall", r.plugin(name), "--scope", r.scope] if r.app == "claude"
-                else [r.app, "plugin", "remove", r.plugin(name)])
+        argv = r.remove_argv(name)
         cmds = [(argv, r.project_dir, r)]
         note = _UNINSTALL_NOTES[t["status"]]
-        why = _cannot_run(r.app, runner.which(r.app), [argv])
+        why = _cannot_run(r.app, runner.which(argv[0]), [argv])
         if why:
             out["errors"].append(why)
             _give(r.app, cmds, out, note)
@@ -909,7 +984,7 @@ def _remove_empty_marketplace(mroot: Path, had: set, failed: set, runner, out: d
     from a command the user ran by hand. It is removed only where the listing shows it from this
     folder. Where that cannot be asked (no CLI, the uninstall above not run, the listing failed),
     an app that had a target of this plugin gets the removal as a command to run by hand."""
-    for app in APP_DIRS:
+    for app in apps.BOTH:
         rm = [app, "plugin", "marketplace", "remove", LOCAL_MARKETPLACE]
         probe = [app, "plugin", "marketplace", "list"]
         if app in failed or _cannot_run(app, runner.which(app), [probe, rm]):

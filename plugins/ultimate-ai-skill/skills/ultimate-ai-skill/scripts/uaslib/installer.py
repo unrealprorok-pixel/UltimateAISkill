@@ -1,4 +1,4 @@
-"""Installing checked skills into Claude Code and Codex (spec 8), and the CLI's ``install`` and
+"""Installing checked skills into the five apps (spec 8; ``apps``), and the CLI's ``install`` and
 ``uninstall`` dispatchers. Plugins (Task 15) are in plugin_installer.py; they share the swap and
 rollback below and the program runner.
 
@@ -26,11 +26,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import quarantine
+from . import apps, quarantine
 from .install_checks import (check_ours, check_parents, check_source, checked_quarantine, hash_or_none,
                              named_exactly, one_skill_plugin, quarantine_meta, real_dest, red_override, skill_name,
                              stored_verdict, unsafe)
-from .ledger import (APP_DIRS, InstallError, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove,  # noqa: F401
+from .ledger import (InstallError, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove, skill_root,  # noqa: F401
                      skills_dir, valid_name)
 from .models import Verdict
 from .paths import user_home
@@ -38,8 +38,6 @@ from .procrun import Runner, batch_safe, is_batch  # noqa: F401  (re-exported)
 from .safefs import is_link, plain_tree, remove_tree, rename, resolved, same_path, sibling
 from .verdict import apply_raise
 
-HINTS = {"claude": "если скилл не появился — `/reload-skills`",
-         "codex": "если не появился — перезапустите Codex"}
 SECOND_OPINION = ("skill-scanner", "skillspector")
 
 
@@ -70,7 +68,7 @@ class PartialUninstall(Exception):
 
 @dataclass
 class InstallTarget:
-    app: str  # "claude" | "codex"
+    app: str  # an id of ``apps``
     scope: str  # "user" | "project"
     project_dir: "Path | None" = None
 
@@ -78,15 +76,20 @@ class InstallTarget:
 def detect_apps(runner) -> dict:
     """Which apps are on this computer: found = its home folder exists or its CLI is on PATH."""
     home = user_home()
-    apps = {}
-    for app, folder in (("claude", ".claude"), ("codex", ".codex")):
-        cli = runner.which(app)
-        apps[app] = {"found": (home / folder).is_dir() or bool(cli), "cli": cli,
-                     "skills_dir": str(skills_dir(app, "user"))}
+    out = {}
+    for app in apps.IDS:
+        cli = runner.which(apps.get(app).cli)
+        out[app] = {"found": any(home.joinpath(*f).is_dir() for f in apps.get(app).homes) or bool(cli), "cli": cli,
+                    "skills_dir": str(skills_dir(app, "user"))}
     legacy = home / ".codex" / "skills"  # still read by Codex, no longer documented (spec 8.2)
     if legacy.is_dir():
-        apps["codex"]["legacy_skills_dir"] = str(legacy)
-    return apps
+        out["codex"]["legacy_skills_dir"] = str(legacy)
+    moved = os.environ.get("DSH_HOME")
+    if moved and not same_path(os.path.abspath(moved), home / ".dsh"):
+        out["dsh"]["warning"] = ("DSH_HOME moves DeepSeek Harness's folder to %s, and skills are installed into %s: "
+                                 "install for codex instead, DeepSeek Harness reads that folder too"
+                                 % (moved, out["dsh"]["skills_dir"]))
+    return out
 
 
 def skill_dest(t: InstallTarget, name: str) -> Path:
@@ -127,12 +130,12 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
     for t in targets:
         dest = skill_dest(t, name)
         key = os.path.normcase(str(dest))
-        if key in seen:
+        if key in seen:  # the same app again, or another one that reads this folder too (also_seen_by)
             continue
         seen.add(key)
-        if not dest.parent.parent.parent.is_dir():
-            raise InstallError("bad_target", "The folder to install into does not exist: %s"
-                               % dest.parent.parent.parent)
+        root = skill_root(dest, t.app, t.scope)
+        if root is None or not root.is_dir():
+            raise InstallError("bad_target", "The folder to install into does not exist: %s" % root)
         check_parents(dest)
         where = resolved(dest.parent)
         if where is None:
@@ -160,6 +163,9 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
             if not named_exactly(dest):
                 raise InstallError("name_conflict", "%s is spelled in another case on disk, so it was "
                                    "not installed by UltimateAISkill; it is left as it is" % dest)
+            if rec["app"] != t.app and not replace and old.tree_hash == thash:
+                raise InstallError("shared_folder", "%s is installed already, for %s, and %s reads the same folder: "
+                                   "it sees this skill too, there is nothing to install" % (dest, rec["app"], t.app))
             if not replace:
                 raise InstallError("exists_use_replace", "%s was installed earlier; to reinstall it, "
                                    "ask again with replace" % dest)
@@ -179,7 +185,7 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
 
 def _stage(step: _Step, fdir: Path, thash: str) -> None:
     """Copy the quarantine next to the destination and check the copy is the scanned tree."""
-    for d in (step.dest.parent.parent, step.dest.parent):
+    for d in (step.dest.parent.parent.parent, step.dest.parent.parent, step.dest.parent):
         if not os.path.lexists(d):
             os.mkdir(d)
             step.created.append(d)
@@ -311,7 +317,8 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
                                   "not be deleted, delete it yourself"})
     result = {"name": name, "verdict": verdict.value, "manual_commands": [],
               "installed": [{"app": s.target.app, "scope": s.target.scope, "path": str(s.dest),
-                             "real_path": str(s.real), "hint": HINTS[s.target.app],
+                             "real_path": str(s.real), "hint": apps.get(s.target.app).hint,
+                             "also_seen_by": apps.also_read_by(s.target.app, s.target.scope),
                              "replaced": s.replaced, "modified": s.modified}
                             for s in steps]}
     if previous is not None:  # it took the place of a copy from another source
@@ -336,8 +343,7 @@ def uninstall_skill(name: str, *, ledger: Ledger) -> dict:
     for t in entry.targets:
         dest = Path(t["path"])
         # the ledger already checked each path (R25.3); this second check does not depend on that code
-        if (dest.name != name or dest.parent.name != "skills"
-                or dest.parent.parent.name != APP_DIRS.get(t["app"])):
+        if dest.name != name or skill_root(dest, t["app"], t["scope"]) is None:
             raise unsafe(dest, "the recorded path is not a skill folder of %s" % t["app"])
         check_parents(dest)
         if not os.path.lexists(dest):
