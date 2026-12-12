@@ -255,6 +255,42 @@ class ShowTest(_Base):
                 code, r = self.show(qid, rel)
                 self.assertEqual((code, r["error"]["code"]), (1, "bad_path"))
 
+    def test_show_without_a_path_lists_the_files(self):
+        # the agent used its app's own file search for this, and each one asked the user (self-test of 0.3.0)
+        qid = self.fetch({"README.md": "hi", "skills/b/SKILL.md": HEAD + "b", "skills/a/SKILL.md": HEAD + "a",
+                          "skills/a/run\u200b.py": "print(1)"})["quarantine_id"]
+        code, r = run_cli("show", qid, env=self.env)
+        self.assertEqual((code, r["files_count"], r["truncated"]), (0, 4, False), r)
+        self.assertEqual([f["path"] for f in r["files"]],
+                         ["README.md", "skills/a/SKILL.md", "skills/a/run\\u{200B}.py", "skills/b/SKILL.md"])
+        self.assertEqual(r["files"][0]["size"], 2)
+        self.assertEqual(r["skills"], ["skills/a", "skills/b"])
+        self.assertIn("data", r["note"])
+
+    def test_the_list_of_files_names_the_skill_at_the_root_and_is_capped(self):
+        qid = self.fetch({"SKILL.md": HEAD, **{"d/%03d.md" % i: "x" for i in range(250)}})["quarantine_id"]
+        _code, r = run_cli("show", qid, env=self.env)
+        self.assertEqual((r["files_count"], len(r["files"]), r["truncated"]), (251, 200, True))
+        self.assertEqual((r["skills"], r["files"][0]["path"]), (["."], "SKILL.md"))
+
+    def test_the_list_of_files_stays_inside_the_quarantine(self):
+        qid = self.fetch({"SKILL.md": HEAD})["quarantine_id"]
+        outdir = self.tmp / "outside"
+        outdir.mkdir()
+        (outdir / "secret.txt").write_text("TOPSECRET", encoding="utf-8")
+        link = quarantine.files_dir(qid) / "jn"
+        if os.name == "nt":
+            done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outdir)], capture_output=True, shell=False)
+            if done.returncode != 0:
+                self.skipTest("cannot create a junction")
+        else:
+            os.symlink(str(outdir), str(link))
+        try:
+            _code, r = run_cli("show", qid, env=self.env)
+        finally:
+            link.rmdir() if os.name == "nt" else link.unlink()  # the link itself, not its target
+        self.assertEqual([f["path"] for f in r["files"]], ["SKILL.md"])
+
     def test_show_missing_file(self):
         qid = self.fetch({"SKILL.md": HEAD + "hello"})["quarantine_id"]
         code, r = self.show(qid, "nope.md")
