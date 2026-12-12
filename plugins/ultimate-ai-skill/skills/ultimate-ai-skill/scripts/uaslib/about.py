@@ -16,13 +16,14 @@ import json
 import re
 
 from . import frontmatter
+from .scanner.manifests import EXTENSION, PLUGIN_MANIFESTS
 
 MAX_DESCRIPTION = 1024
 MAX_README = 1500
 MAX_README_BYTES = 256_000  # the head of the README that is read
 MAX_README_FETCH = 1_000_000  # a larger README is not read at all
 MAX_SOURCE = 64_000  # characters of the README that are cleaned (the prose is at its start)
-_PLUGIN_JSON = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
+_PLUGIN_JSON = tuple(rel for rel, _format in PLUGIN_MANIFESTS) + (EXTENSION, "plugin.json")
 
 
 def empty() -> dict:

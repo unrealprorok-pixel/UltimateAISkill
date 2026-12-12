@@ -30,9 +30,10 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import about, frontmatter, popularity
+from . import about, apps, frontmatter, popularity
 from .github import LINK_MODE, RAW, TreeTruncated
 from .http import HttpError, RateLimited
+from .install_checks import one_skill_plugin
 from .models import Finding, Severity
 from .official import is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
@@ -64,11 +65,12 @@ MAX_INDEX = 5_000_000
 MAX_REJECT_FINDINGS = 20  # one finding per file that fetch will reject, then one for the rest
 EXEC_MODE = "100755"
 _MARKETPLACE_FILES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
-_MCP_NAMES = (".mcp.json", "mcp.json")
+_MCP_NAMES = (".mcp.json", "mcp.json", "mcp_config.json")
+_PLUGIN_FILES = tuple(rel for rel, _format in manifests.PLUGIN_MANIFESTS) + (manifests.EXTENSION,)
 # what manifests.inspect reads: manifests by path, components by name (at any plugin root)
-_MANIFEST_SUFFIXES = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json") + _MARKETPLACE_FILES + (
-    "agents/openai.yaml",)
-_COMPONENT_NAMES = ("hooks.json", ".mcp.json", "mcp.json", ".lsp.json", ".app.json", "monitors.json")
+_MANIFEST_SUFFIXES = _PLUGIN_FILES + _MARKETPLACE_FILES + ("agents/openai.yaml",)
+_COMPONENT_NAMES = ("hooks.json", ".lsp.json", ".app.json", "monitors.json", "sidecar.json",
+                    "sidecars.json") + _MCP_NAMES
 _CONFIG_FIELDS = ("hooks", "mcpServers", "lspServers", "monitors", "apps", "experimental")
 _MD_FIELDS = ("commands", "agents")
 _RANK = {Severity.LOW: 0, Severity.MEDIUM: 1, Severity.HIGH: 2, Severity.CRITICAL: 3}
@@ -452,6 +454,8 @@ def _is_manifest(low: str) -> bool:
 
 def _is_component_md(low: str) -> bool:
     parts = low.split("/")
+    if low.endswith(".toml"):  # a command of a Gemini CLI extension
+        return "commands" in parts[:-1]
     return low.endswith((".md", ".mdx")) and (parts[-1] == "skill.md" or "commands" in parts[:-1]
                                               or "agents" in parts[:-1])
 
@@ -579,8 +583,9 @@ def _named_files(rel: str, data: bytes, listing) -> tuple:
 
 def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str = "") -> tuple:
     """Mirror into ``root`` the files manifests.inspect reads, with their relative paths, and run it
-    there: (findings, kind as scan() detects it, automatic entries, every component read, the bytes of the
-    files read by their relative paths -- R48 takes the root SKILL.md and plugin.json from there).
+    there: (findings, kind as scan() detects it, its formats (the names of apps.FORMATS), automatic entries, every
+    component read, the bytes of the files read by their relative paths -- R48 takes the root SKILL.md and
+    plugin.json from there).
 
     A manifest or named configuration that cannot be read (error, too large, unsafe path, more than
     MAX_MANIFESTS, too many references) is a high finding; a Markdown component left unread only stops
@@ -616,7 +621,7 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str
         why = copy(rel)
         if why:
             findings.append(_unread(rel, why))
-        elif rel.lower().endswith(("plugin.json", "marketplace.json")):
+        elif rel.lower().endswith(("plugin.json", "marketplace.json", manifests.EXTENSION)):
             configs, more, overflow = _named_files(rel, copied[rel], listing)
             if overflow:  # some names were not looked at: never a mark from a partial reading
                 findings.append(_unread(rel, overflow))
@@ -630,13 +635,20 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str
             complete = False
             if k >= MAX_COMPONENT_MD:
                 break
+    tops = {rel.split("/")[0] for rel in blobs}
+    for part in manifests.NATIVE_PARTS:  # parts of a plugin that were not read here
+        if part in tops and part not in blobs and not (root / part).exists():
+            (root / part).mkdir()
     kind = manifests.detect_kind(root)
     if kind == "unknown" and "SKILL.md" in blobs:
         kind = "skill"
+    formats = manifests.plugin_formats(root) if kind == "plugin" else []
+    if kind == "skill" or kind == "plugin" and one_skill_plugin(root, tops):
+        formats.insert(0, "skill")
     try:
         found, caps = manifests.inspect(root, kind)
     except Exception as exc:  # fail closed: what starts automatically is unknown
-        return findings + [_unread("", type(exc).__name__)], kind, 1, complete, copied
+        return findings + [_unread("", type(exc).__name__)], kind, formats, 1, complete, copied
     seen = {(f.rule, f.file, f.line) for f in found}
     # whose packages are the candidate's own (R38b): the repository we asked about and the folder of the
     # skill, plus the names of the SKILL.md files read here -- the same Origin scan() builds
@@ -653,7 +665,7 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str
             if (f.rule, f.file, f.line) not in seen:
                 seen.add((f.rule, f.file, f.line))
                 found.append(f)
-    return findings + found, kind, len(caps.autorun), complete, copied
+    return findings + found, kind, formats, len(caps.autorun), complete, copied
 
 
 def fetch_rejections(entries, sub: str = "", limits: Limits | None = None) -> list:
@@ -800,7 +812,7 @@ def _target_info(target) -> dict:
 def _result(target, **fields) -> dict:
     out = {"target": _target_info(target), "official": False, "official_alternative": None, "repo": None,
            "owner": None, "inventory": None, "findings": [], "mark": "red", "reason": "",
-           "about": about.empty(), "proven": False}  # R48: official sources are not read
+           "about": about.empty(), "proven": False, "formats": [], "fits": []}  # R48: official sources are not read
     out.update(fields)
     return out
 
@@ -814,6 +826,8 @@ def _plugin_ref(target, official_list) -> dict:
                   reason="Official marketplace %s: installed with the app's own plugin command, not "
                          "checked by design" % target.marketplace)
     out["target"]["repo"] = home
+    formats = [a for a in sorted(official_list.marketplaces) if target.marketplace in official_list.marketplaces[a]]
+    out.update(formats=formats, fits=apps.fits("plugin", formats))
     return out
 
 
@@ -908,11 +922,12 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         files = [(e.path[len(prefix):], e) for e in entries
                  if e.type == "blob" and e.path.startswith(prefix) and len(e.path) > len(prefix)]
         with tempfile.TemporaryDirectory(prefix="uas-meta-") as tmp:
-            found, kind, autorun, complete, copied = _components(gh, ref.owner, ref.repo, sha, files, Path(tmp),
-                                                                 sub)
+            found, kind, formats, autorun, complete, copied = _components(gh, ref.owner, ref.repo, sha, files,
+                                                                          Path(tmp), sub)
             found += fetched_name_findings(tmp, owner=ref.owner, repo=ref.repo, subpath=sub, official_list=lst,
                                            popular=popular, extra_names=[asked])
         out["inventory"] = inventory(files, kind)
+        out.update(formats=formats, fits=apps.fits(kind, formats) if formats else [])
         # R48: what it says about itself (data for the list, never a reason for the mark)
         out["about"] = about.about(gh, ref.owner, ref.repo, sha, entries, sub, copied, kind)
         out["inventory"].update(autorun=autorun, components_read=complete)

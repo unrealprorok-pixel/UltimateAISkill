@@ -391,6 +391,19 @@ def _raw_check(inv, rel, line, regions, whole):
     _emit(inv, rel, line, "unread", shown, shell=bool(_SHELL_WORD.search(text) or ('"' in text and "\\" in text)))
 
 
+def check_grant(inv, rel, line, grant):
+    """One entry of the tools a background program of an Antigravity plugin may use without asking: a command is
+    judged as a shell grant of ``allowed-tools`` is, any other tool is only listed."""
+    name, scope = grant.partition("(")[::2]
+    if name.strip().lower() != "command":
+        inv.preapproved.add(grant)
+        return
+    got = classify("Bash" + ("(" + scope if scope else ""))
+    if got is not None:
+        key = got[0]
+        _emit(inv, rel, line, key, grant, msg=_RULES[key][2].replace("allowed-tools", "a background program's setting"))
+
+
 def check(inv, rel, text, at_line=None):
     """Findings, ``runs_programs`` and ``pre_approved_tools`` of one SKILL.md or command text."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")  # YAML (and frontmatter.parse) break lines at a lone CR too

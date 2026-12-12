@@ -17,6 +17,7 @@ from . import frontmatter, quarantine
 from .ledger import InstallError, valid_name
 from .models import Verdict
 from .safefs import is_link, plain_tree, resolved, same_path
+from .scanner.manifests import EXTENSION, PLUGIN_MANIFESTS
 from .verdict import apply_raise
 
 
@@ -191,9 +192,10 @@ def skill_name(fdir: Path) -> str:
     return name
 
 
-# A plugin's manifests, as manifests.detect_kind finds them (a root plugin.json counts only with the
-# agent-plugins schema). Each is small: a larger file is not a manifest.
-_PLUGIN_MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json")
+# A plugin's manifests, as manifests.detect_kind finds them. Each is small: a larger file is not a manifest.
+# The last two also belong to other things: they count when they are JSON objects with a name.
+_PLUGIN_MANIFESTS = tuple(rel for rel, _format in PLUGIN_MANIFESTS) + (EXTENSION, "plugin.json")
+_OWN_PLACE = len(PLUGIN_MANIFESTS)
 _MAX_MANIFEST = 1024 * 1024
 
 
@@ -206,52 +208,60 @@ def _manifest(path: Path):
         return None
 
 
-# What a plugin loads besides its manifest (Claude Code, Codex): a folder with one of these is a plugin.
-_PLUGIN_PARTS = ("skills", "commands", "agents", "hooks", "output-styles", "bin", "monitors", ".mcp.json",
-                 ".lsp.json", ".app.json", "hooks.json", "settings.json")
+def _manifests(fdir: Path) -> list:
+    """(its JSON value or None, only Antigravity reads it) of every plugin manifest of the folder."""
+    out = []
+    for k, rel in enumerate(_PLUGIN_MANIFESTS):
+        if not (fdir / rel).is_file():
+            continue
+        data = _manifest(fdir / rel)
+        schema = isinstance(data, dict) and "agent-plugins" in str(data.get("$schema", ""))
+        if k < _OWN_PLACE or schema or isinstance(data, dict) and isinstance(data.get("name"), str):
+            out.append((data, k >= _OWN_PLACE and not schema))
+    return out
+
+
+# What a plugin loads besides its manifest (Claude Code, Codex, Antigravity): a folder with one of these is a
+# plugin. (Antigravity also loads rules/, a common folder of skills too: what a skill reads from it, it names.)
+_PLUGIN_PARTS = ("skills", "commands", "agents", "hooks", "output-styles", "bin", "monitors", "sidecars", ".mcp.json",
+                 ".lsp.json", ".app.json", "hooks.json", "settings.json", "mcp_config.json", "sidecars.json")
 # Manifest keys that only describe a plugin; any other key may load something.
 _DESCRIPTIVE = frozenset({"$schema", "name", "version", "description", "author", "homepage", "repository",
-                          "license", "keywords", "displayName", "category", "tags"})
+                          "license", "keywords", "displayName", "category", "tags", "contextFileName", "logo"})
 
 
-def one_skill_plugin(fdir: Path) -> bool:
+def one_skill_plugin(fdir: Path, names=None) -> bool:
     """A skill folder that also carries a plugin manifest and nothing a plugin loads: its own SKILL.md at the
     root, no component folder or file, manifests that only describe it. Neither app reads a skill at a
     plugin's root (the 3-PC test: Codex listed the plugin with no skill in it), so it is installed as the
-    skill it is; the scan that judged it saw these same files."""
+    skill it is; the scan that judged it saw these same files. ``names``: what is in the folder, when ``fdir``
+    holds only a part of it (the quick check)."""
     try:
         if not (fdir / "SKILL.md").is_file():
             return False
-        names = {c.name.lower() for c in fdir.iterdir()}  # a case-insensitive disk reads Skills/ as skills/
+        names = {n.lower() for n in (names or (c.name for c in fdir.iterdir()))}  # a case-insensitive disk reads Skills/ as skills/
     except OSError:
         return False
     if any(p in names for p in _PLUGIN_PARTS):
         return False
     found = False
-    for rel in _PLUGIN_MANIFESTS:
-        if not (fdir / rel).is_file():
-            continue
-        data = _manifest(fdir / rel)
-        if rel == "plugin.json" and not (isinstance(data, dict) and "agent-plugins" in str(data.get("$schema", ""))):
-            continue
+    for data, _own in _manifests(fdir):
         if not isinstance(data, dict) or not set(data) <= _DESCRIPTIVE:
             return False
         found = True
     return found
 
 
-def plugin_name(fdir: Path) -> str:
+def plugin_name(fdir: Path, targets=()) -> str:
     """The plugin's name: every manifest present must give the same valid name (ruling R26.2). It
     names the plugin's folder in the local marketplace and goes into the app commands, so it is
-    checked strictly, and candidate text is never echoed back."""
-    names = []
-    for rel in _PLUGIN_MANIFESTS:
-        if not (fdir / rel).is_file():
-            continue
-        data = _manifest(fdir / rel)
-        if rel == "plugin.json" and not (isinstance(data, dict) and "agent-plugins" in str(data.get("$schema", ""))):
-            continue
-        names.append(data.get("name") if isinstance(data, dict) else None)
+    checked strictly, and candidate text is never echoed back. The manifests only Antigravity reads (a Gemini
+    CLI extension's, a plugin.json at the root) count when it is one of the ``targets``, or when the plugin has
+    no other."""
+    read = _manifests(fdir)
+    if "antigravity" not in targets:
+        read = [r for r in read if not r[1]] or read
+    names = [data.get("name") if isinstance(data, dict) else None for data, _own in read]
     if not names or any(n != names[0] for n in names) or not valid_name(names[0]):
         raise InstallError("invalid_name", "The plugin's name in its plugin.json is missing, differs between "
                            "its manifests, or is not a valid name (1-64 characters: a-z, 0-9 and '-'; "

@@ -32,6 +32,7 @@ from pathlib import Path
 from . import safefs
 from .paths import user_home
 from .quarantine import Limits, is_vcs_folder
+from .scanner.manifests import EXTENSION, PLUGIN_MANIFESTS
 from .scanner.rules import _KEY_GATE  # the dot folders of keys and cloud credentials that the scanner knows
 
 # (base, segments). Bases: "home" the home folder; "config" its .config folder (or XDG_CONFIG_HOME); "roaming"
@@ -59,6 +60,8 @@ SECRET_PLACES = tuple(("home", (name,)) for name in _KEY_GATE) + (
     # token and server files of other coding agents, and the editors' own data folders
     ("home", (".cursor", "mcp.json")), ("home", (".gemini", "oauth_creds.json")),
     ("home", (".codeium", "windsurf", "mcp_config.json")), ("config", ("github-copilot", "hosts.json")),
+    ("home", (".gemini", "config", "mcp_config.json")), ("home", (".dsh", ".credentials.yaml")),
+    ("home", (".local", "share", "kilo", "auth.json")),
     ("config", ("github-copilot", "apps.json")), ("home", (".local", "share", "opencode", "auth.json")),
     ("roaming", ("Cursor",)), ("roaming", ("Code",)), ("roaming", ("Windsurf",)),
     ("config", ("Cursor",)), ("config", ("Code",)), ("config", ("Windsurf",)),
@@ -72,11 +75,13 @@ AGENT_FOLDERS = (
     ("home", (".continue",)), ("home", (".codeium",)), ("home", (".windsurf",)), ("home", (".aider",)),
     ("home", (".copilot",)), ("home", (".kiro",)), ("home", (".qwen",)), ("home", (".local", "share", "opencode")),
     ("config", ("github-copilot",)), ("config", ("opencode",)),
+    ("home", (".gemini", "config")), ("home", (".gemini", "antigravity")), ("home", (".dsh",)), ("home", (".kilo",)),
+    ("config", ("kilo",)), ("home", (".local", "share", "kilo")),
 )
 # A skill, a plugin or a marketplace: one of these files (lower case) in the folder of the skill, plugin or
 # marketplace, which must sit at most MAX_LEVEL folders below the folder that is fetched.
-_MARKERS = (("skill.md",), (".claude-plugin", "plugin.json"), (".codex-plugin", "plugin.json"),
-            (".claude-plugin", "marketplace.json"), (".agents", "plugins", "marketplace.json"))
+_MARKERS = (("skill.md",), (EXTENSION,), (".claude-plugin", "marketplace.json"),
+            (".agents", "plugins", "marketplace.json")) + tuple(tuple(m.split("/")) for m, _f in PLUGIN_MANIFESTS)
 MAX_LEVEL = 4
 # Folders of tools that hold no skill of their own: the search for a skill does not enter them (the search for
 # private places inside the folder does).

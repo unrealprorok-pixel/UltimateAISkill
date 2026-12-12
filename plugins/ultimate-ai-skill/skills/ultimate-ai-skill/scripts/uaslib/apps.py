@@ -70,6 +70,11 @@ def get(app) -> "App | None":
     return _APPS.get(app) if isinstance(app, str) else None
 
 
+def short(app: str) -> str:
+    """The app's name in a sentence, without the list of its variants."""
+    return _APPS[app].title.split(" (")[0]
+
+
 def parse_names(text: str) -> list:
     """App ids from a comma-separated list of ids or other names ("both": Claude Code and Codex), each once;
     ValueError for an unknown name or an empty list."""

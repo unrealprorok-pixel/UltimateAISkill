@@ -112,7 +112,7 @@ class NoPluginsTest(_Base):
         files = dict(plugin_files(), **{"skills/two/SKILL.md": "---\nname: two\ndescription: d\n---\n"})
         for targets in ([KILO], [CLAUDE, DSH]):
             qid = self.make_q(files, repo=RepoRef("o", "r", None, "plugins/xl"))
-            e = self.refused("app_has_no_plugins", self.install, qid, targets)
+            e = self.refused("plugin_not_for_app", self.install, qid, targets)
             self.assertEqual(e.extra["skills"], ["skills/two", "skills/xl"])
             self.assertEqual(e.extra["links"][0], "https://github.com/o/r/tree/%s/plugins/xl/skills/two" % ("1" * 40))
             self.assertEqual(self.runner.calls, [])
@@ -121,8 +121,25 @@ class NoPluginsTest(_Base):
 
     def test_a_plugin_without_skills(self):
         files = {".claude-plugin/plugin.json": '{"name": "xl"}', "commands/a.md": "Do it."}
-        e = self.refused("app_has_no_plugins", self.install, self.make_q(files), [KILO])
+        e = self.refused("plugin_not_for_app", self.install, self.make_q(files), [KILO])
         self.assertEqual((e.extra["skills"], e.extra["links"]), ([], []))
+
+    def test_antigravity_does_not_load_a_plugin_made_for_codex_only(self):
+        # agy 1.5.29: "no plugin.json found at the plugin root"
+        files = {".codex-plugin/plugin.json": '{"name": "xl"}', "skills/one/SKILL.md": "---\nname: one\n---\n"}
+        e = self.refused("plugin_not_for_app", self.install, self.make_q(files), [ANTIGRAVITY], FakeRunner(found=AGY))
+        self.assertEqual(e.extra["skills"], ["skills/one"])
+        self.assertIn("Codex", e.message)
+        self.assertEqual(self.runner.calls, [])
+
+    def test_a_plugin_of_another_app_in_claude_code_comes_with_a_warning(self):
+        # Claude Code 2 takes it from a marketplace and loads the parts in its own places (checked)
+        files = {"gemini-extension.json": '{"name": "xl"}', "skills/one/SKILL.md": "---\nname: one\n---\n"}
+        res = self.install(self.make_q(files), [CLAUDE], FakeRunner(found=AGY))
+        self.assertEqual([i["app"] for i in res["installed"]], ["claude"])
+        self.assertIn("made for Antigravity", res["warnings"][0])
+        res = self.install(self.make_q(plugin_files("yy")), [CLAUDE], FakeRunner(found=AGY))
+        self.assertNotIn("warnings", res)
 
     def test_a_skill_with_only_a_plugin_manifest_is_installed_as_a_skill(self):
         files = {".claude-plugin/plugin.json": '{"name": "xl"}',

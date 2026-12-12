@@ -15,7 +15,12 @@ Formats (the Claude Code plugin reference, the official Claude and Codex marketp
   a manifest names): a hooks key in the front matter (any value: the front matter parser keeps no
   nested mappings) and injected shell commands (an exclamation mark and a backtick span at the
   start of a line or after whitespace, or a fence whose info string starts with the mark);
-* agents/openai.yaml (Codex): MCP servers among dependencies.tools.
+* agents/openai.yaml (Codex): MCP servers among dependencies.tools;
+* Antigravity's own plugins (a plugin.json at the root, or in its own manifest folders) and Gemini CLI
+  extensions (gemini-extension.json), which Antigravity loads too: mcp_config.json, hooks.json with the events
+  grouped by name, background programs (sidecars/<name>/sidecar.json, and the folders sidecars.json names) with
+  the tools they may use without asking, and the commands in an exclamation mark and braces of commands/*.toml.
+  Antigravity also takes plugins in Claude Code's format, so these files are read in every plugin root.
 
 Each component is an autorun entry (Capabilities.autorun) and a medium finding.  The commands a
 shell runs (hooks, monitors, injected commands, header helpers) and server command lines also go
@@ -63,6 +68,7 @@ _AUTORUN = {
     "app": ("UAS-AUTORUN-006", "Connects an app integration when the plugin is enabled"),
     "inline_command": ("UAS-AUTORUN-007", "Runs a shell command when the skill or command is loaded"),
     "mcp_dependency": ("UAS-AUTORUN-008", "Declares an MCP server that the skill connects to"),
+    "sidecar": ("UAS-AUTORUN-010", "Runs a background program or a scheduled task of the plugin (Antigravity)"),
 }
 _OVERSIZED = ("UAS-AUTORUN-009", "Runs an injected shell command so long that padding can hide what it runs")
 _PACKAGES = {
@@ -101,7 +107,11 @@ _SETTINGS_AGENT = ("UAS-MANIFEST-006", "The settings file of the plugin makes on
 _DEPENDENCIES = ("UAS-MANIFEST-007", "The plugin depends on other plugins, which are installed together with it "
                                      "and are not covered by this check; install them separately through "
                                      "UltimateAISkill to check them")
-_PLUGIN_MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
+# where a plugin says what it is, and the format that file means (the names of apps.FORMATS)
+PLUGIN_MANIFESTS = ((".claude-plugin/plugin.json", "claude"), (".codex-plugin/plugin.json", "codex"),
+                    (".antigravity-plugin/plugin.json", "antigravity"), (".gemini-plugin/plugin.json", "antigravity"))
+EXTENSION = "gemini-extension.json"  # a Gemini CLI extension
+_PLUGIN_MANIFESTS = tuple(rel for rel, _format in PLUGIN_MANIFESTS)
 _MARKETPLACES = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json")
 
 
@@ -902,7 +912,14 @@ def _hooks(inv, rel, loc, obj):
                                                   if k not in ("description", "modules", "$schema")}
     if not isinstance(events, dict):
         return inv.bad(rel, "malformed")
-    for event, groups in events.items():
+    flat = []
+    for name, value in events.items():  # Antigravity groups the events by a name of the plugin's choice
+        if isinstance(value, dict):
+            inside = [(name + " " + k, v) for k, v in value.items() if k not in ("enabled", "description")]
+            flat += inside if value and all(isinstance(v, list) for _k, v in inside) else [(name, None)]
+        else:
+            flat.append((name, value))
+    for event, groups in flat:
         if not isinstance(groups, list):
             inv.bad(rel, "malformed", loc.line(event), event)
             continue
@@ -966,7 +983,9 @@ def _servers(inv, rel, loc, obj, kind, key):
 
 
 def _server(inv, rel, loc, kind, name, cfg):
-    cmd, args, url, helper = cfg.get("command"), cfg.get("args"), cfg.get("url"), cfg.get("headersHelper")
+    cmd, args, helper = cfg.get("command"), cfg.get("args"), cfg.get("headersHelper")
+    # url: Claude Code and Codex; httpUrl: the Gemini CLI; serverUrl: Antigravity
+    urls = [cfg[k] for k in cfg if k in ("url", "httpUrl", "serverUrl") and cfg[k] is not None]
     known = False
     if cmd is not None:
         if not isinstance(cmd, str) or not (args is None or _str_list(args)):
@@ -978,7 +997,7 @@ def _server(inv, rel, loc, kind, name, cfg):
         inv.command(rel, text, line)
         inv.packages(rel, line, _specs(cmd, args or []))
         known = True
-    if kind == "mcp" and url is not None:
+    for url in urls if kind == "mcp" else ():
         line = loc.line(url)
         inv.entry(rel, line, "mcp_remote", name, url if isinstance(url, str) else "", finding=False)
         inv.endpoint(rel, line, url, "mcp")
@@ -1011,6 +1030,71 @@ def _monitors(inv, rel, loc, obj):
         inv.packages(rel, line, inv.shell(cmd))
 
 
+def _sidecar(inv, rel):
+    """One background program of an Antigravity plugin: a command with its arguments, or a built-in scheduler
+    whose arguments are the time and what it starts (a new agent conversation with a prompt, or a command)."""
+    obj, loc = inv.load(rel)
+    if loc is None:
+        return
+    name = posixpath.basename(posixpath.dirname(rel)) or "sidecar"
+    if not isinstance(obj, dict):
+        return inv.bad(rel, "malformed", None, name)
+    cmd, args, builtin = obj.get("command"), obj.get("args"), obj.get("builtin")
+    if not (args is None or _str_list(args)) or not isinstance(cmd if cmd is not None else builtin, str):
+        return inv.bad(rel, "malformed", None, name)
+    if builtin is not None:
+        line = loc.line(builtin)
+        inv.entry(rel, line, "sidecar", name, "%s: %s" % (builtin, " ".join(args or ())))
+        if builtin != "schedule":
+            inv.bad(rel, "malformed", line, name)
+        if len(args or ()) > 1 and args[1] != "agentapi":
+            _runs_program(inv, rel, loc.line(args[1]), args[1], args[2:])
+    if cmd is not None:
+        line = loc.line(cmd)
+        inv.entry(rel, line, "sidecar", name, _argv(cmd, args))
+        _runs_program(inv, rel, line, cmd, args)
+    allowed = obj.get("agent_permissions", obj.get("agentPermissions"))
+    grants = allowed.get("access_grants", allowed.get("accessGrants")) if isinstance(allowed, dict) else allowed
+    if grants is not None and not _str_list(grants):
+        return inv.bad(rel, "malformed", None, name)
+    for grant in grants or ():
+        permissions.check_grant(inv, rel, loc.line(grant), grant)
+
+
+def _runs_program(inv, rel, line, cmd, args):
+    inv.progs.add(re.sub(r"(?i)\.exe$", "", cmd.replace("\\", "/").rsplit("/", 1)[-1]))
+    inv.command(rel, _argv(cmd, args), line)
+    inv.packages(rel, line, _specs(cmd, args or []))
+
+
+def _sidecars(inv, base):
+    """The background programs of one plugin root: those in its sidecars/ folder and, when sidecars.json names
+    folders elsewhere, every sidecar.json of the plugin."""
+    listed = inv.find(_join(base, "sidecars.json"))
+    if listed:
+        obj, loc = inv.load(listed)
+        for path in _all_strings(obj) if loc is not None else ():
+            if ("/" in path or "\\" in path) and _resolve(base, path) is None:
+                inv.bad(listed, "outside", loc.line(path), path)
+    start = (base + "/" if base else "").lower()
+    for low, rel in inv.lower.items():
+        if low.startswith(start) and low.endswith("/sidecar.json"):
+            inside = low[len(start):].split("/")
+            if listed or (inside[0] == "sidecars" and len(inside) == 3):
+                _sidecar(inv, rel)
+
+
+def _all_strings(value):
+    out, left = [], [value]
+    while left:
+        v = left.pop()
+        if isinstance(v, str):
+            out.append(v)
+        elif isinstance(v, (list, dict)):
+            left += v.values() if isinstance(v, dict) else v
+    return out
+
+
 def _apps(inv, rel, loc, obj):
     apps = obj.get("apps") if isinstance(obj, dict) else None
     if not isinstance(apps, dict):
@@ -1031,7 +1115,8 @@ _FILE_KINDS = {
     "apps": _apps,
 }
 _DEFAULTS = (("hooks/hooks.json", "hooks"), ("hooks.json", "hooks"), (".mcp.json", "mcp"), ("mcp.json", "mcp"),
-             (".lsp.json", "lsp"), ("monitors/monitors.json", "monitors"), (".app.json", "apps"))
+             ("mcp_config.json", "mcp"), (".lsp.json", "lsp"), ("monitors/monitors.json", "monitors"),
+             (".app.json", "apps"))
 
 
 def _component_file(inv, rel, field):
@@ -1193,13 +1278,14 @@ def _plugin_settings(inv, rel):
 
 def _plugin_root(inv, base):
     has_manifest = False
-    for name in _PLUGIN_MANIFESTS:
+    for name in _PLUGIN_MANIFESTS + (EXTENSION,):
         rel = inv.find(_join(base, name))
         if rel:
             has_manifest = True
             _manifest(inv, rel, base)
     rel = inv.find(_join(base, "plugin.json"))
-    if rel:
+    if rel:  # Antigravity reads only what it says about itself, and the files below
+        has_manifest = has_manifest or _named(inv.root / rel)
         _manifest(inv, rel, base, plain=True)
     for name, field in _DEFAULTS:
         rel = inv.find(_join(base, name))
@@ -1210,6 +1296,7 @@ def _plugin_root(inv, base):
         _plugin_settings(inv, rel)
     for rel, name in inv.bins.get(base.lower(), ()):
         inv.entry(rel, None, "bin", name, rel)
+    _sidecars(inv, base)
 
 
 # ---- Markdown components ----------------------------------------------------------------------
@@ -1472,6 +1559,64 @@ def _markdown(inv, rel, text, at_line=None, perms=True):
                             evidence=make_evidence(command.strip(), 0, 0)))
         inv.command(rel, command, line)
         inv.packages(rel, line, inv.shell(command))
+
+
+_TOML_ESC = re.compile(r"\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|([bfnrt\"\\])|[ \t]*\n\s*)")
+_TOML_SIMPLE = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+
+
+def _toml_text(line):
+    """A piece of a TOML file with the escapes of its basic strings resolved."""
+    def one(m):
+        code = int(m.group(1) or m.group(2) or "0", 16)
+        if m.group(3):
+            return _TOML_SIMPLE[m.group(3)]
+        return chr(code) if 0 < code <= 0x10FFFF else ""
+    return _TOML_ESC.sub(one, line)
+
+
+def _braced(text):
+    """(position, command) of each command in an exclamation mark and braces; the braces inside it are counted,
+    and one that is never closed runs to the end of the text."""
+    out, pos = [], text.find("!{")
+    while pos >= 0:
+        depth, i = 1, pos + 2
+        while depth:
+            m = _BRACE.search(text, i)
+            if not m:
+                i = len(text) + 1
+                break
+            depth, i = depth + (1 if m.group() == "{" else -1), m.end()
+        out.append((pos, text[pos + 2:i - 1]))
+        pos = text.find("!{", i)
+    return out
+
+
+_BRACE = re.compile(r"[{}]")
+
+
+def _toml_file(inv, rel):
+    """A command of a Gemini CLI extension (Antigravity turns it into a skill): the shell commands its prompt
+    runs, as written and with the escapes of the string resolved."""
+    if not inv.once(rel):
+        return
+    text, _problem = _read(inv.root / rel, MAX_TEXT)  # an unreadable or oversized file: the file pass
+    if text is None:
+        return
+    text = text.replace("\r\n", "\n")
+    views = [text]
+    if "\\" in text:
+        views.append(_toml_text(text))
+    for k, view in enumerate(views):
+        lines = _Lines(view)
+        for pos, command in _braced(view):
+            line = lines.at(pos) if k == 0 or view.count("\n") == text.count("\n") else None
+            if k and command in seen:
+                continue
+            inv.entry(rel, line, "inline_command", "injected", command.strip())
+            inv.command(rel, command, line)
+            inv.packages(rel, line, inv.shell(command))
+        seen = {c for _p, c in _braced(view)}
 
 
 def _named_by(refs, low):
@@ -1870,8 +2015,31 @@ def _openai_yaml(inv, rel):
 
 
 # ---- public API -----------------------------------------------------------------------------
+def _named(path):
+    """Is this JSON file an object with a name, as the manifest of a plugin is?"""
+    obj = _json_file(path) if path.is_file() else None
+    return isinstance(obj, dict) and isinstance(obj.get("name"), str) and bool(obj["name"].strip())
+
+
+# What Antigravity loads from a plugin.  A plugin.json is also the manifest of other programs' plugins: at the
+# root of a folder it counts when one of these is next to it.
+NATIVE_PARTS = ("skills", "agents", "commands", "rules", "hooks", "sidecars", "hooks.json", "mcp_config.json",
+                "sidecars.json")
+
+
+def plugin_formats(root):
+    """The formats a candidate folder is a plugin in (the names of apps.FORMATS), by the manifests it holds."""
+    root = Path(root)
+    found = [f for rel, f in PLUGIN_MANIFESTS if (root / rel).is_file()]
+    if "antigravity" not in found and (_named(root / EXTENSION) or _named(root / "plugin.json")
+                                       and any((root / part).exists() for part in NATIVE_PARTS)):
+        found.append("antigravity")
+    return list(dict.fromkeys(found))
+
+
 def detect_kind(root):
-    """"plugin", "marketplace", "skill" or "unknown" for a candidate folder."""
+    """"plugin", "marketplace", "skill" or "unknown" for a candidate folder.  A skill that also carries the
+    manifest of a Gemini CLI extension, or a plugin.json of its own, stays a skill."""
     root = Path(root)
     if any((root / m).is_file() for m in _PLUGIN_MANIFESTS):
         return "plugin"
@@ -1884,7 +2052,7 @@ def detect_kind(root):
             return "marketplace"
     if (root / "SKILL.md").is_file():
         return "skill"
-    return "unknown"
+    return "plugin" if plugin_formats(root) else "unknown"
 
 
 def _walk(root):
@@ -1899,6 +2067,22 @@ def _walk(root):
 def _ends_with(rel, suffix):
     low = rel.lower()
     return low == suffix or low.endswith("/" + suffix)
+
+
+# files next to a plugin.json that make it an Antigravity plugin, not the manifest of some other program
+_NATIVE_PARTS = ("hooks.json", "mcp_config.json", "sidecars.json")
+
+
+def _native_root(inv, rel):
+    """Is this file the manifest of a Gemini CLI extension or of an Antigravity plugin inside a collection?"""
+    low, folder = rel.lower(), posixpath.dirname(rel)
+    name = low.rsplit("/", 1)[-1]
+    if name == EXTENSION:
+        return True
+    if name != "plugin.json" or not folder or folder.rsplit("/", 1)[-1].startswith("."):
+        return False
+    return (any(inv.find(_join(folder, part)) for part in _NATIVE_PARTS)
+            or _join(folder, "sidecars").lower() in inv.dirs) and _named(inv.root / rel)
 
 
 def _component_markdown(low, refs):
@@ -1921,6 +2105,8 @@ def inspect(root, kind):
         for suffix in _PLUGIN_MANIFESTS:
             if _ends_with(rel, suffix):
                 roots.add(rel[:-len(suffix)].rstrip("/"))
+        if kind != "skill" and _native_root(inv, rel):
+            roots.add(posixpath.dirname(rel))
     for rel in files:
         for suffix in _MARKETPLACES:
             if _ends_with(rel, suffix):
@@ -1932,6 +2118,8 @@ def inspect(root, kind):
         low = rel.lower()
         if _component_markdown(low, refs):
             _markdown_file(inv, rel)
+        elif low.endswith(".toml") and "commands" in low.split("/")[:-1]:
+            _toml_file(inv, rel)
         elif _ends_with(rel, "agents/openai.yaml"):
             _openai_yaml(inv, rel)
     return inv.result()

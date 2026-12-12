@@ -7,8 +7,10 @@
   that folder. So exactly the scanned version is installed, never what its author has now. Antigravity
   takes the same checked folder with ``agy plugin install <folder>`` and copies it, converting Claude Code's
   format; it replaces a plugin of the same name without asking, so one that is not ours stops the install.
-- Kilo Code and DeepSeek Harness take no plugins of this kind: the refusal names the skills inside, each of
-  which can be fetched, scanned and installed on its own.
+- Kilo Code and DeepSeek Harness take no plugins of this kind, and Antigravity none made for Codex only: the
+  refusal names the skills inside, each of which can be fetched, scanned and installed on its own. Claude Code
+  and Codex take a plugin made for another app from a marketplace and load what lies in their own places
+  (checked on both): it is installed, with a warning.
 - An official plugin (meta.official: name and repository official) is installed natively from the
   app's official marketplace for its repository, with no copy. An app that has no official
   marketplace for that repository gets the checked copy, as an official skill does.
@@ -35,6 +37,7 @@ from .ledger import (LOCAL_MARKETPLACE, Ledger, LedgerEntry, holding_lock, holdi
 from .models import Verdict
 from .paths import user_home
 from .safefs import is_link, plain_tree, remove_tree, rename, resolved, same_path, sibling
+from .scanner.manifests import plugin_formats
 from .verdict import apply_raise
 
 __all__ = ["LOCAL_MARKETPLACE", "install_official_plugin", "install_plugin", "manual_command",
@@ -659,11 +662,15 @@ def _official_marketplace(app: str, meta) -> "str | None":
 MAX_SKILLS_NAMED = 50
 
 
-def _refuse_skills_only(meta, fdir: Path, targets: list) -> None:
-    """Kilo Code and DeepSeek Harness: ``app_has_no_plugins`` with the folders of the skills inside (``skills``)
-    and, for a plugin from GitHub, the links to fetch each of them (``links``)."""
-    names = [apps.get(t.app).title for t in targets if apps.get(t.app) is not None and t.app not in apps.PLUGIN_APPS]
-    if not names:
+def _refuse_wrong_app(meta, fdir: Path, targets: list, formats: list) -> None:
+    """``plugin_not_for_app`` for an app that does not load this plugin, with the folders of the skills inside
+    (``skills``) and, for a plugin from GitHub, the links to fetch each of them (``links``)."""
+    asked = list(dict.fromkeys(t.app for t in targets if apps.get(t.app) is not None))
+    why = ["%s takes skills, not plugins" % apps.short(a) for a in asked if a not in apps.PLUGIN_APPS]
+    if "antigravity" in asked and formats and "antigravity" not in apps.fits("plugin", formats):
+        why.append("Antigravity does not load this plugin: it is made for %s"
+                   % " and ".join(apps.short(f) for f in formats))
+    if not why:
         return
     skills = sorted(p.parent.relative_to(fdir).as_posix() for p in fdir.rglob("SKILL.md"))[:MAX_SKILLS_NAMED]
     links = []
@@ -671,10 +678,18 @@ def _refuse_skills_only(meta, fdir: Path, targets: list) -> None:
         base = "https://github.com/%s/tree/%s" % (meta.repo.full, meta.sha)
         links = ["/".join(x for x in (base, (meta.subpath or "").strip("/"), s if s != "." else "") if x)
                  for s in skills]
-    raise InstallError("app_has_no_plugins", "%s takes skills, not plugins, so nothing was installed. %s"
-                       % (" and ".join(dict.fromkeys(names)), "The skills inside this plugin can be fetched, scanned "
-                          "and installed there one by one" if skills else "There is no skill inside this plugin"),
+    raise InstallError("plugin_not_for_app", "%s, so nothing was installed. %s"
+                       % ("; ".join(why), "The skills inside this plugin can be fetched, scanned and installed "
+                          "there one by one" if skills else "There is no skill inside this plugin"),
                        skills=skills, links=links)
+
+
+def _other_app_warnings(targets: list, formats: list) -> list:
+    """What to say when the plugin is made for another app than one it is installed into."""
+    fits = apps.fits("plugin", formats) if formats else list(apps.IDS)
+    return ["This plugin is made for %s: in %s only its skills and the other parts that app knows will work"
+            % (" and ".join(apps.short(f) for f in formats), apps.short(a))
+            for a in dict.fromkeys(t.app for t in targets) if a not in fits]
 
 
 def _routes(meta, targets: list) -> list:
@@ -771,11 +786,12 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
     meta, fdir, thash = checked_quarantine(qid, kind="plugin")
     verdict = stored_verdict(meta)
     reason = red_override(verdict, override_red)
-    name = plugin_name(fdir)
+    name = plugin_name(fdir, [t.app for t in targets])
+    formats = plugin_formats(fdir)
     old = ledger.get(name)  # reads and checks the whole ledger before anything is written
     if old is not None and old.kind != "plugin":
         raise InstallError("name_conflict", "The name %s is recorded for an installed %s" % (name, old.kind))
-    _refuse_skills_only(meta, fdir, targets)
+    _refuse_wrong_app(meta, fdir, targets, formats)
     previous = check_source(name, old, meta, replace)
     routes = _routes(meta, targets)
     _check_antigravity(name, old, routes)
@@ -831,6 +847,8 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
         raise
     result = {"name": name, "kind": "plugin", "verdict": verdict.value, "copy": None, "installed": [],
               "manual_commands": [], "errors": []}
+    if _other_app_warnings(targets, formats):
+        result["warnings"] = _other_app_warnings(targets, formats)
     if previous is not None:  # it took the place of a copy from another source
         result.update(previous_source=previous, new_source=meta.source)
     if local:
@@ -868,8 +886,9 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
         try:
             ledger.upsert(entry(statuses))
         except (OSError, InstallError) as e:
-            result["warnings"] = ["The install ledger could not record which apps the commands installed the "
-                                  "plugin for (%s); it says manual_pending for them" % e]
+            result.setdefault("warnings", []).append(
+                "The install ledger could not record which apps the commands installed the plugin for (%s); it "
+                "says manual_pending for them" % e)
     return result
 
 

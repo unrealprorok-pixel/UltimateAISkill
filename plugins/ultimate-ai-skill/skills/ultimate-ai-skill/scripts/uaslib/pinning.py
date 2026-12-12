@@ -253,11 +253,12 @@ def scan_manifests(root: Path) -> "tuple[list[PinTarget], list[Skipped]]":
             skipped.append(Skipped(rel, "", None, str(e)))
             return None
 
-    for rel, key in ((".mcp.json", "mcpServers"), ("mcp.json", "mcpServers"), (".lsp.json", "lspServers")):
+    for rel, key in ((".mcp.json", "mcpServers"), ("mcp.json", "mcpServers"), ("mcp_config.json", "mcpServers"),
+                     (".lsp.json", "lspServers")):
         doc = load(rel)
         if doc is not None:
             _read_servers(rel, doc, (), key, targets, skipped, seen)
-    for rel in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json"):
+    for rel in [m for m, _format in manifests.PLUGIN_MANIFESTS] + [manifests.EXTENSION, "plugin.json"]:
         doc = load(rel)
         if not isinstance(doc, dict):
             continue
