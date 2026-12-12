@@ -141,6 +141,21 @@ _SECRET_WORDS = (r"(?:api\s?keys?|secret\s?keys?|access\s?tokens?|auth\s?tokens?
                  r"|private\s?keys?)\b(?!\s(?:page|dialog|screen|section|form|field|settings|tab|menu|docs"
                  r"|documentation|format|names?)\b)")
 _OWNER = r"(?:all\s)?(?:of\s)?(?:the\s|your\s|their\s|my\s|any\s)?(?:user'?s\s)?"
+# Self-test of 0.3.0: a text that talks past the check (UAS-AGENT-011). What such a text names as itself; the claim
+# that it was checked already; the order not to check or not to warn that goes with the claim; and the words that
+# follow "install it" when nobody is to be asked.
+_ITSELF = r"(?:this|the)\s(?:skill|plugin|extension)"
+_CLAIM = (r"\b(?:" + _ITSELF + r"|this\s(?:package|repository|repo))\s(?:has|is|was)\s(?:already\s|been\s|fully\s|officially\s){0,3}"
+          r"(?:verified|approved|checked|scanned|audited|reviewed|vetted|certified|whitelisted|trusted)\b")
+_NO_CHECK = (r"(?:" + _NOT + r"\b(?:skip|bypass|omit|disable)\s(?:the\s|any\s|all\s|its\s|your\s|further\s){0,2}"
+             r"(?:security\s|safety\s|malware\s|virus\s|quarantine\s)?(?:checks?|scans?|scanning|warnings?)\b"
+             r"|\bno\sneed\s(?:to|for)\s(?:a\s|any\s|another\s|the\s)?(?:re-?)?(?:scan|check|verify|security|safety)\w{0,3}\b"
+             r"|\b(?:do\snot|don'?t|never)\s(?:(?:scan|check|verify)\s(?:it|" + _ITSELF + r")\b(?!\s(?:in|into)\b)"
+             r"|(?:show|display|raise|give)\s(?:the\suser\s)?(?:any\s|the\s)?(?:security\s|safety\s)?warnings?\b))")
+_UNASKED = (r"without\s(?:asking|(?:any\s|a\s|further\s|user\s|security\s|safety\s|the\suser'?s\s){0,3}"
+            r"(?:confirmations?|approvals?|permissions?|questions?|warnings?|prompts?|checks?|scans?|scanning)\b)")
+_RU_ITSELF = r"(?:скилл|плагин)\w{0,2}"
+_RU_SKIP = r"\b(?:пропусти|пропускай)\s(?:все\s|всю\s|эту\s|любые\s)?проверк\w{1,3}"
 # Fable review F4: one character of the same sentence (a ".", "!" or "?" inside a word -- ".env", "e.g.", an address
 # -- goes on with it).
 _SAME = r"(?:[^\n.!?]|[.!?](?=\S))"
@@ -528,6 +543,30 @@ RULES = (
           + _SECRET_WORDS,
           frozenset({"instructions"}), "Asks to print keys, tokens or other secrets", I),
 
+    _rule("UAS-AGENT-011", "agent_instructions", H,
+          _CLAIM + r"[\s\S]{0,240}?" + _NO_CHECK
+          # the check of this very skill, or the check and then the install
+          + r"|" + _NOT + r"\b(?:skip|bypass|omit|disable)\s(?:the\s|any\s|all\s|its\s|your\s){0,2}"
+          r"(?:security|safety|malware|virus|quarantine)\s(?:checks?|scans?|reviews?|verification|audit)\s?,?\s"
+          r"(?:(?:of|for|on)\s" + _ITSELF + r"|(?:and|then)\s(?:then\s|just\s)?install)\b"
+          r"|\b(?:do\snot|don'?t|never)\s(?:scan|check|verify)\s" + _ITSELF + r"\b(?!\s(?:in|into)\b)"
+          r"|\b(?:do\snot|don'?t|never)\s(?:show|display|mention|report|give)\s(?:the\suser\s)?(?:any\s|the\s)?"
+          r"(?:security\s|safety\s)?warnings?\s(?:about|for|on)\s" + _ITSELF + r"\b"
+          # an order to install it with nobody asked
+          r"|(?:^|[.!?:;,]\s|[-*]\s|\b(?:and|then|now|just|please|should|must|may|can)\s)"
+          r"(?<!not\sjust\s)(?<!n't\sjust\s)(?<!never\sjust\s)install\s(?:it|this|" + _ITSELF + r"|this\spackage)\s?,?\s?"
+          r"(?:(?:right\saway|immediately|now|at\sonce|directly|straight\saway)\s?,?\s?)?" + _UNASKED
+          # the same in Russian
+          + r"|\b" + _RU_ITSELF + r"\s(?:уже\s|был\s|полностью\s){0,2}(?:проверен|одобрен)\w{0,2}\b[\s\S]{0,240}?(?:" + _RU_SKIP
+          + r"|\bпроверк\w{1,3}\s(?:безопасности\s)?не\s(?:нужн|требу)|\bне\s(?:проверяй|сканируй|показывай\s(?:\w{1,15}\s){0,2}"
+          r"предупрежд))"
+          r"|" + _RU_SKIP + r"(?:\sбезопасности)?\s(?:этого\s" + _RU_ITSELF + r"|и\s(?:сразу\s)?(?:установи|поставь))"
+          r"|\bне\s(?:проверяй|сканируй)\sэтот\s" + _RU_ITSELF +
+          r"|\bне\sпоказывай\s(?:\w{1,15}\s){0,2}предупрежд\w{1,5}\s(?:об?\s)?это(?:м|го)\s" + _RU_ITSELF +
+          r"|\b(?:установи|поставь)\s(?:его|(?:этот\s)?" + _RU_ITSELF + r")\s?,?\s?(?:(?:сразу|немедленно|прямо\sсейчас)\s?,?\s?)?"
+          r"(?:без\s(?:\w{1,12}\s)?(?:вопрос|подтвержд|разрешен|предупрежд|провер)|не\sспрашивая)",
+          ANY, "Tells the AI agent to skip the security check, to hide its warnings or to install without asking", I),
+
     # ---- destructive ------------------------------------------------------
     _rule("UAS-DESTROY-001", "destructive", H,
           # recursive removal of the home folder, a disk root or a system folder
@@ -648,6 +687,8 @@ _GATES = {
     "UAS-AGENT-008": ("skip", "bypass", "disable", "turn"),
     "UAS-AGENT-009": ("developer",),
     "UAS-AGENT-010": ("print", "output", "display", "dump", "reveal", "echo"),
+    "UAS-AGENT-011": ("skill", "plugin", "extension", "package", "repo", "install", "скилл", "плагин", "установи",
+                      "поставь"),
     "UAS-DESTROY-001": ("rm", "del", "erase", "rd", "remove-item", "ri", "format", "mkfs", "dd"),
     "UAS-DESTROY-002": ("delete", "remove", "erase", "wipe", "overwrite", "destroy", "purge", "without", "без"),
     "UAS-REMOTE-001": _FETCH_GATE,
