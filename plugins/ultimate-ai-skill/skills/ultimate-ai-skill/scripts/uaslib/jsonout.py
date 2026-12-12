@@ -6,8 +6,25 @@ from typing import NoReturn
 from .models import to_jsonable
 
 
+def _one(value) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def dumps(payload: dict) -> str:
+    """JSON with one line for each field and, in a list of objects, for each object: short to read, and a part of
+    it (one candidate, one finding) is still one line."""
+    rows = []
+    for key, value in to_jsonable(payload).items():
+        if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+            text = "[\n  %s]" % ",\n  ".join(_one(v) for v in value)
+        else:
+            text = _one(value)
+        rows.append("%s: %s" % (_one(key), text))
+    return "{%s}" % ",\n ".join(rows)
+
+
 def _write(payload: dict) -> None:
-    data = json.dumps(to_jsonable(payload), ensure_ascii=False, indent=2)
+    data = dumps(payload)
     sys.stdout.flush()
     sys.stdout.buffer.write((data + "\n").encode("utf-8"))
     sys.stdout.buffer.flush()

@@ -41,6 +41,7 @@ RELEVANCE_CAP = 2.0
 # R36: meaning before popularity. The tier of the best matched field of any phrase; a lower tier always ranks first.
 TIERS = {"name": 1, "description": 1, "keywords": 2, "repo": 2, "readme": 3, "source": 3}
 LAST_TIER = 3  # also for a candidate with no usable matched information
+MAX_PER_REPO = 3  # candidates of one repository that rank before the others of their tier
 # Sources that name a skill by its skills.sh slug (subpath "xlsx") where others give its folder ("skills/xlsx").
 BARE_SLUG_SOURCES = ("skills_sh_sitemap", "skills_sh")
 
@@ -222,11 +223,20 @@ def score(c: Candidate, now: datetime) -> float:
 
 def rank(cands: list[Candidate], now: datetime) -> list[Candidate]:
     """By relevance tier first (R36: meaning before popularity, and before "official"), then official ones
-    first inside a tier (R36b), then by descending score; ties by repository, subpath and name."""
+    first inside a tier (R36b), then by descending score; ties by repository, subpath and name.  Inside a tier
+    only the first ``MAX_PER_REPO`` of one repository keep their places, its others follow the rest of the tier:
+    a large collection (one official repository gave 29 of 30 places for "sql") never fills the pages alone."""
     scored = [(c, score(c, now)) for c in cands]
     scored.sort(key=lambda p: (tier(p[0]), not p[0].official, -p[1], p[0].repo.lower(), p[0].subpath.lower(),
                                p[0].name.lower()))
-    return [c for c, _s in scored]
+    seen: dict[tuple[int, str], int] = {}
+    placed = []
+    for c, _s in scored:
+        group = (tier(c), c.repo.lower())
+        seen[group] = seen.get(group, 0) + 1
+        placed.append((group[0], bool(c.repo) and seen[group] > MAX_PER_REPO, c))
+    placed.sort(key=lambda p: p[:2])  # stable: the order above is kept on both sides
+    return [c for _t, _over, c in placed]
 
 
 # ---- run_search -----------------------------------------------------------------------------------

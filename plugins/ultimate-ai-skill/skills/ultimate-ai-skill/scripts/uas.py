@@ -31,6 +31,7 @@ for _stream in (sys.stdout, sys.stderr):
 from uaslib import apps, categories, cleanup, explain, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
 from uaslib import local_source  # noqa: E402
 from uaslib import search as finder  # noqa: E402
+from uaslib.search import listing  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib import http as uhttp  # noqa: E402
@@ -390,10 +391,7 @@ def cmd_search(args) -> None:
         result.warnings.append({"code": "quick_check_capped", "message": (
             "The quick check was limited to %d candidates to stay within GitHub's request limit; sign in "
             "with gh auth login or set GITHUB_TOKEN (or GH_TOKEN) to check more" % count)})
-    jsonout.emit({"candidates": result.candidates, "missing_sources": result.missing_sources,
-                  "warnings": result.warnings, "hidden_red": result.hidden_red,
-                  "hidden_unproven": result.hidden_unproven, "unproven": result.unproven,  # R49/R50
-                  "for_apps": for_apps, "hidden_other_app": result.hidden_other_app, "other_app": result.other_app})
+    jsonout.emit(listing.answer(result, for_apps))
 
 
 def _fetch_local(src: Path, cleaned=None, warnings=()) -> None:

@@ -509,6 +509,34 @@ class TierTest(unittest.TestCase):
         self.assertEqual([c.repo for c in rank([plain, weak], NOW)], ["w/weak", "big/plain"])
 
 
+class OneRepositoryTest(unittest.TestCase):
+    """The self-test of 0.3.0: "sql" gave 29 of 30 places to one official repository."""
+
+    def many(self, repo, n, **kw):
+        return [cand(repo, "skills/%s-%02d" % (repo.split("/")[1], i), matched=hit("name"), **kw) for i in range(n)]
+
+    def test_only_three_of_one_repository_rank_before_the_others_of_the_tier(self):
+        ranked = rank(self.many("google/skills", 8, official=True, stars=9000)
+                      + self.many("a/sql", 2, stars=50) + self.many("b/sql", 1, stars=5), NOW)
+        self.assertEqual([c.repo for c in ranked],
+                         ["google/skills"] * 3 + ["a/sql"] * 2 + ["b/sql"] + ["google/skills"] * 5)
+
+    def test_nothing_is_lost_and_the_order_inside_a_repository_is_kept(self):
+        ranked = rank(self.many("a/sql", 7), NOW)
+        self.assertEqual([c.subpath for c in ranked], ["skills/sql-%02d" % i for i in range(7)])
+
+    def test_a_weaker_match_never_passes_the_rest_of_a_repository(self):
+        ranked = rank(self.many("a/sql", 5) + [cand("b/other", matched=hit("keywords"), stars=9999)], NOW)
+        self.assertEqual([c.repo for c in ranked], ["a/sql"] * 5 + ["b/other"])
+
+    def test_the_case_of_the_name_does_not_matter_and_no_repository_is_no_group(self):
+        ranked = rank([cand("A/sql", "x%d" % i, matched=hit("name"), stars=9) for i in range(2)]
+                      + [cand("a/SQL", "y%d" % i, matched=hit("name"), stars=9) for i in range(2)]
+                      + [cand("b/sql", matched=hit("name"), stars=1)]
+                      + [cand("", name="n%d" % i, matched=hit("name")) for i in range(5)], NOW)
+        self.assertEqual([c.repo.lower() for c in ranked], ["a/sql"] * 3 + ["b/sql"] + [""] * 5 + ["a/sql"])
+
+
 class TierMergeTest(unittest.TestCase):
     """R36 fix round 1: the cap on ``matched`` never costs a candidate its best field."""
 
@@ -716,9 +744,9 @@ class CliSearchTest(unittest.TestCase):
         self.assertEqual(mine["description"], "Excel reports")
         self.assertTrue(mine["flags"]["skills_sh_listed"])
         self.assertEqual(mine["sources"], ["skills_sh_sitemap"])
-        self.assertIn({"query": "excel", "field": "name"}, mine["matched"])
+        self.assertEqual(mine["matched"], {"name": ["excel"]})
         for c in out["candidates"]:
-            self.assertIsInstance(c["matched"], list)
+            self.assertIsInstance(c["matched"], dict)
             self.assertTrue(c["matched"], c["repo"])
 
     def test_up_to_six_phrases_are_used(self):
@@ -747,9 +775,11 @@ class CliSearchTest(unittest.TestCase):
         self.assertLessEqual(len(out["candidates"]), 10)
         self.assertGreaterEqual(len(out["candidates"]), 5)
         first = out["candidates"][0]
-        for key in ("name", "kind", "repo", "subpath", "url", "description", "sources", "installs", "stars",
-                    "updated_at", "official", "categories", "flags", "quick_check", "about"):
+        for key in ("name", "kind", "repo", "subpath", "url", "description", "sources", "installs", "matched"):
             self.assertIn(key, first)
+        shown = {key for c in out["candidates"] for key in c}  # an empty field is left out (test_listing)
+        self.assertLessEqual({"stars", "updated_at", "flags"}, shown)
+        self.assertFalse(shown & {"categories", "formats", "quick_check", "about"})
         self.assertEqual(out["hidden_red"], 0)
         self.assertEqual((out["hidden_unproven"], out["unproven"]), (0, []))  # the floor is off in this class
 
@@ -779,7 +809,7 @@ class CliSearchTest(unittest.TestCase):
         self.assertFalse([s for s in seen if needle in s])
         # the phrase comes back only in matched (local output for the agent), never in the candidates' data
         self.assertNotIn(needle, json.dumps([dict(c, matched=[]) for c in out["candidates"]]))
-        self.assertTrue(all(m["query"] == needle for c in out["candidates"] for m in c["matched"]))
+        self.assertTrue(all(phrases == [needle] for c in out["candidates"] for phrases in c["matched"].values()))
         self.assertEqual({u.split("/")[2] for u in http.requests},
                          {"api.github.com", "www.aitmpl.com", "raw.githubusercontent.com", "www.skills.sh"})
         self.assertFalse([u for u in http.requests if "/api/" in u and SKILLS_SH in u])  # skills.sh search is off
@@ -799,13 +829,13 @@ class CliSearchTest(unittest.TestCase):
         with self.skills_sh_on():
             code, out = run_cli_inproc(self.cli, ["search", "excel", "--limit", "50"], gh=GitHub(http))
         self.assertEqual(code, 0, out)
-        by = {(c["repo"], c["subpath"]): c for c in out["candidates"]}
+        by = {(c["repo"], c.get("subpath", "")): c for c in out["candidates"]}
         flagged = by[("claude-office-skills/skills", "excel-automation")]
         self.assertEqual(flagged["flags"]["curated"], ["curated_composio", "curated_voltagent"])
         mine = by[("trailofbits/skills", "plugins/excel-audit")]
         self.assertEqual(mine["flags"]["community_marketplace"], "trailofbits/skills")
         self.assertEqual(mine["sources"], ["mkt_trailofbits_skills"])
-        self.assertFalse(mine["official"])
+        self.assertNotIn("official", mine)
         self.assertEqual(out["missing_sources"], [])
         self.assertEqual([w["source"] for w in out["warnings"] if w["code"] == "source_failed"], ["curated_travisvn"])
         raw = [u for u in http.requests if u.startswith("https://raw.githubusercontent.com/")]
@@ -834,15 +864,15 @@ class CliSearchTest(unittest.TestCase):
         for t in seen:
             self.assertEqual(t.kind, "repo")
             self.assertEqual(t.repo.full, t.raw)
-        checked = [c for c in out["candidates"] if c["quick_check"]]
+        checked = [c for c in out["candidates"] if c.get("quick_check")]
         self.assertEqual(len(checked), 2)
         # R39: a yellow or red mark always carries an explanation (the reason, when no reasons came); R47: with
         # the plain-language letter of its categories
         from uaslib.explain import plain
         self.assertEqual(checked[0]["quick_check"], {"mark": "yellow", "reason": "has scripts", "explanation": {
-            "why": ["has scripts"], "categories": ["other"],
+            "categories": ["other"],
             "warning": "Caution: other risky findings. Install only if you trust the author and you really need it.",
-            "plain": plain(["other"])}})
+            "plain": {"short": plain(["other"])["short"]}}})
 
     def test_quick_check_budget_without_a_token_is_capped(self):
         calls = []
@@ -877,7 +907,7 @@ class CliSearchTest(unittest.TestCase):
             code, out = self.search("excel", "--quick-check", "3")
         self.assertEqual(code, 0, out)
         self.assertTrue(out["candidates"])
-        self.assertTrue(all(c["quick_check"] is None for c in out["candidates"]))
+        self.assertFalse([c for c in out["candidates"] if "quick_check" in c])
         self.assertEqual(out["warnings"][0]["code"], "github_rate_limited")
 
     def test_a_failing_source_is_listed_not_fatal(self):

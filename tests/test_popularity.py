@@ -239,7 +239,7 @@ class CliShapeTest(unittest.TestCase):
         self.assertEqual([c["repo"] for c in out["candidates"]], ["a/popular"])
         self.assertEqual(out["hidden_unproven"], 1)
         self.assertEqual([c["repo"] for c in out["unproven"]], ["a/new"])
-        self.assertEqual(set(out["unproven"][0]), set(out["candidates"][0]))  # the same fields
+        self.assertEqual(out["unproven"][0]["stars"], 0)
 
     def test_quick_check_5_marks_the_5_shown_within_the_cap(self):
         # review F2, through the CLI: the cap without a token is 12 quick checks

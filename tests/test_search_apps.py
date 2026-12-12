@@ -165,7 +165,7 @@ class CliTest(unittest.TestCase):
     def test_the_answer_holds_the_others(self):
         _code, out, _ = self.search("--app", "kilo")
         self.assertEqual((out["hidden_other_app"], out["other_app"]), (0, []))
-        self.assertIn("fits", json.dumps(out["candidates"][0]))
+        self.assertNotIn("fits", out["candidates"][0])  # a skill: every app takes it (test_listing)
 
 
 if __name__ == "__main__":

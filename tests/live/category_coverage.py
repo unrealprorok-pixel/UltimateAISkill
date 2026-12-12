@@ -56,10 +56,8 @@ def run_one(sid: str, home: str, retries: int = 1) -> dict:
         "top3": [c.get("name") or c.get("repo") for c in cands[:3]],
         "top3_repo": [c.get("repo") for c in cands[:3]],
         "sources": sources,
-        "relevant": sum(1 for c in cands if any(m.get("field") in ("name", "description")
-                                                for m in (c.get("matched") or []) if isinstance(m, dict))),
-        "top3_relevant": [any(m.get("field") in ("name", "description") for m in (c.get("matched") or [])
-                              if isinstance(m, dict)) for c in cands[:3]],
+        "relevant": sum(1 for c in cands if {"name", "description"} & set(c.get("matched") or ())),
+        "top3_relevant": [bool({"name", "description"} & set(c.get("matched") or ())) for c in cands[:3]],
         "warnings": sorted(codes),
         "missing": out.get("missing_sources", []),
         "error": (out.get("error") or {}).get("code") if not out.get("ok") else None,
