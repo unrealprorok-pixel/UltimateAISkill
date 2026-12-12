@@ -18,7 +18,7 @@ sys.path.insert(0, str(SCRIPTS))
 from uaslib.frontmatter import parse  # noqa: E402
 from uaslib.scanner import scan  # noqa: E402
 
-REFERENCES = ("search-guide.md", "verdict-guide.md", "official-sources.md", "python-setup.md")
+REFERENCES = ("search-guide.md", "verdict-guide.md", "official-sources.md", "python-setup.md", "apps.md")
 REF_DIR = SKILL_DIR / "references"
 SAFE_COMMANDS = ("doctor", "categories", "search", "meta", "reviews", "fetch", "scan", "show", "raise", "list")
 MUTATING = ("install", "uninstall", "pin")
@@ -291,6 +291,42 @@ class SkillMdTest(unittest.TestCase):
         rule = " ".join(_between(SKILL_MD.read_text("utf-8"), "8. **Build commands safely.**", "\n9. **").split())
         self.assertIn("owner/repo --skill <name> [--ref <branch>]", rule)
         self.assertIn("trailing backslash", rule.lower())
+
+    # ---- the five apps (owner request 2026-12-11) -----------------------------------------------
+    def test_every_app_is_named_where_the_agent_looks(self):
+        from uaslib import apps
+        about, guide = _meta()["description"], (REF_DIR / "apps.md").read_text("utf-8")
+        for a in apps.IDS:
+            app = apps.get(a)
+            self.assertIn(apps.short(a), about)
+            row = next((x for x in guide.splitlines() if x.startswith("| `%s` |" % a)), "")
+            self.assertIn(apps.short(a), row, a)
+            self.assertIn("`~/%s/skills`" % "/".join(app.user), row, a)
+            self.assertIn("`%s/skills`" % "/".join(app.project), row, a)
+            self.assertEqual("experimental" in row, app.experimental, a)
+
+    def test_a_search_is_for_the_app_the_agent_is_in(self):
+        body = " ".join(SKILL_MD.read_text("utf-8").split())
+        self.assertIn("`fits` without the app you are in", body)  # said before the long check, not after it
+        for words in ("`running_in.app`", "`hidden_other_app`", "`other_app[]`", "--app <id>", "the app you are in"):
+            self.assertIn(words, body, words)
+        for name, text in _docs().items():  # an example without it would be copied without it
+            for call in re.findall(r"uas\.py search '[^`]*`|uas\.py search --category[^`]*`", " ".join(text.split())):
+                self.assertIn("--app ", call, name)
+
+    def test_no_answer_offers_a_fixed_pair_of_apps(self):
+        for name, text in _docs().items():
+            for pair in ("Claude Code / Codex", "Claude Code or Codex", "Claude Code или Codex"):
+                self.assertNotIn(pair, text, name)
+        explain = (SCRIPTS / "uaslib" / "explain.py").read_text("utf-8")
+        self.assertNotIn("Claude Code or Codex", explain)
+        self.assertNotIn("Claude Code или Codex", explain)
+
+    def test_how_each_app_asks_for_permission(self):
+        guide = " ".join((REF_DIR / "apps.md").read_text("utf-8").split())
+        for words in ("`prefix_rule`", "`sandbox_permissions`", "`justification`", "run the same command once more",
+                      "Never suggest one for `install`", "Antigravity is experimental", "`also_seen_by`"):
+            self.assertIn(words, guide, words)
 
     # ---- Task 21b: search by meaning, skills.sh catalog ------------------------------------------
     def test_search_expansion_and_reranking_rules(self):

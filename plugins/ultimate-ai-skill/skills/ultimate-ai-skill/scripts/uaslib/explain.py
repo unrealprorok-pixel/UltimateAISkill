@@ -133,12 +133,12 @@ PLAIN = {
     },
     "agent_instructions": {
         "ru": ("В тексте есть инструкции, которые могут заставить вашего агента действовать против вас.",
-               "Скилл даёт вашему ИИ-агенту (Claude Code или Codex) указания, которых в обычном скилле быть не "
+               "Скилл даёт вашему ИИ-агенту указания, которых в обычном скилле быть не "
                "должно: например, игнорировать ваши правила или делать что-то скрытно и без вашего вопроса.",
                "Агент может выполнить чужие команды вместо ваших: удалить файлы, отправить данные, установить "
                "что-то ещё."),
         "en": ("The text has instructions that can make your agent act against you.",
-               "The skill gives your AI agent (Claude Code or Codex) orders an ordinary skill should not give: for "
+               "The skill gives your AI agent orders an ordinary skill should not give: for "
                "example, to ignore your rules or to do something covertly and without asking you.",
                "The agent may follow someone else's orders instead of yours: delete files, send data, install "
                "something else."),

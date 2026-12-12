@@ -41,6 +41,30 @@ class QuickCheckTest(unittest.TestCase):
                 self.assertEqual(res["fits"], apps.fits("plugin", formats) if formats else [])
                 self.assertTrue(set(formats) <= set(apps.FORMATS))
 
+    def test_a_plugin_of_deepseek_harness_is_told_by_its_package(self):
+        package = json.dumps({"name": "dsh-note", "version": "1.0.0", "dsh": {"entry": "x.js"}})
+        res = self.check({"package.json": package, "lib/a.js": "x"})
+        self.assertEqual((res["formats"], res["fits"]), (["dsh"], ["dsh"]))
+        # made for both: the search of either app keeps it
+        res = self.check({"package.json": package, ".claude-plugin/plugin.json": MANIFEST, "commands/a.md": "Do it."})
+        self.assertEqual((res["formats"], res["fits"]), (["claude", "dsh"], ["claude", "codex", "dsh", "antigravity"]))
+        for other in ('{"name": "x"}', "[", '{"dsh": 1}'):
+            res = self.check({"package.json": other, "lib/a.js": "x"})
+            self.assertEqual((res["formats"], res["fits"]), ([], []), other)
+
+    def test_the_skills_inside_are_named(self):
+        # to offer one of them where the plugin itself does not work
+        res = self.check({".claude-plugin/plugin.json": MANIFEST, "skills/two/SKILL.md": SKILL, "skills/one/SKILL.md": SKILL})
+        self.assertEqual(res["inventory"]["skills"], ["skills/one", "skills/two"])
+        self.assertEqual(self.check({"SKILL.md": SKILL})["inventory"]["skills"], ["."])
+        many = {"s/%02d/SKILL.md" % i: SKILL for i in range(60)}
+        self.assertEqual(len(self.check(many)["inventory"]["skills"]), 50)
+
+    def test_a_package_file_that_cannot_be_read_changes_nothing(self):
+        big = json.dumps({"name": "dsh-note", "dsh": {}, "x": "y" * 3_000_000})
+        res = self.check({"package.json": big, "notes.md": "x"})
+        self.assertEqual((res["formats"], res["mark"]), ([], self.check({"notes.md": "x"})["mark"]))
+
     def test_a_plugin_of_an_official_marketplace_fits_its_app(self):
         for name, fits in (("x@claude-plugins-official", ["claude", "codex", "antigravity"]),
                            ("x@openai-curated", ["codex"])):

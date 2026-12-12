@@ -1,0 +1,105 @@
+# Apps: which one you are in, what fits it, how it asks for permission
+
+UltimateAISkill works in five apps. The user gets only what works in the app they talk to you in.
+
+## Which app you are in
+
+`doctor` gives `running_in`. `app` is the id of the app; it is null when the tool cannot tell, and then
+`possible` lists the ones it could be. You know which app you are: take your id from this table. The model
+does not matter: DeepSeek in Kilo Code is `kilo`, DeepSeek in Claude Code is `claude`.
+
+| Id | App | Skills folder for the user | In a project |
+|---|---|---|---|
+| `claude` | Claude Code: the terminal, the desktop app, the VS Code extension | `~/.claude/skills` | `.claude/skills` |
+| `codex` | Codex: the ChatGPT desktop app, the terminal, the IDE extension | `~/.agents/skills` | `.agents/skills` |
+| `kilo` | Kilo Code | `~/.kilo/skills` | `.kilo/skills` |
+| `dsh` | DeepSeek Harness | `~/.dsh/skills` | `.dsh/skills` |
+| `antigravity` | Antigravity: the app, the VS Code extension, the `agy` program (experimental) | `~/.gemini/config/skills` | `.agents/skills` |
+
+Give your id with every search: `--app <id>`. Two ids (`--app kilo,dsh`) when the user wants something for
+both; `--app any` when they want to see everything, whatever app it is for. Without `--app` the tool uses the
+app it recognises; when it recognises none, nothing is left out and the warning `app_unknown` says so.
+
+Some folders are read by several apps: Codex, Kilo Code and DeepSeek Harness all read `~/.agents/skills`, and
+Kilo Code also reads Claude Code's folder. `also_seen_by` in the install answer names the others: say it in
+one line, and do not install a second copy there.
+
+## What fits which app
+
+A skill works in all five. Plugins differ:
+
+| App | Plugins it takes |
+|---|---|
+| Claude Code | its own format; of a plugin made for another app, only the skills and other parts it knows |
+| Codex | its own format and Claude Code's |
+| Antigravity | its own format, Gemini CLI extensions and Claude Code's; not a plugin made for Codex only |
+| DeepSeek Harness | its own, which are npm packages: found and checked here, installed by the user in the app |
+| Kilo Code | none of this kind: skills only |
+
+Every candidate carries `fits`, the ids of the apps it works in. `search` leaves out the ones that do not fit
+the app you are in, counts them in `hidden_other_app` and lists the first ten in `other_app[]`. Offer them
+under the list in one line, naming the apps:
+
+- RU: «Ещё N находок — для других приложений (Claude Code, Codex). Показать?»
+- EN: "N more finds are for other apps (Claude Code, Codex). Show them?"
+
+On yes show them in the usual list shape, each with its mark (`meta` first), and say plainly that they will
+not work in this app.
+
+A link whose `meta` has a `fits` without your app: say so before the deep check, not after it. The skills inside
+(`inventory.skills`, their folders) may still be what the user needs: let them pick one and check that folder.
+
+- `plugin_not_for_app` from `install`: this app does not load that plugin. `skills[]` names the skills inside
+  it and `links[]` the links to them. Offer those; each one is fetched, scanned and installed by its own link.
+- `installed_by_dsh`: a plugin of DeepSeek Harness. Tell the user: they install it themselves, on the Plugins
+  page of DeepSeek Harness, by the name in `npm_package`; the app takes the copy on npm, which was not checked
+  and may differ from the files we checked. Never install the npm package yourself.
+- A `warnings[]` line of the install answer about a plugin made for another app: say it before the thanks.
+
+**Antigravity is experimental.** It was built from the app's documentation and files, and nobody has tried it
+in the app's own chat yet. The tool says so with `app_experimental` (search) and in `warnings[]` (install).
+Tell the user once per session; the security check is the same as everywhere.
+
+- RU: «Поддержка Antigravity пока экспериментальная: в самом приложении её ещё никто не проверял. Если
+  что-то не появится, скажите — проверим.»
+- EN: "Support for Antigravity is experimental: nobody has tried it in the app itself yet. If something does
+  not show up, tell me and we will look."
+
+## How each app asks for permission
+
+Say in one plain sentence why a command needs permission. A denied command stays denied: ask the user, never
+look for a way around.
+
+- **Claude Code**: the read-only commands are approved in advance in the form of "Running the scripts"; for
+  `install`, `uninstall`, `pin` and `clean` the app asks.
+- **Codex**: the sandbox has no network and cannot write to UltimateAISkill's own folder (`uas_home`), so ask
+  for permission (escalation) at once. When your shell tool takes a `prefix_rule`, suggest
+  `[<launcher>, <skill folder>/scripts/uas.py, <command>]` for a read-only command, so the user can allow that
+  kind of command once. Never suggest one for `install`, `uninstall`, `pin` or `clean`, and never a shorter
+  prefix.
+- **DeepSeek Harness**: the sandbox has network, but writes only inside the project. `doctor`, `categories`,
+  `search`, `meta`, `reviews` and `list` work in it as they are. `fetch`, `scan`, `raise`, `pin`, `install`,
+  `uninstall` and `clean` write to `uas_home`: when the answer says that file access was denied, run the same
+  command once more with the `sandbox_permissions` value that message offers and your sentence in
+  `justification`; the app asks the user. On Windows the shell is PowerShell: use `find_python.cmd`.
+- **Kilo Code**: it asks before a command that its settings do not allow yet. The user may allow a read-only
+  command for good there; never suggest that for `install`, `uninstall`, `pin` or `clean`.
+- **Antigravity**: it asks before a command as its terminal setting says.
+
+## After installing
+
+Retell `installed[].hint` (it is in Russian): what to do when the skill does not show up. In short: Claude
+Code shows it at once, else `/reload-skills` (a plugin: `/reload-plugins` or a restart); Codex may need a
+restart, and its plugins work in a new session; Kilo Code: `/reload` or a new chat; DeepSeek Harness finds it
+by itself; Antigravity: a new chat. The user then just asks for the task in plain words, or names the skill
+(`/<name>` in Claude Code, `$<name>` in Codex).
+
+A plugin for Antigravity goes in through its `agy` program. When it is not found here, `manual_commands[]`
+holds the command for the user, as for the other apps.
+
+## UltimateAISkill itself in another app
+
+The plugin is for Claude Code and Codex. For the other apps the user copies the `ultimate-ai-skill` folder
+into the skills folder above; the project's README says how. All copies share one install ledger in `uas_home`,
+so the user updates them together: a version before 0.3.0 does not know the new apps and reports
+`ledger_corrupt` once something is installed into one of them.

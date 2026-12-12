@@ -142,6 +142,15 @@ class NoPluginsTest(_Base):
         self.assertEqual((e.extra["npm_package"], e.extra["version"]), (None, None))
         self.assertEqual(self.L.entries(), [])
 
+    def test_a_plugin_for_both_goes_to_claude_code_as_usual(self):
+        files = dict(plugin_files(), **{"package.json": '{"name": "xl", "dsh": {}}'})
+        for targets in ([DSH], [CLAUDE, DSH]):
+            self.refused("installed_by_dsh", install, self.make_q(files), targets, replace=False, override_red=None,
+                         runner=FakeRunner(), ledger=self.L)
+        res = install(self.make_q(files), [CLAUDE], replace=False, override_red=None, runner=FakeRunner(found=AGY),
+                      ledger=self.L)
+        self.assertEqual([i["app"] for i in res["installed"]], ["claude"])
+
     def test_another_npm_package_is_not_taken_for_one(self):
         for package in ('{"name": "x"}', "[", "[]", '{"name": "x", "dsh": true}', '{"name": "x", "engines": {"node": "20"}}',
                         '{"name": "x", "engines": 5}'):

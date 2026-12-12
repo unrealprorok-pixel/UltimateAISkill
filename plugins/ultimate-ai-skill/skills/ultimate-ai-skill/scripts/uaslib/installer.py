@@ -400,14 +400,21 @@ def install(qid: str, targets: list, *, replace: bool, override_red: "str | None
 
 def _install(qid, targets, *, replace, override_red, runner, ledger) -> dict:
     meta = quarantine_meta(qid)
-    kind = meta.kind
+    kind, fdir = meta.kind, quarantine.files_dir(qid)
+    harness = harness_package(fdir) if kind == "unknown" or kind == "plugin" and any(
+        t.app == "dsh" for t in targets) else None
     if kind == "skill":
         return install_skill(qid, targets, replace=replace, override_red=override_red, ledger=ledger)
-    if kind == "plugin" and one_skill_plugin(quarantine.files_dir(qid)):  # a skill with a plugin manifest
+    if kind == "plugin" and one_skill_plugin(fdir):  # a skill with a plugin manifest
         result = install_skill(qid, targets, replace=replace, override_red=override_red, ledger=ledger,
                                kind="plugin")
         result["installed_as_skill"] = True
         return result
+    if harness is not None:
+        raise InstallError("installed_by_dsh", "This is a plugin of DeepSeek Harness, an npm package: only DeepSeek "
+                           "Harness installs it, by the user's hand on its Plugins page. It takes the package from "
+                           "npm, and that copy was not checked here: it may differ from the checked files",
+                           **harness, **skills_inside(meta, fdir))
     if kind == "plugin":
         from .plugin_installer import install_plugin  # it builds on this module
         return install_plugin(qid, targets, replace=replace, override_red=override_red, runner=runner,
@@ -415,12 +422,6 @@ def _install(qid, targets, *, replace, override_red, runner, ledger) -> dict:
     if kind == "marketplace":
         raise InstallError("pick_a_plugin", "This is a marketplace, a list of plugins, not one plugin: "
                            "choose a plugin from it, then fetch, scan and install that plugin's folder")
-    harness = harness_package(quarantine.files_dir(qid))
-    if harness is not None:
-        raise InstallError("installed_by_dsh", "This is a plugin of DeepSeek Harness, an npm package: only DeepSeek "
-                           "Harness installs it, by the user's hand on its Plugins page. It takes the package from "
-                           "npm, and that copy was not checked here: it may differ from the checked files",
-                           **harness, **skills_inside(meta, quarantine.files_dir(qid)))
     raise InstallError("not_installable", "This is neither a skill nor a plugin, so it cannot be installed")
 
 

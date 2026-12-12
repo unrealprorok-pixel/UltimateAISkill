@@ -33,7 +33,7 @@ from pathlib import Path
 from . import about, apps, frontmatter, popularity
 from .github import LINK_MODE, RAW, TreeTruncated
 from .http import HttpError, RateLimited
-from .install_checks import one_skill_plugin
+from .install_checks import MAX_SKILLS_NAMED, harness_package, one_skill_plugin
 from .models import Finding, Severity
 from .official import is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
@@ -437,6 +437,8 @@ def inventory(files, kind: str = "unknown") -> dict:
         "mcp_json": bool(bases & set(_MCP_NAMES)), "lsp_json": ".lsp.json" in bases,
         "monitors": any("monitors" in d for d in dirs), "bin": any("bin" in d for d in dirs),
         "autorun": 0, "components_read": True,
+        "skills": sorted(rel.rpartition("/")[0] or "." for rel in rels
+                         if rel.rsplit("/", 1)[-1] == "SKILL.md")[:MAX_SKILLS_NAMED],
     }
 
 
@@ -635,6 +637,9 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str
             complete = False
             if k >= MAX_COMPONENT_MD:
                 break
+    harness = False  # a plugin of DeepSeek Harness is an npm package that says so; unreadable: not known, no finding
+    if "package.json" in blobs and ("package.json" in copied or copy("package.json") is None):
+        harness = harness_package(root) is not None
     tops = {rel.split("/")[0] for rel in blobs}
     for part in manifests.NATIVE_PARTS:  # parts of a plugin that were not read here
         if part in tops and part not in blobs and not (root / part).exists():
@@ -645,6 +650,8 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str
     formats = manifests.plugin_formats(root) if kind == "plugin" else []
     if kind == "skill" or kind == "plugin" and one_skill_plugin(root, tops):
         formats.insert(0, "skill")
+    if harness:
+        formats.append("dsh")
     try:
         found, caps = manifests.inspect(root, kind)
     except Exception as exc:  # fail closed: what starts automatically is unknown

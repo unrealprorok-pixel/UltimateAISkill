@@ -187,14 +187,15 @@ A candidate with `flags.skills_sh_listed` gets its skills.sh page (`url`) on its
 Header: name, where it comes from (`github.com/<owner>/<repo>` or the folder), version (the first 7
 characters of `sha`; a local folder has none), mark and word. Then the findings, one line each:
 what, where (`file:line`), why it matters. Then, for 🟡, what it can do. Then the disclaimer and
-the question.
+the question. The question names the app you are in; the line in brackets only the other apps that `doctor`
+found and that the candidate `fits` (none: leave it out).
 
 ### ✔ Official
 
 - RU: «xlsx (github.com/anthropics/skills, версия 1a2b3c4) — ✔ официальный источник. Официальные
-  источники не проверяются: так решил автор проекта. Установить в: Claude Code / Codex / оба?»
+  источники не проверяются: так решил автор проекта. Установить в Claude Code? (На этом компьютере есть ещё Codex и Kilo Code: назовите их, чтобы добавить.)»
 - EN: "xlsx (github.com/anthropics/skills, version 1a2b3c4) — ✔ official source. Official sources are
-  not checked, by the project author's decision. Install into: Claude Code / Codex / both?"
+  not checked, by the project author's decision. Install it into Claude Code? (Also on this computer: Codex, Kilo Code. Name them to add them.)"
 
 ### 🟢 OK to install
 
@@ -204,7 +205,7 @@ the question.
     • только текстовые инструкции: скриптов, хуков и MCP-серверов нет
     • находок выше низкого уровня нет
     Это оценка риска, а не гарантия: ни один сканер не находит всё.
-  Установить в: Claude Code / Codex / оба?
+  Установить в Claude Code? (На этом компьютере есть ещё Codex и Kilo Code: назовите их, чтобы добавить.)
   ```
 - EN:
   ```
@@ -212,7 +213,7 @@ the question.
     • text instructions only: no scripts, hooks or MCP servers
     • no findings above low
     This is a risk assessment, not a guarantee: no scanner catches everything.
-  Install into: Claude Code / Codex / both?
+  Install it into Claude Code? (Also on this computer: Codex, Kilo Code. Name them to add them.)
   ```
 
 ### 🟡 Caution
@@ -230,7 +231,7 @@ the question.
     • Кроме текста, в скилле есть программный код. Автоматическая проверка ищет известные опасные приёмы, но полной гарантии не даёт никакая проверка. Код работает с вашими правами: он может читать и менять ваши файлы.
     ⚠ Осторожно: содержит код, который запускается на вашем компьютере. Ставьте, только если доверяете автору и вам это действительно нужно.
     Это оценка риска, а не гарантия: ни один сканер не находит всё.
-  Установить в: Claude Code / Codex / оба?
+  Установить в Claude Code? (На этом компьютере есть ещё Codex и Kilo Code: назовите их, чтобы добавить.)
   ```
 - EN:
   ```
@@ -245,7 +246,7 @@ the question.
     • Besides text, the skill has program code. The automatic check looks for known dangerous tricks, but no check is a full guarantee. The code runs with your rights: it can read and change your files.
     ⚠ Caution: contains code that runs on your computer. Install only if you trust the author and you really need it.
     This is a risk assessment, not a guarantee: no scanner catches everything.
-  Install into: Claude Code / Codex / both?
+  Install it into Claude Code? (Also on this computer: Codex, Kilo Code. Name them to add them.)
   ```
 
 "What it can do" comes from `capabilities`, one clause each: `network` (the host names),
@@ -265,7 +266,7 @@ the question.
     • просит агента что-то установить или запустить скрытно (SKILL.md)
     Простыми словами:
     • Во время работы скилл скачивает из интернета программу и сразу её запускает. Сегодня она может быть безобидной, но автор — или тот, кто взломает его аккаунт, — может в любой момент её заменить. Тогда на вашем компьютере запустится код, который никто не проверял: он может украсть пароли и файлы или установить вредоносную программу.
-    • Скилл даёт вашему ИИ-агенту (Claude Code или Codex) указания, которых в обычном скилле быть не должно: например, игнорировать ваши правила или делать что-то скрытно и без вашего вопроса. Агент может выполнить чужие команды вместо ваших: удалить файлы, отправить данные, установить что-то ещё.
+    • Скилл даёт вашему ИИ-агенту указания, которых в обычном скилле быть не должно: например, игнорировать ваши правила или делать что-то скрытно и без вашего вопроса. Агент может выполнить чужие команды вместо ваших: удалить файлы, отправить данные, установить что-то ещё.
     ⛔ Не рекомендуем устанавливать: скачивает и запускает код, который автор может подменить в любой момент; неподобающие инструкции для вашего агента (IDE). Установить можно только по вашему прямому решению.
     Это оценка риска, а не гарантия: ни один сканер не находит всё.
   Не советую ставить. Могу поискать безопасную альтернативу для той же задачи.
@@ -280,7 +281,7 @@ the question.
     • asks the agent to install or run something covertly (SKILL.md)
     In plain words:
     • While working, the skill downloads a program from the internet and runs it right away. Today it may be harmless, but the author, or whoever breaks into the author's account, can replace it at any time. Then code that nobody checked would run on your computer: it could steal passwords and files or install malware.
-    • The skill gives your AI agent (Claude Code or Codex) orders an ordinary skill should not give: for example, to ignore your rules or to do something covertly and without asking you. The agent may follow someone else's orders instead of yours: delete files, send data, install something else.
+    • The skill gives your AI agent orders an ordinary skill should not give: for example, to ignore your rules or to do something covertly and without asking you. The agent may follow someone else's orders instead of yours: delete files, send data, install something else.
     ⛔ Not recommended: downloads and runs code that its author can swap at any time; inappropriate instructions for your agent (IDE). It can be installed only on your explicit decision.
     This is a risk assessment, not a guarantee: no scanner catches everything.
   I advise against installing it. I can look for a safer alternative for the same task.
@@ -445,7 +446,8 @@ caution, not as an attack:
 - EN: "Done: excel-pro is installed in Claude Code (for your user). If it does not show up, run
   `/reload-skills`. To use it, just ask for the task, or call `/excel-pro`."
 
-Retell each `installed[].hint` (it is in Russian). `replaced: true`: the earlier copy was replaced.
+Retell each `installed[].hint` (it is in Russian) and say each of `warnings[]`. `also_seen_by`: the other apps
+that read the same folder; RU «Скилл увидит и Kilo Code», EN "Kilo Code will see it too". `replaced: true`: the earlier copy was replaced.
 `previous_source` (with `new_source`): the replaced copy came from another source; say so, naming both.
 `modified: true` (a skill's `installed[]` item, or a plugin's `copy.modified`): that earlier copy had
 been changed after its install.
@@ -458,7 +460,7 @@ order, each in its own code block, in the user's shell: `powershell` on Windows 
 
 | `errors[].reason` | RU | EN |
 |---|---|---|
-| `cli_not_found` | программа claude/codex не найдена здесь | the claude or codex program is not on PATH here |
+| `cli_not_found` | программа claude/codex/agy не найдена здесь | the claude, codex or agy program was not found here |
 | `unsafe_launcher` | запуск через .cmd/.bat мог бы исказить путь, поэтому команды не запускались | its .cmd/.bat launcher could misread a path, so they were not run |
 | `command_failed` | команда завершилась с ошибкой (покажите суть `stderr`) | the command failed (give the gist of `stderr`) |
 | `listing_unrecognised` | не удалось понять, откуда добавлен маркетплейс | it could not be read where the marketplace was added from |
@@ -544,8 +546,10 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `exists_other_source` | One of the same name is installed from another source: another author's repository, another folder of it, or a local folder (a skill installs under the name in its SKILL.md, not under its folder). Nothing was changed. Name both, `previous_source` and `new_source`, and say the new one would take the place of the installed one; RU «Уже установлен скилл с таким же именем из другого источника: <previous_source>. Этот — из <new_source> и заменит его. Заменить?» EN "A skill of the same name is already installed from another source: <previous_source>. This one comes from <new_source> and would replace it. Replace it?" Only on the user's yes check for local changes and add `--replace`; never on your own. |
 | `other_version_installed` | Another version is installed elsewhere. Offer to install this one to all those places at once with `--replace`, or to uninstall the old one first. |
 | `shared_folder` | Two apps share one skills folder here. Install for one of them; the other sees it too. |
+| `plugin_not_for_app` | The chosen app does not load this plugin; nothing was installed. Offer the skills inside it: `skills[]` (folders), `links[]` (what to fetch). Each is fetched, scanned and installed by itself. No skill inside: say so and offer a search. |
+| `installed_by_dsh` | A plugin of DeepSeek Harness, an npm package. The user installs it on the Plugins page of DeepSeek Harness (`npm_package`, `version`); say that the app takes the copy on npm, which was not checked. Never install the npm package yourself. `skills[]` and `links[]` as above. |
 | `invalid_name` | The skill's or plugin's name is not a valid name (a-z, 0-9 and '-', up to 64). It cannot be installed as it is; say so. |
-| `bad_scope` | Codex plugins install for the user only; a project install is for Claude Code. Change the scope. |
+| `bad_scope` | Codex and Antigravity plugins install for the user only; a project install is for Claude Code. Change the scope. |
 | `bad_project_dir` | The project folder does not exist. Ask for the right folder. |
 | `pick_a_plugin` | This is a marketplace. Let the user choose a plugin, then fetch, scan and install that plugin's folder. |
 | `not_installable` | Neither a skill nor a plugin (often a collection). Let the user pick a skill folder and fetch it. |
@@ -589,3 +593,5 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `source_budget_exhausted` | A source's daily request budget is used up; results come without it today. |
 | `github_queries_capped` | GitHub was asked only for the first phrases (3 without a token): the others reached only the catalogs. Put the most important phrases first; GitHub limit message, once. |
 | `queries_capped` | More than 6 phrases were given: only the first 6 were searched. Next time give at most 6, the most telling first; nothing to tell the user. |
+| `app_unknown` | The tool could not tell which app it runs in, so nothing was left out. Run the same search with `--app` and your own id ([apps.md](apps.md)); nothing to tell the user. |
+| `app_experimental` | Support for this app (Antigravity) is experimental. Say it once per session ([apps.md](apps.md) has the words). |

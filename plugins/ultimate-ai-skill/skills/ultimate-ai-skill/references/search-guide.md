@@ -83,7 +83,8 @@ English:
 - `"claude code" skill <topic> site:github.com`
 - `"SKILL.md" <topic> site:github.com`
 - `"claude code plugin" <topic> site:github.com`
-- `codex skill <topic> site:github.com`
+- `codex skill <topic> site:github.com`, or the name of the app you are in: `kilo code`, `deepseek harness`,
+  `antigravity`
 - `"agent skills" <topic>`
 
 Russian:
@@ -157,7 +158,8 @@ telemetry.
 In use:
 
 - GitHub: repository search (name, description, topics and README) and the repositories
-  themselves.
+  themselves. The topics depend on the app: skills for every app, Claude Code plugins for the apps that take
+  them, and the app's own ones (`dsh-skill` and `dsh-plugin`, `antigravity-plugin`).
 - The skills.sh catalog, through its public sitemap: robots.txt advertises it, and the tool reads
   robots.txt first and requests nothing it disallows (when robots.txt cannot be read, the catalog is
   skipped for that search; `/api/`, `/search`, `/internal/` and `/debug-security/` are never asked,
@@ -170,7 +172,12 @@ In use:
 - Community marketplaces on GitHub: anthropics/claude-plugins-community, wshobson/agents,
   alirezarezvani/claude-skills, sickn33/agentic-awesome-skills, trailofbits/skills,
   jeremylongshore/tons-of-skills-marketplace, obra/superpowers-marketplace,
-  hashgraph-online/awesome-ai-plugins.
+  hashgraph-online/awesome-ai-plugins, google/skills (Google's own skills and plugins; not "official" here,
+  so they are checked like any other).
+- For one app only, asked when the search is for that app (`--app`), each read whole and searched on this
+  computer, so your phrases are not sent there: Kilo-Org/kilo-marketplace (Kilo Code),
+  yzfly/awesome-dsh-skills and awesome-dsh-plugin.com (DeepSeek Harness), the gallery of Gemini CLI
+  extensions on geminicli.com (Antigravity).
 - Curated lists, as a reputation flag: ComposioHQ/awesome-claude-skills,
   hesreallyhim/awesome-claude-code, VoltAgent/awesome-agent-skills, travisvn/awesome-claude-skills,
   BehiSecc/awesome-claude-skills, zhuyansen/awesome-claude-video-skills.
@@ -194,6 +201,9 @@ look for the GitHub repository it names; a skills.sh link the user gives is read
 itself (`meta` and `fetch` take it as it is, without asking skills.sh). If the user asks why a
 catalog is missing, explain briefly: the project uses only sources that allow it, and these stay
 off until their owners agree.
+
+Kilo Code's own site (kilo.ai) and the DeepSeek Harness and Antigravity galleries not named above are not
+read: their terms or robots.txt do not allow it, or it is not clear that they do.
 
 Never an install source, by the project's design: ClawHub (home of the largest malicious campaign,
 ClawHavoc), claudemarketplaces.com, buildwithclaude.com, LobeHub, Smithery, Glama, PulseMCP,

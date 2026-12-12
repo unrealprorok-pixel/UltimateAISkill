@@ -7,7 +7,7 @@
     {
       "name": "ultimate-ai-skill",
       "source": "./plugins/ultimate-ai-skill",
-      "description": "Find, security-scan and install agent skills and plugins for Claude Code and OpenAI Codex."
+      "description": "Find, security-scan and install agent skills and plugins for Claude Code, Codex, Kilo Code, DeepSeek Harness and Antigravity."
     }
   ]
 }
