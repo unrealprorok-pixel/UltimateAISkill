@@ -1,4 +1,4 @@
-"""The answer of ``search`` as the agent reads it: what says something, short enough to come in one piece.
+"""The answers of ``search`` and of ``meta`` for a page of links as the agent reads them: what says something, short enough to come in one piece.
 
 Claude Code puts an answer of more than 30,000 characters into a file and shows only its start; the agent then
 writes programs to read the rest, and each of them asks the user for permission (the self-test of 0.3.0).  So the
@@ -73,6 +73,57 @@ def _row(c: Candidate, description: int, own: "tuple[int, int] | None") -> dict:
     out = {k: v for k, v in out.items() if v is not False and v not in (None, "", [], {})}
     if raw["formats"] and set(raw["fits"]) != set(apps.IDS):  # named only when some app is left out
         out["fits"] = raw["fits"]
+    return out
+
+
+MAX_SKILLS_NAMED = 12  # folders with a SKILL.md that a page names of one repository
+_SEVERITIES = ("critical", "high", "medium", "low")
+MAX_FOUND = 8  # kinds of findings that a page names of one candidate
+# each step: the longest description and readme of a candidate of the page
+PAGE_STEPS = ((1024, 1500), (700, 600), (500, 300), (300, 100), (200, 0))
+
+
+def _found(findings) -> list:
+    """The findings, one entry for each rule (and for each service that rated it), the most severe first: the first
+    file and how many places."""
+    groups: dict[tuple, dict] = {}
+    for f in to_jsonable(findings or []):
+        rating = f.get("rating") if isinstance(f.get("rating"), dict) else None
+        key = (f["rule"], rating.get("service") if rating else None)
+        if key in groups:
+            groups[key]["places"] = groups[key].get("places", 1) + 1
+            continue
+        row = {"rule": f["rule"], "severity": f["severity"], "message": f["message"], "file": f.get("file"),
+               "rating": rating}
+        groups[key] = {k: v for k, v in row.items() if v}
+    return sorted(groups.values(), key=lambda g: _SEVERITIES.index(g["severity"]))[:MAX_FOUND]
+
+
+def _checked(result: dict, own: "tuple[int, int]") -> dict:
+    """One ``meta`` result of a page: the same names, the long lists shortened. An error stays as it is."""
+    if "error" in result:
+        return result
+    out = {k: v for k, v in to_jsonable(result).items() if k not in ("formats", "official_alternative") or v}
+    out["target"] = {k: v for k, v in out["target"].items() if k in ("repo", "subpath", "sha", "plugin", "marketplace") and v}
+    inventory = {k: v for k, v in (out.get("inventory") or {}).items() if v}
+    if len(inventory.get("skills") or ()) > MAX_SKILLS_NAMED:
+        inventory.update(skills_count=len(inventory["skills"]), skills=inventory["skills"][:MAX_SKILLS_NAMED])
+    out["inventory"] = inventory
+    out["findings"] = _found(out.get("findings"))
+    about = out.get("about") or {}
+    out["about"] = {k: _cut(about.get(k) or "", n) for k, n in zip(("description", "readme"), own)}
+    if out.get("explanation"):
+        out["explanation"] = _check(out)["explanation"]
+    return out
+
+
+def page(results: list) -> list:
+    """The results of ``meta`` for several targets, the longest texts that keep the whole within ``MAX_CHARS``."""
+    out: list = []
+    for own in PAGE_STEPS:
+        out = [_checked(r, own) for r in results]
+        if len(jsonout.dumps({"ok": True, "results": out})) <= MAX_CHARS:
+            break
     return out
 
 

@@ -17,6 +17,7 @@ sys.path.insert(0, str(SCRIPTS))
 from uaslib import http as uhttp  # noqa: E402
 from uaslib.github import GitHub  # noqa: E402
 from uaslib.http import HttpError, RateLimited  # noqa: E402
+from uaslib.meta import TargetError  # noqa: E402
 from uaslib.models import Candidate  # noqa: E402
 from uaslib.official import OfficialList  # noqa: E402
 from uaslib.scanner import scan  # noqa: E402
@@ -535,6 +536,34 @@ class OneRepositoryTest(unittest.TestCase):
                       + [cand("b/sql", matched=hit("name"), stars=1)]
                       + [cand("", name="n%d" % i, matched=hit("name")) for i in range(5)], NOW)
         self.assertEqual([c.repo.lower() for c in ranked], ["a/sql"] * 3 + ["b/sql"] + [""] * 5 + ["a/sql"])
+
+
+class GoneTest(unittest.TestCase):
+    """A catalog remembers skills that their repositories no longer have (self-test of 0.3.0: 3 of 15 for "excel")."""
+
+    def search(self, gone, n=4, **kw):
+        def check(c):
+            if c.repo in gone:
+                raise gone[c.repo]
+            return {"mark": "green", "reason": "ok"}
+        cands = [cand("a/r%d" % i, installs=1000 - i, matched=hit("name")) for i in range(n)]
+        return run(["q"], [Fake("p", cands)], quick_check=2, quick_check_budget=10, quick_check_fn=check, limit=3, **kw)
+
+    def test_a_skill_that_is_gone_is_left_out_and_the_next_one_is_checked(self):
+        missing = TargetError("not_found", "Nothing found at 'r0' in this repository")
+        res = self.search({"a/r0": missing, "a/r2": HttpError("HTTP 404", 404)})
+        self.assertEqual([c.repo for c in res.candidates], ["a/r1", "a/r3"])
+        self.assertTrue(all(c.quick_check for c in res.candidates))
+        told = [w for w in res.warnings if w["code"] == "candidates_gone"]
+        self.assertEqual((len(told), len(res.warnings)), (1, 1))
+        self.assertIn("a/r0, a/r2", told[0]["message"])
+        self.assertEqual(res.hidden_unproven, 0)
+
+    def test_any_other_failure_keeps_it(self):
+        for error in (HttpError("HTTP 500", 500), ValueError("x"), TargetError("empty", "No files")):
+            res = self.search({"a/r0": error})
+            self.assertEqual([c.repo for c in res.candidates], ["a/r0", "a/r1", "a/r2"], error)
+            self.assertEqual([w["code"] for w in res.warnings], ["quick_check_failed"])
 
 
 class TierMergeTest(unittest.TestCase):

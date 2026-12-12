@@ -127,6 +127,55 @@ class SizeTest(unittest.TestCase):
         self.assertEqual(out["other_app"][0]["fits"], ["claude"])
 
 
+class PageTest(unittest.TestCase):
+    """``meta`` of a page of links: five 1C repositories gave 61 KB."""
+
+    def result(self, i, **kw):
+        out = {"target": {"kind": "repo", "raw": "x", "repo": "a/r%d" % i, "ref": None, "sha": "f" * 40, "subpath": "",
+                          "plugin": None, "marketplace": None},
+               "official": False, "official_alternative": None, "repo": {"full_name": "a/r%d" % i, "stars": 5},
+               "owner": {"login": "a", "age_days": 653}, "proven": None, "fits": ["claude"], "formats": ["claude"],
+               "inventory": {"kind": "unknown", "files": 5856, "code": 0, "hooks": True,
+                             "skills": ["skills/one-long-folder-name-%d" % n for n in range(60)]},
+               "findings": [{"rule": "UAS-AUTORUN-001", "severity": "medium", "category": "autorun", "message": "Runs a hook",
+                             "file": "hooks/hooks.json", "line": 1, "evidence": "x"}]
+               + [{"rule": "UAS-PERM-001", "severity": "high", "category": "permissions", "message": "m" * 90,
+                             "file": "skills/s%d/SKILL.md" % n, "line": 3, "evidence": "Bash"} for n in range(40)],
+               "mark": "red", "reason": "r" * 300, "about": {"description": "d" * 1024, "readme": "e" * 1500},
+               "explanation": {"why": ["w" * 240] * 3, "categories": KINDS, "warning": warning("red", KINDS),
+                               "plain": plain(KINDS)}}
+        out.update(kw)
+        return out
+
+    def test_a_page_of_results_fits_in_one_piece(self):
+        rows = [dict(self.result(i), asked="github.com/a/r%d" % i) for i in range(5)]
+        out = listing.page(rows)
+        self.assertLessEqual(len(jsonout.dumps({"ok": True, "results": out})), listing.MAX_CHARS)
+        self.assertEqual([r["asked"] for r in out], [r["asked"] for r in rows])
+
+    def test_what_a_list_needs_is_there(self):
+        got = listing.page([dict(self.result(1), asked="a/r1")])[0]
+        self.assertEqual((got["mark"], got["official"], got["proven"]), ("red", False, None))
+        self.assertEqual(got["target"], {"repo": "a/r1", "sha": "f" * 40})
+        self.assertEqual(got["explanation"]["plain"], {"short": plain(KINDS)["short"]})
+        self.assertEqual(got["explanation"]["warning"], warning("red", KINDS))
+        self.assertEqual(got["findings"], [
+            {"rule": "UAS-PERM-001", "severity": "high", "message": "m" * 90, "file": "skills/s0/SKILL.md", "places": 40},
+            {"rule": "UAS-AUTORUN-001", "severity": "medium", "message": "Runs a hook", "file": "hooks/hooks.json"}])
+        self.assertEqual((got["inventory"]["skills_count"], len(got["inventory"]["skills"])), (60, 12))
+        self.assertNotIn("code", got["inventory"])
+        self.assertEqual(got["fits"], ["claude"])
+
+    def test_a_rating_and_an_error_are_kept(self):
+        rating = {"service": "skills_sh_audit/snyk", "level": "critical", "malicious": False}
+        found = [{"rule": "UAS-EXT-002", "severity": "critical", "category": "third_party", "message": "Snyk says",
+                  "file": None, "line": None, "evidence": "x", "rating": dict(rating, service=s)} for s in ("a", "b")]
+        error = {"asked": "x", "error": {"code": "not_found", "message": "m"}}
+        got = listing.page([dict(self.result(1, findings=found), asked="a/r1"), error])
+        self.assertEqual([f["rating"]["service"] for f in got[0]["findings"]], ["a", "b"])  # each service is its own
+        self.assertEqual(got[1], error)
+
+
 class WriterTest(unittest.TestCase):
     def written(self, payload):
         out = SimpleNamespace(buffer=io.BytesIO(), flush=lambda: None)

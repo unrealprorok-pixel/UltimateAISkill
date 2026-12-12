@@ -844,8 +844,8 @@ class CliMetaTest(unittest.TestCase):
         self.assertEqual([r["asked"] for r in out["results"]], ["acme/xl", "https://github.com/acme/two"])
         self.assertEqual([r["repo"]["full_name"] for r in out["results"]], ["acme/xl", "acme/two"])
         alone = self.run_meta("acme/xl", github_routes("acme", "xl", TEXT_SKILL))[1]
-        self.assertEqual({k: v for k, v in out["results"][0].items() if k != "asked"},
-                         {k: v for k, v in alone.items() if k != "ok"})
+        for key in ("mark", "reason", "official", "about", "owner", "proven"):  # shorter than one alone: test_listing
+            self.assertEqual(out["results"][0][key], alone[key], key)
         self.assertEqual(http.requests.count(INDEX_URL), 1)  # the official index is read once
 
     def test_one_bad_link_does_not_lose_the_others(self):

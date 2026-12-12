@@ -248,7 +248,7 @@ def cmd_meta(args) -> None:
             results.append({"asked": text, "error": e.error})
             if e.error["code"] == "github_rate_limited":
                 limited = e.error
-    jsonout.emit({"results": results})
+    jsonout.emit({"results": listing.page(results)})
 
 
 def cmd_reviews(args) -> None:

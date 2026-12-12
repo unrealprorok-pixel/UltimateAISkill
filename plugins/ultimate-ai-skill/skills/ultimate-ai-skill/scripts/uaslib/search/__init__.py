@@ -31,6 +31,7 @@ RECENT_DAYS, STALE_DAYS = 180, 365
 PARTIAL_CODES = ("github_rate_limited", "source_partial", "source_budget_exhausted", "github_queries_capped")
 MARKS = ("official", "green", "yellow", "red")
 MAX_OTHER_APP = 10  # candidates for other apps that are listed in ``other_app`` (all of them are counted)
+MAX_GONE_NAMED = 10
 MAX_UNPROVEN = 20  # R50: hidden candidates that are listed in ``unproven`` (all of them are counted)
 # Whose description wins when sources disagree: skill-level catalogs before repository-level text.
 DESCRIPTION_ORDER = ("aitmpl", "skillselion", "claudeskills_info", "skillsmp", "claude_plugins_dev",
@@ -403,8 +404,14 @@ def _other_services(c) -> None:
                                        "categories": ["third_party_rating"]}})
 
 
-def _check_one(c, fn, warnings) -> bool:
-    """Quick-check one candidate; False when GitHub has no more requests (then nothing more is asked)."""
+def _is_gone(e: Exception) -> bool:
+    """The repository answered and has no such skill any more (or no longer exists)."""
+    return getattr(e, "code", None) == "not_found" or (isinstance(e, HttpError) and getattr(e, "status", None) == 404)
+
+
+def _check_one(c, fn, warnings, gone: set | None = None) -> bool:
+    """Quick-check one candidate; False when GitHub has no more requests (then nothing more is asked). ``gone``
+    collects the ids of candidates that are no longer in their repository."""
     try:
         result = fn(c)
     except RateLimited:  # no more requests: the rest keep quick_check None
@@ -412,6 +419,9 @@ def _check_one(c, fn, warnings) -> bool:
             warnings.append(_warning("github_rate_limited", RATE_LIMIT_HINT))
         return False
     except Exception as e:
+        if gone is not None and _is_gone(e):
+            gone.add(id(c))
+            return True
         warnings.append(_warning("quick_check_failed", "The quick check failed: %s" % _describe(e), repo=c.repo))
         return True
     c.quick_check = _check_result(result)
@@ -431,19 +441,19 @@ def _check_one(c, fn, warnings) -> bool:
     return True
 
 
-def _quick_checks(ranked, count, fn, warnings, *, budget=None, shown=None) -> tuple[set, bool]:
+def _quick_checks(ranked, count, fn, warnings, *, budget=None, shown=None, gone=None) -> tuple[set, bool]:
     """Quick-check ``ranked`` in order until ``count`` of the checked ones stay in the list (``shown(c)``, read
     after its check: the floor and hiding red ones can drop it) or ``budget`` checks were made (default
-    ``count``). Returns (ids of the candidates tried, whether a rate limit stopped the checks)."""
+    ``count``). ``gone``: see ``_check_one``; such a candidate takes no place. Returns (ids of the candidates tried, whether a rate limit stopped the checks)."""
     budget = count if budget is None else budget
     tried, kept = set(), 0
     for c in ranked:
         if kept >= count or len(tried) >= budget:
             break
-        if not _check_one(c, fn, warnings):
+        if not _check_one(c, fn, warnings, gone):
             return tried, True
         tried.add(id(c))
-        if shown is None or shown(c):
+        if not (gone and id(c) in gone) and (shown is None or shown(c)):
             kept += 1
     return tried, False
 
@@ -512,13 +522,16 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
     ``for_apps``: a candidate that does not fit every one of these apps (``apps.fits``: a Claude Code plugin in
     Kilo Code, say) is neither listed nor quick-checked; the proven ones among them are counted in
     ``hidden_other_app`` and the first MAX_OTHER_APP, ranked, are listed in ``other_app``. The quick check can
-    move one there too: what its files are beats what the sources say."""
+    move one there too: what its files are beats what the sources say.
+
+    A candidate that the quick check did not find in its repository (a catalog still lists it) is left out of every
+    list and named in the warning ``candidates_gone``."""
     warnings = warnings if warnings is not None else []
     ranked = rank(merged, now)
     for c in ranked:
         c.formats = apps.formats_of(c.kind, c.formats)
         c.fits = apps.fits(c.kind, c.formats)
-    tried, stopped = None, False
+    tried, stopped, gone = None, False, set()
     if quick_check_fn is not None and quick_check > 0:
         eligible = [c for c in ranked if _fits_apps(c, for_apps)
                     and (not floor or popularity.of_candidate(c) is not False)]
@@ -527,7 +540,12 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
             return (_fits_apps(c, for_apps) and (not floor or popularity.of_candidate(c) is True)
                     and not (hide_red and _red(c)))
         tried, stopped = _quick_checks(eligible, quick_check, quick_check_fn, warnings, budget=quick_check_budget,
-                                       shown=stays)
+                                       shown=stays, gone=gone)
+    if gone:
+        lost = ["%s/%s" % (c.repo, c.subpath) if c.subpath else c.repo for c in ranked if id(c) in gone]
+        warnings.append(_warning("candidates_gone", "Left out, a catalog lists them but their repositories no longer "
+                                 "have them: %s" % ", ".join(lost[:MAX_GONE_NAMED])))
+        ranked = [c for c in ranked if id(c) not in gone]
     others = [c for c in ranked if not _fits_apps(c, for_apps) and not (hide_red and _red(c))
               and (not floor or popularity.of_candidate(c) is True)]
     ranked = [c for c in ranked if _fits_apps(c, for_apps)]

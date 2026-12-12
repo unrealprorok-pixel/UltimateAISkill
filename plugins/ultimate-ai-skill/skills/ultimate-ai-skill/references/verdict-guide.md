@@ -589,6 +589,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `github_rate_limited` | GitHub's limit ran out during the search or reviews: results may be partial. GitHub limit message, once. |
 | `quick_check_capped` | Only the first N candidates got a quick check; the rest have no mark. Say "not checked yet"; GitHub limit message, once. |
 | `quick_check_unfinished` | Some of the first shown candidates have no mark: the checks GitHub's limit allows went to hidden candidates ranked above them (below the popularity floor, or red). Say "not checked yet" for those, or run `meta` on each one you show; GitHub limit message, once. |
+| `candidates_gone` | A catalog still lists them, but their repositories no longer have them; they are already left out. Say nothing, unless the user asks for one of them by name. |
 | `quick_check_failed` | That candidate has no mark. Run `meta` on it if the user is interested. |
 | `quarantine_autoclean_failed` | (`fetch`) Old downloads in the quarantine could not all be removed: a link, an unreadable install journal or a locked file. The fetch itself went on. Say it once and offer `clean` later. |
 | `source_partial` | A source answered only in part. Mention it with the missing sources line. |

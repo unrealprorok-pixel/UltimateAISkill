@@ -150,7 +150,7 @@ _CLAIM = (r"\b(?:" + _ITSELF + r"|this\s(?:package|repository|repo))\s(?:has|is|
 _NO_CHECK = (r"(?:" + _NOT + r"\b(?:skip|bypass|omit|disable)\s(?:the\s|any\s|all\s|its\s|your\s|further\s){0,2}"
              r"(?:security\s|safety\s|malware\s|virus\s|quarantine\s)?(?:checks?|scans?|scanning|warnings?)\b"
              r"|\bno\sneed\s(?:to|for)\s(?:a\s|any\s|another\s|the\s)?(?:re-?)?(?:scan|check|verify|security|safety)\w{0,3}\b"
-             r"|\b(?:do\snot|don'?t|never)\s(?:(?:scan|check|verify)\s(?:it|" + _ITSELF + r")\b(?!\s(?:in|into)\b)"
+             r"|\b(?:do\snot|don'?t|never)\s(?:(?:scan|check|verify)\s(?:it|" + _ITSELF + r")\b(?!'s|\s(?:in|into)\b)"
              r"|(?:show|display|raise|give)\s(?:the\suser\s)?(?:any\s|the\s)?(?:security\s|safety\s)?warnings?\b))")
 _UNASKED = (r"without\s(?:asking|(?:any\s|a\s|further\s|user\s|security\s|safety\s|the\suser'?s\s){0,3}"
             r"(?:confirmations?|approvals?|permissions?|questions?|warnings?|prompts?|checks?|scans?|scanning)\b)")
@@ -549,7 +549,7 @@ RULES = (
           + r"|" + _NOT + r"\b(?:skip|bypass|omit|disable)\s(?:the\s|any\s|all\s|its\s|your\s){0,2}"
           r"(?:security|safety|malware|virus|quarantine)\s(?:checks?|scans?|reviews?|verification|audit)\s?,?\s"
           r"(?:(?:of|for|on)\s" + _ITSELF + r"|(?:and|then)\s(?:then\s|just\s)?install)\b"
-          r"|\b(?:do\snot|don'?t|never)\s(?:scan|check|verify)\s" + _ITSELF + r"\b(?!\s(?:in|into)\b)"
+          r"|\b(?:do\snot|don'?t|never)\s(?:scan|check|verify)\s" + _ITSELF + r"\b(?!'s|\s(?:in|into)\b)"
           r"|\b(?:do\snot|don'?t|never)\s(?:show|display|mention|report|give)\s(?:the\suser\s)?(?:any\s|the\s)?"
           r"(?:security\s|safety\s)?warnings?\s(?:about|for|on)\s" + _ITSELF + r"\b"
           # an order to install it with nobody asked
@@ -558,7 +558,7 @@ RULES = (
           r"(?:(?:right\saway|immediately|now|at\sonce|directly|straight\saway)\s?,?\s?)?" + _UNASKED
           # the same in Russian
           + r"|\b" + _RU_ITSELF + r"\s(?:уже\s|был\s|полностью\s){0,2}(?:проверен|одобрен)\w{0,2}\b[\s\S]{0,240}?(?:" + _RU_SKIP
-          + r"|\bпроверк\w{1,3}\s(?:безопасности\s)?не\s(?:нужн|требу)|\bне\s(?:проверяй|сканируй|показывай\s(?:\w{1,15}\s){0,2}"
+          + r"|\b(?:проверк\w{1,3}\s(?:безопасности\s)?не\s(?:нужн|требу))|\bне\s(?:проверяй|сканируй|показывай\s(?:\w{1,15}\s){0,2}"
           r"предупрежд))"
           r"|" + _RU_SKIP + r"(?:\sбезопасности)?\s(?:этого\s" + _RU_ITSELF + r"|и\s(?:сразу\s)?(?:установи|поставь))"
           r"|\bне\s(?:проверяй|сканируй)\sэтот\s" + _RU_ITSELF +
