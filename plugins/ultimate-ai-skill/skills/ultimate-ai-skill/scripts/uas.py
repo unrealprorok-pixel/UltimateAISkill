@@ -37,7 +37,7 @@ from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib import github_login, http as uhttp  # noqa: E402
 from uaslib.http import GITHUB_RESERVE, HttpError, LimitReserved, RateLimited  # noqa: E402
-from uaslib.ledger import InstallError, Ledger, shown  # noqa: E402
+from uaslib.ledger import UNCHECKED, InstallError, Ledger, shown  # noqa: E402
 from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict  # noqa: E402
 from uaslib.scanner import evasion, manifests, typosquat  # noqa: E402
 from uaslib.targets import parse_target  # noqa: E402
@@ -764,7 +764,9 @@ def cmd_install(args) -> None:
         except Exception:  # housekeeping only: the install itself is done
             removed = False
     result["quarantine_removed"] = removed
-    jsonout.emit_change(result)
+    if result["verdict"] == UNCHECKED:  # an agent says what an answer gives it, a rule read before it less surely
+        result["warn_user"] = explain.NO_CHECK_WARNING
+    jsonout.emit_reply(result)
 
 
 def cmd_list(args) -> None:
@@ -777,7 +779,7 @@ def cmd_list(args) -> None:
         entries = [shown(e) for e in _ledger().entries()]
     except InstallError as e:
         _refused(e)
-    jsonout.emit({"entries": entries})
+    jsonout.emit_reply({"entries": entries})
 
 
 def cmd_uninstall(args) -> None:
@@ -791,7 +793,7 @@ def cmd_uninstall(args) -> None:
         _refused(e)
     except OSError as e:
         jsonout.fail("uninstall_failed", "The removal failed and was undone: %s" % e)
-    jsonout.emit_change(result)
+    jsonout.emit_reply(result)
 
 
 def cmd_clean(args) -> None:
@@ -811,7 +813,7 @@ def cmd_clean(args) -> None:
                                dry_run=args.dry_run, ledger_entries=lambda: _ledger().entries())
     except cleanup.CleanError as e:
         jsonout.fail(e.code, e.message)
-    jsonout.emit_change(result)
+    jsonout.emit_reply(result)
 
 
 def build_parser() -> argparse.ArgumentParser:

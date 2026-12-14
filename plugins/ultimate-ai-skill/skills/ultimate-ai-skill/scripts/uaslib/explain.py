@@ -82,6 +82,11 @@ _TEMPLATES = {
     "red": "Not recommended: %s. It can be installed only on your explicit decision.",
 }
 WARNINGS = _TEMPLATES  # the colours that carry an explanation
+NO_CHECK_WARNING = {  # installed without a check, on the user's word
+    "ru": "Что внутри, никто не проверял. Скилл работает с вашими правами: может читать и менять ваши файлы и "
+          "запускать программы.",
+    "en": "Nobody has checked what is inside. A skill works with your rights: it can read and change your files and "
+          "run programs."}
 MAX_CATEGORIES = 3
 
 

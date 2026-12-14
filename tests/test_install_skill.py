@@ -702,7 +702,7 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         code, out = run_cli("install", f["quarantine_id"], "--target", "claude", env=self.env)
         self.assertEqual((code, out["error"]["code"]), (3, "exists_use_replace"))
         code, out = run_cli("list", env=self.env)
-        self.assertEqual(code, 0, out)
+        self.assertEqual((code, list(out)[-1]), (0, "reply_in"), out)
         self.assertEqual([e["name"] for e in out["entries"]], ["xl"])
         self.assertIn("Иван Петров", out["entries"][0]["targets"][0]["path"])
         code, out = run_cli("uninstall", "xl", env=self.env)
@@ -775,6 +775,12 @@ class NoCheckTest(_Base):
         code, out = run_cli("install", self.make_q(scanned=False), "--target", "claude", "--no-check",
                             "поставь без проверки", env=self.env)
         self.assertEqual((code, out["verdict"]), (0, "unchecked"), out)
+        # the trial in Claude Code: it read that it has to warn, installed, and said nothing of the risk
+        self.assertEqual(set(out["warn_user"]), {"ru", "en"})
+        self.assertIn("никто не проверял", out["warn_user"]["ru"])
+        self.assertIn("nobody has checked", out["warn_user"]["en"].lower())
+        self.assertNotIn("warn_user", run_cli("install", self.make_q({"SKILL.md": skill_md(name="yy")}), "--target",
+                                              "claude", env=self.env)[1])
         self.assertEqual(self.shown()["xl"]["no_check"], "поставь без проверки")
 
 

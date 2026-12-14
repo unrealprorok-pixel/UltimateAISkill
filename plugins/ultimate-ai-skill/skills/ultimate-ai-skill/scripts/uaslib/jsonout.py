@@ -37,13 +37,13 @@ def emit(payload: dict) -> None:
     _write(out)
 
 
-# The last field after an install, a removal and a clean-up. They follow a short "yes", the whole text before it is
-# English, and Claude Code then told the user the result in English too.
+# The last field after an install, a removal, a clean-up and of the list of installs. They follow a short "yes" or
+# "show me", the whole text before it is English, and Claude Code then told the user the result in English too.
 REPLY_IN = ("The language of the user's own messages in this chat, even if the last one is one word like yes: not the "
             "language of this answer or of the instructions.")
 
 
-def emit_change(payload: dict) -> None:
+def emit_reply(payload: dict) -> None:
     emit({**payload, "reply_in": REPLY_IN})
 
 
