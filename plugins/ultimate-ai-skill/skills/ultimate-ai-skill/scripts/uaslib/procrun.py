@@ -61,6 +61,24 @@ def _path_folders() -> list:
     return out
 
 
+def _gh_folders() -> list:
+    """Where the GitHub CLI is installed on Windows (its own installer; winget without administrator rights) and
+    by Homebrew: a running app keeps the PATH it started with and does not see a program installed since."""
+    if os.name != "nt":
+        return [Path("/opt/homebrew/bin"), Path("/usr/local/bin")] if sys.platform == "darwin" else []
+    own = [(v, ("GitHub CLI",)) for v in ("ProgramFiles", "ProgramW6432")]
+    own += [("LOCALAPPDATA", ("Microsoft", "WinGet", "Links")),
+            ("LOCALAPPDATA", ("Microsoft", "WinGet", "Packages",
+                              "GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe", "bin"))]
+    out = []
+    for var, parts in own:
+        base = Path(os.environ.get(var, "").strip())
+        folder = base.joinpath(*parts)
+        if base.is_absolute() and folder not in out:
+            out.append(folder)
+    return out
+
+
 def find_program(name) -> "str | None":
     """The absolute path of program ``name``: an absolute path as given, or the first match in an
     absolute PATH folder (with PATHEXT on Windows). Never the current folder, never a relative path,
@@ -90,6 +108,11 @@ def find_program(name) -> "str | None":
     if name == "agy":  # after PATH: Antigravity's own folder, which it does not put on PATH on Windows
         own = Path.home() / ".gemini" / "bin" / ("agy.exe" if os.name == "nt" else "agy")
         return str(own) if _runnable(own) else None
+    if name == "gh":
+        for folder in _gh_folders():
+            own = folder / ("gh.exe" if os.name == "nt" else "gh")
+            if _runnable(own):
+                return str(own)
     return None
 
 

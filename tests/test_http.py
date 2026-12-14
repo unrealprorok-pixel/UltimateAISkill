@@ -14,8 +14,10 @@ from unittest import mock
 from tests.helpers import SCRIPTS, FakeHttp
 
 sys.path.insert(0, str(SCRIPTS))
-from uaslib import http as uhttp  # noqa: E402
+from uaslib import http as uhttp, procrun  # noqa: E402
 from uaslib.http import Http, HttpError, RateLimited  # noqa: E402
+
+GH_FOLDERS = procrun._gh_folders  # the real one: the tests of the GitHub CLI replace it
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -583,6 +585,23 @@ class GhProgramTest(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, env, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # a GitHub CLI really installed on this computer (the CI machines have one) is not what is tested here
+        own = mock.patch.object(procrun, "_gh_folders", lambda: [])
+        own.start()
+        self.addCleanup(own.stop)
+
+    def test_a_gh_installed_a_moment_ago_is_found_without_a_restart(self):
+        # a running app keeps the PATH it started with: the folders winget and Homebrew install into come after it
+        folder = Path(self.tmp.name) / "GitHub CLI"
+        folder.mkdir()
+        exe = folder / ("gh.exe" if os.name == "nt" else "gh")
+        with mock.patch.dict(os.environ, {"PATH": ""}), mock.patch.object(procrun, "_gh_folders", lambda: [folder]):
+            self.assertIsNone(uhttp._gh_program())
+            exe.write_bytes(b"MZ")
+            exe.chmod(0o755)
+            self.assertEqual(uhttp._gh_program(), str(exe))
+            self.assertEqual(uhttp.github_token_source(), "gh")
+            self.assertIsNone(procrun.find_program("codex"))  # only gh is looked for there
 
     def plant(self, folder, name="gh.bat"):
         if os.name == "nt":
@@ -612,6 +631,20 @@ class GhProgramTest(unittest.TestCase):
             self.assertIsNone(uhttp._gh_program())
             self.assertIsNone(uhttp._github_token())
         self.assertFalse(self.marker.exists())
+
+    @unittest.skipUnless(os.name == "nt", "the folders of winget")
+    def test_the_folders_of_winget_are_absolute_and_come_from_windows(self):
+        own = {"ProgramFiles": r"C:\Program Files", "ProgramW6432": r"C:\Program Files",
+               "LOCALAPPDATA": r"C:\Users\u\AppData\Local"}
+        with mock.patch.dict(os.environ, own):
+            self.assertEqual([str(f) for f in GH_FOLDERS()], [
+                r"C:\Program Files\GitHub CLI",
+                r"C:\Users\u\AppData\Local\Microsoft\WinGet\Links",
+                r"C:\Users\u\AppData\Local\Microsoft\WinGet\Packages"
+                r"\GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe\bin"])
+        # a relative or empty value would mean the current folder
+        with mock.patch.dict(os.environ, {"ProgramFiles": "x", "ProgramW6432": "", "LOCALAPPDATA": "."}):
+            self.assertEqual(GH_FOLDERS(), [])
 
     def test_gh_runs_by_absolute_path_without_a_shell(self):
         calls = []
