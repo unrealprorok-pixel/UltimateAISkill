@@ -15,13 +15,18 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import SCRIPTS, FakeHttp, load_cli, run_cli_inproc
+from tests import helpers
+from tests.helpers import SCRIPTS, FakeHttp, load_cli
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import github_login as login, http as uhttp, procrun  # noqa: E402
 from uaslib.http import HttpError  # noqa: E402
 from uaslib.models import Candidate  # noqa: E402
 from uaslib.search import SearchResult  # noqa: E402
+
+def run_cli_inproc(cli, argv, gh=None):
+    return helpers.run_cli_inproc(cli, argv, gh, asked=False)
+
 
 EXE = "gh.exe" if os.name == "nt" else "gh"
 # A stand-in for `gh auth login --web`: the code at once, the end of the sign-in a moment later.
@@ -141,7 +146,7 @@ class StateTest(_Base):
 
     def test_a_damaged_note_about_a_no_is_no_note(self):
         self.home.mkdir()
-        for text in ("", "[]", "{}", '{"later": 5}', '{"later": "soon"}', "\x00"):
+        for text in ("", "[]", "{}", '{"until": 5}', '{"until": "soon"}', '{"until": "2099-01-01T00:00:00Z"}', "\x00"):
             (self.home / "sign-in.json").write_text(text, encoding="utf-8")
             self.assertTrue(login.offer(datetime(2026, 12, 13, tzinfo=timezone.utc)), text)
 
@@ -170,34 +175,58 @@ class StateTest(_Base):
             for w in words:
                 self.assertIn(w, offer["show_user"][lang], (lang, w))
         self.assertEqual(offer["buttons"], {"ru": ["Да, войти", "Не сейчас"], "en": ["Yes, sign in", "Not now"]})
-        for w in ("once", "question window", "under", "only after their yes", "sign-in --later"):
+        for w in ("before anything else", "question window", "Only on a yes", "sign-in --later"):
             self.assertIn(w, offer["how"])
 
 
 class SearchOfferTest(_Base):
-    """A trial of 0.3.3 in Codex: `doctor` said that the sign-in should be offered, the agent made its list and
-    said nothing. The list itself carries the message now."""
+    """Trials of 0.3.3 in Codex: `doctor` carried the offer, then the list itself began with it, and the agent left it
+    out or put it into a folded part; the list came without marks, the limit was used up. Now the first search
+    gives the question instead of a list, until the user has answered."""
 
-    def search(self, token=None):
+    def search(self, *more, token=None):
         http = FakeHttp({})
         http.github_token = token
         found = SearchResult([Candidate(name="a", kind="skill", repo="o/a", subpath="", url="https://github.com/o/a")])
-        with mock.patch.object(self.cli.finder, "run_search", lambda *a, **kw: found), \
+        self.searched = []
+        with mock.patch.object(self.cli.finder, "run_search", lambda *a, **kw: self.searched.append(a) or found), \
                 mock.patch.object(self.cli, "_fail_if_no_source_answered", lambda *a: None):
-            code, out = run_cli_inproc(self.cli, ["search", "x", "--app", "codex"], mock.Mock(http=http))
-        self.assertEqual(code, 0, out)
-        return out
+            return run_cli_inproc(self.cli, ["search", "x", "--app", "codex", *more], mock.Mock(http=http))
 
-    def test_the_list_begins_with_the_message(self):
-        out = self.search()
-        self.assertEqual(list(out)[:3], ["ok", "offer_sign_in", "candidates"])
-        self.assertEqual(out["offer_sign_in"], login.offer())
+    def test_the_first_search_gives_the_question(self):
+        code, out = self.search()
+        error = out["error"]
+        self.assertEqual((code, error["code"], self.searched), (1, "ask_sign_in_first", []))
+        self.assertEqual({k: error[k] for k in ("show_user", "buttons")}, {k: login.OFFER[k] for k in ("show_user", "buttons")})
+        for words in ("before anything else", "question window", "end your turn", "sign-in --later", "silence is not an answer"):
+            self.assertIn(words, error["message"])
 
-    def test_no_message_with_a_sign_in_or_after_a_no(self):
-        self.assertNotIn("offer_sign_in", self.search(token="x"))
-        self.assertEqual(self.calls, [])  # a token is there: nothing is asked again
+    def test_there_is_no_way_round_the_question(self):
+        # with an option for it Codex took it at once and never asked
+        self.assertNotIn("without-sign-in", Path(self.cli.__file__).read_text("utf-8"))
+
+    def test_the_list_comes_once_the_user_has_answered(self):
         login.later()
-        self.assertNotIn("offer_sign_in", self.search())
+        code, out = self.search()
+        self.assertEqual((code, len(out["candidates"])), (0, 1))
+
+    def test_the_list_comes_with_a_sign_in(self):
+        self.assertEqual(self.search(token="x")[0], 0)
+        self.assertEqual(self.calls, [])  # a token is there: nothing is asked again
+        self.put_gh()
+        self.sign()
+        self.assertEqual(self.search()[0], 0)
+
+    def test_the_list_comes_where_a_sign_in_cannot_be_offered(self):
+        self.put_gh()
+        self.gh_says = PermissionError(13, "Access is denied")
+        self.assertEqual(self.search()[0], 0)
+        (self.home / "tools" / "gh" / EXE).unlink()
+        with mock.patch.object(login, "build", lambda: None):
+            self.assertEqual(self.search()[0], 0)
+
+    def test_a_wrong_command_is_told_first(self):
+        self.assertEqual(self.search("--limit", "0")[1]["error"]["code"], "usage")
 
 
 class DownloadTest(_Base):
@@ -372,6 +401,28 @@ class SignInTest(_Base):
         said.write_text("! One-time code (12AB-34CD) copied to clipboard\n\u2713 Logged in as someone\n", "utf-8")
         self.assertTrue(self.wait_in_vain())
         self.assertFalse(said.exists())  # the account is nobody's business
+
+    def test_a_sign_in_that_does_not_work_gives_a_day_without_the_question(self):
+        # no network to GitHub, no build, a code that ran out: the user gets the list, and the question another day
+        ways = ((["sign-in"], mock.patch.object(login, "build", lambda: None)),
+                (["sign-in"], mock.patch.object(login, "download", side_effect=HttpError("down", 503))),
+                (["sign-in"], mock.patch.object(login, "download", side_effect=login.SignInError("sign_in_failed", "no"))),
+                (["sign-in", "--wait"], mock.patch.object(login, "wait", lambda: False)))
+        for argv, trouble in ways:
+            (self.home / "sign-in.json").unlink(missing_ok=True)
+            self.assertTrue(login.offer())
+            with trouble:
+                _code, out = run_cli_inproc(self.cli, argv)
+            self.assertIn("a day", out.get("message") or out["error"]["message"])
+            self.assertFalse(login.offer())
+            self.assertTrue(login.offer(datetime.now(timezone.utc) + timedelta(days=2)))
+
+    def test_a_no_that_cannot_be_saved(self):
+        # the sandbox of an app: the command has to run once more with the user's permission
+        with mock.patch.object(login, "later", side_effect=PermissionError(13, "denied")):
+            code, out = run_cli_inproc(self.cli, ["sign-in", "--later"])
+        self.assertEqual((code, out["error"]["code"]), (1, "sign_in_not_saved"))
+        self.assertIn("with permission", out["error"]["message"])
 
     def test_a_no_is_remembered(self):
         code, out = run_cli_inproc(self.cli, ["sign-in", "--later"])

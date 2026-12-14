@@ -57,7 +57,9 @@ CODE_MINUTES = 15  # GitHub's one-time code
 CODE_SECONDS = 25  # for the program to give the code
 WAIT_SECONDS = 90  # `sign-in --wait`: the apps stop a command after two minutes
 AGAIN = timedelta(days=30)  # after a "not now"
-# the message and its buttons, ready to show: an agent that had to look them up in a document left them out
+TOMORROW = timedelta(days=1)  # after a sign-in that did not work
+# the question and its buttons, ready to show. `search` gives it in place of the first list: agents that had to look
+# it up in a document, or found it above the list, left it out or hid it in a folded part
 OFFER = {
     "show_user": {
         "ru": "Войдите, пожалуйста, в свой аккаунт GitHub. Тогда поиск и проверки будут полными: 5000 запросов в час "
@@ -71,10 +73,12 @@ OFFER = {
               "repositories, private ones too, and every program started under your name can use it. You can undo it at "
               "any time: say \"sign me out of GitHub\"."},
     "buttons": {"ru": ["Да, войти", "Не сейчас"], "en": ["Yes, sign in", "Not now"]},
-    "how": "Show the user this message, whole, once in this chat: in your app's question window with the buttons, or, "
-           "without such a window, as text under the list or the verdict. Run sign-in only after their yes; on a no "
-           "run sign-in --later.",
+    "how": "Nobody is signed in to GitHub, and the user has not been asked yet. Ask them now, before anything else: show "
+           "show_user, whole, with its buttons, in your app's question window; without such a window make it your whole "
+           "reply and end your turn: silence is not an answer, so do not wait a while and go on. Only on a yes run "
+           "sign-in. On a no run sign-in --later, then the search again.",
 }
+WITHOUT = "Go on without a sign-in: a search does not ask again for a day"
 _LOGIN = ("auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web")
 _DONE = "Logged in as "  # its last line, after the token is saved
 _CODE = re.compile(r"\b[0-9A-Z]{4}-[0-9A-Z]{4}\b")
@@ -97,11 +101,19 @@ def _note() -> Path:
     return uas_home() / "sign-in.json"
 
 
-def later(now: "datetime | None" = None) -> None:
-    """The user said "not now": no offer for a month."""
-    now = now or datetime.now(timezone.utc)
+def later(now: "datetime | None" = None, pause: timedelta = AGAIN) -> None:
+    """The user said "not now": no question for a month."""
+    until = (now or datetime.now(timezone.utc)) + pause
     uas_home().mkdir(parents=True, exist_ok=True)
-    _note().write_bytes(json.dumps({"later": now.strftime("%Y-%m-%dT%H:%M:%SZ")}).encode("utf-8"))
+    _note().write_bytes(json.dumps({"until": until.strftime("%Y-%m-%dT%H:%M:%SZ")}).encode("utf-8"))
+
+
+def did_not_work() -> None:
+    """The sign-in failed or was not finished: the user gets the list, and the question another day."""
+    try:
+        later(pause=TOMORROW)
+    except OSError:
+        pass
 
 
 def offer(now: "datetime | None" = None) -> "dict | bool":
@@ -111,11 +123,11 @@ def offer(now: "datetime | None" = None) -> "dict | bool":
         return False
     now = now or datetime.now(timezone.utc)
     try:
-        said = json.loads(_note().read_text("utf-8"))["later"]
-        when = datetime.strptime(said, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        said = json.loads(_note().read_text("utf-8"))["until"]
+        until = datetime.strptime(said, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except (OSError, ValueError, KeyError, TypeError):
         return OFFER
-    return False if timedelta(0) <= now - when < AGAIN else OFFER
+    return False if timedelta(0) < until - now <= AGAIN else OFFER  # a clock set back: not silent for ever
 
 
 # ---- the program --------------------------------------------------------------------------------------

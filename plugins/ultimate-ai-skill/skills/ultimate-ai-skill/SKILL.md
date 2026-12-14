@@ -219,11 +219,11 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
 
 - `doctor`: Python version, `uas_home`, `running_in`, `apps`, `second_opinion`, `github_token`, `github_cli`, `offer_sign_in`.
 - `categories` / `categories '<number, id or name>'`: the 18 groups, or one group's subcategories.
-- `search '<phrase>' ['<phrase 2>' ...] --app <id> [--quick-check N] [--limit N] [--hide-red]`: catalogs and
-  GitHub; up to 6 phrases are used. Gives `candidates[]` (each with `kind`, `description`, `matched` and, when
-  it was quick-checked, `about` and `quick_check`: `mark`, `reason` and for 🟡/🔴 `explanation`),
-  `missing_sources[]`, `warnings[]`, `hidden_red`, `hidden_unproven`, `unproven[]`, `hidden_other_app`,
-  `other_app[]` (Scenario A, step 8). An empty field is left out, and so is `fits` when every app takes it.
+- `search '<phrase>' ['<phrase 2>' ...] --app <id> [--quick-check N] [--limit N] [--hide-red]`: catalogs and GitHub;
+  up to 6 phrases are used. Gives `candidates[]` (each with `kind`, `description`, `matched` and, when quick-checked,
+  `about` and `quick_check`: `mark`, `reason` and for 🟡/🔴 `explanation`), `missing_sources[]`, `warnings[]`,
+  `hidden_red`, `hidden_unproven`, `unproven[]`, `hidden_other_app`, `other_app[]` (Scenario A, step 8). An empty
+  field is left out, and so is `fits` when every app takes it.
 - `search --category '<subcategory id or name>' --app <id> [--show-red] [--quick-check N] [--limit N]`.
 - `meta '<link>' ['<link 2>' ...]`: quick check without downloading, up to 5 at once (then `results[]`, each with
   its `asked` and these fields, or its `error`): `official`, `official_alternative`, `repo`,
@@ -257,7 +257,7 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
    services) add 1 or 2 Russian phrases among the first three: without a GitHub token only the
    first three phrases reach GitHub. Details: search-guide, "Search phrases".
 2. Run `uas.py search 'excel' 'spreadsheet' 'xlsx' 'csv report' --app <id> --quick-check 5 --limit 30`
-   and show the best 5: one page. **The answer begins with `offer_sign_in`: show that message with the page**
+   and show the best 5: one page. **`ask_sign_in_first` instead of a list: ask the user that question, nothing else**
    ("GitHub sign-in and sources"). On «ещё» / "more" show the next 5, and 5 more on every further «ещё»,
    with no limit while candidates remain (when they run out, run the same search with `--limit 50`
    and go on after the ones shown). Every item on a page has its mark: before you show the page, run one
@@ -498,14 +498,14 @@ stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was
 
 ## GitHub sign-in and sources
 
-Without a sign-in GitHub allows 60 requests an hour, so searches and checks are cut short; with one 5000. When it
-is missing, `doctor` and `search` carry the offer in `offer_sign_in` (`false` or not there: say nothing). Show it once
-in a chat, when the task needs GitHub (a search or a link, not a folder of this computer): its `show_user`, whole, with
-its `buttons`, in your app's question window before the first search, else as text under the first list. Run
-`uas.py sign-in` only after their yes, and show them its code (`show_user`) before anything else; on a no
-`uas.py sign-in --later`, and go on. Read first: [references/search-guide.md](references/search-guide.md), "Signing in
-to GitHub". On the first limit warning give the verdict guide's GitHub limit message once. The tool asks only sources
-whose robots.txt and terms allow it; never work around a switched-off one: search-guide.
+Without a sign-in GitHub allows 60 requests an hour, with one 5000. When it is missing, `doctor` carries the question
+for the user in `offer_sign_in` (`false`: say nothing), and the first `search` gives it instead of a list
+(`ask_sign_in_first`). Ask once in a chat, when the task needs GitHub (a search or a link, not a folder of this
+computer): its `show_user`, whole, with its `buttons`, in your app's question window before the first search; without
+such a window make it your whole reply and end your turn (silence is not an answer). Run `uas.py sign-in` only after
+their yes, and show them its code (`show_user`) before anything else; on a no `uas.py sign-in --later`, and go on.
+Read first: search-guide, "Signing in to GitHub". On the first limit warning give the verdict guide's GitHub limit
+message once. The tool asks only sources whose robots.txt and terms allow it; never work around a switched-off one.
 
 ## Official sources
 

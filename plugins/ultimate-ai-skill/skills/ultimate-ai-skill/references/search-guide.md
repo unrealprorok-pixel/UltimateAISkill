@@ -232,19 +232,23 @@ A list never takes the last 10 requests of the hour: `search` and a `meta` of se
 
 ## Signing in to GitHub
 
-When nobody is signed in, `doctor` and every `search` carry the offer, ready to show, in `offer_sign_in`: `show_user`
-(the message, `ru` and `en`) and `buttons`. Offer it once in a chat, when the task needs GitHub. `false`, or nothing in
-a search: there is a sign-in already, or they said "not now" in the last month; then say nothing, unless the user asks
-for it. A sign-in is never required. `github_token` `unknown`: the app's sandbox does not let GitHub CLI answer; the
-first search, which runs outside it, will tell.
+When nobody is signed in, `doctor` carries the question for the user in `offer_sign_in`: `show_user` (`ru` and `en`)
+and `buttons`. The first `search` gives the same question instead of a list, as the error `ask_sign_in_first`, and
+keeps to it until the user has answered: without a sign-in the first list would come half unchecked. `false`: there is a
+sign-in already, or they said "not now" in the last month; then say nothing, unless the user asks for it. A sign-in is
+never required. `github_token` `unknown`: the app's sandbox does not let GitHub CLI answer; the first search, which runs
+outside it, will tell.
 
 **How to ask.** Have you a tool that shows the user a question with buttons (AskUserQuestion in Claude Code,
-`question` in Kilo Code, or the like)? Show the message with its `buttons` before the first search. Without one, do the
-task first and put the message under the first list or verdict, as the last thing in it, with the two answers they can
-give. Show all of it: what a yes means is in it. For another language translate `en`.
+`question` in Kilo Code, or the like)? Show `show_user` with its `buttons` there, before the first search. Without one
+make it your whole reply, with the two answers they can give, and end your turn; search when they have answered
+(silence is not an answer: do not wait a while and go on). Show all of it, in plain sight: what a yes means is in it.
+For another language translate `en`. When the task is a link to check and you have no such window, do the check first
+and put the question under the verdict.
 
-**On a no** run `uas.py sign-in --later` and go on with the task at once. When that command fails, go on all the same,
-without asking for permission. Do not ask again in this chat. No GitHub account is a no too.
+**On a no** run `uas.py sign-in --later`, then do the task at once; in a sandbox it needs the same permission as
+`fetch`. Do not ask again in this chat. No GitHub account is a no too. Never take the no yourself: it is the user's
+answer, also when they only wanted a list.
 
 **On a yes.** When the user asks for the sign-in themselves, their request is the yes; first say in one or two
 sentences what it means: GitHub CLI gets access to all their repositories, private ones too, every program started
@@ -259,7 +263,8 @@ under their name can use it, and "sign me out of GitHub" undoes it.
    as your message, ask them to say «готово» / "done", and end your turn. They enter the code in their own browser;
    never type it in for them, and never ask for their password.
 3. After their «Готово» run `uas.py sign-in --wait` (it looks for up to 90 seconds). `signed_in` `true`: say so in one
-   line and do the task. `false`: offer a new code (step 1 again) or go on without a sign-in, as they like.
+   line and do the task. `false`: offer a new code (step 1 again) or go on without a sign-in, as they like; the
+   searches do not ask again for a day. The same after a sign-in that failed.
 
 **To undo it:** `uas.py sign-out`, then retell its `message`.
 

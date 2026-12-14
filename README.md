@@ -62,7 +62,7 @@ A search shows what fits the app you are in and says how many finds it left out 
 
 ### Optional: a GitHub sign-in
 
-Without a sign-in the GitHub API allows 60 requests per hour, and a search may come back incomplete. With one it is 5000. So the agent offers it once: say yes, and it opens GitHub's sign-in page and gives you a short code to enter there. "Not now" is fine too; it does not ask again for a month.
+Without a sign-in the GitHub API allows 60 requests per hour, and a search may come back incomplete. With one it is 5000. So before your first search the agent asks you once: say yes, and it opens GitHub's sign-in page and gives you a short code to enter there. "Not now" is fine too; it does not ask again for a month.
 
 The sign-in is done by GitHub's own program, GitHub CLI: the one you have, or GitHub's official build, which the agent downloads into UltimateAISkill's own folder after checking its checksum. Know what it means: GitHub CLI gets access to all your repositories, private ones too, and every program you start can use it. "Sign me out of GitHub" undoes it.
 

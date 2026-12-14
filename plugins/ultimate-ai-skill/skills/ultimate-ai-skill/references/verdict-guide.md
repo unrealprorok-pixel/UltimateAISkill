@@ -582,7 +582,9 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `install_failed`, `uninstall_failed` | It failed and was undone: nothing changed. Show the message. |
 | `install_incomplete`, `uninstall_incomplete` | It failed and could not be fully undone. Show every `leftovers` path with its note, exactly; no file of the user's was deleted. |
 | `uninstall_partial` | The plugin was removed from the apps but its copy or ledger entry remains. Show `manual_commands` and `leftovers`; ask the user to close sessions that use it and run `uninstall` again. |
+| `ask_sign_in_first` | Not a failure: the first search asks the user a question first. Show `show_user` (`ru` or `en`, whole) with its `buttons` in your app's question window, or as your whole reply, and wait for the answer. Yes: `sign-in`. No: `sign-in --later`, then the same search. How: search-guide, "Signing in to GitHub". Never answer it yourself, and never search some other way instead. |
 | `sign_in_unavailable` | There is no build of GitHub's program for this computer. Say that the user can install GitHub CLI from `cli.github.com` themselves; go on without a sign-in. |
+| `sign_in_not_saved` | The user's "not now" could not be saved: the app's sandbox. Run the same command once more with permission, as for `fetch` (apps.md), then the search. |
 | `sign_in_failed` | The sign-in did not start, or the download was not GitHub's own file. Show the message once and go on without a sign-in; do not try other ways to sign in. |
 | `sign_out_failed` | The sign-in is still there. Show the message; the user can take the access back at `github.com/settings/applications`. |
 | `internal` | A bug in UltimateAISkill. Show the message, do not retry in a loop, install nothing, and suggest reporting it in the project's issues. |

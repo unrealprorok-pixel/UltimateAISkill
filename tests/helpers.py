@@ -450,12 +450,14 @@ def load_cli():
     return module
 
 
-def run_cli_inproc(cli, argv, gh=None):
-    """Run ``cli.main(argv)`` with ``gh`` as its GitHub client; returns (exit code, JSON output)."""
+def run_cli_inproc(cli, argv, gh=None, asked=True):
+    """Run ``cli.main(argv)`` with ``gh`` as its GitHub client; returns (exit code, JSON output). ``asked``: the user
+    has answered the question about the GitHub sign-in (or is signed in), whoever is on the computer of the tests."""
     from unittest import mock
     buf = io.BytesIO()
     out = io.TextIOWrapper(buf, encoding="utf-8")
-    with mock.patch.object(cli, "_github", lambda: gh), mock.patch("sys.stdout", out):
+    answered = mock.patch("uaslib.github_login.offer", lambda: False) if asked else contextlib.nullcontext()
+    with mock.patch.object(cli, "_github", lambda: gh), mock.patch("sys.stdout", out), answered:
         try:
             code = cli.main(argv)
         except SystemExit as e:

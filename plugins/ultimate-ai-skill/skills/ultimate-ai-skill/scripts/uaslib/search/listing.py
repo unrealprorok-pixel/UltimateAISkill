@@ -127,14 +127,12 @@ def page(results: list) -> list:
     return out
 
 
-def answer(result: SearchResult, for_apps, offer: "dict | None" = None) -> dict:
-    """The fields ``search`` prints, the longest texts that keep the whole within ``MAX_CHARS``. First the ``offer``
-    of the GitHub sign-in, when it is due: an agent reads this answer, whatever it has skipped before."""
+def answer(result: SearchResult, for_apps) -> dict:
+    """The fields ``search`` prints, the longest texts that keep the whole within ``MAX_CHARS``."""
     out: dict = {}
-    first = {"offer_sign_in": offer} if offer else {}
     for rest, hidden, own_description, own_readme, named in STEPS:
         own = (own_description, own_readme)
-        out = {**first, "candidates": [_row(c, 300 if i < PAGE else rest, own) for i, c in enumerate(result.candidates)],
+        out = {"candidates": [_row(c, 300 if i < PAGE else rest, own) for i, c in enumerate(result.candidates)],
                "missing_sources": result.missing_sources, "warnings": result.warnings,
                "hidden_red": result.hidden_red, "hidden_unproven": result.hidden_unproven,
                "unproven": [_row(c, hidden, None) for c in result.unproven[:named]], "for_apps": for_apps,

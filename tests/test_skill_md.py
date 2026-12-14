@@ -223,13 +223,15 @@ class SkillMdTest(unittest.TestCase):
     def test_the_sign_in_is_offered_once_and_only_a_yes_starts_it(self):
         # owner decision 2026-12-13: not on request but as a message that comes up, "please sign in ... yes"
         body = " ".join(_between(SKILL_MD.read_text("utf-8"), "## GitHub sign-in and sources", "\n## ").split())
-        for words in ("`offer_sign_in`", "question window", "before the first search", "under the first list",
+        for words in ("`offer_sign_in`", "question window", "before the first search", "make it your whole reply",
                       "`uas.py sign-in`", "`uas.py sign-in --later`", "once", "only after their yes",
-                      "Signing in to GitHub", "its `show_user`", "its `buttons`"):
+                      "Signing in to GitHub", "its `show_user`", "its `buttons`", "`ask_sign_in_first`"):
             self.assertIn(words, body, words)
-        # a trial in Codex: the answer of `doctor` said so, and the list came without a word about it
-        steps = " ".join(_between(SKILL_MD.read_text("utf-8"), "## Scenario A", "\n## ").split())
-        self.assertIn("`offer_sign_in`", steps)
+        self.assertIn("silence is not an answer", body)
+        for name, text in _docs().items():
+            self.assertNotIn("--without-sign-in", text, name)  # an earlier way round the question
+        self.assertIn("| `sign_in_not_saved` |", (REF_DIR / "verdict-guide.md").read_text("utf-8"))
+        self.assertIn("| `ask_sign_in_first` |", (REF_DIR / "verdict-guide.md").read_text("utf-8"))
         start = " ".join(_between(SKILL_MD.read_text("utf-8"), "## Running the scripts", "\n## ").split())
         self.assertIn("offer the GitHub sign-in before the first search or link", start)  # where a chat begins
         guide = (REF_DIR / "search-guide.md").read_text("utf-8")

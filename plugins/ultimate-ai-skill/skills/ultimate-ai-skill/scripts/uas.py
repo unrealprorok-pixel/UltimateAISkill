@@ -104,22 +104,29 @@ def cmd_sign_in(args) -> None:
         try:
             github_login.later()
         except OSError as e:
-            jsonout.fail("sign_in_failed", "The answer could not be saved: %s" % (e.strerror or type(e).__name__))
+            jsonout.fail("sign_in_not_saved", "The answer could not be saved in %s (%s): run this command once more "
+                         "with permission to write there" % (paths.uas_home(), e.strerror or type(e).__name__))
         jsonout.emit({"offer_sign_in": False})
         return
     source = uhttp.github_token_source()
     if source not in ("env", "gh") and args.wait and github_login.wait():
         source = "gh"
     if args.wait or source in ("env", "gh"):
-        jsonout.emit({"signed_in": source in ("env", "gh"), "github_token": source})
+        done = source in ("env", "gh")
+        if not done:
+            github_login.did_not_work()
+        jsonout.emit({"signed_in": done, "github_token": source, **({} if done else {"message": (
+            "The user has not finished in the browser: offer a new code (sign-in). " + github_login.WITHOUT)})})
         return
     try:
         program = uhttp._gh_program() or github_login.download(uhttp.default_http())
         code = github_login.start([program])
     except github_login.SignInError as e:
-        jsonout.fail(e.code, str(e))
+        github_login.did_not_work()
+        jsonout.fail(e.code, "%s. %s" % (e, github_login.WITHOUT))
     except HttpError as e:
-        jsonout.fail("network", "GitHub's program could not be downloaded: %s" % e)
+        github_login.did_not_work()
+        jsonout.fail("network", "GitHub's program could not be downloaded: %s. %s" % (e, github_login.WITHOUT))
     opened = github_login.open_page(github_login.URL)
     jsonout.emit({"signed_in": False, "show_user": github_login.words(code, opened), "code": code,
                   "url": github_login.URL, "minutes": github_login.CODE_MINUTES, "page_opened": opened})
@@ -418,6 +425,10 @@ def cmd_search(args) -> None:
         jsonout.fail("usage", "--quick-check is 0 or more")
     gh = _github()
     http = gh.http
+    if not getattr(http, "github_token", None):
+        offer = github_login.offer()
+        if offer:
+            jsonout.fail("ask_sign_in_first", offer["how"], show_user=offer["show_user"], buttons=offer["buttons"])
     http.github_floor = GITHUB_RESERVE  # the last requests stay for the one the user chooses
     specs = finder.load_sources()
     for_apps, asked_for, app_warnings = _for_apps(args)
@@ -469,8 +480,7 @@ def cmd_search(args) -> None:
         result.warnings.append({"code": "quick_check_capped", "message": (
             "The quick check was limited to %d candidates to stay within GitHub's request limit; sign in "
             "to GitHub (sign-in, after the user's yes) or set GITHUB_TOKEN (or GH_TOKEN) to check more" % count)})
-    offer = None if getattr(http, "github_token", None) else github_login.offer()
-    jsonout.emit(listing.answer(result, for_apps, offer or None))
+    jsonout.emit(listing.answer(result, for_apps))
 
 
 def _fetch_local(src: Path, cleaned=None, warnings=()) -> None:
