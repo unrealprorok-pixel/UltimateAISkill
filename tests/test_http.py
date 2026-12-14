@@ -635,7 +635,6 @@ class GhProgramTest(unittest.TestCase):
             exe.write_bytes(b"MZ")
             exe.chmod(0o755)
             self.assertEqual(uhttp._gh_program(), str(exe))
-            self.assertEqual(uhttp.github_token_source(), "gh")
             self.assertIsNone(procrun.find_program("codex"))  # only gh is looked for there
 
     def plant(self, folder, name="gh.bat"):
@@ -671,14 +670,17 @@ class GhProgramTest(unittest.TestCase):
     def test_the_folders_of_winget_are_absolute_and_come_from_windows(self):
         own = {"ProgramFiles": r"C:\Program Files", "ProgramW6432": r"C:\Program Files",
                "LOCALAPPDATA": r"C:\Users\u\AppData\Local"}
-        with mock.patch.dict(os.environ, own):
+        ours = r"C:\Users\u\.ultimateaiskill"  # where `sign-in` puts GitHub's program: after the computer's own
+        with mock.patch.dict(os.environ, dict(own, UAS_HOME=ours)):
             self.assertEqual([str(f) for f in GH_FOLDERS()], [
                 r"C:\Program Files\GitHub CLI",
                 r"C:\Users\u\AppData\Local\Microsoft\WinGet\Links",
                 r"C:\Users\u\AppData\Local\Microsoft\WinGet\Packages"
-                r"\GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe\bin"])
+                r"\GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe\bin",
+                ours + r"\tools\gh"])
         # a relative or empty value would mean the current folder
-        with mock.patch.dict(os.environ, {"ProgramFiles": "x", "ProgramW6432": "", "LOCALAPPDATA": "."}):
+        with mock.patch.dict(os.environ, {"ProgramFiles": "x", "ProgramW6432": "", "LOCALAPPDATA": ".",
+                                          "UAS_HOME": "y"}):
             self.assertEqual(GH_FOLDERS(), [])
 
     def test_gh_runs_by_absolute_path_without_a_shell(self):

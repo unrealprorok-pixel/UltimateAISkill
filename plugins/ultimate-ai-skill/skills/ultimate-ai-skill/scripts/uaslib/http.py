@@ -442,11 +442,12 @@ def _github_token() -> str | None:
 
 
 def github_token_source() -> str:
-    """Where a GitHub token would come from, never the token: "env" (GITHUB_TOKEN or GH_TOKEN), "gh" (the
-    GitHub CLI is here; its sign-in is used when it has one) or "none". Nothing is run."""
+    """Where a GitHub token would come from, never the token: "env" (GITHUB_TOKEN or GH_TOKEN), "gh" (the GitHub CLI
+    is here and signed in) or "none". Nothing is run: a sandbox may not let the program start."""
     if any(os.environ.get(var, "").strip() for var in ("GITHUB_TOKEN", "GH_TOKEN")):
         return "env"
-    return "gh" if _gh_program() else "none"
+    from .github_login import signed_in  # it uses this module
+    return "gh" if _gh_program() and signed_in() else "none"
 
 
 def _gh_program() -> str | None:

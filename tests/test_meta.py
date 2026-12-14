@@ -868,7 +868,7 @@ class CliMetaTest(unittest.TestCase):
         routes = {GH_API + "/repos/acme/one": LimitReserved("kept")}
         _code, out, http = self.run_several(["acme/one", "acme/two"], routes)
         self.assertEqual([r["error"]["code"] for r in out["results"]], ["github_limit_reserved"] * 2)
-        self.assertIn("gh auth login", out["results"][0]["error"]["message"])
+        self.assertIn("sign-in", out["results"][0]["error"]["message"])
         self.assertFalse([u for u in http.requests if "acme/two" in u])
         self.assertEqual(http.github_floor, GITHUB_RESERVE)
 

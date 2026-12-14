@@ -21,10 +21,11 @@ from .registry import (  # noqa: F401  (re-exported: the framework's public name
     parse_time, register, sanitize_candidate, valid_repo,
 )
 
-RATE_LIMIT_HINT = ("GitHub API rate limit reached. Sign in with gh auth login or set GITHUB_TOKEN "
-                   "(or GH_TOKEN), then try again")
+RATE_LIMIT_HINT = ("GitHub API rate limit reached. Sign in to GitHub (sign-in, after the user's yes) or set "
+                   "GITHUB_TOKEN (or GH_TOKEN), then try again")
 RESERVE_HINT = ("Only the last requests of GitHub's hourly limit are left; they are kept for checking the one the "
-                "user chooses. Sign in with gh auth login or set GITHUB_TOKEN (or GH_TOKEN) to check more")
+                "user chooses. Sign in to GitHub (sign-in, after the user's yes) or set GITHUB_TOKEN (or GH_TOKEN) to "
+                "check more")
 MIN_MAIN = 5  # fewer merged candidates than this from the main sources: the extra sources are asked
 MAX_QUERIES = 6  # R32: phrases by meaning; the GitHub provider itself keeps to its search limit
 MAX_QUERY_LEN = 200

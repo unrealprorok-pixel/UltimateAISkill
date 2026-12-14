@@ -51,7 +51,7 @@ GITHUB_IN = "in:name,description,topics,readme"
 # searches a minute without a token (3 phrases = 9) and 30 with one (6 phrases = 18).
 GITHUB_PHRASES_ANONYMOUS, GITHUB_PHRASES_TOKEN = 3, 6
 GITHUB_CAPPED_HINT = ("GitHub was searched for the first %d phrases only, to stay within its search limit "
-                      "without a token; sign in with gh auth login or set GITHUB_TOKEN (or GH_TOKEN) to search more")
+                      "without a token; sign in to GitHub (sign-in) or set GITHUB_TOKEN (or GH_TOKEN) to search more")
 MAX_QUERY = 100
 
 

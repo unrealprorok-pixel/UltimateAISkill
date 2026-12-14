@@ -20,8 +20,9 @@ from uaslib.scanner import scan  # noqa: E402
 
 REFERENCES = ("search-guide.md", "verdict-guide.md", "official-sources.md", "python-setup.md", "apps.md")
 REF_DIR = SKILL_DIR / "references"
-SAFE_COMMANDS = ("doctor", "categories", "search", "meta", "reviews", "fetch", "scan", "show", "raise", "list")
-MUTATING = ("install", "uninstall", "pin")
+SAFE_COMMANDS = ("doctor", "categories", "search", "meta", "reviews", "fetch", "scan", "show", "raise", "list",
+                 "sign-in --")  # --wait and --later: looking, and a "no"; signing in itself asks
+MUTATING = ("install", "uninstall", "pin", "clean", "sign-out")
 LAUNCHERS = ("python", "python3", "py -3")
 # flags of other programs that the docs may name: the second-opinion scanners, the flags of a
 # copied install command that the tool reads inside its single target argument (targets.py), and the
@@ -71,7 +72,7 @@ def _parser_options() -> dict:
 
 # ---- the codes the code emits ---------------------------------------------------------------------
 _CODE_PATTERNS = (
-    re.compile(r"\b(?:fail|InstallError|TargetError|CleanError|_warning)\(\s*\"([a-z][a-z0-9_]+)\""),
+    re.compile(r"\b(?:fail|InstallError|TargetError|CleanError|SignInError|_warning)\(\s*\"([a-z][a-z0-9_]+)\""),
     re.compile(r"\"code\":\s*\"([a-z][a-z0-9_]+)\""),
     re.compile(r"self\.code\s*=\s*\"([a-z][a-z0-9_]+)\""),
     re.compile(r"^LOOKUP_WARNING\s*=\s*\"([a-z][a-z0-9_]+)\"", re.M),
@@ -119,6 +120,7 @@ class SkillMdTest(unittest.TestCase):
         tools = _tools(_meta())
         for cmd in MUTATING:
             self.assertNotRegex(tools, rf"uas\.py\"? {cmd}\b")
+        self.assertNotRegex(tools, r"sign-in(?! --\*)")
         for launcher in ("python ", "python3 ", "py -3 "):
             self.assertIn(launcher, tools)
 
@@ -153,7 +155,7 @@ class SkillMdTest(unittest.TestCase):
         self.assertEqual(len(tools), len(want))  # no duplicates
         subs = _parser_options()
         for cmd in SAFE_COMMANDS:
-            self.assertIn(cmd, subs)
+            self.assertIn(cmd.split()[0], subs)
 
     # ---- the docs match the code --------------------------------------------------------------
     def test_every_command_and_flag_in_the_docs_exists(self):
@@ -218,23 +220,37 @@ class SkillMdTest(unittest.TestCase):
         for name, text in _docs().items():
             self.assertNotIn("Never install the GitHub CLI", " ".join(text.split()), name)
 
+    def test_the_sign_in_is_offered_once_and_only_a_yes_starts_it(self):
+        # owner decision 2026-12-13: not on request but as a message that comes up, "please sign in ... yes"
+        body = " ".join(_between(SKILL_MD.read_text("utf-8"), "## GitHub sign-in and sources", "\n## ").split())
+        for words in ("`offer_sign_in`", "question window", "before the first search", "under the first list",
+                      "`uas.py sign-in`", "`uas.py sign-in --later`", "once", "only after their yes",
+                      "Signing in to GitHub"):
+            self.assertIn(words, body, words)
+        start = " ".join(_between(SKILL_MD.read_text("utf-8"), "## Running the scripts", "\n## ").split())
+        self.assertIn("offer the GitHub sign-in before the first search or link", start)  # where a chat begins
+        guide = (REF_DIR / "search-guide.md").read_text("utf-8")
+        part = " ".join(_between(guide, "## Signing in to GitHub", "\n## ").split())
+        for words in ("AskUserQuestion", "«Войдите, пожалуйста, в свой аккаунт GitHub.", "\"Please sign in to your GitHub account.",
+                      "«Да, войти»", "«Не сейчас»", "\"Yes, sign in\"", "\"Not now\"", "`uas.py sign-in --wait`",
+                      "`uas.py sign-out`", "скажите «готово»", "never type it in for them"):
+            self.assertIn(words, part, words)
+        # what it opens is in the message itself, in both languages: a yes to less than that is no yes
+        for message, words in (("RU", ("закрытым", "любая программа", "выйди из GitHub", "60", "5000")),
+                               ("EN", ("private", "every program", "sign me out of GitHub", "60", "5000"))):
+            text = _between(part, "**%s:**" % message, "**")
+            for w in words:
+                self.assertIn(w, text, (message, w))
+
     def test_what_github_cli_changes_is_said_before_it_is_installed(self):
         guide = (REF_DIR / "search-guide.md").read_text("utf-8")
-        part = " ".join(_between(guide, "## When the user wants a GitHub sign-in or GitHub CLI", "\n## ").split())
-        for words in ("private repositories", "`repo`, `read:org` and `gist`", "every program", "read-only",
+        part = " ".join(_between(guide, "## Signing in to GitHub", "\n## ").split())
+        for words in ("`repo`, `read:org` and `gist`", "read-only",
                       "winget install --exact --id GitHub.cli --source winget --scope user", "brew install gh",
-                      "gh auth login --web", "gh auth logout", "`GH_TELEMETRY=false`", "gh skill install",
-                      "only for skills and plugins", "never in the chat",
+                      "gh skill install", "only for skills and plugins", "never in the chat",
                       # Claude Code went straight to the install command and said what it means afterwards
-                      "1. **Tell them, in text, before any command.**", "a sign-in is already in place",
-                      "Never give or start the sign-in before step 1 was said",
-                      # installing it here for the owner, 2026-12-13: plain `gh` was not found (the old PATH), and
-                      # the sign-in refused to start because GITHUB_TOKEN was set
-                      "`github_cli` of `doctor`", "`$env:GITHUB_TOKEN=''; $env:GH_TOKEN=''`",
-                      "`env -u GITHUB_TOKEN -u GH_TOKEN`"):
+                      "First tell them, in text, before any command", "already signed in"):
             self.assertIn(words, part, words)
-        for lang in ("RU: ", "EN: "):
-            self.assertIn(lang, part)
 
     def test_an_item_left_unchecked_by_the_limit_is_a_white_mark_at_once(self):
         # the DeepSeek Harness test: with the limit used up, a whole page came without marks; "not checked yet"

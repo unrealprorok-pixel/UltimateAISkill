@@ -60,9 +60,13 @@ A skill (a folder with `SKILL.md`) works in all five apps. Plugins differ:
 
 A search shows what fits the app you are in and says how many finds it left out because they are for other apps; you can ask to see them.
 
-### Optional: a GitHub token
+### Optional: a GitHub sign-in
 
-Without authentication the GitHub API allows 60 requests per hour, and a search may come back incomplete (the agent will say so). With a GitHub sign-in it is 5000: either GitHub CLI (`gh auth login`) or the environment variable `GITHUB_TOKEN` (or `GH_TOKEN`). In DeepSeek Harness only GitHub CLI works, because that app hides such variables from the commands it runs. The token is used **only** for `api.github.com`. Never paste a token into the chat with the agent. The agent does not install GitHub CLI on its own; ask for it, and it explains what the sign-in gives access to and installs it.
+Without a sign-in the GitHub API allows 60 requests per hour, and a search may come back incomplete. With one it is 5000. So the agent offers it once: say yes, and it opens GitHub's sign-in page and gives you a short code to enter there. "Not now" is fine too; it does not ask again for a month.
+
+The sign-in is done by GitHub's own program, GitHub CLI: the one you have, or GitHub's official build, which the agent downloads into UltimateAISkill's own folder after checking its checksum. Know what it means: GitHub CLI gets access to all your repositories, private ones too, and every program you start can use it. "Sign me out of GitHub" undoes it.
+
+If you prefer the least access, put a read-only [fine-grained token](https://github.com/settings/personal-access-tokens/new) for public repositories into the environment variable `GITHUB_TOKEN` (or `GH_TOKEN`); DeepSeek Harness hides such variables, so there only the sign-in works. The token is used **only** for `api.github.com`. Never paste a token into the chat with the agent.
 
 ## How it works
 

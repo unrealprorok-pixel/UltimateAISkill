@@ -74,24 +74,24 @@ Say in one plain sentence why a command needs permission. A denied command stays
 look for a way around.
 
 - **Claude Code**: the read-only commands are approved in advance in the form of "Running the scripts", until
-  the user's next message; calling the Skill tool again renews that. For `install`, `uninstall`, `pin` and
-  `clean` the app asks. Its "don't ask again" remembers a command only word for word, but the call of this skill
+  the user's next message; calling the Skill tool again renews that. For `install`, `uninstall`, `pin`, `clean`,
+  `sign-in` and `sign-out` the app asks. Its "don't ask again" remembers a command only word for word, but the call of this skill
   for good: when the user complains about many questions, say so.
 - **Codex**: the sandbox has no network and cannot write to UltimateAISkill's own folder (`uas_home`), so ask
   for permission (escalation) at once. When your shell tool takes a `prefix_rule`, suggest
   `[<launcher>, <skill folder>/scripts/uas.py, <command>]` for a read-only command, so the user can allow that
-  kind of command once. Never suggest one for `install`, `uninstall`, `pin` or `clean`, and never a shorter
-  prefix. In Windows PowerShell `codex` and `claude` may be blocked scripts ("running scripts is disabled"):
+  kind of command once. Never suggest one for `install`, `uninstall`, `pin`, `clean`, `sign-in` or `sign-out`, and never
+  a shorter prefix. In Windows PowerShell `codex` and `claude` may be blocked scripts ("running scripts is disabled"):
   write `codex.cmd` and `claude.cmd`; never change the execution policy.
 - **DeepSeek Harness**: the sandbox has network, but writes only inside the project. `doctor`, `categories`,
   `search`, `meta`, `reviews` and `list` work in it as they are. `fetch`, `scan`, `raise`, `pin`, `install`,
   `uninstall` and `clean` write to `uas_home`: when the answer says that file access was denied, run the same
   command once more with the `sandbox_permissions` value that message offers and your sentence in
   `justification`; the app asks the user. On Windows the shell is PowerShell: use `find_python.cmd`. The app
-  hides `GITHUB_TOKEN` and `GH_TOKEN` from commands, so a GitHub sign-in works there only through GitHub CLI
-  (search-guide, "When the user wants a GitHub sign-in or GitHub CLI").
+  hides `GITHUB_TOKEN` and `GH_TOKEN` from commands, so only the sign-in with a code works there (search-guide,
+  "Signing in to GitHub"); `sign-in` itself needs the same permission as `fetch`.
 - **Kilo Code**: it asks before a command that its settings do not allow yet. The user may allow a read-only
-  command for good there; never suggest that for `install`, `uninstall`, `pin` or `clean`. Its window may offer
+  command for good there; never suggest that for `install`, `uninstall`, `pin`, `clean` or `sign-in`. Its window may offer
   to remember a whole program (`sh *`, `python *`): tell the user once not to choose that, it would allow
   everything that program can do.
 - **Antigravity**: it asks before a command as its terminal setting says.

@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.3.2.
+A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.3.3.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -10,7 +10,7 @@ UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code
 - **Python 3.10 or newer.** To check: `python --version`, on Windows also `py -3 --version`. At your first request the agent looks for a Python already on your computer, including the one that comes with Codex, and uses it without asking; it only says which one. If there is none, it explains what Python is and why it is needed, asks once, and after your yes installs it from an official source: winget on Windows, Homebrew on macOS; on a Mac without Homebrew it downloads the python.org installer, checks its signature, and you open it. On Linux it gives you the command to run yourself (it needs your password). You can also install Python yourself from python.org. Without Python the agent can check and install nothing (except official plugins).
 - **An internet connection.**
 - **Optional: a GitHub sign-in.** Without it GitHub allows 60 requests per hour, which is about three pages of search results; after that the lists show ⚪ (not checked) instead of a safety mark, for up to an hour. The last 10 requests are kept for the full check of the one you choose. With a sign-in it is 5000. Two ways:
-  - **GitHub CLI**, GitHub's own program: ask the agent "install GitHub CLI", then run `gh auth login --web` in a terminal. Know what the sign-in means: it gives that program full access to all your GitHub repositories, private ones too, and every program you start can use it, AI agents and installed skills included. `gh auth logout` undoes it.
+  - **A code in the browser.** The agent offers it once: press yes (or answer "yes"), enter the short code on the GitHub page that opens, and press Authorize. The work is done by GitHub's own program, GitHub CLI; if you do not have it, the agent downloads the official build into UltimateAISkill's own folder. Know what the sign-in means: it gives that program access to all your GitHub repositories, private ones too, and every program you start can use it, AI agents and installed skills included. "Sign me out of GitHub" undoes it. One sign-in serves all the apps on the computer.
   - **A token with the least access**: a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for public repositories only, which is read-only, in the environment variable `GITHUB_TOKEN`; then restart the app. This way does not work in DeepSeek Harness: it hides such variables from the commands it runs.
 
   Never paste a token into the chat.

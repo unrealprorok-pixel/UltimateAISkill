@@ -186,7 +186,7 @@ class RunSearchTest(unittest.TestCase):
         res = run(["x"], [Fake("github", error=RateLimited("limit", 403)), Fake("ok", [cand()])])
         self.assertEqual(res.missing_sources, ["github"])
         self.assertEqual([w["code"] for w in res.warnings], ["github_rate_limited"])
-        self.assertIn("gh auth login", res.warnings[0]["message"])
+        self.assertIn("sign-in", res.warnings[0]["message"])
         self.assertTrue(res.candidates)
 
     def test_github_rate_limited_still_returns_list(self):
@@ -213,7 +213,7 @@ class RunSearchTest(unittest.TestCase):
         self.assertIn("not checked by design", by["anthropics/skills"]["reason"])
         self.assertNotIn("explanation", by["a/b"])  # nothing was found, good or bad
         self.assertEqual([w["code"] for w in res.warnings], ["github_limit_reserved"])
-        self.assertIn("gh auth login", res.warnings[0]["message"])
+        self.assertIn("sign-in", res.warnings[0]["message"])
 
     def test_the_search_limit_of_github_does_not_stop_the_quick_checks(self):
         # its 10 searches a minute ran out: the checks have the other limit and go on

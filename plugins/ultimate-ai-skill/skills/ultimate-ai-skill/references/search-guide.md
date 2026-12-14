@@ -230,54 +230,61 @@ A list never takes the last 10 requests of the hour: `search` and a `meta` of se
 `github_limit_reserved`, so that the one the user chooses can still be checked in full (`meta` of one link,
 `fetch` and `scan` may use them). What was not checked then has the mark `unchecked`: show it as ⚪.
 
-Say it before, not after: when `doctor` shows `github_token` `none` and you are about to search with
-more than 3 phrases or a category, tell the user once, in one line, that a GitHub sign-in gives fuller
-results, then search unless they want to sign in first. `github_token` `gh` means the GitHub CLI is
-here: if results still come back capped, it may not be signed in (`gh auth login --web`).
+## Signing in to GitHub
 
-## When the user wants a GitHub sign-in or GitHub CLI
+Offer it once, when `doctor` says `offer_sign_in` `true` and the task needs GitHub. It is `false` when there is a
+sign-in already, and for a month after a "not now": then say nothing, unless the user asks for it. A sign-in is never
+required.
 
-A sign-in is never required, so do not push for it, and never install GitHub CLI by your own choice. When the
-user asks how to sign in, or asks for GitHub CLI, it is their decision (SKILL.md, rule 10). Go in this order:
+**How to ask.** Have you a tool that shows the user a question with buttons (AskUserQuestion in Claude Code,
+`question` in Kilo Code, or the like)? Show the message with it before the first search. Without one, do the task
+first and put the message under the first list or verdict. Say all of it; for another language translate the English.
 
-1. **Tell them, in text, before any command.** Write this to the user now, once; a question is not needed, go on to
-   step 2 in the same turn. When `doctor` shows `github_token` `env`, a sign-in is already in place and the search
-   needs no other: say that too, and install the program all the same if they asked for it.
-   - RU: «GitHub CLI — официальная программа GitHub, сама установка безопасна. Важнее вход: он даёт программе полный
-     доступ ко всем вашим репозиториям на GitHub, в том числе закрытым, и пользоваться им сможет любая программа,
-     запущенная под вашим именем, включая ИИ-агентов и установленные скиллы. Нам вход нужен только для поиска:
-     60 запросов в час превращаются в 5000. Отключить: `gh auth logout`.»
-   - EN: "GitHub CLI is GitHub's official program, and installing it is safe. What matters is the sign-in: it gives
-     the program full access to all your GitHub repositories, private ones too, and every program started under your
-     name can use it, AI agents and installed skills included. We need it only for searching: 60 requests an hour
-     become 5000. To undo it: `gh auth logout`."
-2. **Install** (one command; the app may ask for permission):
-   - Windows: `winget install --exact --id GitHub.cli --source winget --scope user --accept-package-agreements --accept-source-agreements`
-     (`--scope user` needs no administrator).
-   - macOS with Homebrew: `brew install gh`. Without Homebrew, and on Linux: the page `cli.github.com`; the user
-     installs it themselves.
-   - `doctor` then shows `github_token` `gh`: the tool finds the program in its usual folders at once, also when the
-     running app still has the old PATH.
-3. **Sign in.** Never give or start the sign-in before step 1 was said. The user runs `gh auth login --web` in their
-   own terminal window (a new one, so it sees the program). If they ask you to start it, run
-   `gh auth login --hostname github.com --git-protocol https --web` in the background, since it waits for the
-   browser, and show them the one-time code it prints. They enter the code at `github.com/login/device` in their
-   usual browser: GitHub may block the browser built into an app. The sign-in works from the next command on.
-   - Plain `gh` is not found (this app still has the old PATH): start it by the path in `github_cli` of `doctor`.
-   - `gh` says that the GITHUB_TOKEN variable is being used: the search is signed in already. When the user wants
-     the sign-in all the same, clear the variable for that one command, never in the computer's settings: in
-     PowerShell `$env:GITHUB_TOKEN=''; $env:GH_TOKEN=''` before it, elsewhere `env -u GITHUB_TOKEN -u GH_TOKEN`.
-4. **The way with the least access** (say it exists; the user chooses): a fine-grained token for public repositories
-   only, which is read-only, made at `github.com/settings/personal-access-tokens/new` with an end date. The user puts
-   it into the environment variable `GITHUB_TOKEN` themselves, never in the chat, and starts the app again. It does
-   not work in DeepSeek Harness, which hides every variable with KEY, PASSWORD, SECRET or TOKEN in its name from the
-   commands it runs: there `doctor` says `none` even when the variable is set, and GitHub CLI is the way.
+**RU:** «Войдите, пожалуйста, в свой аккаунт GitHub. Тогда поиск и проверки будут полными: 5000 запросов в час вместо
+60. Если согласны, я возьму официальную программу GitHub, открою страницу входа и дам короткий код, это около минуты.
+Важно: вход даст этой программе доступ ко всем вашим репозиториям, в том числе закрытым, и пользоваться им сможет
+любая программа, запущенная под вашим именем. Выйти можно в любой момент: скажите «выйди из GitHub».»
 
-The facts, when they ask more: the sign-in asks for the scopes `repo`, `read:org` and `gist` (so private
-repositories can be read and written by every program that asks `gh`); the token lies in the system's credential
-store; `gh auth logout` removes it from this computer, and github.com → Settings → Applications withdraws it for
-good. GitHub CLI also sends usage statistics, which `GH_TELEMETRY=false` turns off. It does not touch
-UltimateAISkill's install list: `uas.py list` still names exactly what was installed through this skill, and only
-for skills and plugins; a program such as GitHub CLI is in the system's own list of installed apps. GitHub CLI can
-install skills too (`gh skill install`), past our check: never use that for a candidate, and say so if the user asks
-about it.
+**EN:** "Please sign in to your GitHub account. Searches and checks will then be complete: 5000 requests an hour
+instead of 60. If you agree, I will use GitHub's official program, open the sign-in page and give you a short code; it
+takes about a minute. Important: the sign-in gives that program access to all your repositories, private ones too, and
+every program started under your name can use it. You can undo it at any time: say "sign me out of GitHub"."
+
+**Buttons:** «Да, войти» / «Не сейчас»; "Yes, sign in" / "Not now".
+
+**On a no** run `uas.py sign-in --later` and go on with the task at once. When that command fails, go on all the same,
+without asking for permission. Do not ask again in this chat. No GitHub account is a no too.
+
+**On a yes** (also when the user asks for the sign-in themselves; then say the message first, the request is the yes):
+
+1. `uas.py sign-in`. It uses the GitHub CLI of this computer, or downloads GitHub's official build (about 15 MB, its
+   checksum is checked) into UltimateAISkill's own folder; nothing else on the computer changes. It answers with
+   `code` and `url`. `signed_in` `true`: they are already signed in; go on.
+2. At once write to them: the code, large and alone on its line; the address `url` (`page_opened` `true`: the page is
+   already open in their browser); "enter the code and press Authorize"; the code is good for 15 minutes. They enter
+   the code in their own browser; never type it in for them, and never ask for their password.
+3. `uas.py sign-in --wait` (it waits up to 90 seconds). `signed_in` `true`: say so in one line and do the task.
+   `false`: do the task meanwhile and end with «когда введёте код, скажите «готово»» / "say "done" when you have
+   entered the code"; then look again with `sign-in --wait`, and when it is still `false`, offer a new code.
+
+**To undo it:** `uas.py sign-out`, then retell its `message`.
+
+**They want the program GitHub CLI itself.** It is their decision (SKILL.md, rule 10). First tell them, in text, before
+any command, what the message above says about the sign-in; installing the program alone is safe. Then Windows:
+`winget install --exact --id GitHub.cli --source winget --scope user --accept-package-agreements --accept-source-agreements`
+(no administrator); macOS with Homebrew: `brew install gh`; otherwise the page `cli.github.com`, where they install it
+themselves. The sign-in is the same `uas.py sign-in`: it finds the program at once.
+
+**`github_token` `env`:** a token is set in this computer's variables and the search is already signed in. Say so when
+they ask for a sign-in. **The way with the least access**, when they do not want to open their repositories: a
+fine-grained token for public repositories only, which is read-only, made at
+`github.com/settings/personal-access-tokens/new` with an end date. The user puts it into the environment variable
+`GITHUB_TOKEN` themselves, never in the chat, and starts the app again. It does not work in DeepSeek Harness, which
+hides every variable with KEY, PASSWORD, SECRET or TOKEN in its name from the commands it runs.
+
+The facts, when they ask more: the sign-in asks for the scopes `repo`, `read:org` and `gist` (so private repositories
+can be read and written by every program that asks GitHub CLI); the token lies in the system's credential store, not
+with us; one sign-in serves all the apps on this computer. It does not touch UltimateAISkill's install list:
+`uas.py list` still names exactly what was installed through this skill, and only for skills and plugins. GitHub CLI
+can install skills too (`gh skill install`), past our check: never use that for a candidate, and say so if the user
+asks about it.

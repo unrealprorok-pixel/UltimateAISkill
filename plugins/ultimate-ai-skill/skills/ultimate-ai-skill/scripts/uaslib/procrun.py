@@ -23,6 +23,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from .paths import uas_home
+
 OUTPUT_MAX = 1024 * 1024  # of stdout (its start) and stderr (its end) kept for the caller
 
 # cmd.exe runs a .cmd/.bat launcher (an npm shim, say) and reads its arguments again: & | < > ^ ( )
@@ -63,9 +65,11 @@ def _path_folders() -> list:
 
 def _gh_folders() -> list:
     """Where the GitHub CLI is installed on Windows (its own installer; winget without administrator rights) and
-    by Homebrew: a running app keeps the PATH it started with and does not see a program installed since."""
+    by Homebrew: a running app keeps the PATH it started with and does not see a program installed since. Last, our
+    own folder, where ``sign-in`` puts it (``github_login``)."""
+    ours = [uas_home() / "tools" / "gh"] if uas_home().is_absolute() else []
     if os.name != "nt":
-        return [Path("/opt/homebrew/bin"), Path("/usr/local/bin")] if sys.platform == "darwin" else []
+        return ([Path("/opt/homebrew/bin"), Path("/usr/local/bin")] if sys.platform == "darwin" else []) + ours
     own = [(v, ("GitHub CLI",)) for v in ("ProgramFiles", "ProgramW6432")]
     own += [("LOCALAPPDATA", ("Microsoft", "WinGet", "Links")),
             ("LOCALAPPDATA", ("Microsoft", "WinGet", "Packages",
@@ -76,7 +80,7 @@ def _gh_folders() -> list:
         folder = base.joinpath(*parts)
         if base.is_absolute() and folder not in out:
             out.append(folder)
-    return out
+    return out + ours
 
 
 def find_program(name) -> "str | None":

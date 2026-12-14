@@ -35,7 +35,7 @@ from uaslib import search as finder  # noqa: E402
 from uaslib.search import listing  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
-from uaslib import http as uhttp  # noqa: E402
+from uaslib import github_login, http as uhttp  # noqa: E402
 from uaslib.http import GITHUB_RESERVE, HttpError, LimitReserved, RateLimited  # noqa: E402
 from uaslib.ledger import InstallError, Ledger  # noqa: E402
 from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict  # noqa: E402
@@ -91,10 +91,50 @@ def cmd_doctor(args) -> None:
         "second_opinion": {exe: runner.which(exe) for exe in installer.SECOND_OPINION},
         "github_token": uhttp.github_token_source(),  # where one would come from; never the token
         "github_cli": uhttp._gh_program(),  # an app started before its install cannot start plain `gh`
+        "offer_sign_in": github_login.offer(),
     }
     if args.echo is not None:
         info["echo"] = args.echo
     jsonout.emit(info)
+
+
+def cmd_sign_in(args) -> None:
+    """Sign in to GitHub: the one-time code for the user's browser; the GitHub CLI then waits on its own."""
+    if args.later:
+        try:
+            github_login.later()
+        except OSError as e:
+            jsonout.fail("sign_in_failed", "The answer could not be saved: %s" % (e.strerror or type(e).__name__))
+        jsonout.emit({"offer_sign_in": False})
+        return
+    source = uhttp.github_token_source()
+    if args.wait and source == "none" and github_login.wait():
+        source = uhttp.github_token_source()
+    if args.wait or source != "none":
+        jsonout.emit({"signed_in": source != "none", "github_token": source})
+        return
+    try:
+        program = uhttp._gh_program() or github_login.download(uhttp.default_http())
+        code = github_login.start([program])
+    except github_login.SignInError as e:
+        jsonout.fail(e.code, str(e))
+    except HttpError as e:
+        jsonout.fail("network", "GitHub's program could not be downloaded: %s" % e)
+    jsonout.emit({"signed_in": False, "code": code, "url": github_login.URL, "minutes": github_login.CODE_MINUTES,
+                  "page_opened": github_login.open_page(github_login.URL)})
+
+
+def cmd_sign_out(args) -> None:
+    program, before = uhttp._gh_program(), github_login.signed_in()
+    if program and before:
+        try:
+            github_login.sign_out(program)
+        except github_login.SignInError as e:
+            jsonout.fail(e.code, str(e))
+    jsonout.emit({"signed_out": True, "was_signed_in": bool(program and before),
+                  "github_token": uhttp.github_token_source(),
+                  "message": "The token is gone from this computer. To take the access back for good, the user "
+                             "revokes GitHub CLI at %s" % github_login.APPLICATIONS})
 
 
 def _now() -> str:
@@ -427,7 +467,7 @@ def cmd_search(args) -> None:
     if count < min(quick_requested, args.limit):  # only the budget cap is worth a warning
         result.warnings.append({"code": "quick_check_capped", "message": (
             "The quick check was limited to %d candidates to stay within GitHub's request limit; sign in "
-            "with gh auth login or set GITHUB_TOKEN (or GH_TOKEN) to check more" % count)})
+            "to GitHub (sign-in, after the user's yes) or set GITHUB_TOKEN (or GH_TOKEN) to check more" % count)})
     jsonout.emit(listing.answer(result, for_apps))
 
 
@@ -819,6 +859,13 @@ def build_parser() -> argparse.ArgumentParser:
     uninstall = sub.add_parser("uninstall", help="remove a skill or plugin UltimateAISkill installed")
     uninstall.add_argument("name")
     uninstall.set_defaults(func=cmd_uninstall)
+    sign = sub.add_parser("sign-in", help="sign in to GitHub with GitHub's own program, after the user's yes")
+    how = sign.add_mutually_exclusive_group()
+    how.add_argument("--wait", action="store_true", help="wait until the user has finished in the browser")
+    how.add_argument("--later", action="store_true", help="the user said no: no offer for a month")
+    sign.set_defaults(func=cmd_sign_in)
+    out = sub.add_parser("sign-out", help="sign out of GitHub on this computer")
+    out.set_defaults(func=cmd_sign_out)
     clean = sub.add_parser("clean", help="free disk space: remove quarantined downloads and the request cache")
     clean.add_argument("--quarantine", nargs="?", const="all", default=None, metavar="QID",
                        help="every quarantined download, or the one with this id")

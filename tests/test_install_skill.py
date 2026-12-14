@@ -827,6 +827,7 @@ class DetectAppsTest(_Base):
                 clean = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_TOKEN")}
                 with mock.patch.dict(os.environ, dict(clean, **env), clear=True), \
                         mock.patch.object(uhttp, "_gh_program", lambda: gh), \
+                        mock.patch("uaslib.github_login.signed_in", lambda: True), \
                         mock.patch.object(uhttp.subprocess, "run", side_effect=AssertionError("ran")), \
                         mock.patch.object(cli, "_runner", lambda: FakeRunner()):
                     code, out = run_cli_inproc(cli, ["doctor"])
