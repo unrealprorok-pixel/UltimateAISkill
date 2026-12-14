@@ -20,16 +20,17 @@ from tests.helpers import SCRIPTS, FakeHttp, load_cli, run_cli_inproc
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import github_login as login, http as uhttp, procrun  # noqa: E402
 from uaslib.http import HttpError  # noqa: E402
+from uaslib.models import Candidate  # noqa: E402
+from uaslib.search import SearchResult  # noqa: E402
 
 EXE = "gh.exe" if os.name == "nt" else "gh"
-SIGNED_IN = "github.com:\n    git_protocol: https\n    users:\n        someone:\n    user: someone\n"
 # A stand-in for `gh auth login --web`: the code at once, the end of the sign-in a moment later.
 FAKE_GH = """import os, sys, time
 out = os.environ["FAKE_GH_OUT"]
 open(out + ".args", "w").write(repr(sys.argv[1:]) + repr(sorted(k for k in os.environ if "TOKEN" in k)))
 print("! One-time code (12AB-34CD) copied to clipboard", file=sys.stderr, flush=True)
 time.sleep(%s)
-print("Logged in", file=sys.stderr, flush=True)
+print("Logged in as someone", file=sys.stderr, flush=True)
 open(out, "w").write("done")
 """
 
@@ -53,15 +54,26 @@ def tar_of(name, data=b"ELF program"):
 
 class _Base(unittest.TestCase):
     def setUp(self):
-        td = tempfile.TemporaryDirectory()
+        td = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # the started program may still end
         self.addCleanup(td.cleanup)
         self.tmp = Path(td.name)
-        self.home, self.config = self.tmp / "uas", self.tmp / "gh-config"
-        self.config.mkdir()
+        self.home = self.tmp / "uas"
+        self.gh_says, self.calls, real_run = "no token", [], subprocess.run
+
+        def run(argv, **kw):  # GitHub's program, when it is asked for its token
+            if argv[1:] != ["auth", "token"]:
+                return real_run(argv, **kw)
+            self.calls.append((argv, kw))
+            if self.gh_says == "token":
+                return subprocess.CompletedProcess(argv, 0, b"gho_SECRET\n", b"")
+            if isinstance(self.gh_says, Exception):
+                raise self.gh_says
+            return subprocess.CompletedProcess(argv, 1, b"", b"no oauth token found for github.com")
         clean = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_TOKEN")}
-        clean.update(UAS_HOME=str(self.home), GH_CONFIG_DIR=str(self.config), PATH="")
+        clean.update(UAS_HOME=str(self.home), PATH="")
         for patch in (mock.patch.dict(os.environ, clean, clear=True),
                       mock.patch.object(procrun, "_gh_folders", lambda: [self.home / "tools" / "gh"]),
+                      mock.patch.object(subprocess, "run", run),
                       mock.patch.object(login, "open_page", lambda url: self.opened.append(url) or True)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -75,8 +87,8 @@ class _Base(unittest.TestCase):
         exe.chmod(0o755)
         return str(exe)
 
-    def sign(self, text=SIGNED_IN):
-        (self.config / "hosts.yml").write_text(text, encoding="utf-8")
+    def sign(self):
+        self.gh_says = "token"
 
 
 class StateTest(_Base):
@@ -90,33 +102,35 @@ class StateTest(_Base):
         with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "x"}):
             self.assertEqual(uhttp.github_token_source(), "env")
 
-    def test_a_sign_in_without_the_program_gives_no_token(self):
-        self.sign()
-        self.assertEqual(uhttp.github_token_source(), "none")
-
-    def test_only_a_user_of_github_com_counts(self):
+    def test_a_program_that_cannot_be_asked_is_not_a_missing_sign_in(self):
+        # the sandbox of Codex does not let it start: nobody is offered a sign-in that they may have
         self.put_gh()
-        for text in ("", "{}\n", "github.com:\n", "ghe.example.com:\n    user: someone\n", "# github.com:\n    user: x\n",
-                     "github.com:\n    git_protocol: https\nghe.example.com:\n    user: someone\n", "\x00\xff"):
-            with self.subTest(text=text):
-                self.sign(text)
-                self.assertFalse(login.signed_in())
-        for text in (SIGNED_IN, SIGNED_IN.replace("\n", "\r\n"), "github.com:\n    oauth_token: x\n    user: someone\n",
-                     "ghe.example.com:\n    user: other\n" + SIGNED_IN):
-            with self.subTest(text=text):
-                self.sign(text)
-                self.assertTrue(login.signed_in())
+        for trouble in (PermissionError(13, "Access is denied"), subprocess.TimeoutExpired("gh", 5)):
+            self.gh_says = trouble
+            self.assertEqual(uhttp.github_token_source(), "unknown")
+            self.assertIsNone(uhttp._github_token())
+            self.assertFalse(login.offer())
 
-    def test_the_folder_where_github_cli_keeps_its_settings(self):
-        with mock.patch.dict(os.environ, {"GH_CONFIG_DIR": "", "XDG_CONFIG_HOME": str(self.tmp / "xdg")}):
-            self.assertEqual(login.config_dir(), self.tmp / "xdg" / "gh")
-        with mock.patch.dict(os.environ, {"GH_CONFIG_DIR": "", "XDG_CONFIG_HOME": "", "AppData": str(self.tmp / "ad")}):
-            want = self.tmp / "ad" / "GitHub CLI" if os.name == "nt" else Path.home() / ".config" / "gh"
-            self.assertEqual(login.config_dir(), want)
+    def test_the_program_is_asked_about_its_own_sign_in(self):
+        # with a token variable set it would only repeat the variable
+        gh = self.put_gh()
+        self.sign()
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "x", "GH_TOKEN": "y"}):
+            self.assertTrue(login.signed_in())
+        argv, kw = self.calls[0]
+        self.assertEqual(argv, [gh, "auth", "token"])
+        self.assertEqual([k for k in kw["env"] if k.upper() in ("GITHUB_TOKEN", "GH_TOKEN")], [])
+        self.assertIs(kw["shell"], False)
+
+    def test_the_settings_of_github_cli_are_never_read(self):
+        # they hold the account, on some computers the token too: our own scanner calls that reading credentials
+        for f in sorted(SCRIPTS.rglob("*.py")):
+            if "scanner" not in f.parts:
+                self.assertNotIn("hosts" + ".yml", f.read_text("utf-8"), f.name)
 
     def test_the_offer_is_made_until_there_is_a_sign_in_or_a_no(self):
         now = datetime(2026, 12, 13, tzinfo=timezone.utc)
-        self.assertTrue(login.offer(now))
+        self.assertEqual(set(login.offer(now)), {"show_user", "buttons", "how"})
         login.later(now)
         self.assertFalse(login.offer(now + timedelta(days=29)))
         self.assertTrue(login.offer(now + timedelta(days=31)))
@@ -137,15 +151,53 @@ class StateTest(_Base):
             self.put_gh()
             self.assertTrue(login.offer())
 
-    def test_doctor_tells_the_agent_to_offer_and_runs_nothing(self):
-        with mock.patch.object(subprocess, "Popen", side_effect=AssertionError("ran")):
-            code, out = run_cli_inproc(self.cli, ["doctor"])
-            self.assertEqual((code, out["github_token"], out["offer_sign_in"]), (0, "none", True), out)
-            self.put_gh()
-            self.sign()
-            _code, out = run_cli_inproc(self.cli, ["doctor"])
+    def test_doctor_tells_the_agent_to_offer(self):
+        code, out = run_cli_inproc(self.cli, ["doctor"])
+        self.assertEqual((code, out["github_token"], out["offer_sign_in"]), (0, "none", login.offer()), out)
+        self.put_gh()
+        self.sign()
+        _code, out = run_cli_inproc(self.cli, ["doctor"])
         self.assertEqual((out["github_token"], out["offer_sign_in"]), ("gh", False))
-        self.assertNotIn("someone", json.dumps(out))  # the account is nobody's business
+        self.assertNotIn("SECRET", json.dumps(out))
+
+    def test_the_message_says_what_a_yes_means(self):
+        # a yes to less than that is no yes; what the owner asked for: "please sign in to your account, press Yes"
+        offer = login.offer()
+        for lang, words in (("ru", ("Войдите, пожалуйста, в свой аккаунт GitHub", "закрытым", "любая программа",
+                                    "выйди из GitHub", "60", "5000", "официальную программу", "код")),
+                            ("en", ("Please sign in to your GitHub account", "private", "every program",
+                                    "sign me out of GitHub", "60", "5000", "official program", "code"))):
+            for w in words:
+                self.assertIn(w, offer["show_user"][lang], (lang, w))
+        self.assertEqual(offer["buttons"], {"ru": ["Да, войти", "Не сейчас"], "en": ["Yes, sign in", "Not now"]})
+        for w in ("once", "question window", "under", "only after their yes", "sign-in --later"):
+            self.assertIn(w, offer["how"])
+
+
+class SearchOfferTest(_Base):
+    """A trial of 0.3.3 in Codex: `doctor` said that the sign-in should be offered, the agent made its list and
+    said nothing. The list itself carries the message now."""
+
+    def search(self, token=None):
+        http = FakeHttp({})
+        http.github_token = token
+        found = SearchResult([Candidate(name="a", kind="skill", repo="o/a", subpath="", url="https://github.com/o/a")])
+        with mock.patch.object(self.cli.finder, "run_search", lambda *a, **kw: found), \
+                mock.patch.object(self.cli, "_fail_if_no_source_answered", lambda *a: None):
+            code, out = run_cli_inproc(self.cli, ["search", "x", "--app", "codex"], mock.Mock(http=http))
+        self.assertEqual(code, 0, out)
+        return out
+
+    def test_the_list_begins_with_the_message(self):
+        out = self.search()
+        self.assertEqual(list(out)[:3], ["ok", "offer_sign_in", "candidates"])
+        self.assertEqual(out["offer_sign_in"], login.offer())
+
+    def test_no_message_with_a_sign_in_or_after_a_no(self):
+        self.assertNotIn("offer_sign_in", self.search(token="x"))
+        self.assertEqual(self.calls, [])  # a token is there: nothing is asked again
+        login.later()
+        self.assertNotIn("offer_sign_in", self.search())
 
 
 class DownloadTest(_Base):
@@ -249,6 +301,10 @@ class SignInTest(_Base):
         self.assertEqual({k: out[k] for k in ("signed_in", "code", "url", "minutes", "page_opened")},
                          {"signed_in": False, "code": "12AB-34CD", "url": "https://github.com/login/device",
                           "minutes": 15, "page_opened": True})
+        # the trial of 0.3.3 in Claude Code: the agent waited for the browser and never showed the code
+        for lang, words in (("ru", "Готово"), ("en", "Done")):
+            for part in ("12AB-34CD", "https://github.com/login/device", words, "15"):
+                self.assertIn(part, out["show_user"][lang])
         start.assert_called_once_with([gh])
         self.assertEqual(self.opened, ["https://github.com/login/device"])
 
@@ -269,6 +325,12 @@ class SignInTest(_Base):
         self.assertEqual((code, out["error"]["code"]), (1, "network"))
         self.assertEqual(self.opened, [])
 
+    def test_the_words_say_whether_the_page_is_open(self):
+        self.assertIn("уже открыта", login.words("12AB-34CD", True)["ru"])
+        self.assertIn("is open", login.words("12AB-34CD", True)["en"])
+        self.assertIn("Откройте", login.words("12AB-34CD", False)["ru"])
+        self.assertIn("Open ", login.words("12AB-34CD", False)["en"])
+
     def test_already_signed_in(self):
         self.put_gh()
         self.sign()
@@ -286,14 +348,30 @@ class SignInTest(_Base):
                 self.sign()
         with mock.patch.object(login.time, "sleep", nap):
             code, out = run_cli_inproc(self.cli, ["sign-in", "--wait"])
-        self.assertEqual((code, out["signed_in"], len(naps)), (0, True, 3))
-        (self.config / "hosts.yml").unlink()
+        self.assertEqual((code, out["signed_in"], out["github_token"], len(naps)), (0, True, "gh", 3))
+        self.gh_says = "no token"
+        self.assertEqual(self.wait_in_vain(), False)
+        self.assertLess(login.WAIT_SECONDS, 110)  # an app stops a command after two minutes
+
+    def wait_in_vain(self):
         clock = iter(range(0, 10000, 30))
         with mock.patch.object(login.time, "sleep", lambda s: None), \
                 mock.patch.object(login.time, "monotonic", lambda: next(clock)):
             code, out = run_cli_inproc(self.cli, ["sign-in", "--wait"])
-        self.assertEqual((code, out["signed_in"]), (0, False))
-        self.assertLess(login.WAIT_SECONDS, 110)  # an app stops a command after two minutes
+        self.assertEqual(code, 0, out)
+        return out["signed_in"]
+
+    def test_waiting_in_a_sandbox(self):
+        # the program cannot be started there, but what the started one wrote can be read
+        self.put_gh()
+        self.home.mkdir(exist_ok=True)
+        said = self.home / "sign-in.txt"
+        self.gh_says = PermissionError(13, "Access is denied")
+        said.write_text("! One-time code (12AB-34CD) copied to clipboard\n")
+        self.assertFalse(self.wait_in_vain())
+        said.write_text("! One-time code (12AB-34CD) copied to clipboard\n\u2713 Logged in as someone\n", "utf-8")
+        self.assertTrue(self.wait_in_vain())
+        self.assertFalse(said.exists())  # the account is nobody's business
 
     def test_a_no_is_remembered(self):
         code, out = run_cli_inproc(self.cli, ["sign-in", "--later"])
@@ -307,26 +385,30 @@ class SignInTest(_Base):
         self.assertEqual((code, out["signed_out"], out["was_signed_in"]), (0, True, False))
         gh = self.put_gh()
         self.sign()
-        calls = []
+        done, ask = [], subprocess.run
 
         def run(argv, **kw):
-            calls.append((argv, kw))
-            (self.config / "hosts.yml").write_text("{}\n")
+            if argv[1:] == ["auth", "token"]:
+                return ask(argv, **kw)
+            done.append(argv)
+            self.gh_says = "no token"
             return subprocess.CompletedProcess(argv, 0, b"", b"")
-        with mock.patch.object(login.subprocess, "run", run):
+        with mock.patch.object(subprocess, "run", run):
             code, out = run_cli_inproc(self.cli, ["sign-out"])
         self.assertEqual((code, out["signed_out"], out["was_signed_in"], out["github_token"]), (0, True, True, "none"))
-        self.assertEqual(calls[0][0], [gh, "auth", "logout", "--hostname", "github.com"])
+        self.assertEqual(done, [[gh, "auth", "logout", "--hostname", "github.com"]])
         self.assertIn("https://github.com/settings/applications", out["message"])
 
     def test_signing_out_that_fails(self):
         self.put_gh()
-        self.sign()
-        with mock.patch.object(login.subprocess, "run",
-                               lambda argv, **kw: subprocess.CompletedProcess(argv, 1, b"", b"two accounts")):
-            code, out = run_cli_inproc(self.cli, ["sign-out"])
-        self.assertEqual((code, out["error"]["code"]), (1, "sign_out_failed"))
-        self.assertIn("two accounts", out["error"]["message"])
+        ask = subprocess.run
+        for says in ("token", PermissionError(13, "Access is denied")):  # or it cannot even be asked
+            self.gh_says = says
+            with mock.patch.object(subprocess, "run", lambda argv, **kw: ask(argv, **kw) if argv[2] == "token"
+                                   else subprocess.CompletedProcess(argv, 1, b"", b"two accounts")):
+                code, out = run_cli_inproc(self.cli, ["sign-out"])
+            self.assertEqual((code, out["error"]["code"]), (1, "sign_out_failed"))
+            self.assertIn("two accounts", out["error"]["message"])
 
 
 if __name__ == "__main__":

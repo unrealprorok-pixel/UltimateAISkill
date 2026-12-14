@@ -232,45 +232,39 @@ A list never takes the last 10 requests of the hour: `search` and a `meta` of se
 
 ## Signing in to GitHub
 
-Offer it once, when `doctor` says `offer_sign_in` `true` and the task needs GitHub. It is `false` when there is a
-sign-in already, and for a month after a "not now": then say nothing, unless the user asks for it. A sign-in is never
-required.
+When nobody is signed in, `doctor` and every `search` carry the offer, ready to show, in `offer_sign_in`: `show_user`
+(the message, `ru` and `en`) and `buttons`. Offer it once in a chat, when the task needs GitHub. `false`, or nothing in
+a search: there is a sign-in already, or they said "not now" in the last month; then say nothing, unless the user asks
+for it. A sign-in is never required. `github_token` `unknown`: the app's sandbox does not let GitHub CLI answer; the
+first search, which runs outside it, will tell.
 
 **How to ask.** Have you a tool that shows the user a question with buttons (AskUserQuestion in Claude Code,
-`question` in Kilo Code, or the like)? Show the message with it before the first search. Without one, do the task
-first and put the message under the first list or verdict. Say all of it; for another language translate the English.
-
-**RU:** «Войдите, пожалуйста, в свой аккаунт GitHub. Тогда поиск и проверки будут полными: 5000 запросов в час вместо
-60. Если согласны, я возьму официальную программу GitHub, открою страницу входа и дам короткий код, это около минуты.
-Важно: вход даст этой программе доступ ко всем вашим репозиториям, в том числе закрытым, и пользоваться им сможет
-любая программа, запущенная под вашим именем. Выйти можно в любой момент: скажите «выйди из GitHub».»
-
-**EN:** "Please sign in to your GitHub account. Searches and checks will then be complete: 5000 requests an hour
-instead of 60. If you agree, I will use GitHub's official program, open the sign-in page and give you a short code; it
-takes about a minute. Important: the sign-in gives that program access to all your repositories, private ones too, and
-every program started under your name can use it. You can undo it at any time: say "sign me out of GitHub"."
-
-**Buttons:** «Да, войти» / «Не сейчас»; "Yes, sign in" / "Not now".
+`question` in Kilo Code, or the like)? Show the message with its `buttons` before the first search. Without one, do the
+task first and put the message under the first list or verdict, as the last thing in it, with the two answers they can
+give. Show all of it: what a yes means is in it. For another language translate `en`.
 
 **On a no** run `uas.py sign-in --later` and go on with the task at once. When that command fails, go on all the same,
 without asking for permission. Do not ask again in this chat. No GitHub account is a no too.
 
-**On a yes** (also when the user asks for the sign-in themselves; then say the message first, the request is the yes):
+**On a yes.** When the user asks for the sign-in themselves, their request is the yes; first say in one or two
+sentences what it means: GitHub CLI gets access to all their repositories, private ones too, every program started
+under their name can use it, and "sign me out of GitHub" undoes it.
 
 1. `uas.py sign-in`. It uses the GitHub CLI of this computer, or downloads GitHub's official build (about 15 MB, its
-   checksum is checked) into UltimateAISkill's own folder; nothing else on the computer changes. It answers with
-   `code` and `url`. `signed_in` `true`: they are already signed in; go on.
-2. At once write to them: the code, large and alone on its line; the address `url` (`page_opened` `true`: the page is
-   already open in their browser); "enter the code and press Authorize"; the code is good for 15 minutes. They enter
-   the code in their own browser; never type it in for them, and never ask for their password.
-3. `uas.py sign-in --wait` (it waits up to 90 seconds). `signed_in` `true`: say so in one line and do the task.
-   `false`: do the task meanwhile and end with «когда введёте код, скажите «готово»» / "say "done" when you have
-   entered the code"; then look again with `sign-in --wait`, and when it is still `false`, offer a new code.
+   checksum is checked) into UltimateAISkill's own folder; nothing else on the computer changes. `signed_in` `true`:
+   they are already signed in; go on with the task.
+2. **Show them the code before any other command.** They cannot see the answer of the command, and without the code
+   they cannot sign in. Show `show_user` (`ru` or `en`, whole, with the code in it) in the same question window, with
+   the buttons «Готово» / «Новый код» / «Пропустить» ("Done" / "New code" / "Skip"). Without such a window write it
+   as your message, ask them to say «готово» / "done", and end your turn. They enter the code in their own browser;
+   never type it in for them, and never ask for their password.
+3. After their «Готово» run `uas.py sign-in --wait` (it looks for up to 90 seconds). `signed_in` `true`: say so in one
+   line and do the task. `false`: offer a new code (step 1 again) or go on without a sign-in, as they like.
 
 **To undo it:** `uas.py sign-out`, then retell its `message`.
 
 **They want the program GitHub CLI itself.** It is their decision (SKILL.md, rule 10). First tell them, in text, before
-any command, what the message above says about the sign-in; installing the program alone is safe. Then Windows:
+any command, what a sign-in with it means (the sentences above); installing the program alone is safe. Then Windows:
 `winget install --exact --id GitHub.cli --source winget --scope user --accept-package-agreements --accept-source-agreements`
 (no administrator); macOS with Homebrew: `brew install gh`; otherwise the page `cli.github.com`, where they install it
 themselves. The sign-in is the same `uas.py sign-in`: it finds the program at once.

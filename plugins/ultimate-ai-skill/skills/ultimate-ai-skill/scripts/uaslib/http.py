@@ -427,27 +427,39 @@ def _github_token() -> str | None:
         value = os.environ.get(var, "").strip()
         if value:
             return value
+    return ask_gh()[1]
+
+
+def ask_gh() -> "tuple[str, str | None]":
+    """What the GitHub CLI says of its own sign-in: ("gh", the token), ("none", None) when it is not here or has no
+    sign-in, ("unknown", None) when it cannot be asked: the sandbox of Codex does not let it start."""
     gh = _gh_program()
-    if gh:
-        try:
-            # pipes, not procrun's temporary files: the token must never be written to disk
-            proc = subprocess.run([gh, "auth", "token"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, timeout=5, shell=False, check=False)
-            value = proc.stdout.decode("utf-8", errors="replace").strip()
-            if proc.returncode == 0 and value:
-                return value
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return None
+    if gh is None:
+        return "none", None
+    try:
+        # pipes, not procrun's temporary files: the token must never be written to disk
+        proc = subprocess.run([gh, "auth", "token"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, env=gh_environment(), timeout=5, shell=False, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown", None
+    value = proc.stdout.decode("utf-8", errors="replace").strip()
+    return ("gh", value) if proc.returncode == 0 and value else ("none", None)
+
+
+def gh_environment() -> dict:
+    """For the GitHub CLI: without the token variables. With one set it repeats it instead of its own sign-in, and
+    refuses to sign in or out."""
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("GITHUB_TOKEN", "GH_TOKEN")}
+    env.update(GH_TELEMETRY="false", GH_NO_UPDATE_NOTIFIER="1")
+    return env
 
 
 def github_token_source() -> str:
     """Where a GitHub token would come from, never the token: "env" (GITHUB_TOKEN or GH_TOKEN), "gh" (the GitHub CLI
-    is here and signed in) or "none". Nothing is run: a sandbox may not let the program start."""
+    is here and signed in), "none", or "unknown" (the GitHub CLI is here and cannot be asked)."""
     if any(os.environ.get(var, "").strip() for var in ("GITHUB_TOKEN", "GH_TOKEN")):
         return "env"
-    from .github_login import signed_in  # it uses this module
-    return "gh" if _gh_program() and signed_in() else "none"
+    return ask_gh()[0]
 
 
 def _gh_program() -> str | None:

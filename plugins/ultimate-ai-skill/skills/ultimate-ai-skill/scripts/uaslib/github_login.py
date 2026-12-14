@@ -8,7 +8,7 @@ system's credential store: we never see the password, and the token only as ``Ht
 
 The program waits for the browser much longer than a command of an agent may run, so it is started on its own and
 goes on after our command has ended; ``sign-in --wait`` then looks whether it has finished.  Whether somebody is
-signed in is read from its settings file: a sandbox may not let the program itself start.
+signed in we ask the program, and never read its settings file, which holds the account.
 """
 from __future__ import annotations
 
@@ -57,7 +57,26 @@ CODE_MINUTES = 15  # GitHub's one-time code
 CODE_SECONDS = 25  # for the program to give the code
 WAIT_SECONDS = 90  # `sign-in --wait`: the apps stop a command after two minutes
 AGAIN = timedelta(days=30)  # after a "not now"
+# the message and its buttons, ready to show: an agent that had to look them up in a document left them out
+OFFER = {
+    "show_user": {
+        "ru": "Войдите, пожалуйста, в свой аккаунт GitHub. Тогда поиск и проверки будут полными: 5000 запросов в час "
+              "вместо 60. Если согласны, я возьму официальную программу GitHub, открою страницу входа и дам короткий "
+              "код, это около минуты. Важно: вход даст этой программе доступ ко всем вашим репозиториям, в том числе "
+              "закрытым, и пользоваться им сможет любая программа, запущенная под вашим именем. Выйти можно в любой "
+              "момент: скажите «выйди из GitHub».",
+        "en": "Please sign in to your GitHub account. Searches and checks will then be complete: 5000 requests an hour "
+              "instead of 60. If you agree, I will use GitHub's official program, open the sign-in page and give you a "
+              "short code; it takes about a minute. Important: the sign-in gives that program access to all your "
+              "repositories, private ones too, and every program started under your name can use it. You can undo it at "
+              "any time: say \"sign me out of GitHub\"."},
+    "buttons": {"ru": ["Да, войти", "Не сейчас"], "en": ["Yes, sign in", "Not now"]},
+    "how": "Show the user this message, whole, once in this chat: in your app's question window with the buttons, or, "
+           "without such a window, as text under the list or the verdict. Run sign-in only after their yes; on a no "
+           "run sign-in --later.",
+}
 _LOGIN = ("auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web")
+_DONE = "Logged in as "  # its last line, after the token is saved
 _CODE = re.compile(r"\b[0-9A-Z]{4}-[0-9A-Z]{4}\b")
 _ESCAPES = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -69,30 +88,9 @@ class SignInError(Exception):
 
 
 # ---- is somebody signed in --------------------------------------------------------------------------
-def config_dir() -> Path:
-    """Where the GitHub CLI keeps its settings (its own order of places)."""
-    for var, parts in (("GH_CONFIG_DIR", ()), ("XDG_CONFIG_HOME", ("gh",))):
-        if os.environ.get(var):
-            return Path(os.environ[var]).joinpath(*parts)
-    if os.name == "nt" and os.environ.get("AppData"):
-        return Path(os.environ["AppData"]) / "GitHub CLI"
-    return Path.home() / ".config" / "gh"
-
-
 def signed_in() -> bool:
-    """Whether the GitHub CLI has a user for github.com. Only this is taken from its file: no name, no token."""
-    try:
-        with open(config_dir() / "hosts.yml", "rb") as fh:
-            text = fh.read(200_000).decode("utf-8", errors="replace")
-    except OSError:
-        return False
-    ours = False
-    for line in text.splitlines():
-        if line[:1].strip():  # a new host
-            ours = line.strip() == "github.com:"
-        elif ours and re.match(r"\s+user:\s*\S", line):
-            return True
-    return False
+    """Whether the GitHub CLI has a sign-in of its own."""
+    return http.ask_gh()[0] == "gh"
 
 
 def _note() -> Path:
@@ -106,9 +104,9 @@ def later(now: "datetime | None" = None) -> None:
     _note().write_bytes(json.dumps({"later": now.strftime("%Y-%m-%dT%H:%M:%SZ")}).encode("utf-8"))
 
 
-def offer(now: "datetime | None" = None) -> bool:
-    """Whether the agent should offer the sign-in: there is none, it can be done here, and the user has not said
-    "not now" in the last month."""
+def offer(now: "datetime | None" = None) -> "dict | bool":
+    """What the agent shows the user to offer the sign-in; False when there is one already (or it cannot be told),
+    when it cannot be done here, and for a month after a "not now"."""
     if http.github_token_source() != "none" or (http._gh_program() is None and build() is None):
         return False
     now = now or datetime.now(timezone.utc)
@@ -116,8 +114,8 @@ def offer(now: "datetime | None" = None) -> bool:
         said = json.loads(_note().read_text("utf-8"))["later"]
         when = datetime.strptime(said, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except (OSError, ValueError, KeyError, TypeError):
-        return True
-    return not timedelta(0) <= now - when < AGAIN
+        return OFFER
+    return False if timedelta(0) <= now - when < AGAIN else OFFER
 
 
 # ---- the program --------------------------------------------------------------------------------------
@@ -172,13 +170,6 @@ def download(client) -> str:
     return str(path)
 
 
-def _environment() -> dict:
-    """Without the token variables: with one set, the GitHub CLI refuses to sign in or out."""
-    env = {k: v for k, v in os.environ.items() if k.upper() not in ("GITHUB_TOKEN", "GH_TOKEN")}
-    env.update(GH_TELEMETRY="false", GH_NO_UPDATE_NOTIFIER="1")
-    return env
-
-
 def _plain(text: str) -> str:
     text = " ".join(_ESCAPES.sub("", text).split())
     return "".join(c for c in text if c.isprintable())[-300:]
@@ -186,7 +177,7 @@ def _plain(text: str) -> str:
 
 # ---- signing in and out --------------------------------------------------------------------------------
 def _launch(argv: list, log):
-    kw = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": log, "env": _environment(), "shell": False}
+    kw = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": log, "env": http.gh_environment(), "shell": False}
     if os.name != "nt":
         return subprocess.Popen(argv, start_new_session=True, **kw)
     # no window of its own; out of the app's group of processes, which is stopped when the command ends
@@ -197,10 +188,26 @@ def _launch(argv: list, log):
         return subprocess.Popen(argv, creationflags=flags, **kw)
 
 
+def _said() -> Path:
+    return uas_home() / "sign-in.txt"
+
+
+def _finished() -> bool:
+    """Whether the sign-in is done: the program is asked; where it cannot be started, what the one that ``start``
+    started has written."""
+    state = http.ask_gh()[0]
+    if state == "unknown":
+        try:
+            return _DONE in _said().read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            return False
+    return state == "gh"
+
+
 def start(program: list, seconds: float = CODE_SECONDS) -> str:
     """Start the sign-in and return its one-time code; the program itself goes on and waits for the browser. It
     writes into a file: a pipe would end with our command."""
-    path = uas_home() / "sign-in.txt"
+    path = _said()
     try:
         uas_home().mkdir(parents=True, exist_ok=True)
         with open(path, "wb") as log:
@@ -225,13 +232,27 @@ def start(program: list, seconds: float = CODE_SECONDS) -> str:
     raise SignInError("sign_in_failed", "GitHub CLI gave no one-time code%s" % (": " + _plain(said) if said else ""))
 
 
+def words(code: str, page_opened: bool) -> dict:
+    """What the user must see now, in both languages: without the code they cannot sign in."""
+    ru = "Страница GitHub уже открыта в вашем браузере: %s" if page_opened else "Откройте в браузере: %s"
+    en = "The GitHub page is open in your browser: %s" if page_opened else "Open this page in your browser: %s"
+    return {"ru": "Код для входа в GitHub: %s. %s. Введите код, нажмите Authorize, потом вернитесь сюда и выберите "
+                  "«Готово». Код действует %d минут." % (code, ru % URL, CODE_MINUTES),
+            "en": "Your GitHub sign-in code: %s. %s. Enter the code, press Authorize, then come back here and choose "
+                  "\"Done\". The code is good for %d minutes." % (code, en % URL, CODE_MINUTES)}
+
+
 def wait(seconds: float = WAIT_SECONDS) -> bool:
-    """Whether the user has finished in the browser, looked at every second for up to ``seconds``."""
+    """Whether the user has finished in the browser, looked at every two seconds for up to ``seconds``."""
     end = time.monotonic() + seconds
-    while not signed_in():
+    while not _finished():
         if time.monotonic() >= end:
             return False
-        time.sleep(1)
+        time.sleep(2)
+    try:
+        _said().unlink()  # it names the account
+    except OSError:
+        pass
     return True
 
 
@@ -253,7 +274,7 @@ def open_page(url: str) -> bool:
 def sign_out(program: str) -> None:
     try:
         done = subprocess.run([program, "auth", "logout", "--hostname", "github.com"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=_environment(), timeout=30)
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=http.gh_environment(), timeout=30)
         said, failed = (done.stdout or b"") + (done.stderr or b""), done.returncode != 0
     except (OSError, subprocess.SubprocessError) as e:
         said, failed = type(e).__name__.encode(), True

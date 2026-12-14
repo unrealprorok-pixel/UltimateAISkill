@@ -330,7 +330,7 @@ class CleanDocsTest(unittest.TestCase):
         self.assertNotIn("clean", head)
         self.assertRegex(body, r"`clean\b")
         self.assertIn("--dry-run", body)
-        self.assertRegex(body, r"(?s)`install`, `uninstall`, `pin` and `clean`.{0,80}not pre-approved")
+        self.assertRegex(body, r"`install`, `uninstall`, `pin`, `clean`, `sign-in` and `sign-out` change things[^.]{0,60}not pre-approved")
 
     def test_readmes_describe_clean(self):
         for path, _ in readmes(None, None):

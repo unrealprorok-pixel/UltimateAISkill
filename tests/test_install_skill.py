@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -817,9 +818,10 @@ class DetectAppsTest(_Base):
 
     def test_doctor_says_where_a_github_token_would_come_from_never_the_token(self):
         # the 3-PC test: the advice to sign in came after the limit cut a search short; doctor tells the
-        # agent first. Nothing is run for it: the GitHub CLI is only looked up.
+        # agent first. The GitHub CLI is asked for it: being there does not mean being signed in.
         from uaslib import http as uhttp
         cli = load_cli()
+        answers = {("/usr/bin/gh", "auth", "token"): subprocess.CompletedProcess([], 0, b"SECRET-3", b"")}
         cases = (({"GITHUB_TOKEN": "SECRET-1"}, None, "env"), ({"GH_TOKEN": "SECRET-2"}, None, "env"),
                  ({}, "/usr/bin/gh", "gh"), ({}, None, "none"))
         for env, gh, expected in cases:
@@ -827,8 +829,7 @@ class DetectAppsTest(_Base):
                 clean = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_TOKEN")}
                 with mock.patch.dict(os.environ, dict(clean, **env), clear=True), \
                         mock.patch.object(uhttp, "_gh_program", lambda: gh), \
-                        mock.patch("uaslib.github_login.signed_in", lambda: True), \
-                        mock.patch.object(uhttp.subprocess, "run", side_effect=AssertionError("ran")), \
+                        mock.patch.object(uhttp.subprocess, "run", lambda argv, **kw: answers[tuple(argv)]), \
                         mock.patch.object(cli, "_runner", lambda: FakeRunner()):
                     code, out = run_cli_inproc(cli, ["doctor"])
                 self.assertEqual((code, out["github_token"]), (0, expected))

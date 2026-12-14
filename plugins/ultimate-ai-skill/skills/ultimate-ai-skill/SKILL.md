@@ -195,8 +195,8 @@ current folder.
    (null: you know which one you are). Give it to every `search` as `--app <id>`, so that the user is offered
    only what works there. Unless it is `claude`, read [references/apps.md](references/apps.md) once: what fits
    the app and how it asks for permission. Note also `apps.<id>.found` (where you may install), `apps.<id>.cli`
-   (whether plugin commands can run here) and `second_opinion`. **`offer_sign_in` `true`: offer the GitHub sign-in
-   before the first search or link,** as "GitHub sign-in and sources" says.
+   (whether plugin commands can run here) and `second_opinion`. **`offer_sign_in` not `false`: offer the GitHub
+   sign-in before the first search or link,** as "GitHub sign-in and sources" says.
 4. Every command prints JSON. `"ok": false` carries `error.code` and `error.message`; exit code 1 is an error,
    3 a refusal. React to each code as the "Error codes" table in [references/verdict-guide.md](references/verdict-guide.md)
    says. Never retry a failing command in a loop and never work around a refusal.
@@ -245,9 +245,9 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
 - `list`: `entries[]`. `uninstall <name>`: `removed[]`, `manual_commands[]`.
 - `clean [--quarantine [<qid>]] [--older-than <days>] [--cache] [--dry-run]`: frees disk space:
   `removed[]`, `kept[]`, `errors[]`, `bytes_freed`.
-- `sign-in` (GitHub: gives `code`, `url`), `sign-in --wait`, `sign-in --later`, `sign-out`: see "GitHub sign-in".
+- `sign-in` (GitHub: show the user its `show_user`, the code, at once), `sign-in --wait`, `sign-in --later`, `sign-out`.
 
-`install`, `uninstall`, `pin`, `clean`, `sign-in` and `sign-out` change things: the app asks once more.
+`install`, `uninstall`, `pin`, `clean`, `sign-in` and `sign-out` change things and are not pre-approved: the app asks.
 
 ## Scenario A: find something for a task
 
@@ -257,7 +257,8 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
    services) add 1 or 2 Russian phrases among the first three: without a GitHub token only the
    first three phrases reach GitHub. Details: search-guide, "Search phrases".
 2. Run `uas.py search 'excel' 'spreadsheet' 'xlsx' 'csv report' --app <id> --quick-check 5 --limit 30`
-   and show the best 5: one page. On «ещё» / "more" show the next 5, and 5 more on every further «ещё»,
+   and show the best 5: one page. **The answer begins with `offer_sign_in`: show that message with the page**
+   ("GitHub sign-in and sources"). On «ещё» / "more" show the next 5, and 5 more on every further «ещё»,
    with no limit while candidates remain (when they run out, run the same search with `--limit 50`
    and go on after the ones shown). Every item on a page has its mark: before you show the page, run one
    `meta` with the links of all its items that have no `quick_check`. The mark `unchecked` (GitHub's limit
@@ -267,13 +268,11 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
    field (`name`, `keywords`, `repo`, `description`; `readme` or `source` when the source found it
    in text you do not see) the phrases it matched. The tool already lists a name or description hit before a
    keywords or README hit, however popular or official (official ones come first only among equal matches),
-   and at most 3 of one repository before the others.
-   You still judge the fit. Keep the ones whose name and description fit the task; drop the rest
-   with a short reason ("drop: a chart tool, not Excel"). Never invent a candidate or a
-   description the tool did not return: say "no description".
-4. Fewer than 3 useful candidates: add your own web search as
-   [references/search-guide.md](references/search-guide.md) says. Run `meta` on every GitHub link
-   you find there; no candidate is shown without it.
+   and at most 3 of one repository before the others. You still judge the fit. Keep the ones whose name and
+   description fit the task; drop the rest with a short reason ("drop: a chart tool, not Excel"). Never invent a
+   candidate or a description the tool did not return: say "no description".
+4. Fewer than 3 useful candidates: add your own web search as [references/search-guide.md](references/search-guide.md)
+   says. Run `meta` on every GitHub link you find there; no candidate is shown without it.
 5. Drop junk (see search-guide) and keep up to 5 in the tool's order (best match first; among equal
    matches official ones first, then by fit and reputation). Move a candidate up only when its name
    and description fit the task better; being official or popular alone is no reason.
@@ -499,13 +498,14 @@ stands. `not_needed`: an official source. `pin_failed` or `network`: nothing was
 
 ## GitHub sign-in and sources
 
-Without a sign-in GitHub allows 60 requests an hour, so searches and checks are cut short; with one 5000. When
-`doctor` says `offer_sign_in` `true` and the task needs GitHub (a search or a link, not a folder of this computer),
-offer it once, with the message of [references/search-guide.md](references/search-guide.md), "Signing in to GitHub"
-(read it first): in your app's question window before the first search, else as text under the first list. Run
-`uas.py sign-in` only after their yes; on a no `uas.py sign-in --later`, and go on. On the first limit warning give
-the GitHub limit message of the verdict guide once. The tool asks only sources whose robots.txt and terms allow it;
-never work around a switched-off source (no API calls, no scraping): search-guide, "Sources and access policy".
+Without a sign-in GitHub allows 60 requests an hour, so searches and checks are cut short; with one 5000. When it
+is missing, `doctor` and `search` carry the offer in `offer_sign_in` (`false` or not there: say nothing). Show it once
+in a chat, when the task needs GitHub (a search or a link, not a folder of this computer): its `show_user`, whole, with
+its `buttons`, in your app's question window before the first search, else as text under the first list. Run
+`uas.py sign-in` only after their yes, and show them its code (`show_user`) before anything else; on a no
+`uas.py sign-in --later`, and go on. Read first: [references/search-guide.md](references/search-guide.md), "Signing in
+to GitHub". On the first limit warning give the verdict guide's GitHub limit message once. The tool asks only sources
+whose robots.txt and terms allow it; never work around a switched-off one: search-guide.
 
 ## Official sources
 

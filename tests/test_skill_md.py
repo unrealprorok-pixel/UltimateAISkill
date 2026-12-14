@@ -225,22 +225,24 @@ class SkillMdTest(unittest.TestCase):
         body = " ".join(_between(SKILL_MD.read_text("utf-8"), "## GitHub sign-in and sources", "\n## ").split())
         for words in ("`offer_sign_in`", "question window", "before the first search", "under the first list",
                       "`uas.py sign-in`", "`uas.py sign-in --later`", "once", "only after their yes",
-                      "Signing in to GitHub"):
+                      "Signing in to GitHub", "its `show_user`", "its `buttons`"):
             self.assertIn(words, body, words)
+        # a trial in Codex: the answer of `doctor` said so, and the list came without a word about it
+        steps = " ".join(_between(SKILL_MD.read_text("utf-8"), "## Scenario A", "\n## ").split())
+        self.assertIn("`offer_sign_in`", steps)
         start = " ".join(_between(SKILL_MD.read_text("utf-8"), "## Running the scripts", "\n## ").split())
         self.assertIn("offer the GitHub sign-in before the first search or link", start)  # where a chat begins
         guide = (REF_DIR / "search-guide.md").read_text("utf-8")
         part = " ".join(_between(guide, "## Signing in to GitHub", "\n## ").split())
-        for words in ("AskUserQuestion", "«Войдите, пожалуйста, в свой аккаунт GitHub.", "\"Please sign in to your GitHub account.",
-                      "«Да, войти»", "«Не сейчас»", "\"Yes, sign in\"", "\"Not now\"", "`uas.py sign-in --wait`",
-                      "`uas.py sign-out`", "скажите «готово»", "never type it in for them"):
+        for words in ("AskUserQuestion", "`show_user`", "`buttons`", "`uas.py sign-in --wait`",
+                      "`uas.py sign-out`", "never type it in for them", "`show_user`", "«Готово»", "\"Done\""):
             self.assertIn(words, part, words)
-        # what it opens is in the message itself, in both languages: a yes to less than that is no yes
-        for message, words in (("RU", ("закрытым", "любая программа", "выйди из GitHub", "60", "5000")),
-                               ("EN", ("private", "every program", "sign me out of GitHub", "60", "5000"))):
-            text = _between(part, "**%s:**" % message, "**")
-            for w in words:
-                self.assertIn(w, text, (message, w))
+        # the code is shown before anything waits for it (a trial in Claude Code went straight to --wait)
+        self.assertLess(part.index("**Show them the code before any other command.**"), part.index("`uas.py sign-in --wait`"))
+        self.assertIn("end your turn", part)
+        # its words are in one place, the program (tests/test_github_login.py): two copies would drift apart
+        for name, text in _docs().items():
+            self.assertNotIn("Войдите, пожалуйста", text, name)
 
     def test_what_github_cli_changes_is_said_before_it_is_installed(self):
         guide = (REF_DIR / "search-guide.md").read_text("utf-8")

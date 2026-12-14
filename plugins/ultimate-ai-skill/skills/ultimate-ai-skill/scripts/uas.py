@@ -108,10 +108,10 @@ def cmd_sign_in(args) -> None:
         jsonout.emit({"offer_sign_in": False})
         return
     source = uhttp.github_token_source()
-    if args.wait and source == "none" and github_login.wait():
-        source = uhttp.github_token_source()
-    if args.wait or source != "none":
-        jsonout.emit({"signed_in": source != "none", "github_token": source})
+    if source not in ("env", "gh") and args.wait and github_login.wait():
+        source = "gh"
+    if args.wait or source in ("env", "gh"):
+        jsonout.emit({"signed_in": source in ("env", "gh"), "github_token": source})
         return
     try:
         program = uhttp._gh_program() or github_login.download(uhttp.default_http())
@@ -120,12 +120,13 @@ def cmd_sign_in(args) -> None:
         jsonout.fail(e.code, str(e))
     except HttpError as e:
         jsonout.fail("network", "GitHub's program could not be downloaded: %s" % e)
-    jsonout.emit({"signed_in": False, "code": code, "url": github_login.URL, "minutes": github_login.CODE_MINUTES,
-                  "page_opened": github_login.open_page(github_login.URL)})
+    opened = github_login.open_page(github_login.URL)
+    jsonout.emit({"signed_in": False, "show_user": github_login.words(code, opened), "code": code,
+                  "url": github_login.URL, "minutes": github_login.CODE_MINUTES, "page_opened": opened})
 
 
 def cmd_sign_out(args) -> None:
-    program, before = uhttp._gh_program(), github_login.signed_in()
+    program, before = uhttp._gh_program(), uhttp.ask_gh()[0] != "none"  # one that cannot be asked is tried
     if program and before:
         try:
             github_login.sign_out(program)
@@ -468,7 +469,8 @@ def cmd_search(args) -> None:
         result.warnings.append({"code": "quick_check_capped", "message": (
             "The quick check was limited to %d candidates to stay within GitHub's request limit; sign in "
             "to GitHub (sign-in, after the user's yes) or set GITHUB_TOKEN (or GH_TOKEN) to check more" % count)})
-    jsonout.emit(listing.answer(result, for_apps))
+    offer = None if getattr(http, "github_token", None) else github_login.offer()
+    jsonout.emit(listing.answer(result, for_apps, offer or None))
 
 
 def _fetch_local(src: Path, cleaned=None, warnings=()) -> None:
