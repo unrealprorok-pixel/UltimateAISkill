@@ -486,14 +486,14 @@ other folder is no longer used.
 
 Once per session, on the first `github_rate_limited`, `quick_check_capped` or `quick_check_unfinished`:
 
-- RU: «Без токена GitHub даёт 60 запросов в час, поэтому результаты могут быть неполными. Чтобы
-  снять ограничение, войдите через `gh auth login` (сработает сразу) или задайте переменную
-  окружения `GITHUB_TOKEN` (или `GH_TOKEN`) и перезапустите приложение из терминала, где она задана.
-  Токен уходит только на api.github.com. Присылать его в чат не нужно.»
-- EN: "Without a token GitHub allows 60 requests an hour, so the results may be incomplete. To lift
-  the limit, sign in with `gh auth login` (works at once), or set the `GITHUB_TOKEN` (or `GH_TOKEN`)
-  environment variable and restart the app from a terminal that has it. The token goes only to
-  api.github.com. Do not send it in the chat."
+- RU: «Без входа GitHub даёт 60 запросов в час, и они закончились: результаты могут быть неполными, а часть
+  проверок придётся отложить. Лимит обновится в течение часа. Если войти в GitHub, запросов станет 5000 в час:
+  скажите «помоги войти в GitHub», и я объясню, как это сделать и что это меняет.»
+- EN: "Without a sign-in GitHub allows 60 requests an hour, and they are used up: the results may be incomplete,
+  and some checks have to wait. The limit resets within the hour. With a GitHub sign-in it is 5000 an hour: say
+  "help me sign in to GitHub", and I will explain how to do it and what it changes."
+
+When they do: search-guide, "When the user wants a GitHub sign-in or GitHub CLI".
 
 ## Error codes
 
@@ -590,10 +590,10 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | Code | Meaning and what to say |
 |---|---|
 | `github_rate_limited` | GitHub's limit ran out during the search or reviews: results may be partial. GitHub limit message, once. |
-| `quick_check_capped` | Only the first N candidates got a quick check; the rest have no mark. Say "not checked yet"; GitHub limit message, once. |
-| `quick_check_unfinished` | Some of the first shown candidates have no mark: the checks GitHub's limit allows went to hidden candidates ranked above them (below the popularity floor, or red). Say "not checked yet" for those, or run `meta` on each one you show; GitHub limit message, once. |
+| `quick_check_capped` | Only the first N candidates got a quick check. Run `meta` on the others you show; one it cannot check is ⚪ with the reason. GitHub limit message, once. |
+| `quick_check_unfinished` | Some of the first shown candidates have no mark: the checks GitHub's limit allows went to hidden candidates ranked above them (below the popularity floor, or red). Run `meta` on those you show; one it cannot check is ⚪ with the reason. GitHub limit message, once. |
 | `candidates_gone` | A catalog still lists them, but their repositories no longer have them; they are already left out. Say nothing, unless the user asks for one of them by name. |
-| `quick_check_failed` | That candidate has no mark. Run `meta` on it if the user is interested. |
+| `quick_check_failed` | That candidate has no mark. Run `meta` on it before you show it; when that fails too, it is ⚪ with the reason. |
 | `quarantine_autoclean_failed` | (`fetch`) Old downloads in the quarantine could not all be removed: a link, an unreadable install journal or a locked file. The fetch itself went on. Say it once and offer `clean` later. |
 | `source_partial` | A source answered only in part. Mention it with the missing sources line. |
 | `source_failed` | A source (or a curated list) did not answer. Mention it with the missing sources line. |

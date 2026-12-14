@@ -46,6 +46,9 @@ under the list in one line, naming the apps:
 On yes show them in the usual list shape, each with its mark (`meta` first), and say plainly that they will
 not work in this app.
 
+Plugins of DeepSeek Harness are young: most have few installs and stars and sit in `unproven[]`. When the user asks
+for a plugin there and `unproven[]` has items of `kind` `plugin`, say how many there are and offer them first.
+
 A link whose `meta` has a `fits` without your app: say so before the deep check, not after it. The skills inside
 (`inventory.skills`, their folders) may still be what the user needs: let them pick one and check that folder.
 
@@ -84,7 +87,9 @@ look for a way around.
   `search`, `meta`, `reviews` and `list` work in it as they are. `fetch`, `scan`, `raise`, `pin`, `install`,
   `uninstall` and `clean` write to `uas_home`: when the answer says that file access was denied, run the same
   command once more with the `sandbox_permissions` value that message offers and your sentence in
-  `justification`; the app asks the user. On Windows the shell is PowerShell: use `find_python.cmd`.
+  `justification`; the app asks the user. On Windows the shell is PowerShell: use `find_python.cmd`. The app
+  hides `GITHUB_TOKEN` and `GH_TOKEN` from commands, so a GitHub sign-in works there only through GitHub CLI
+  (search-guide, "When the user wants a GitHub sign-in or GitHub CLI").
 - **Kilo Code**: it asks before a command that its settings do not allow yet. The user may allow a read-only
   command for good there; never suggest that for `install`, `uninstall`, `pin` or `clean`. Its window may offer
   to remember a whole program (`sh *`, `python *`): tell the user once not to choose that, it would allow

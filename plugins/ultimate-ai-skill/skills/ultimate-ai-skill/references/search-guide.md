@@ -222,14 +222,54 @@ GitHub searches per phrase, for the first 3 phrases without a token (6 with one)
 9 (15 with a token); each quick check about 4 API requests. On the first `github_rate_limited`,
 `github_queries_capped`, `quick_check_capped` or `quick_check_unfinished`, give the GitHub limit message
 of the verdict guide once per session: results may be incomplete without a token; the tool picks up a
-token by itself from `GITHUB_TOKEN` or `GH_TOKEN`, or from a signed-in GitHub CLI (`gh auth login`);
-after setting a variable, start the app again from a shell that has it; the token is sent only to
+token by itself from `GITHUB_TOKEN` or `GH_TOKEN`, or from a signed-in GitHub CLI; the token is sent only to
 api.github.com. Never ask for the token in the chat; otherwise wait (the limit resets within the
 hour) or go on with what you have.
 
 Say it before, not after: when `doctor` shows `github_token` `none` and you are about to search with
 more than 3 phrases or a category, tell the user once, in one line, that a GitHub sign-in gives fuller
 results, then search unless they want to sign in first. `github_token` `gh` means the GitHub CLI is
-here: if results still come back capped, it may not be signed in (`gh auth login --web`). Never install
-the GitHub CLI for this (SKILL.md, rule 10). The one-time code of a sign-in goes in at `github.com/login/device`
-in the user's usual browser: GitHub may block the browser built into an app.
+here: if results still come back capped, it may not be signed in (`gh auth login --web`).
+
+## When the user wants a GitHub sign-in or GitHub CLI
+
+A sign-in is never required, so do not push for it, and never install GitHub CLI by your own choice. When the
+user asks how to sign in, or asks for GitHub CLI, it is their decision (SKILL.md, rule 10). Go in this order:
+
+1. **Tell them, in text, before any command.** Write this to the user now, once; a question is not needed, go on to
+   step 2 in the same turn. When `doctor` shows `github_token` `env`, a sign-in is already in place and the search
+   needs no other: say that too, and install the program all the same if they asked for it.
+   - RU: «GitHub CLI — официальная программа GitHub, сама установка безопасна. Важнее вход: он даёт программе полный
+     доступ ко всем вашим репозиториям на GitHub, в том числе закрытым, и пользоваться им сможет любая программа,
+     запущенная под вашим именем, включая ИИ-агентов и установленные скиллы. Нам вход нужен только для поиска:
+     60 запросов в час превращаются в 5000. Отключить: `gh auth logout`.»
+   - EN: "GitHub CLI is GitHub's official program, and installing it is safe. What matters is the sign-in: it gives
+     the program full access to all your GitHub repositories, private ones too, and every program started under your
+     name can use it, AI agents and installed skills included. We need it only for searching: 60 requests an hour
+     become 5000. To undo it: `gh auth logout`."
+2. **Install** (one command; the app may ask for permission):
+   - Windows: `winget install --exact --id GitHub.cli --source winget --scope user --accept-package-agreements --accept-source-agreements`
+     (`--scope user` needs no administrator).
+   - macOS with Homebrew: `brew install gh`. Without Homebrew, and on Linux: the page `cli.github.com`; the user
+     installs it themselves.
+   - `doctor` then shows `github_token` `gh`: the tool finds the program in its usual folders at once, also when the
+     running app still has the old PATH.
+3. **Sign in.** Never give or start the sign-in before step 1 was said. The user runs `gh auth login --web` in their
+   own terminal window (a new one, so it sees the program). If they ask you to start it, run
+   `gh auth login --hostname github.com --git-protocol https --web` in the background, since it waits for the
+   browser, and show them the one-time code it prints. They enter the code at `github.com/login/device` in their
+   usual browser: GitHub may block the browser built into an app. The sign-in works from the next command on.
+4. **The way with the least access** (say it exists; the user chooses): a fine-grained token for public repositories
+   only, which is read-only, made at `github.com/settings/personal-access-tokens/new` with an end date. The user puts
+   it into the environment variable `GITHUB_TOKEN` themselves, never in the chat, and starts the app again. It does
+   not work in DeepSeek Harness, which hides every variable with KEY, PASSWORD, SECRET or TOKEN in its name from the
+   commands it runs: there `doctor` says `none` even when the variable is set, and GitHub CLI is the way.
+
+The facts, when they ask more: the sign-in asks for the scopes `repo`, `read:org` and `gist` (so private
+repositories can be read and written by every program that asks `gh`); the token lies in the system's credential
+store; `gh auth logout` removes it from this computer, and github.com → Settings → Applications withdraws it for
+good. GitHub CLI also sends usage statistics, which `GH_TELEMETRY=false` turns off. It does not touch
+UltimateAISkill's install list: `uas.py list` still names exactly what was installed through this skill, and only
+for skills and plugins; a program such as GitHub CLI is in the system's own list of installed apps. GitHub CLI can
+install skills too (`gh skill install`), past our check: never use that for a candidate, and say so if the user asks
+about it.

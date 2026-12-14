@@ -62,7 +62,7 @@ A search shows what fits the app you are in and says how many finds it left out 
 
 ### Optional: a GitHub token
 
-Without authentication the GitHub API allows 60 requests per hour, and a search may come back incomplete (the agent will say so). The limit is higher after `gh auth login` or with the environment variable `GITHUB_TOKEN` (or `GH_TOKEN`). The token is used **only** for `api.github.com`. Never paste a token into the chat with the agent.
+Without authentication the GitHub API allows 60 requests per hour, and a search may come back incomplete (the agent will say so). With a GitHub sign-in it is 5000: either GitHub CLI (`gh auth login`) or the environment variable `GITHUB_TOKEN` (or `GH_TOKEN`). In DeepSeek Harness only GitHub CLI works, because that app hides such variables from the commands it runs. The token is used **only** for `api.github.com`. Never paste a token into the chat with the agent. The agent does not install GitHub CLI on its own; ask for it, and it explains what the sign-in gives access to and installs it.
 
 ## How it works
 
