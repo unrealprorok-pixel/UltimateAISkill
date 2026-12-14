@@ -35,7 +35,7 @@ from .github import LINK_MODE, RAW, TreeTruncated
 from .http import HttpError, RateLimited
 from .install_checks import MAX_SKILLS_NAMED, harness_package, one_skill_plugin
 from .models import Finding, Severity
-from .official import is_official_repo, load_official, official_marketplace_repo
+from .official import OFFICIAL_REASON, is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
 from .scanner import (SIZE_REASONS, instruct, instruction_findings, manifests, name_findings, rejected_finding,
                       typosquat)
@@ -905,7 +905,7 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         if settle_proven and ref.ref is None and ref.subpath and "/" not in ref.subpath:
             out["target"].update(_official_folder(gh, ref, sha, info.default_branch, lst))
         out.update(official=True, mark="official", proven=True,
-                   reason="Official source %s: not checked by design" % info.full_name)
+                   reason=OFFICIAL_REASON % info.full_name)
         return out
     if sha is None:  # resolved once, without reading the repository again
         sha = gh.resolve_ref(ref.owner, ref.repo, ref.ref, default_branch=info.default_branch)

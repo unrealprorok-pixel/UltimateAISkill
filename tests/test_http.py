@@ -15,7 +15,7 @@ from tests.helpers import SCRIPTS, FakeHttp
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import http as uhttp, procrun  # noqa: E402
-from uaslib.http import Http, HttpError, RateLimited  # noqa: E402
+from uaslib.http import Http, HttpError, LimitReserved, RateLimited  # noqa: E402
 
 GH_FOLDERS = procrun._gh_folders  # the real one: the tests of the GitHub CLI replace it
 
@@ -50,6 +50,10 @@ class _Handler(BaseHTTPRequestHandler):
             body = b"x" * 1000
         elif self.path == "/remaining":
             headers = {"X-RateLimit-Remaining": "42"}
+        elif self.path.startswith("/left/"):
+            headers = {"X-RateLimit-Remaining": self.path.split("/")[2]}
+        elif self.path.startswith("/search/"):
+            headers = {"X-RateLimit-Remaining": "3"}
         elif self.path == "/redir":
             status, headers = 302, {"Location": "/counter"}
         self.send_response(status)
@@ -224,6 +228,37 @@ class HttpTest(unittest.TestCase):
         h = self.make(github_host="127.0.0.1")
         h.get_text(self.url("/remaining"))
         self.assertEqual(h.github_remaining, 42)
+
+    def test_the_search_limit_is_another_one(self):
+        # GitHub counts searches apart (10 a minute): what is left of them says nothing about the other requests
+        h = self.make(github_host="127.0.0.1")
+        h.get_text(self.url("/left/42"))
+        h.get_text(self.url("/search/repositories?q=x"))
+        self.assertEqual(h.github_remaining, 42)
+
+    def test_the_last_requests_are_kept_when_a_reserve_is_asked(self):
+        # the DeepSeek Harness test: the lists used the hour's limit up, and the chosen skill could not be checked
+        h = self.make(github_host="127.0.0.1")
+        h.github_floor = 10
+        h.get_text(self.url("/left/11"))
+        h.get_text(self.url("/left/10"))
+        with self.assertRaises(LimitReserved) as cm:
+            h.get_text(self.url("/counter"))
+        self.assertIsInstance(cm.exception, RateLimited)  # whoever stops at the limit stops here too
+        self.assertNotIn("/counter", self.server.hits)
+        self.assertEqual(h.get_text(self.url("/left/11")), "ok")  # what is in the cache costs nothing
+        h.get_text(self.url("/search/repositories?q=x"))  # and the searches have their own limit
+        h.github_floor = 0
+        self.assertEqual(h.get_text(self.url("/counter")), "1")  # the chosen one: no reserve
+
+    def test_no_reserve_by_default_and_none_for_other_hosts(self):
+        h = self.make(github_host="127.0.0.1")
+        h.get_text(self.url("/left/1"))
+        self.assertEqual(h.get_text(self.url("/counter")), "1")
+        other = self.make()
+        other.github_floor = 10
+        other.github_remaining = 0
+        self.assertEqual(other.get_text(self.url("/json")), '{"a": 1}')
 
     def test_non_github_host_does_not_affect_rate_limit_state(self):
         with self.assertRaises(HttpError) as cm:

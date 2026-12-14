@@ -211,7 +211,7 @@ current folder.
 
 Commands (arguments from outside checked as rule 8 says, in single quotes):
 
-- `doctor`: Python version, `uas_home`, `running_in`, `apps`, `second_opinion`, `github_token`.
+- `doctor`: Python version, `uas_home`, `running_in`, `apps`, `second_opinion`, `github_token`, `github_cli`.
 - `categories` / `categories '<number, id or name>'`: the 18 groups, or one group's subcategories.
 - `search '<phrase>' ['<phrase 2>' ...] --app <id> [--quick-check N] [--limit N] [--hide-red]`: catalogs and
   GitHub; up to 6 phrases are used. Gives `candidates[]` (each with `kind`, `description`, `matched` and, when
@@ -253,9 +253,9 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
    and show the best 5: one page. On «ещё» / "more" show the next 5, and 5 more on every further «ещё»,
    with no limit while candidates remain (when they run out, run the same search with `--limit 50`
    and go on after the ones shown). Every item on a page has its mark: before you show the page, run one
-   `meta` with the links of all its items that have no `quick_check`; when `warnings[]` has
-   `github_rate_limited`, do not run it: they are ⚪. One whose `error.code` is `not_found` is gone from its
-   repository: leave it out and take the next one.
+   `meta` with the links of all its items that have no `quick_check`. The mark `unchecked` (GitHub's limit
+   stopped the checks) is ⚪ with its reason, at once: `meta` on it only after a GitHub sign-in or an hour
+   later. One whose `error.code` is `not_found` is gone from its repository: leave it out and take the next.
 3. Re-rank by meaning. Each candidate has `description` (or `about.description`) and `matched`: under each
    field (`name`, `keywords`, `repo`, `description`; `readme` or `source` when the source found it
    in text you do not see) the phrases it matched. The tool already lists a name or description hit before a

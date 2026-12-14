@@ -12,9 +12,9 @@ from datetime import datetime, timedelta, timezone
 
 from .. import about, apps, popularity
 from ..explain import MAX_WHY, WARNINGS, clean_categories, plain, warning
-from ..http import HttpError, RateLimited
+from ..http import HttpError, LimitReserved, RateLimited
 from ..models import Candidate, RepoRef
-from ..official import is_official_repo, load_official
+from ..official import OFFICIAL_REASON, is_official_repo, load_official
 from . import matching
 from .registry import (  # noqa: F401  (re-exported: the framework's public names)
     MAX_MATCHED, NAME_LIMIT, Provider, SourceSpec, build_providers, clean_text, count_or_none, load_sources,
@@ -23,6 +23,8 @@ from .registry import (  # noqa: F401  (re-exported: the framework's public name
 
 RATE_LIMIT_HINT = ("GitHub API rate limit reached. Sign in with gh auth login or set GITHUB_TOKEN "
                    "(or GH_TOKEN), then try again")
+RESERVE_HINT = ("Only the last requests of GitHub's hourly limit are left; they are kept for checking the one the "
+                "user chooses. Sign in with gh auth login or set GITHUB_TOKEN (or GH_TOKEN) to check more")
 MIN_MAIN = 5  # fewer merged candidates than this from the main sources: the extra sources are asked
 MAX_QUERIES = 6  # R32: phrases by meaning; the GitHub provider itself keeps to its search limit
 MAX_QUERY_LEN = 200
@@ -30,6 +32,7 @@ MAX_PER_PROVIDER = 200
 RECENT_DAYS, STALE_DAYS = 180, 365
 PARTIAL_CODES = ("github_rate_limited", "source_partial", "source_budget_exhausted", "github_queries_capped")
 MARKS = ("official", "green", "yellow", "red")
+UNCHECKED = "unchecked"  # the mark of a candidate that GitHub's limit left without a check: never from a check
 MAX_OTHER_APP = 10  # candidates for other apps that are listed in ``other_app`` (all of them are counted)
 MAX_GONE_NAMED = 10
 MAX_UNPROVEN = 20  # R50: hidden candidates that are listed in ``unproven`` (all of them are counted)
@@ -423,7 +426,10 @@ def _check_one(c, fn, warnings, gone: set | None = None) -> bool:
     collects the ids of candidates that are no longer in their repository."""
     try:
         result = fn(c)
-    except RateLimited:  # no more requests: the rest keep quick_check None
+    except LimitReserved:  # a few are left, for the one the user chooses
+        warnings.append(_warning("github_limit_reserved", RESERVE_HINT))
+        return False
+    except RateLimited:  # no more requests
         if not any(w["code"] == "github_rate_limited" for w in warnings):
             warnings.append(_warning("github_rate_limited", RATE_LIMIT_HINT))
         return False
@@ -534,7 +540,10 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
     move one there too: what its files are beats what the sources say.
 
     A candidate that the quick check did not find in its repository (a catalog still lists it) is left out of every
-    list and named in the warning ``candidates_gone``."""
+    list and named in the warning ``candidates_gone``.
+
+    When GitHub's limit stopped the checks, every candidate listed still has a mark: ``official``, or ``unchecked``
+    (the tool's only way to say "not looked at": never a good or a bad sign)."""
     warnings = warnings if warnings is not None else []
     ranked = rank(merged, now, for_apps)
     for c in ranked:
@@ -570,6 +579,11 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
         hidden = len(ranked) - len(kept) + len(unproven) - len(kept_unproven)
         ranked, unproven = kept, kept_unproven
     shown_list = ranked[:limit]
+    if stopped:  # nothing more can be checked now: every one shown says so itself, an official one what it is
+        for c in shown_list:
+            if c.quick_check is None and id(c) not in tried:
+                c.quick_check = ({"mark": "official", "reason": OFFICIAL_REASON % c.repo} if c.official else
+                                 {"mark": UNCHECKED, "reason": "GitHub's request limit stopped the quick checks"})
     if tried is not None and not stopped:  # a rate limit has its own warning
         left = [c for c in shown_list[:quick_check] if id(c) not in tried]
         if left:

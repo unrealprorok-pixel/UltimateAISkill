@@ -15,6 +15,7 @@ commands and versions as they are.
 | `red` | 🔴 | Не устанавливать | Do not install |
 | (no Python, or the check could not run) | ⚪ | Не могу проверить | Cannot check |
 | `meta` failed for a list item | ⚪ | Не удалось проверить | Could not be checked |
+| `unchecked` | ⚪ | Не проверен: лимит запросов GitHub | Not checked: GitHub's request limit |
 
 In a list the mark comes from the quick check and is preliminary; in a verdict it comes from `scan`
 (with any `raise` applied). Never show 🟢 for something only quick-checked without saying it is
@@ -34,6 +35,7 @@ with no limit while candidates remain (when they run out, run the same search wi
 after the ones shown). A numbered list, numbers running on across pages; never a table and never grouped
 by topic. Among equal matches official ones first, then by reputation. Every item has its mark: before you
 show the page run one `meta` with the links of all items without `quick_check` (up to 5); if it fails for one, ⚪ with the reason.
+The mark `unchecked` is ⚪ at once, without `meta`: GitHub's limit stopped the checks, and nothing is known, good or bad.
 For each candidate:
 
 1. One line: the number, the name, the author or reputation, and the mark.
@@ -156,7 +158,7 @@ Lines to add under a list when they apply (each at most once):
 - Marks are preliminary. RU: «Отметки — быстрая оценка по списку файлов, не вердикт; выбранный
   проверю полностью.» EN: "The marks are a quick look at the file list, not a verdict; I will check
   the one you choose in full."
-- Some are ⚪ (`meta` failed). RU: «⚪ — не удалось проверить (лимит запросов GitHub или сеть);
+- Some are ⚪ (`unchecked`, or `meta` failed). RU: «⚪ — не удалось проверить (лимит запросов GitHub или сеть);
   выбранный всё равно проверю полностью.» EN: "⚪ — could not be checked (GitHub request limit or
   network); I will still check the one you choose in full."
 - More remain. RU: «Показать ещё 5?» EN: "Show 5 more?"
@@ -484,7 +486,8 @@ other folder is no longer used.
 
 ## GitHub limit message
 
-Once per session, on the first `github_rate_limited`, `quick_check_capped` or `quick_check_unfinished`:
+Once per session, on the first `github_rate_limited`, `github_limit_reserved`, `quick_check_capped` or
+`quick_check_unfinished`:
 
 - RU: «Без входа GitHub даёт 60 запросов в час, и они закончились: результаты могут быть неполными, а часть
   проверок придётся отложить. Лимит обновится в течение часа. Если войти в GitHub, запросов станет 5000 в час:
@@ -492,6 +495,9 @@ Once per session, on the first `github_rate_limited`, `quick_check_capped` or `q
 - EN: "Without a sign-in GitHub allows 60 requests an hour, and they are used up: the results may be incomplete,
   and some checks have to wait. The limit resets within the hour. With a GitHub sign-in it is 5000 an hour: say
   "help me sign in to GitHub", and I will explain how to do it and what it changes."
+
+For `github_limit_reserved` say «почти закончились» / "almost used up", and add: RU «Последние запросы я оставил
+на полную проверку того, что вы выберете.» EN "I kept the last ones for the full check of the one you choose."
 
 When they do: search-guide, "When the user wants a GitHub sign-in or GitHub CLI".
 
@@ -522,6 +528,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 |---|---|
 | `network` | A request failed. Try once more later; otherwise say the check could not be done (⚪). Never treat it as passed. In a sandbox without network, ask the user to allow network access. |
 | `github_rate_limited` | GitHub's limit is used up. Give the GitHub limit message (once), then wait or go on with what you have. |
+| `github_limit_reserved` | (`meta` of several links) Only the last requests are left, kept for the one the user chooses. Show these items as ⚪ with that reason, do not ask for them one by one, and give the GitHub limit message (once). The chosen one is checked as usual. |
 | `no_source_answered` | `search` reached no source at all, so it does not know whether anything exists: never say "nothing found". `cause` says why: `tls` (this Python cannot check certificates: run the same search with another launcher the finder prints as `FOUND`; never turn the check off), `network` (no network: in a sandbox without network, run the same command again with network access, otherwise ask the user to check the connection), `other` (the sources answered with errors: try once more later). |
 
 **Quarantine, scan and pinning**
@@ -589,7 +596,8 @@ user's language. Never retry a command in a loop, never work around a refusal by
 
 | Code | Meaning and what to say |
 |---|---|
-| `github_rate_limited` | GitHub's limit ran out during the search or reviews: results may be partial. GitHub limit message, once. |
+| `github_rate_limited` | GitHub's limit ran out during the search or reviews: results may be partial. With `source` it was the limit of GitHub's own search (10 a minute); the quick checks have another one, so trust the marks. GitHub limit message, once. |
+| `github_limit_reserved` | The quick checks stopped before the last requests of GitHub's limit, which are kept for the one the user chooses. Those not checked have the mark `unchecked`: show them as ⚪. GitHub limit message, once. |
 | `quick_check_capped` | Only the first N candidates got a quick check. Run `meta` on the others you show; one it cannot check is ⚪ with the reason. GitHub limit message, once. |
 | `quick_check_unfinished` | Some of the first shown candidates have no mark: the checks GitHub's limit allows went to hidden candidates ranked above them (below the popularity floor, or red). Run `meta` on those you show; one it cannot check is ⚪ with the reason. GitHub limit message, once. |
 | `candidates_gone` | A catalog still lists them, but their repositories no longer have them; they are already left out. Say nothing, unless the user asks for one of them by name. |

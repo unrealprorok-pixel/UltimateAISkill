@@ -25,6 +25,7 @@ from .procrun import find_program, is_batch
 GITHUB_API_HOST = "api.github.com"
 BUILTIN_MIN_INTERVAL = {"habr.com": 10.0}
 BACKOFF_SECONDS = 60  # after HTTP 403 or 429 without a Retry-After
+GITHUB_RESERVE = 10  # requests that lists leave of the hour's limit: two full checks of what the user chooses
 CACHE_META_MAX_BYTES = 64 * 1024  # a cache meta file: the address, a stamp, a size and a digest
 
 
@@ -55,6 +56,10 @@ class RateLimited(HttpError):
                  reset_at: int | None = None):
         super().__init__(message, status, url)
         self.reset_at = reset_at
+
+
+class LimitReserved(RateLimited):
+    """Not asked: only the requests kept for the chosen skill are left (``Http.github_floor``)."""
 
 
 def _retry_after_seconds(value, now: float) -> float:
@@ -213,7 +218,8 @@ class Http:
         self.min_interval = dict(min_interval)
         self.timeout = timeout
         self.ttl = ttl
-        self.github_remaining: int | None = None
+        self.github_remaining: int | None = None  # of the hour's limit; the searches have their own
+        self.github_floor = 0  # with a reserve (GITHUB_RESERVE): ask nothing more when only that many are left
         self._monotonic = monotonic
         self._sleep = sleep
         self._now = now
@@ -298,8 +304,12 @@ class Http:
                     self._sleep(wait)
         self._last[host] = self._monotonic()
 
-    def _note_headers(self, host: str, headers) -> None:
-        if host != self.github_host:
+    def _counted(self, url: str, host: str) -> bool:
+        """Whether GitHub takes this request from the hour's limit (a search has another one, 10 a minute)."""
+        return host == self.github_host and not urllib.parse.urlsplit(url).path.startswith("/search/")
+
+    def _note_headers(self, url: str, host: str, headers) -> None:
+        if not self._counted(url, host):
             return
         remaining = _int_or_none(headers.get("X-RateLimit-Remaining"))
         if remaining is not None:
@@ -317,6 +327,9 @@ class Http:
             if cached is not None:
                 return cached
         host = _host(url)
+        if (self.github_floor and self.github_remaining is not None
+                and self.github_remaining <= self.github_floor and self._counted(url, host)):
+            raise LimitReserved("the last requests of the limit are kept", None, url)
         blocked = self._blocked.get(host)
         if blocked is not None:
             if self._monotonic() < blocked[0]:
@@ -345,14 +358,14 @@ class Http:
         try:
             opener = self._opener if follow_redirects else self._opener_no_redirect
             with opener.open(request, timeout=self.timeout) as resp:
-                self._note_headers(host, resp.headers)
+                self._note_headers(url, host, resp.headers)
                 length = _int_or_none(resp.headers.get("Content-Length"))
                 if length is not None and length > max_bytes:
                     raise TooLarge("response too large", resp.status, url)
                 return resp.read(max_bytes + 1)
         except urllib.error.HTTPError as e:
             e.close()
-            self._note_headers(host, e.headers)
+            self._note_headers(url, host, e.headers)
             remaining = _int_or_none(e.headers.get("X-RateLimit-Remaining"))
             if host == self.github_host and e.code in (403, 429) and remaining == 0:
                 raise RateLimited("rate limit exceeded", e.code, url,

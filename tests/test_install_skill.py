@@ -831,6 +831,8 @@ class DetectAppsTest(_Base):
                         mock.patch.object(cli, "_runner", lambda: FakeRunner()):
                     code, out = run_cli_inproc(cli, ["doctor"])
                 self.assertEqual((code, out["github_token"]), (0, expected))
+                # its path: an app started before the install has the old PATH and cannot start plain `gh`
+                self.assertEqual(out["github_cli"], gh)
                 self.assertNotIn("SECRET", json.dumps(out))
 
 

@@ -16,7 +16,7 @@ from tests.helpers import (
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import http as uhttp  # noqa: E402
 from uaslib.github import GitHub  # noqa: E402
-from uaslib.http import HttpError, RateLimited  # noqa: E402
+from uaslib.http import HttpError, LimitReserved, RateLimited  # noqa: E402
 from uaslib.meta import TargetError  # noqa: E402
 from uaslib.models import Candidate  # noqa: E402
 from uaslib.official import OfficialList  # noqa: E402
@@ -195,9 +195,37 @@ class RunSearchTest(unittest.TestCase):
         provs = [Fake("skills_sh", [cand("a/b", installs=9), cand("c/d", installs=3)])]
         res = run(["excel"], provs, quick_check=5, quick_check_fn=raising_rate_limited)
         self.assertTrue(res.candidates)
-        self.assertTrue(all(c.quick_check is None for c in res.candidates))
+        self.assertEqual({c.quick_check["mark"] for c in res.candidates}, {"unchecked"})
         self.assertEqual(res.warnings[0]["code"], "github_rate_limited")
         self.assertEqual(len(res.warnings), 1)
+
+    def test_every_candidate_has_a_mark_when_the_limit_stops_the_checks(self):
+        # the DeepSeek Harness test: a page came without marks, and the official sources in it too
+        def fn(c):
+            raise LimitReserved("kept", None)
+        provs = [Fake("p", [cand("a/b", installs=9), cand("anthropics/skills", "skills/xlsx", installs=5),
+                            cand("c/d", installs=3)])]
+        res = run(["x"], provs, quick_check=1, quick_check_fn=fn)
+        by = {c.repo: c.quick_check for c in res.candidates}
+        self.assertEqual({k: v["mark"] for k, v in by.items()},
+                         {"a/b": "unchecked", "anthropics/skills": "official", "c/d": "unchecked"})
+        self.assertIn("limit", by["a/b"]["reason"])
+        self.assertIn("not checked by design", by["anthropics/skills"]["reason"])
+        self.assertNotIn("explanation", by["a/b"])  # nothing was found, good or bad
+        self.assertEqual([w["code"] for w in res.warnings], ["github_limit_reserved"])
+        self.assertIn("gh auth login", res.warnings[0]["message"])
+
+    def test_the_search_limit_of_github_does_not_stop_the_quick_checks(self):
+        # its 10 searches a minute ran out: the checks have the other limit and go on
+        res = run(["x"], [Fake("github", error=RateLimited("limit", 403)), Fake("ok", [cand("a/b"), cand("c/d")])],
+                  quick_check=2, quick_check_fn=lambda c: {"mark": "green", "reason": "ok"})
+        self.assertEqual([c.quick_check["mark"] for c in res.candidates], ["green", "green"])
+
+    def test_a_quick_check_cannot_call_itself_unchecked(self):
+        res = run(["x"], [Fake("p", [cand()])], quick_check=1,
+                  quick_check_fn=lambda c: {"mark": "unchecked", "reason": "r"})
+        self.assertIsNone(res.candidates[0].quick_check)
+        self.assertEqual([w["code"] for w in res.warnings], ["quick_check_failed"])
 
     def test_rate_limit_stops_further_quick_checks(self):
         seen = []
@@ -210,7 +238,7 @@ class RunSearchTest(unittest.TestCase):
         provs = [Fake("p", [cand("a/%d" % i, installs=100 - i) for i in range(5)])]
         res = run(["x"], provs, quick_check=5, quick_check_fn=fn)
         self.assertEqual(len(seen), 2)
-        self.assertEqual([c.quick_check is not None for c in res.candidates], [True, False, False, False, False])
+        self.assertEqual([c.quick_check["mark"] for c in res.candidates], ["green"] + ["unchecked"] * 4)
         self.assertEqual([w["code"] for w in res.warnings], ["github_rate_limited"])
 
     def test_other_quick_check_error_is_per_candidate(self):
@@ -971,8 +999,14 @@ class CliSearchTest(unittest.TestCase):
             code, out = self.search("excel", "--quick-check", "3")
         self.assertEqual(code, 0, out)
         self.assertTrue(out["candidates"])
-        self.assertFalse([c for c in out["candidates"] if "quick_check" in c])
+        self.assertEqual({c["quick_check"]["mark"] for c in out["candidates"]} - {"official"}, {"unchecked"})
         self.assertEqual(out["warnings"][0]["code"], "github_rate_limited")
+
+    def test_a_search_keeps_requests_for_the_chosen_one(self):
+        code, out = self.search("excel")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.http.github_floor, uhttp.GITHUB_RESERVE)
+        self.assertGreaterEqual(uhttp.GITHUB_RESERVE, 2 * 4)  # two checks from nothing, about 4 requests each
 
     def test_a_failing_source_is_listed_not_fatal(self):
         self.http.routes[skills_sh_url("excel")] = HttpError("down", 503)

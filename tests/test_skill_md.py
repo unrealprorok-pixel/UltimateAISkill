@@ -227,7 +227,11 @@ class SkillMdTest(unittest.TestCase):
                       "only for skills and plugins", "never in the chat",
                       # Claude Code went straight to the install command and said what it means afterwards
                       "1. **Tell them, in text, before any command.**", "a sign-in is already in place",
-                      "Never give or start the sign-in before step 1 was said"):
+                      "Never give or start the sign-in before step 1 was said",
+                      # installing it here for the owner, 2026-12-13: plain `gh` was not found (the old PATH), and
+                      # the sign-in refused to start because GITHUB_TOKEN was set
+                      "`github_cli` of `doctor`", "`$env:GITHUB_TOKEN=''; $env:GH_TOKEN=''`",
+                      "`env -u GITHUB_TOKEN -u GH_TOKEN`"):
             self.assertIn(words, part, words)
         for lang in ("RU: ", "EN: "):
             self.assertIn(lang, part)
@@ -241,7 +245,11 @@ class SkillMdTest(unittest.TestCase):
             self.assertNotIn("not checked yet", row, code)
             self.assertIn("⚪", row, code)
         body = " ".join(SKILL_MD.read_text("utf-8").split())
-        self.assertIn("when `warnings[]` has `github_rate_limited`, do not run it: they are ⚪", body)
+        self.assertIn("one `meta` with the links of all its items that have no `quick_check`", body)
+        self.assertIn("The mark `unchecked` (GitHub's limit stopped the checks) is ⚪ with its reason, at once", body)
+        # the search limit (10 a minute) is another one: that warning alone never stops the checks
+        self.assertNotIn("when `warnings[]` has `github_rate_limited`, do not run it", body)
+        self.assertIn("| `unchecked` | ⚪ |", guide)
 
     def test_red_override_flow_is_the_same_everywhere(self):
         body = SKILL_MD.read_text("utf-8")

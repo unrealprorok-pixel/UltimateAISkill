@@ -321,6 +321,7 @@ class FakeHttp:
     """In-memory stand-in for uaslib.http.Http (same read interface)."""
 
     github_remaining = None
+    github_floor = 0
 
     def __init__(self, routes):
         self.routes = dict(routes)

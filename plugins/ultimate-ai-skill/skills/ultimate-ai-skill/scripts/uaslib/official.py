@@ -7,6 +7,8 @@ from typing import Optional
 from .models import RepoRef
 from .paths import data_dir
 
+OFFICIAL_REASON = "Official source %s: not checked by design"  # why an official one has no other mark
+
 
 @dataclass
 class OfficialList:

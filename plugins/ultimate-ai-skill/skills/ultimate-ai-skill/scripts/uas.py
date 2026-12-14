@@ -36,7 +36,7 @@ from uaslib.search import listing  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib import http as uhttp  # noqa: E402
-from uaslib.http import HttpError, RateLimited  # noqa: E402
+from uaslib.http import GITHUB_RESERVE, HttpError, LimitReserved, RateLimited  # noqa: E402
 from uaslib.ledger import InstallError, Ledger  # noqa: E402
 from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict  # noqa: E402
 from uaslib.scanner import evasion, manifests, typosquat  # noqa: E402
@@ -90,6 +90,7 @@ def cmd_doctor(args) -> None:
         "running_in": _running_in(),
         "second_opinion": {exe: runner.which(exe) for exe in installer.SECOND_OPINION},
         "github_token": uhttp.github_token_source(),  # where one would come from; never the token
+        "github_cli": uhttp._gh_program(),  # an app started before its install cannot start plain `gh`
     }
     if args.echo is not None:
         info["echo"] = args.echo
@@ -128,6 +129,8 @@ def _remote(step, what: str):
         return step()
     except quick.TargetError as e:
         jsonout.fail(e.code, e.message)
+    except LimitReserved:
+        jsonout.fail("github_limit_reserved", finder.RESERVE_HINT)
     except RateLimited:
         jsonout.fail("github_rate_limited", RATE_LIMIT_HINT)
     except HttpError as e:
@@ -219,6 +222,7 @@ def _quick_check_of(text: str, lst, state: dict) -> dict:
     if target.kind == "repo":
         if "gh" not in state:
             state["gh"] = _github()
+            state["gh"].http.github_floor = state.get("floor", 0)
         gh = state["gh"]
         if not official.is_official_repo(target.repo, lst):
             if "index" not in state:
@@ -240,6 +244,7 @@ def cmd_meta(args) -> None:
     if len(args.target) > MAX_META_TARGETS:
         jsonout.fail("usage", "meta takes at most %d targets at once" % MAX_META_TARGETS)
     results, limited = [], None
+    state["floor"] = GITHUB_RESERVE  # a page of a list: the last requests stay for the one the user chooses
     for text in args.target:
         try:
             if limited:  # GitHub answers no more: the rest would only fail the same way
@@ -248,7 +253,7 @@ def cmd_meta(args) -> None:
                 results.append({"asked": text, **_quick_check_of(text, lst, state)})
         except jsonout.Failed as e:
             results.append({"asked": text, "error": e.error})
-            if e.error["code"] == "github_rate_limited":
+            if e.error["code"] in ("github_rate_limited", "github_limit_reserved"):
                 limited = e.error
     jsonout.emit({"results": listing.page(results)})
 
@@ -372,6 +377,7 @@ def cmd_search(args) -> None:
         jsonout.fail("usage", "--quick-check is 0 or more")
     gh = _github()
     http = gh.http
+    http.github_floor = GITHUB_RESERVE  # the last requests stay for the one the user chooses
     specs = finder.load_sources()
     for_apps, asked_for, app_warnings = _for_apps(args)
     main = finder.build_providers(specs, http, gh, tiers={"main", "marketplace"}, for_apps=asked_for)

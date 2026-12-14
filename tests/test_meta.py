@@ -17,7 +17,7 @@ from uaslib import quarantine, scanner  # noqa: E402
 from uaslib.models import RepoRef  # noqa: E402
 from uaslib.scanner.manifests import detect_kind  # noqa: E402
 from uaslib.github import GitHub, TreeEntry  # noqa: E402
-from uaslib.http import HttpError, RateLimited  # noqa: E402
+from uaslib.http import GITHUB_RESERVE, HttpError, LimitReserved, RateLimited  # noqa: E402
 from uaslib.meta import (  # noqa: E402
     INDEX_URL, TargetError, official_marketplace_index, parse_marketplace_index, quick_check,
     resolve_skill_subpath,
@@ -863,6 +863,19 @@ class CliMetaTest(unittest.TestCase):
         _code, out, http = self.run_several(["acme/one", "acme/two", "acme/three"], routes)
         self.assertEqual([r["error"]["code"] for r in out["results"]], ["github_rate_limited"] * 3)
         self.assertFalse([u for u in http.requests if "acme/two" in u or "acme/three" in u])
+
+    def test_a_page_keeps_requests_for_the_chosen_one(self):
+        routes = {GH_API + "/repos/acme/one": LimitReserved("kept")}
+        _code, out, http = self.run_several(["acme/one", "acme/two"], routes)
+        self.assertEqual([r["error"]["code"] for r in out["results"]], ["github_limit_reserved"] * 2)
+        self.assertIn("gh auth login", out["results"][0]["error"]["message"])
+        self.assertFalse([u for u in http.requests if "acme/two" in u])
+        self.assertEqual(http.github_floor, GITHUB_RESERVE)
+
+    def test_one_link_may_use_what_was_kept(self):
+        http = FakeHttp(github_routes("acme", "xl", TEXT_SKILL))
+        code, out = run_cli_inproc(self.cli, ["meta", "acme/xl"], GitHub(http))
+        self.assertEqual((code, http.github_floor), (0, 0), out)
 
     def test_at_most_a_page_of_links(self):
         code, out, http = self.run_several(["acme/r%d" % i for i in range(6)], {})

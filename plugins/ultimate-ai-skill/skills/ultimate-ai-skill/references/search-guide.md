@@ -220,11 +220,15 @@ installs come only from a GitHub repository through the tool.
 Without a token GitHub allows 60 API requests an hour and 10 searches a minute. A search sends 3
 GitHub searches per phrase, for the first 3 phrases without a token (6 with one); a category search
 9 (15 with a token); each quick check about 4 API requests. On the first `github_rate_limited`,
-`github_queries_capped`, `quick_check_capped` or `quick_check_unfinished`, give the GitHub limit message
-of the verdict guide once per session: results may be incomplete without a token; the tool picks up a
+`github_limit_reserved`, `github_queries_capped`, `quick_check_capped` or `quick_check_unfinished`, give the
+GitHub limit message of the verdict guide once per session: results may be incomplete without a token; the tool picks up a
 token by itself from `GITHUB_TOKEN` or `GH_TOKEN`, or from a signed-in GitHub CLI; the token is sent only to
 api.github.com. Never ask for the token in the chat; otherwise wait (the limit resets within the
 hour) or go on with what you have.
+
+A list never takes the last 10 requests of the hour: `search` and a `meta` of several links stop there with
+`github_limit_reserved`, so that the one the user chooses can still be checked in full (`meta` of one link,
+`fetch` and `scan` may use them). What was not checked then has the mark `unchecked`: show it as ⚪.
 
 Say it before, not after: when `doctor` shows `github_token` `none` and you are about to search with
 more than 3 phrases or a category, tell the user once, in one line, that a GitHub sign-in gives fuller
@@ -259,6 +263,10 @@ user asks how to sign in, or asks for GitHub CLI, it is their decision (SKILL.md
    `gh auth login --hostname github.com --git-protocol https --web` in the background, since it waits for the
    browser, and show them the one-time code it prints. They enter the code at `github.com/login/device` in their
    usual browser: GitHub may block the browser built into an app. The sign-in works from the next command on.
+   - Plain `gh` is not found (this app still has the old PATH): start it by the path in `github_cli` of `doctor`.
+   - `gh` says that the GITHUB_TOKEN variable is being used: the search is signed in already. When the user wants
+     the sign-in all the same, clear the variable for that one command, never in the computer's settings: in
+     PowerShell `$env:GITHUB_TOKEN=''; $env:GH_TOKEN=''` before it, elsewhere `env -u GITHUB_TOKEN -u GH_TOKEN`.
 4. **The way with the least access** (say it exists; the user chooses): a fine-grained token for public repositories
    only, which is read-only, made at `github.com/settings/personal-access-tokens/new` with an end date. The user puts
    it into the environment variable `GITHUB_TOKEN` themselves, never in the chat, and starts the app again. It does
