@@ -78,13 +78,14 @@ look for a way around.
   `sign-in` and `sign-out` the app asks. Its "don't ask again" remembers a command only word for word, but the call of this skill
   for good: when the user complains about many questions, say so.
 - **Codex**: the sandbox has no network and cannot write to UltimateAISkill's own folder (`uas_home`), so ask
-  for permission (escalation) at once. When your shell tool takes a `prefix_rule`, suggest
+  for permission (escalation) at once, but never for `doctor`, `categories`, `list` and `show`: they only read files
+  of this computer, run them in the sandbox as they are. When your shell tool takes a `prefix_rule`, suggest
   `[<launcher>, <skill folder>/scripts/uas.py, <command>]` for a read-only command, so the user can allow that
   kind of command once. Never suggest one for `install`, `uninstall`, `pin`, `clean`, `sign-in` or `sign-out`, and never
   a shorter prefix. In Windows PowerShell `codex` and `claude` may be blocked scripts ("running scripts is disabled"):
   write `codex.cmd` and `claude.cmd`; never change the execution policy.
 - **DeepSeek Harness**: the sandbox has network, but writes only inside the project. `doctor`, `categories`,
-  `search`, `meta`, `reviews` and `list` work in it as they are. `fetch`, `scan`, `raise`, `pin`, `install`,
+  `search`, `meta`, `reviews`, `show` and `list` work in it as they are. `fetch`, `scan`, `raise`, `pin`, `install`,
   `uninstall` and `clean` write to `uas_home`: when the answer says that file access was denied, run the same
   command once more with the `sandbox_permissions` value that message offers and your sentence in
   `justification`; the app asks the user. On Windows the shell is PowerShell: use `find_python.cmd`. The app

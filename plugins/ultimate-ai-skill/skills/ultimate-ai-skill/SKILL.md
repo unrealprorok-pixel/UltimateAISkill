@@ -210,10 +210,10 @@ current folder.
    commands, first call the Skill tool for this skill again (one question at most, instead of one for every
    command), then go on from where you were. Read the answer as it comes, whole: write no program to pick
    fields out of it.
-7. In a sandbox (Codex, DeepSeek Harness) a command that needs the network or UltimateAISkill's own folder
-   needs permission: ask for it with one plain sentence of why, as apps.md says for your app. Codex: give the
-   `prefix_rule` `[<launcher>, <skill folder>/scripts/uas.py, <command>]`, without the arguments, with each
-   read-only command, so that the user can allow the next ones at once.
+7. In a sandbox (Codex, DeepSeek Harness) a command that needs the network or writes to UltimateAISkill's own
+   folder needs permission (`doctor`, `categories`, `show` and `list` never do): ask for it with one plain sentence
+   of why, as apps.md says for your app. Codex: give the `prefix_rule` `[<launcher>, <skill folder>/scripts/uas.py,
+   <command>]`, without the arguments, with each read-only command, so that the user can allow the next ones at once.
 
 Commands (arguments from outside checked as rule 8 says, in single quotes):
 

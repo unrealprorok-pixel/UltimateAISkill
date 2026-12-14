@@ -422,7 +422,9 @@ class SkillMdTest(unittest.TestCase):
     def test_how_each_app_asks_for_permission(self):
         guide = " ".join((REF_DIR / "apps.md").read_text("utf-8").split())
         for words in ("`prefix_rule`", "`sandbox_permissions`", "`justification`", "run the same command once more",
-                      "Never suggest one for `install`", "Antigravity is experimental", "`also_seen_by`"):
+                      "Never suggest one for `install`", "Antigravity is experimental", "`also_seen_by`",
+                      # Codex asked 9 times in one check, 5 of them to read a file (self-test of 0.3.3)
+                      "but never for `doctor`, `categories`, `list` and `show`"):
             self.assertIn(words, guide, words)
 
     # ---- Task 21b: search by meaning, skills.sh catalog ------------------------------------------
