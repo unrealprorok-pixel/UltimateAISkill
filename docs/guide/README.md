@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.3.1.
+A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.3.2.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -9,7 +9,11 @@ UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code
 - **One of the apps:** Claude Code, Codex (also inside the ChatGPT desktop app), Kilo Code for VS Code, DeepSeek Harness, or Antigravity (the app or the VS Code extension; experimental, see below). Several at once are fine.
 - **Python 3.10 or newer.** To check: `python --version`, on Windows also `py -3 --version`. At your first request the agent looks for a Python already on your computer, including the one that comes with Codex, and uses it without asking; it only says which one. If there is none, it explains what Python is and why it is needed, asks once, and after your yes installs it from an official source: winget on Windows, Homebrew on macOS; on a Mac without Homebrew it downloads the python.org installer, checks its signature, and you open it. On Linux it gives you the command to run yourself (it needs your password). You can also install Python yourself from python.org. Without Python the agent can check and install nothing (except official plugins).
 - **An internet connection.**
-- **Optional: a GitHub login** (`gh auth login`). Without it GitHub allows 60 requests per hour, and a search is sometimes incomplete; the agent warns you when that happens. Never paste a token into the chat.
+- **Optional: a GitHub sign-in.** Without it GitHub allows 60 requests per hour, which is about three pages of search results; after that the lists come without safety marks and a check has to wait, up to an hour. With a sign-in it is 5000. Two ways:
+  - **GitHub CLI**, GitHub's own program: ask the agent "install GitHub CLI", then run `gh auth login --web` in a terminal. Know what the sign-in means: it gives that program full access to all your GitHub repositories, private ones too, and every program you start can use it, AI agents and installed skills included. `gh auth logout` undoes it.
+  - **A token with the least access**: a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for public repositories only, which is read-only, in the environment variable `GITHUB_TOKEN`; then restart the app. This way does not work in DeepSeek Harness: it hides such variables from the commands it runs.
+
+  Never paste a token into the chat.
 
 ## Installing
 
@@ -152,7 +156,7 @@ The scanner would rather raise a false alarm than miss something dangerous. So a
 ## If something goes wrong
 
 - **"Python 3.10 or newer is needed"**: say yes when the agent offers to install it, or install it yourself (see "What you need"). If the agent still cannot find Python after the install, restart the app so that it sees the new Python: in a terminal, close it and open a new one before starting `claude` or `codex`; in VS Code, quit VS Code completely (reloading the window is not enough); a desktop app, quit and open again. Then repeat your request.
-- **"The search is incomplete", "GitHub limit"**: wait an hour or log in to GitHub: `gh auth login`.
+- **"The search is incomplete", "GitHub limit"**: wait up to an hour, or sign in to GitHub: see "What you need" above.
 - **"A source did not answer"**: the search works with the other sources and says which ones were missing.
 - **"No source answered"**: there is no network, or this Python cannot check the sites' certificates; the agent says which. In Codex, allow network access when the agent asks for it.
 - **Reviews are slow to collect**: this is normal: Habr allows one request every 10 seconds.
