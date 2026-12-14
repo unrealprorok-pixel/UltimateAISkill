@@ -2,13 +2,17 @@
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import ROOT, SKILL_MD, make_dir_link, make_tree, readmes, remove_dir_link, run_cli
+from tests.helpers import ROOT, SCRIPTS, SKILL_MD, make_dir_link, make_tree, readmes, remove_dir_link, run_cli
+
+sys.path.insert(0, str(SCRIPTS))
+from uaslib import jsonout  # noqa: E402
 
 
 def snapshot(root: Path) -> dict:
@@ -88,6 +92,17 @@ class CleanTest(_CleanHome):
         self.assertEqual(by_id["old-aaaa1111"]["verdict"], "red")
         self.assertEqual(by_id["old-aaaa1111"]["source"], "https://github.com/acme/old-aaaa1111")
         self.assertGreaterEqual(by_id["new-bbbb2222"]["bytes"], 500)
+
+    def test_the_answer_names_the_language_of_the_reply(self):
+        # self-tests of 0.3.0 and 0.3.3 in Claude Code: "да" to the clean-up, and the last reply came in English
+        for args in (("--quarantine", "--dry-run"), ("--quarantine",), ("--cache",)):
+            with self.subTest(args):
+                code, out = self.run_clean(*args)
+                self.assertEqual((code, list(out)[-1]), (0, "reply_in"), out)  # read last
+                self.assertEqual(out["reply_in"], jsonout.REPLY_IN)
+        for words in ("language", "user's own messages", "one word"):
+            self.assertIn(words, jsonout.REPLY_IN)
+        self.assertTrue(jsonout.REPLY_IN.isascii())  # Windows PowerShell garbles what is not
 
     def test_one_quarantine(self):
         code, out = self.run_clean("--quarantine", "old-aaaa1111")

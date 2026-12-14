@@ -764,7 +764,7 @@ def cmd_install(args) -> None:
         except Exception:  # housekeeping only: the install itself is done
             removed = False
     result["quarantine_removed"] = removed
-    jsonout.emit(result)
+    jsonout.emit_change(result)
 
 
 def cmd_list(args) -> None:
@@ -791,7 +791,7 @@ def cmd_uninstall(args) -> None:
         _refused(e)
     except OSError as e:
         jsonout.fail("uninstall_failed", "The removal failed and was undone: %s" % e)
-    jsonout.emit(result)
+    jsonout.emit_change(result)
 
 
 def cmd_clean(args) -> None:
@@ -811,7 +811,7 @@ def cmd_clean(args) -> None:
                                dry_run=args.dry_run, ledger_entries=lambda: _ledger().entries())
     except cleanup.CleanError as e:
         jsonout.fail(e.code, e.message)
-    jsonout.emit(result)
+    jsonout.emit_change(result)
 
 
 def build_parser() -> argparse.ArgumentParser:

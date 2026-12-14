@@ -692,6 +692,7 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         self.assertEqual([i["app"] for i in out["installed"]], ["claude", "codex"])
         self.assertEqual(out["manual_commands"], [])
         self.assertTrue((self.home / ".agents/skills/xl/SKILL.md").exists())
+        self.assertEqual(list(out)[-1], "reply_in")  # the user said "yes", maybe in another language than ours
         self.assertIs(out["quarantine_removed"], True)
         code, out = run_cli("install", qid, "--target", "claude", env=self.env)
         self.assertEqual((code, out["error"]["code"]), (1, "not_found"))  # installed: its quarantine is gone
@@ -706,6 +707,7 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         code, out = run_cli("uninstall", "xl", env=self.env)
         self.assertEqual(code, 0, out)
         self.assertEqual(len(out["removed"]), 2)
+        self.assertEqual(list(out)[-1], "reply_in")
         self.assertFalse((self.home / ".claude/skills/xl").exists())
 
 
