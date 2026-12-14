@@ -1,5 +1,6 @@
 """The sign-in to GitHub that the agent offers (owner decision 2026-12-13): `sign-in`, `sign-out` and what `doctor`
 says about it. Nothing here starts the real GitHub CLI, opens a browser or uses the network."""
+import contextlib
 import hashlib
 import io
 import json
@@ -202,8 +203,20 @@ class SearchOfferTest(_Base):
             self.assertIn(words, error["message"])
 
     def test_there_is_no_way_round_the_question(self):
-        # with an option for it Codex took it at once and never asked
-        self.assertNotIn("without-sign-in", Path(self.cli.__file__).read_text("utf-8"))
+        # with an option for it in the answer Codex took it at once and never asked
+        self.assertNotIn("not-now", json.dumps(self.search()[1]))
+        for name in ("SKILL.md", "references/search-guide.md"):
+            self.assertNotIn("not-now", (SCRIPTS.parent / name).read_text("utf-8"), name)
+        with contextlib.redirect_stdout(io.StringIO()) as said, self.assertRaises(SystemExit):
+            self.cli.main(["search", "--help"])
+        self.assertIn("--hide-red", said.getvalue())
+        self.assertNotIn("not-now", said.getvalue())
+
+    def test_the_list_comes_where_a_no_cannot_be_saved(self):
+        # DeepSeek Harness: its sandbox has the network but writes nowhere here. A user who said no, and no to the
+        # permission to save it too, would never get a list again
+        code, out = self.search("--not-now")
+        self.assertEqual((code, len(out["candidates"])), (0, 1))
 
     def test_the_list_comes_once_the_user_has_answered(self):
         login.later()
@@ -308,6 +321,22 @@ class SignInTest(_Base):
         done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
         self.assertEqual(done.stdout.strip(), "12AB-34CD", done.stderr)
         self.assertFalse((self.tmp / "out").exists())  # and nothing waited for it
+        self.wait_for(self.tmp / "out")
+
+    @unittest.skipUnless(os.name == "nt", "groups of processes of Windows")
+    def test_it_starts_in_a_group_that_lets_nobody_out(self):
+        # DeepSeek Harness runs each command in such a group, and keeps the group until its last program has ended
+        self.home.mkdir()
+        real, flags = subprocess.Popen, []
+
+        def popen(argv, creationflags=0, **kw):
+            flags.append(creationflags & subprocess.CREATE_BREAKAWAY_FROM_JOB)
+            if flags[-1]:
+                raise PermissionError(13, "Access is denied")
+            return real(argv, creationflags=creationflags, **kw)
+        with mock.patch.object(subprocess, "Popen", popen):
+            self.assertEqual(login.start(self.fake()), "12AB-34CD")
+        self.assertEqual([bool(f) for f in flags], [True, False])
         self.wait_for(self.tmp / "out")
 
     def test_a_github_cli_that_gives_no_code(self):
@@ -418,12 +447,36 @@ class SignInTest(_Base):
             self.assertFalse(login.offer())
             self.assertTrue(login.offer(datetime.now(timezone.utc) + timedelta(days=2)))
 
+    def no_writing(self):
+        """The sandbox of an app: nothing can be written to our own folder."""
+        self.home.write_text("a file where the folder belongs")
+
     def test_a_no_that_cannot_be_saved(self):
-        # the sandbox of an app: the command has to run once more with the user's permission
-        with mock.patch.object(login, "later", side_effect=PermissionError(13, "denied")):
-            code, out = run_cli_inproc(self.cli, ["sign-in", "--later"])
+        # the command has to run once more with the user's permission; they may refuse that too
+        self.no_writing()
+        code, out = run_cli_inproc(self.cli, ["sign-in", "--later"])
         self.assertEqual((code, out["error"]["code"]), (1, "sign_in_not_saved"))
         self.assertIn("with permission", out["error"]["message"])
+        self.assertIn("search with --not-now", out["error"]["message"])
+
+    def test_a_sign_in_in_a_sandbox(self):
+        # DeepSeek Harness: "could not be started, go on without a sign-in" was the answer, and the user's yes was lost
+        self.no_writing()
+        with mock.patch.object(login, "download", side_effect=AssertionError("15 MB for nothing")):
+            code, out = run_cli_inproc(self.cli, ["sign-in"])
+        self.assertEqual((code, out["error"]["code"]), (1, "sign_in_not_saved"))
+        self.assertIn("with permission", out["error"]["message"])
+        self.assertNotIn("without a sign-in", out["error"]["message"])
+        self.assertEqual(self.opened, [])
+
+    def test_a_sign_in_not_finished_in_a_sandbox(self):
+        # "a search does not ask again for a day" would be untrue: that could not be saved
+        self.no_writing()
+        with mock.patch.object(login, "wait", lambda: False):
+            code, out = run_cli_inproc(self.cli, ["sign-in", "--wait"])
+        self.assertEqual((code, out["signed_in"]), (0, False))
+        self.assertNotIn("a day", out["message"])
+        self.assertIn("search with --not-now", out["message"])
 
     def test_a_no_is_remembered(self):
         code, out = run_cli_inproc(self.cli, ["sign-in", "--later"])

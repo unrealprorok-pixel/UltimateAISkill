@@ -79,6 +79,7 @@ OFFER = {
            "sign-in. On a no run sign-in --later, then the search again.",
 }
 WITHOUT = "Go on without a sign-in: a search does not ask again for a day"
+NOT_NOW = "search with --not-now"  # where the answer cannot be saved. Said there only: agents take a way they know of
 _LOGIN = ("auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web")
 _DONE = "Logged in as "  # its last line, after the token is saved
 _CODE = re.compile(r"\b[0-9A-Z]{4}-[0-9A-Z]{4}\b")
@@ -108,12 +109,14 @@ def later(now: "datetime | None" = None, pause: timedelta = AGAIN) -> None:
     _note().write_bytes(json.dumps({"until": until.strftime("%Y-%m-%dT%H:%M:%SZ")}).encode("utf-8"))
 
 
-def did_not_work() -> None:
-    """The sign-in failed or was not finished: the user gets the list, and the question another day."""
+def did_not_work() -> str:
+    """The sign-in failed or was not finished: the user gets the list, and the question another day. Returns how the
+    agent goes on."""
     try:
         later(pause=TOMORROW)
     except OSError:
-        pass
+        return "Go on without a sign-in: " + NOT_NOW
+    return WITHOUT
 
 
 def offer(now: "datetime | None" = None) -> "dict | bool":
@@ -202,6 +205,13 @@ def _launch(argv: list, log):
 
 def _said() -> Path:
     return uas_home() / "sign-in.txt"
+
+
+def can_write() -> None:
+    """OSError where nothing can be written to our own folder: in an app's sandbox GitHub's program is not even
+    fetched, the command has to run again with the user's permission."""
+    uas_home().mkdir(parents=True, exist_ok=True)
+    _said().write_bytes(b"")
 
 
 def _finished() -> bool:

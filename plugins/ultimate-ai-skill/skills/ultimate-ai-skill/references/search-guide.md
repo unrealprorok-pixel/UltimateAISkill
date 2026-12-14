@@ -240,7 +240,7 @@ never required. `github_token` `unknown`: the app's sandbox does not let GitHub 
 outside it, will tell.
 
 **How to ask.** Have you a tool that shows the user a question with buttons (AskUserQuestion in Claude Code,
-`question` in Kilo Code, or the like)? Show `show_user` with its `buttons` there, before the first search. Without one
+`question` in Kilo Code, `ask_user_question` in DeepSeek Harness, or the like)? Show `show_user` with its `buttons` there, before the first search. Without one
 make it your whole reply, with the two answers they can give, and end your turn; search when they have answered
 (silence is not an answer: do not wait a while and go on). Show all of it, in plain sight: what a yes means is in it.
 For another language translate `en`. When the task is a link to check and you have no such window, do the check first

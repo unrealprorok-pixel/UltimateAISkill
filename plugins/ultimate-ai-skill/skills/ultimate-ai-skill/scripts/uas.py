@@ -98,14 +98,20 @@ def cmd_doctor(args) -> None:
     jsonout.emit(info)
 
 
+def _needs_permission(what: str, e: OSError, refused: str = "") -> None:
+    jsonout.fail("sign_in_not_saved", "%s: UltimateAISkill cannot write to its own folder %s here (%s). Run this "
+                 "command once more with permission to write there%s"
+                 % (what, paths.uas_home(), e.strerror or type(e).__name__, refused))
+
+
 def cmd_sign_in(args) -> None:
     """Sign in to GitHub: the one-time code for the user's browser; the GitHub CLI then waits on its own."""
     if args.later:
         try:
             github_login.later()
         except OSError as e:
-            jsonout.fail("sign_in_not_saved", "The answer could not be saved in %s (%s): run this command once more "
-                         "with permission to write there" % (paths.uas_home(), e.strerror or type(e).__name__))
+            _needs_permission("The answer was not saved", e,
+                              "; only if the user refuses that permission, " + github_login.NOT_NOW)
         jsonout.emit({"offer_sign_in": False})
         return
     source = uhttp.github_token_source()
@@ -113,20 +119,20 @@ def cmd_sign_in(args) -> None:
         source = "gh"
     if args.wait or source in ("env", "gh"):
         done = source in ("env", "gh")
-        if not done:
-            github_login.did_not_work()
         jsonout.emit({"signed_in": done, "github_token": source, **({} if done else {"message": (
-            "The user has not finished in the browser: offer a new code (sign-in). " + github_login.WITHOUT)})})
+            "The user has not finished in the browser: offer a new code (sign-in). " + github_login.did_not_work())})})
         return
+    try:
+        github_login.can_write()
+    except OSError as e:
+        _needs_permission("The sign-in has not started", e)
     try:
         program = uhttp._gh_program() or github_login.download(uhttp.default_http())
         code = github_login.start([program])
     except github_login.SignInError as e:
-        github_login.did_not_work()
-        jsonout.fail(e.code, "%s. %s" % (e, github_login.WITHOUT))
+        jsonout.fail(e.code, "%s. %s" % (e, github_login.did_not_work()))
     except HttpError as e:
-        github_login.did_not_work()
-        jsonout.fail("network", "GitHub's program could not be downloaded: %s. %s" % (e, github_login.WITHOUT))
+        jsonout.fail("network", "GitHub's program could not be downloaded: %s. %s" % (e, github_login.did_not_work()))
     opened = github_login.open_page(github_login.URL)
     jsonout.emit({"signed_in": False, "show_user": github_login.words(code, opened), "code": code,
                   "url": github_login.URL, "minutes": github_login.CODE_MINUTES, "page_opened": opened})
@@ -425,7 +431,7 @@ def cmd_search(args) -> None:
         jsonout.fail("usage", "--quick-check is 0 or more")
     gh = _github()
     http = gh.http
-    if not getattr(http, "github_token", None):
+    if not getattr(http, "github_token", None) and not args.not_now:
         offer = github_login.offer()
         if offer:
             jsonout.fail("ask_sign_in_first", offer["how"], show_user=offer["show_user"], buttons=offer["buttons"])
@@ -833,6 +839,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--app", default=None, type=_app_names_or_any, metavar="APPS",
                         help="only what fits these apps (%s; several: kilo,dsh), or any (default: the app that runs "
                              "this)" % ", ".join(apps.IDS))
+    search.add_argument("--not-now", action="store_true", help=argparse.SUPPRESS)  # github_login.NOT_NOW
     search.set_defaults(func=cmd_search)
     cats = sub.add_parser("categories", help="the category groups, or the subcategories of one group")
     cats.add_argument("group", nargs="?", default=None, help="group number, id or name")
