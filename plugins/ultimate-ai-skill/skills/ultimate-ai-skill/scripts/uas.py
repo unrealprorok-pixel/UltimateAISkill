@@ -28,6 +28,7 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
+from uaslib import __version__  # noqa: E402
 from uaslib import apps, categories, cleanup, explain, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
 from uaslib import local_source  # noqa: E402
 from uaslib import search as finder  # noqa: E402
@@ -82,6 +83,7 @@ def _ledger() -> Ledger:
 def cmd_doctor(args) -> None:
     runner = _runner()
     info = {
+        "version": __version__,
         "python": sys.version.split()[0],
         "uas_home": str(paths.uas_home()),
         "apps": installer.detect_apps(runner),
