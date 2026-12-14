@@ -840,7 +840,7 @@ class CliMetaTest(unittest.TestCase):
         # a page of a list is five candidates: one command, one permission prompt (self-test of 0.3.0)
         routes = {**github_routes("acme", "xl", TEXT_SKILL), **github_routes("acme", "two", TEXT_SKILL)}
         code, out, http = self.run_several(["acme/xl", "https://github.com/acme/two"], routes)
-        self.assertEqual((code, set(out)), (0, {"ok", "results"}), out)
+        self.assertEqual((code, set(out)), (0, {"ok", "results", "how_to_show"}), out)
         self.assertEqual([r["asked"] for r in out["results"]], ["acme/xl", "https://github.com/acme/two"])
         self.assertEqual([r["repo"]["full_name"] for r in out["results"]], ["acme/xl", "acme/two"])
         alone = self.run_meta("acme/xl", github_routes("acme", "xl", TEXT_SKILL))[1]

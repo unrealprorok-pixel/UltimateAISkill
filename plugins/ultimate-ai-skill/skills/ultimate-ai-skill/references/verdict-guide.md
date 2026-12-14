@@ -38,7 +38,7 @@ show the page run one `meta` with the links of all items without `quick_check` (
 The mark `unchecked` is ⚪ at once, without `meta`: GitHub's limit stopped the checks, and nothing is known, good or bad.
 For each candidate:
 
-1. One line: the number, the name, the author or reputation, and the mark.
+1. One line: the number, the name, the author or reputation, and the mark; its `url` there or on a line below.
 2. 1 or 2 short paragraphs (about 600 characters in all), in the user's language and your own words,
    from `description` and `about` (`description`, `readme`): what it does and what it is good for.
    Only what that text says; one line when that is all there is («автор даёт только одну строку» /

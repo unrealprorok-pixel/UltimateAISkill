@@ -19,6 +19,17 @@ STEPS = ((300, 160, 1024, 1500, 20), (300, 120, 700, 500, 20), (200, 100, 600, 4
          (100, 80, 400, 200, 8), (80, 60, 300, 100, 5), (60, 40, 200, 0, 3))
 
 
+# The last field of a list: agents do what an answer itself says, and a rule read long before it less (Codex showed
+# finds without their marks). ASCII: Windows PowerShell garbles the circles.
+HOW_TO_SHOW = (
+    "Show the user a numbered list, up to 5 on a page, in their language. Each one: name, author or installs and stars, "
+    "its mark as a circle (green, yellow, red; white: could not be checked) or a check mark for an official source, its "
+    "url, and 1-2 short paragraphs on what it does; under yellow and red also explanation.plain.short (why) and "
+    "explanation.warning, word for word. Never one without a mark: where there is none, run meta first. Then offer the "
+    "next 5 and the hidden ones. A tool they have already goes in one line after the list, never instead of it. The "
+    "shape: references/verdict-guide.md, Lists.")
+
+
 def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…" if limit else ""
 
@@ -122,7 +133,7 @@ def page(results: list) -> list:
     out: list = []
     for own in PAGE_STEPS:
         out = [_checked(r, own) for r in results]
-        if len(jsonout.dumps({"ok": True, "results": out})) <= MAX_CHARS:
+        if len(jsonout.dumps({"ok": True, "results": out, "how_to_show": HOW_TO_SHOW})) <= MAX_CHARS:
             break
     return out
 
@@ -138,6 +149,8 @@ def answer(result: SearchResult, for_apps) -> dict:
                "unproven": [_row(c, hidden, None) for c in result.unproven[:named]], "for_apps": for_apps,
                "hidden_other_app": result.hidden_other_app,
                "other_app": [_row(c, hidden, None) for c in result.other_app[:named]]}
+        if result.candidates:
+            out["how_to_show"] = HOW_TO_SHOW
         if len(jsonout.dumps(dict(out, ok=True))) <= MAX_CHARS:
             break
     return out

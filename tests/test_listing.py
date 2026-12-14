@@ -87,6 +87,21 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual(jsonout.to_jsonable(c), before)
 
 
+class HowToShowTest(unittest.TestCase):
+    """The self-test of 0.3.3 in Codex: it read the rules of the list, got five marks, and showed three finds without
+    marks under a skill of its own. What an answer itself says it does."""
+
+    def test_the_answer_says_how_to_show_the_list(self):
+        out = listing.answer(SearchResult([cand()]), None)
+        self.assertEqual(list(out)[-1], "how_to_show")  # read last
+        for words in ("numbered list", "5", "green", "yellow", "red", "white", "url", "warning", "run meta", "never instead of it"):
+            self.assertIn(words, out["how_to_show"])
+        self.assertTrue(out["how_to_show"].isascii())  # Windows PowerShell garbles what is not
+
+    def test_no_list_no_word_about_it(self):
+        self.assertNotIn("how_to_show", listing.answer(SearchResult([]), None))
+
+
 class SizeTest(unittest.TestCase):
     def test_a_full_answer_fits_in_one_piece(self):
         for shown, marked in ((30, 5), (30, 10), (50, 5)):

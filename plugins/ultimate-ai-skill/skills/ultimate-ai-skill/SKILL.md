@@ -283,7 +283,7 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
    `flags.third_party_risk` (high or critical there: never 🟢, at least 🟡 «другие сервисы проверки считают его
    опасным»); `meta` adds the repository age and the author's account age (`owner.age_days`). Run `reviews` for up to 3 of them (it is slow: Habr allows one request per
    10 seconds) and sum each up in one line. Reputation orders the list; it never changes a verdict.
-7. Show the list as a numbered list, one block per candidate, never a table and never grouped by
+7. Show the list as `how_to_show` says: numbered, one block per candidate, never a table and never grouped by
    topic, in the shape of [references/verdict-guide.md](references/verdict-guide.md), "Lists"
    (examples in Russian and English there). For each one write 1 or 2 short paragraphs (about 600
    characters in all), in the user's language and your own words, from `description` and `about`
