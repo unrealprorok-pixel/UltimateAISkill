@@ -21,7 +21,7 @@ sys.path.insert(0, str(SCRIPTS))
 from uaslib import installer, paths, plugin_installer, procrun, quarantine  # noqa: E402
 from uaslib.installer import (IncompleteUndo, InstallError, InstallTarget, PartialUninstall, Runner,  # noqa: E402
                               batch_safe, install, is_batch, uninstall)
-from uaslib.ledger import Ledger  # noqa: E402
+from uaslib.ledger import Ledger, shown  # noqa: E402
 from uaslib.models import RepoRef  # noqa: E402
 from uaslib.plugin_installer import (LOCAL_MARKETPLACE, install_official_plugin, install_plugin,  # noqa: E402
                                      manual_command, uninstall_plugin, write_local_marketplace)
@@ -95,10 +95,10 @@ class _Base(unittest.TestCase):
     def v2(self):
         return self.make_q(plugin_files(body="Version two."))
 
-    def install(self, qid, targets=(CLAUDE,), runner=None, replace=False, override_red=None):
+    def install(self, qid, targets=(CLAUDE,), runner=None, replace=False, override_red=None, no_check=None):
         self.runner = runner if runner is not None else FakeRunner(found=BOTH_CLIS)
         return install_plugin(qid, list(targets), runner=self.runner, override_red=override_red,
-                              ledger=self.L, replace=replace)
+                              ledger=self.L, replace=replace, no_check=no_check)
 
     def listing(self, path=None):
         """``claude plugin marketplace list`` output that shows our marketplace."""
@@ -157,6 +157,15 @@ class LocalMarketplaceTest(_Base):
         self.assertEqual((t["app"], t["scope"], t["project_dir"], t["marketplace"], t["path"], t["status"]),
                          ("claude", "user", None, LOCAL_MARKETPLACE, str(self.dest), "installed"))
         self.assertEqual(self.staging(), [])
+
+    def test_without_a_check_on_the_users_word(self):
+        self.refused("scan_required", self.install, self.make_q(scanned=False))
+        res = self.install(self.make_q(scanned=False), no_check="install it without a check")
+        self.assertEqual((res["verdict"], len(res["installed"])), ("unchecked", 1))
+        self.assertEqual(shown(self.L.get("xl"))["verdict"], "unchecked")
+        # the same files, checked now, into the other app: the copy that stays is checked too
+        self.install(self.make_q(verdict="yellow"), [CODEX])
+        self.assertEqual((self.L.get("xl").verdict, self.L.get("xl").override_red), ("yellow", None))
 
     def test_marketplace_added_only_once(self):
         self.install(self.make_q())

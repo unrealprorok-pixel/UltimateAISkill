@@ -28,17 +28,15 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import apps, official
-from .install_checks import (check_ours, check_source, checked_quarantine, hash_or_none, named_exactly, plugin_name,
-                             real_dest, red_override, skills_inside, stored_verdict, unsafe)
+from .install_checks import (accepted, check_ours, check_source, checked_quarantine, hash_or_none, named_exactly,
+                             plugin_name, real_dest, skills_inside, to_record, told, unsafe)
 from .installer import IncompleteUndo, InstallError, PartialUninstall, _now, _rollback, _Step, _swap_in
 from .procrun import batch_safe, is_batch
 from .ledger import (LOCAL_MARKETPLACE, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove,
                      official_marketplace_of, plugins_dir, valid_name)
-from .models import Verdict
 from .paths import user_home
 from .safefs import is_link, plain_tree, remove_tree, rename, resolved, same_path, sibling
 from .scanner.manifests import plugin_formats
-from .verdict import apply_raise
 
 __all__ = ["LOCAL_MARKETPLACE", "install_official_plugin", "install_plugin", "manual_command",
            "uninstall_plugin", "write_local_marketplace"]
@@ -776,10 +774,9 @@ def _stage(step: _Step, fdir: Path, thash: str) -> None:
 
 @holding_lock  # issue #21: the ledger and the local marketplace's manifests, read and written as one step
 def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None", ledger: Ledger,
-                   replace: bool = False) -> dict:
-    meta, fdir, thash = checked_quarantine(qid, kind="plugin")
-    verdict = stored_verdict(meta)
-    reason = red_override(verdict, override_red)
+                   replace: bool = False, no_check: "str | None" = None) -> dict:
+    meta, fdir, thash = checked_quarantine(qid, "plugin", no_check)
+    verdict, reason = accepted(meta, override_red)
     name = plugin_name(fdir, [t.app for t in targets])
     formats = plugin_formats(fdir)
     old = ledger.get(name)  # reads and checks the whole ledger before anything is written
@@ -797,14 +794,7 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
     kept = [t for t in (old.targets if old else []) if _key(t) not in keys]  # the same version (checked)
     recorded_status = {_key(t): t["status"] for t in (old.targets if old else [])}
     before = _listed(ledger)
-    recorded, recorded_reason = verdict, reason
-    if kept:  # the same files stay installed: the stricter verdict, and its override, still apply
-        try:
-            recorded = apply_raise(verdict, Verdict(old.verdict))
-        except ValueError:
-            pass
-        if recorded == Verdict.RED and recorded_reason is None:
-            recorded_reason = old.override_red
+    recorded, recorded_reason = to_record(verdict, reason, old) if kept else (verdict, reason)
     now = _now()
 
     def entry(statuses: dict) -> LedgerEntry:
@@ -839,7 +829,7 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
         if left and isinstance(exc, Exception):
             raise IncompleteUndo("install", exc, left) from exc
         raise
-    result = {"name": name, "kind": "plugin", "verdict": verdict.value, "copy": None, "installed": [],
+    result = {"name": name, "kind": "plugin", "verdict": told(verdict, reason), "copy": None, "installed": [],
               "manual_commands": [], "errors": []}
     if _other_app_warnings(targets, formats):
         result["warnings"] = _other_app_warnings(targets, formats)

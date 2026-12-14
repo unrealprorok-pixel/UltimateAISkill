@@ -137,6 +137,27 @@ class LedgerEntry:
 
 _ENTRY_KEYS = {f.name for f in fields(LedgerEntry)}
 
+# Installed without a check, on the user's word. Recorded as red with this in front of their words: the apps of a
+# computer share the ledger, and versions up to 0.3.2 take a new verdict or field for a corrupt ledger.
+UNCHECKED = "unchecked"
+_NOT_CHECKED = "[not checked] "
+
+
+def not_checked(words: str) -> str:
+    return _NOT_CHECKED + words
+
+
+def is_unchecked(entry_reason: "str | None") -> bool:
+    return (entry_reason or "").startswith(_NOT_CHECKED)
+
+
+def shown(entry: LedgerEntry) -> dict:
+    """``entry`` for the agent: one without a check says so, with the user's words in ``no_check``."""
+    out = asdict(entry)
+    if is_unchecked(entry.override_red):
+        out.update(verdict=UNCHECKED, override_red=None, no_check=entry.override_red[len(_NOT_CHECKED):])
+    return out
+
 
 def _corrupt(path, why: str) -> InstallError:
     return InstallError("ledger_corrupt", "The install ledger %s cannot be used (%s). It was not changed: "

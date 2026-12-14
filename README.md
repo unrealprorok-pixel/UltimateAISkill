@@ -74,7 +74,7 @@ If you prefer the least access, put a read-only [fine-grained token](https://git
 2. **Quick check.** For each candidate, without downloading all of its code: what is inside (scripts, hooks, MCP servers), whose repository it is, whether it imitates a well-known name. This is a preliminary mark.
 3. **Quarantine.** The candidate you pick is downloaded into a separate folder. Its code is never run or imported. The download is removed once it is installed, or after a day if you do not install it.
 4. **Scan.** A built-in static scanner looks for dangerous commands, data theft, autorun, hidden and encoded text, downloading and running someone else's code, and instructions addressed to the agent. It is plain code with no language model inside, so text cannot talk it round.
-5. **Install.** Only after your explicit confirmation, and only the checked copy from quarantine: the file hash matches the one that was scanned. Every install is written to the ledger `~/.ultimateaiskill/installed.json`.
+5. **Install.** Only after your explicit confirmation, and only the checked copy from quarantine: the file hash matches the one that was scanned. The decision is yours: ask for an install without a check, and the agent warns you, does it and marks it ⚪ (not checked); it never suggests that itself. Every install is written to the ledger `~/.ultimateaiskill/installed.json`.
 
 Verdicts:
 

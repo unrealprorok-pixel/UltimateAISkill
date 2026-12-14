@@ -91,7 +91,7 @@ What you will see:
 - little-known skills (fewer than 20 installs and 5 stars, and not in a curated list) are hidden: the agent says how many there are and shows them when you ask;
 - only what works in the app you are in. Skills work in every app, plugins do not (Kilo Code, for example, takes no plugins of this kind). When something was left out because it is for other apps, the agent says how many, and shows them when you ask.
 
-A mark in the list is preliminary: the agent has looked only at the list of files, not at the code. A full check always comes before installing.
+A mark in the list is preliminary: the agent has looked only at the list of files, not at the code. A full check comes before installing, unless you ask to install without one.
 
 ### 2. Browse the categories
 
@@ -115,6 +115,7 @@ After the check the agent asks one question: install it into the app you are in?
 - A plugin made for DeepSeek Harness is an npm package. The agent finds and checks it, and you install it yourself on the Plugins page of DeepSeek Harness; the app takes the copy on npm, which we did not check.
 - Official skills and plugins (✔) are installed with the app's own command.
 - The agent does not offer to install a 🔴 and looks for a safer alternative instead. If you have read the reasons and still want it, say "install anyway": the skill is installed and your decision is written to the ledger.
+- If you do not want a check, say so: "install it without a check". The agent warns you, installs it and marks it ⚪ (not checked) in the list of what you installed. It never suggests this itself.
 - If the 🔴 comes only from packages without an exact version, the agent offers to pin the version in the checked copy; after that it is usually 🟡.
 - Skills installed this way do not update on their own: this protects against a swap after the check. To update one, say "update X", and the agent checks the new version again.
 
@@ -189,7 +190,7 @@ What to watch for especially:
 
 - whether the skills found fit the task and whether there are enough of them;
 - whether the descriptions, reasons and warnings make sense to someone outside IT;
-- whether the agent installed anything without your yes, or skipped the check;
+- whether the agent installed anything without your yes, or skipped a check you did not refuse;
 - a safe-looking skill with 🔴: send the link and the text of the reason;
 - whether installing, the list of installed items and removing work in every app you use;
 - whether the agent offered something that does not work in your app;

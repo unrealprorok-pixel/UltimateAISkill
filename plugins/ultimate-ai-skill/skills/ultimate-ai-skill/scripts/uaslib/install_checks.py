@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 
 from . import frontmatter, quarantine
-from .ledger import InstallError, valid_name
+from .ledger import UNCHECKED, InstallError, is_unchecked, not_checked, valid_name
 from .models import Verdict
 from .safefs import is_link, plain_tree, resolved, same_path
 from .scanner.manifests import EXTENSION, PLUGIN_MANIFESTS
@@ -123,18 +123,25 @@ def quarantine_meta(qid: str):
         raise InstallError("bad_quarantine", "The quarantine's meta.json cannot be read; fetch again") from None
 
 
-def checked_quarantine(qid: str, kind: str = "skill"):
+def _words(text) -> str:
+    return text.strip() if isinstance(text, str) else ""
+
+
+def checked_quarantine(qid: str, kind: str = "skill", no_check: "str | None" = None):
     """(meta, files folder, tree hash) of a scanned quarantine of ``kind`` whose files are unchanged
-    (R25.1)."""
+    (R25.1). ``no_check``: the user's words for an install without a check; they count only where there was none."""
     meta = quarantine_meta(qid)
     if meta.kind != kind:
         raise InstallError("not_a_%s" % kind, "This quarantine holds a %s, not a %s" % (meta.kind, kind))
     if not isinstance(meta.scan, dict) or "verdict" not in meta.scan:
-        if not meta.official:
+        if meta.official:
+            # an official source is not checked (spec 7.3: scan only says "skipped"), so it needs no scan: its
+            # verdict is official, and the agent's raise still applies (stored_verdict); the hash is checked below
+            meta.scan = {"verdict": Verdict.OFFICIAL.value}
+        elif _words(no_check):
+            meta.scan = {"verdict": Verdict.RED.value, "tree_hash": meta.tree_hash, "no_check": _words(no_check)}
+        else:
             raise InstallError("scan_required", "Run scan on this quarantine first: only a scanned copy is installed")
-        # an official source is not checked (spec 7.3: scan only says "skipped"), so it needs no scan: its
-        # verdict is official, and the agent's raise still applies (stored_verdict); the hash is checked below
-        meta.scan = {"verdict": Verdict.OFFICIAL.value}
     fdir = quarantine.files_dir(qid)
     try:
         plain = fdir.is_dir() and plain_tree(fdir)
@@ -174,11 +181,38 @@ def red_override(verdict: Verdict, override_red) -> "str | None":
     """The user's reason for installing despite a red verdict (recorded); None for any other verdict."""
     if verdict != Verdict.RED:
         return None
-    reason = override_red.strip() if isinstance(override_red, str) else ""
+    reason = _words(override_red)
     if not reason:
         raise InstallError("red_requires_override", "The verdict is red: it is installed only if the "
                            "user explicitly overrides it and gives a reason")
     return reason
+
+
+def accepted(meta, override_red) -> tuple:
+    """(verdict, the user's reason) this copy is installed with: a red one needs their override."""
+    if meta.scan.get("no_check"):
+        return Verdict.RED, not_checked(meta.scan["no_check"])
+    verdict = stored_verdict(meta)
+    return verdict, red_override(verdict, override_red)
+
+
+def to_record(verdict: Verdict, reason, old) -> tuple:
+    """(verdict, reason) for the ledger entry when copies of the same files stay, recorded in ``old``: the stricter
+    verdict and its override still apply to them, and a check that was made counts more than none."""
+    if is_unchecked(old.override_red):
+        return verdict, reason
+    if is_unchecked(reason):
+        return Verdict(old.verdict), old.override_red
+    try:
+        verdict = apply_raise(verdict, Verdict(old.verdict))
+    except ValueError:
+        pass
+    return verdict, old.override_red if verdict == Verdict.RED and reason is None else reason
+
+
+def told(verdict: Verdict, reason) -> str:
+    """The verdict as an answer names it."""
+    return UNCHECKED if is_unchecked(reason) else verdict.value
 
 
 def skill_name(fdir: Path) -> str:

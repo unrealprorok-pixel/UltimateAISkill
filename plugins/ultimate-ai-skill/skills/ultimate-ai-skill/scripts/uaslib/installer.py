@@ -27,16 +27,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import apps, quarantine
-from .install_checks import (check_ours, check_parents, check_source, checked_quarantine, harness_package,
-                             hash_or_none, named_exactly, one_skill_plugin, quarantine_meta, real_dest, red_override,
-                             skill_name, skills_inside, stored_verdict, unsafe)
+from .install_checks import (accepted, check_ours, check_parents, check_source, checked_quarantine, harness_package,
+                             hash_or_none, named_exactly, one_skill_plugin, quarantine_meta, real_dest, skill_name,
+                             skills_inside, to_record, told, unsafe)
 from .ledger import (InstallError, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove, skill_root,  # noqa: F401
                      skills_dir, valid_name)
-from .models import Verdict
 from .paths import user_home
 from .procrun import Runner, batch_safe, is_batch  # noqa: F401  (re-exported)
 from .safefs import is_link, plain_tree, remove_tree, rename, resolved, same_path, sibling
-from .verdict import apply_raise
 
 SECOND_OPINION = ("skill-scanner", "skillspector")
 
@@ -272,11 +270,10 @@ def _left_behind(step: _Step, trash) -> list:
 
 @holding_lock  # issue #21: parallel runs never interleave between reading and writing the ledger
 def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str | None",
-                  ledger: Ledger, kind: str = "skill") -> dict:
+                  ledger: Ledger, kind: str = "skill", no_check: "str | None" = None) -> dict:
     """``kind``: what the quarantine holds; "plugin" only for one that is a skill (``one_skill_plugin``)."""
-    meta, fdir, thash = checked_quarantine(qid, kind)
-    verdict = stored_verdict(meta)
-    reason = red_override(verdict, override_red)
+    meta, fdir, thash = checked_quarantine(qid, kind, no_check)
+    verdict, reason = accepted(meta, override_red)
     name = skill_name(fdir)
     old = ledger.get(name)  # reads and checks the whole ledger before anything is written
     previous = check_source(name, old, meta, replace) if old is not None and old.kind == "skill" else None
@@ -291,14 +288,7 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
         # copies of the same version stay recorded; another version's can only be gone (see _plan)
         kept = [t for t in (old.targets if old and old.tree_hash == thash else [])
                 if os.path.normcase(t["path"]) not in new_paths]
-        recorded, recorded_reason = verdict, reason
-        if kept:  # the same files are kept: the stricter verdict, and its override, still apply to them
-            try:
-                recorded = apply_raise(verdict, Verdict(old.verdict))
-            except ValueError:
-                pass
-            if recorded == Verdict.RED and recorded_reason is None:
-                recorded_reason = old.override_red
+        recorded, recorded_reason = to_record(verdict, reason, old) if kept else (verdict, reason)
         ledger.upsert(LedgerEntry(
             name=name, kind="skill", source=meta.source, repo=meta.repo.full if meta.repo else None,
             sha=meta.sha, subpath=meta.subpath, tree_hash=thash, patches=list(meta.patches),
@@ -318,7 +308,7 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
             except OSError:
                 leftovers.append({"path": str(step.backup), "note": "the replaced version: it could "
                                   "not be deleted, delete it yourself"})
-    result = {"name": name, "verdict": verdict.value, "manual_commands": [],
+    result = {"name": name, "verdict": told(verdict, reason), "manual_commands": [],
               "installed": [{"app": s.target.app, "scope": s.target.scope, "path": str(s.dest),
                              "real_path": str(s.real), "hint": apps.get(s.target.app).hint,
                              "also_seen_by": apps.also_read_by(s.target.app, s.target.scope),
@@ -387,27 +377,28 @@ def uninstall_skill(name: str, *, ledger: Ledger) -> dict:
 
 
 # ---- the CLI's dispatchers -----------------------------------------------------------------------
-def install(qid: str, targets: list, *, replace: bool, override_red: "str | None", runner, ledger: Ledger) -> dict:
+def install(qid: str, targets: list, *, replace: bool, override_red: "str | None", runner, ledger: Ledger,
+            no_check: "str | None" = None) -> dict:
     """``install``: a skill is copied into the apps' skills folders; a plugin goes through the local
     marketplace, or natively from its official marketplace when meta.official says the source is
     official (plugin_installer decides per app); a marketplace is a list to pick a plugin from."""
-    result = _install(qid, targets, replace=replace, override_red=override_red, runner=runner, ledger=ledger)
+    result = _install(qid, targets, runner=runner, replace=replace, override_red=override_red, no_check=no_check,
+                      ledger=ledger)
     notes = apps.experimental(t.app for t in targets)
     if notes:
         result["warnings"] = result.get("warnings", []) + notes
     return result
 
 
-def _install(qid, targets, *, replace, override_red, runner, ledger) -> dict:
+def _install(qid, targets, *, runner, **how) -> dict:
     meta = quarantine_meta(qid)
     kind, fdir = meta.kind, quarantine.files_dir(qid)
     harness = harness_package(fdir) if kind == "unknown" or kind == "plugin" and any(
         t.app == "dsh" for t in targets) else None
     if kind == "skill":
-        return install_skill(qid, targets, replace=replace, override_red=override_red, ledger=ledger)
+        return install_skill(qid, targets, **how)
     if kind == "plugin" and one_skill_plugin(fdir):  # a skill with a plugin manifest
-        result = install_skill(qid, targets, replace=replace, override_red=override_red, ledger=ledger,
-                               kind="plugin")
+        result = install_skill(qid, targets, kind="plugin", **how)
         result["installed_as_skill"] = True
         return result
     if harness is not None:
@@ -417,8 +408,7 @@ def _install(qid, targets, *, replace, override_red, runner, ledger) -> dict:
                            **harness, **skills_inside(meta, fdir))
     if kind == "plugin":
         from .plugin_installer import install_plugin  # it builds on this module
-        return install_plugin(qid, targets, replace=replace, override_red=override_red, runner=runner,
-                              ledger=ledger)
+        return install_plugin(qid, targets, runner=runner, **how)
     if kind == "marketplace":
         raise InstallError("pick_a_plugin", "This is a marketplace, a list of plugins, not one plugin: "
                            "choose a plugin from it, then fetch, scan and install that plugin's folder")

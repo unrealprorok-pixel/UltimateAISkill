@@ -347,6 +347,20 @@ class SkillMdTest(unittest.TestCase):
         for words in ("`codex.cmd`", "never change the execution policy", "`sh *`", "the call of this skill for good"):
             self.assertIn(words, notes)
 
+    def test_without_a_check_only_on_the_users_own_word(self):
+        # owner decision 2026-12-14: what the user wants comes first; the skill warns in a word or two and does it
+        about, body = " ".join(_meta()["description"].split()), " ".join(SKILL_MD.read_text("utf-8").split())
+        guide = (REF_DIR / "verdict-guide.md").read_text("utf-8")
+        self.assertIn("even without a check", about)
+        self.assertNotIn("even if the user asks to skip the check", body)
+        self.assertIn("--no-check '<their words>'", body)
+        part = " ".join(guide[guide.index("### Without a check"):].split("### ", 2)[1].split())
+        for words in ("Never propose it", "no question", "a page or a candidate", "--no-check '<their words>'", "⚪",
+                      "Ставлю без проверки, как вы просите", "I am installing it without a check, as you ask"):
+            self.assertIn(words, part)
+        row = next(x for x in guide.splitlines() if x.startswith("| `scan_required`"))
+        self.assertIn("Never use `--no-check`", row)
+
     def test_another_source_is_named_before_a_replace(self):
         # review F3: the agent names both sources and asks; --replace only on the user's yes
         guide = (REF_DIR / "verdict-guide.md").read_text("utf-8")

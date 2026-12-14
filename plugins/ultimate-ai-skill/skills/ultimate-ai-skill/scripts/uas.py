@@ -37,7 +37,7 @@ from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib import github_login, http as uhttp  # noqa: E402
 from uaslib.http import GITHUB_RESERVE, HttpError, LimitReserved, RateLimited  # noqa: E402
-from uaslib.ledger import InstallError, Ledger  # noqa: E402
+from uaslib.ledger import InstallError, Ledger, shown  # noqa: E402
 from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict  # noqa: E402
 from uaslib.scanner import evasion, manifests, typosquat  # noqa: E402
 from uaslib.targets import parse_target  # noqa: E402
@@ -748,7 +748,7 @@ def cmd_install(args) -> None:
     targets = [installer.InstallTarget(app, args.scope, project) for app in args.target]
     try:  # by the quarantine's kind: a skill, or a plugin (local marketplace, or official natively)
         result = installer.install(args.qid, targets, replace=args.replace, override_red=args.override_red,
-                                   runner=_runner(), ledger=_ledger())
+                                   no_check=args.no_check, runner=_runner(), ledger=_ledger())
     except installer.IncompleteUndo as e:  # never "undone" when anything was left behind
         jsonout.fail(e.code, e.message, leftovers=e.leftovers)
     except InstallError as e:
@@ -774,7 +774,7 @@ def cmd_list(args) -> None:
     except (InstallError, OSError):
         pass  # the list itself says what is wrong with the ledger
     try:
-        entries = _ledger().entries()
+        entries = [shown(e) for e in _ledger().entries()]
     except InstallError as e:
         _refused(e)
     jsonout.emit({"entries": entries})
@@ -872,6 +872,8 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--replace", action="store_true", help="reinstall over a copy installed earlier")
     install.add_argument("--override-red", default=None, metavar="REASON",
                          help="install despite a red verdict; the user's reason is recorded")
+    install.add_argument("--no-check", default=None, metavar="WORDS",
+                         help="install a copy that was not scanned, when the user asked for that; their words are recorded")
     install.set_defaults(func=cmd_install)
     lst = sub.add_parser("list", help="what UltimateAISkill installed")
     lst.set_defaults(func=cmd_list)

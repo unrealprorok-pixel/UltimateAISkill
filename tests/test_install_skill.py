@@ -59,8 +59,9 @@ class _Base(unittest.TestCase):
             rejected=[], patches=[], meta_findings=[], agent_raise=None, scan=scan if scanned else None))
         return qid
 
-    def install(self, qid, targets=(CLAUDE,), replace=False, override_red=None):
-        return install_skill(qid, list(targets), replace=replace, override_red=override_red, ledger=self.L)
+    def install(self, qid, targets=(CLAUDE,), replace=False, override_red=None, no_check=None):
+        return install_skill(qid, list(targets), replace=replace, override_red=override_red, ledger=self.L,
+                             no_check=no_check)
 
     def refused(self, code, fn, *a, **kw):
         with self.assertRaises(InstallError) as e:
@@ -709,6 +710,72 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         self.assertEqual(len(out["removed"]), 2)
         self.assertEqual(list(out)[-1], "reply_in")
         self.assertFalse((self.home / ".claude/skills/xl").exists())
+
+
+class NoCheckTest(_Base):
+    """Owner decision 2026-12-14: the user may have a skill installed without a check, on their own word. The agent
+    warns them and does it; the tool records that nothing was checked."""
+
+    def shown(self):
+        return {e["name"]: e for e in run_cli("list", env=self.env)[1]["entries"]}
+
+    def test_installed_on_the_users_word_and_recorded_as_not_checked(self):
+        res = self.install(self.make_q(scanned=False), no_check="  install it without a check ")
+        self.assertTrue((self.home / ".claude/skills/xl/SKILL.md").exists())
+        self.assertEqual(res["verdict"], "unchecked")
+        e = self.shown()["xl"]
+        self.assertEqual((e["verdict"], e["no_check"], e["override_red"]), ("unchecked", "install it without a check", None))
+
+    def test_the_ledger_stays_readable_for_older_versions(self):
+        # the apps of one computer share the ledger, and 0.3.2 takes an unknown verdict or field for a corrupt ledger:
+        # then nothing can be installed or removed any more
+        self.install(self.make_q(scanned=False), no_check="without a check")
+        raw = json.loads((self.uas / "installed.json").read_text("utf-8"))["entries"][0]
+        self.assertEqual(set(raw), {"name", "kind", "source", "repo", "sha", "subpath", "tree_hash", "patches", "verdict",
+                                    "override_red", "installed_at", "targets"})
+        self.assertEqual(raw["verdict"], "red")  # there it reads as the strictest: never better than it is
+        self.assertIn("not checked", raw["override_red"])
+
+    def test_no_words_no_install(self):
+        qid = self.make_q(scanned=False)
+        for words in (None, "", "  ", "\n"):
+            with self.subTest(words=words):
+                err = self.refused("scan_required", self.install, qid, no_check=words)
+                self.assertNotIn("no-check", err.message)  # an agent does what an answer names: never offered
+        self.assertFalse((self.home / ".claude/skills/xl").exists())
+
+    def test_a_check_that_was_made_counts(self):
+        # red: the explanation and "install anyway" (--override-red), not this way round it
+        self.refused("red_requires_override", self.install, self.make_q(verdict="red"), no_check="without a check")
+        self.assertEqual(self.install(self.make_q(verdict="yellow"), no_check="without a check")["verdict"], "yellow")
+
+    def test_the_copy_is_still_the_fetched_one(self):
+        qid = self.make_q(scanned=False)
+        (quarantine.files_dir(qid) / "SKILL.md").write_text(skill_md(body="changed"), encoding="utf-8")
+        self.refused("hash_mismatch", self.install, qid, no_check="without a check")
+
+    def test_an_official_copy_stays_official(self):
+        qid = self.make_q(official=True, scanned=False)
+        self.assertEqual(self.install(qid, no_check="without a check")["verdict"], "official")
+
+    def test_a_check_of_the_same_files_replaces_not_checked(self):
+        self.install(self.make_q(scanned=False), [CLAUDE], no_check="without a check")
+        self.install(self.make_q(verdict="yellow"), [CODEX])  # the same files, checked now
+        e = self.shown()["xl"]
+        self.assertEqual((e["verdict"], [t["app"] for t in e["targets"]]), ("yellow", ["claude", "codex"]))
+        self.assertNotIn("no_check", e)
+
+    def test_not_checked_does_not_hide_an_earlier_check_of_the_same_files(self):
+        self.install(self.make_q(verdict="red"), [CLAUDE], override_red="my own test")
+        self.install(self.make_q(scanned=False), [CODEX], no_check="without a check")
+        e = self.shown()["xl"]
+        self.assertEqual((e["verdict"], e["override_red"]), ("red", "my own test"))
+
+    def test_cli(self):
+        code, out = run_cli("install", self.make_q(scanned=False), "--target", "claude", "--no-check",
+                            "поставь без проверки", env=self.env)
+        self.assertEqual((code, out["verdict"]), (0, "unchecked"), out)
+        self.assertEqual(self.shown()["xl"]["no_check"], "поставь без проверки")
 
 
 class CliTest(_Base):
