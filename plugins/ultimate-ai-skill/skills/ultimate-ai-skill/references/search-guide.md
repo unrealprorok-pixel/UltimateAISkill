@@ -252,7 +252,7 @@ answer, also when they only wanted a list.
 
 **On a yes.** When the user asks for the sign-in themselves, their request is the yes; first say in one or two
 sentences what it means: GitHub CLI gets access to all their repositories, private ones too, every program started
-under their name can use it, and "sign me out of GitHub" undoes it.
+under their name can use it, and "UltimateAISkill, sign me out of GitHub" undoes it.
 
 1. `uas.py sign-in`. It uses the GitHub CLI of this computer, or downloads GitHub's official build (about 15 MB, its
    checksum is checked) into UltimateAISkill's own folder; nothing else on the computer changes. `signed_in` `true`:

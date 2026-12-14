@@ -169,9 +169,9 @@ class StateTest(_Base):
         # a yes to less than that is no yes; what the owner asked for: "please sign in to your account, press Yes"
         offer = login.offer()
         for lang, words in (("ru", ("Войдите, пожалуйста, в свой аккаунт GitHub", "закрытым", "любая программа",
-                                    "выйди из GitHub", "60", "5000", "официальную программу", "код")),
+                                    "UltimateAISkill, выйди из GitHub", "60", "5000", "официальную программу", "код")),
                             ("en", ("Please sign in to your GitHub account", "private", "every program",
-                                    "sign me out of GitHub", "60", "5000", "official program", "code"))):
+                                    "UltimateAISkill, sign me out of GitHub", "60", "5000", "official program", "code"))):
             for w in words:
                 self.assertIn(w, offer["show_user"][lang], (lang, w))
         self.assertEqual(offer["buttons"], {"ru": ["Да, войти", "Не сейчас"], "en": ["Yes, sign in", "Not now"]})
@@ -331,8 +331,9 @@ class SignInTest(_Base):
                          {"signed_in": False, "code": "12AB-34CD", "url": "https://github.com/login/device",
                           "minutes": 15, "page_opened": True})
         # the trial of 0.3.3 in Claude Code: the agent waited for the browser and never showed the code
-        for lang, words in (("ru", "Готово"), ("en", "Done")):
-            for part in ("12AB-34CD", "https://github.com/login/device", words, "15"):
+        # and asked for the sign-in directly, it left out what the sign-in opens
+        for lang, words in (("ru", ("Готово", "закрытым")), ("en", ("Done", "private"))):
+            for part in ("12AB-34CD", "https://github.com/login/device", "15", *words):
                 self.assertIn(part, out["show_user"][lang])
         start.assert_called_once_with([gh])
         self.assertEqual(self.opened, ["https://github.com/login/device"])

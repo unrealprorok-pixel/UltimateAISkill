@@ -66,12 +66,12 @@ OFFER = {
               "вместо 60. Если согласны, я возьму официальную программу GitHub, открою страницу входа и дам короткий "
               "код, это около минуты. Важно: вход даст этой программе доступ ко всем вашим репозиториям, в том числе "
               "закрытым, и пользоваться им сможет любая программа, запущенная под вашим именем. Выйти можно в любой "
-              "момент: скажите «выйди из GitHub».",
+              "момент: скажите «UltimateAISkill, выйди из GitHub».",
         "en": "Please sign in to your GitHub account. Searches and checks will then be complete: 5000 requests an hour "
               "instead of 60. If you agree, I will use GitHub's official program, open the sign-in page and give you a "
               "short code; it takes about a minute. Important: the sign-in gives that program access to all your "
               "repositories, private ones too, and every program started under your name can use it. You can undo it at "
-              "any time: say \"sign me out of GitHub\"."},
+              "any time: say \"UltimateAISkill, sign me out of GitHub\"."},
     "buttons": {"ru": ["Да, войти", "Не сейчас"], "en": ["Yes, sign in", "Not now"]},
     "how": "Nobody is signed in to GitHub, and the user has not been asked yet. Ask them now, before anything else: show "
            "show_user, whole, with its buttons, in your app's question window; without such a window make it your whole "
@@ -249,9 +249,11 @@ def words(code: str, page_opened: bool) -> dict:
     ru = "Страница GitHub уже открыта в вашем браузере: %s" if page_opened else "Откройте в браузере: %s"
     en = "The GitHub page is open in your browser: %s" if page_opened else "Open this page in your browser: %s"
     return {"ru": "Код для входа в GitHub: %s. %s. Введите код, нажмите Authorize, потом вернитесь сюда и выберите "
-                  "«Готово». Код действует %d минут." % (code, ru % URL, CODE_MINUTES),
+                  "«Готово». Вход даст программе GitHub CLI доступ ко всем вашим репозиториям, в том числе закрытым. "
+                  "Код действует %d минут." % (code, ru % URL, CODE_MINUTES),
             "en": "Your GitHub sign-in code: %s. %s. Enter the code, press Authorize, then come back here and choose "
-                  "\"Done\". The code is good for %d minutes." % (code, en % URL, CODE_MINUTES)}
+                  "\"Done\". The sign-in gives the program GitHub CLI access to all your repositories, private ones too. "
+                  "The code is good for %d minutes." % (code, en % URL, CODE_MINUTES)}
 
 
 def wait(seconds: float = WAIT_SECONDS) -> bool:
