@@ -856,6 +856,13 @@ class CliTest(_Base):
         code, out = run_cli("list", env=self.env)
         self.assertEqual((code, out["entries"]), (0, []))
 
+    def test_the_list_says_to_ask_before_a_removal(self):
+        # DeepSeek Harness test 2026-12-14: its question window failed, and the agent removed three skills anyway
+        _, out = run_cli("list", env=self.env)
+        for words in ("name each app", "also when they asked for the removal themselves", "A question window that failed",
+                      "ask in the chat and end your turn"):
+            self.assertIn(words, out["before_removing"])
+
 
 class DetectAppsTest(_Base):
     def test_found_by_folder_or_cli(self):

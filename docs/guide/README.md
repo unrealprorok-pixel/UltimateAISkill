@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.3.3.
+A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.3.4.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -109,7 +109,7 @@ The agent downloads the skill into a separate quarantine folder, runs nothing fr
 
 ### 4. Install
 
-After the check the agent asks one question: install it into the app you are in? If you use other apps on this computer, name them in your answer and it goes there too. By default it installs for all your projects; it can also install into one project (plugins: only in Claude Code). Exactly the checked copy is installed.
+After the check the agent asks one question: install it into the app you are in? If you use other apps on this computer, name them in your answer and it goes there too. By default it installs for all your projects; it can also install into one project (plugins: only in Claude Code). Exactly the checked copy is installed. If you asked for a skill by its name, the agent first says which one it found and where it comes from: a skill of the same name may be someone else's.
 
 - A skill appears in Claude Code at once (otherwise run `/reload-skills`), a plugin after `/reload-plugins` or a restart. In Codex, in a new session. In Kilo Code, after `/reload` or in a new chat. In DeepSeek Harness, by itself. In Antigravity, in a new chat.
 - A plugin made for DeepSeek Harness is an npm package. The agent finds and checks it, and you install it yourself on the Plugins page of DeepSeek Harness; the app takes the copy on npm, which we did not check.

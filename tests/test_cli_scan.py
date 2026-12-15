@@ -390,5 +390,56 @@ class ShowTest(_Base):
         self.assertFalse(r.get("binary", False))
 
 
+class InstallQuestionTest(_Base):
+    """DeepSeek Harness test 2026-12-14: an agent installed a skill of the same name from a stranger's repository
+    without a question, one went on after its question window failed, and one offered to install a plugin of
+    DeepSeek Harness anyway, which only the user can install there. Agents follow what an answer says."""
+
+    def test_the_check_says_to_ask_before_an_install(self):
+        for body, verdict in (("hello", "green"), (DANGER["curl_bash"], "red")):
+            qid = self.fetch({"SKILL.md": HEAD + body}, name=verdict)["quarantine_id"]
+            _, s = run_cli("scan", qid, env=self.env)
+            self.assertEqual(s["verdict"], verdict)
+            ask = s["before_install"]
+            for words in ("found it yourself, by a name or in a search", "the very link or folder they gave",
+                          "A question window that failed", "ask in the chat and end your turn"):
+                self.assertIn(words, ask)
+            self.assertIn("Overriding", ask)  # a red mark: the user's own "install anyway" only
+            self.assertNotIn("harness_plugin", s)
+        _, r = run_cli("raise", qid, "--to", "red", "--reason", "x", env=self.env)
+        self.assertEqual(r["before_install"], ask)
+        self.mark_official(qid)
+        _, s = run_cli("scan", qid, env=self.env)
+        self.assertEqual(s["before_install"], ask)
+
+    def harness_q(self, package, kind="unknown"):
+        """A plugin of DeepSeek Harness as fetch leaves it: from GitHub only, a folder of it is refused."""
+        qid, fdir = quarantine.new_quarantine("note")
+        make_tree(fdir, {"package.json": package, "README.md": "Notes.", "SKILL.md": HEAD + "Notes."}
+                  if kind == "skill" else {"package.json": package, "README.md": "Notes."})
+        quarantine.save_meta(qid, quarantine.QuarantineMeta(
+            id=qid, source="https://github.com/o/note/tree/%s" % ("1" * 40), kind=kind, repo=None, sha="1" * 40,
+            subpath="", official=False, tree_hash=quarantine.tree_hash(fdir), fetched_at="2026-12-01T00:00:00Z",
+            rejected=[], patches=[], meta_findings=[], agent_raise=None, scan=None))
+        return qid
+
+    def test_a_plugin_of_deepseek_harness_is_installed_by_the_user(self):
+        qid = self.harness_q('{"name": "@o/dsh-note", "version": "1.2.0", "dsh": {"entry": "x.js"}}')
+        _, s = run_cli("scan", qid, env=self.env)
+        h = s["harness_plugin"]
+        self.assertEqual(h["npm_package"], "@o/dsh-note")
+        self.assertIn("Plugins", h["tell_user"]["ru"])
+        self.assertIn("@o/dsh-note", h["tell_user"]["ru"])
+        self.assertIn("npm", h["tell_user"]["en"])
+        self.assertIn("never offer to install it there yourself, not even anyway", h["how"])
+        # a name npm would not take is not repeated: it is the candidate's text
+        _, s = run_cli("scan", self.harness_q('{"name": "x; rm -rf ~", "dsh": {}}'), env=self.env)
+        self.assertIsNone(s["harness_plugin"]["npm_package"])
+        self.assertNotIn("rm -rf", str(s["harness_plugin"]))
+        # a skill that carries a package.json is installed as a skill, as the installer does it
+        _, s = run_cli("scan", self.harness_q('{"name": "dsh-note", "dsh": {}}', kind="skill"), env=self.env)
+        self.assertNotIn("harness_plugin", s)
+
+
 if __name__ == "__main__":
     unittest.main()

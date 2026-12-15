@@ -87,6 +87,32 @@ NO_CHECK_WARNING = {  # installed without a check, on the user's word
           "запускать программы.",
     "en": "Nobody has checked what is inside. A skill works with your rights: it can read and change your files and "
           "run programs."}
+# what an agent asks before it acts: it follows an answer more surely than a rule it read before (DeepSeek Harness test
+# 2026-12-14: a skill of the same name from a stranger's repository installed with no question; three skills removed
+# after a question window failed)
+NO_ANSWER = "A question window that failed or is missing is no answer: ask in the chat and end your turn."
+BEFORE_INSTALL = ("Install only after the user's yes to this candidate, its version and the app. Ask now and name its "
+                  "source (repository or folder) when you found it yourself, by a name or in a search: their words before "
+                  "this answer count as the yes only for the very link or folder they gave. " + NO_ANSWER +
+                  " A red mark: no install question of your own (verdict-guide, \"Overriding 🔴\").")
+BEFORE_REMOVING = ("Before an uninstall, name each app it is removed from and ask the user, also when they asked for the "
+                   "removal themselves; only their yes to that question counts. " + NO_ANSWER)
+HARNESS_HOW = ("A plugin of DeepSeek Harness: show tell_user with the verdict. uas.py does not install it into DeepSeek "
+               "Harness: never offer to install it there yourself, not even anyway.")
+
+
+def harness_plugin(npm_package) -> dict:
+    """What the user is told of a plugin of DeepSeek Harness: they install it, and the app takes the npm copy."""
+    name_ru = " по имени %s" % npm_package if npm_package else ""
+    name_en = " by the name %s" % npm_package if npm_package else ""
+    return {"npm_package": npm_package, "how": HARNESS_HOW, "tell_user": {
+        "ru": "Это плагин DeepSeek Harness. Ставите его вы сами: на странице Plugins в DeepSeek Harness%s. Приложение "
+              "возьмёт копию с npm, а её мы не проверяли: она может отличаться от проверенных файлов." % name_ru,
+        "en": "This is a plugin of DeepSeek Harness. You install it yourself, on the Plugins page of DeepSeek "
+              "Harness%s. The app takes the copy on npm, which was not checked here: it may differ from the checked "
+              "files." % name_en}}
+
+
 MAX_CATEGORIES = 3
 
 

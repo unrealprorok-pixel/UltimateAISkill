@@ -54,9 +54,10 @@ A link whose `meta` has a `fits` without your app: say so before the deep check,
 
 - `plugin_not_for_app` from `install`: this app does not load that plugin. `skills[]` names the skills inside
   it and `links[]` the links to them. Offer those; each one is fetched, scanned and installed by its own link.
-- `installed_by_dsh`: a plugin of DeepSeek Harness. Tell the user: they install it themselves, on the Plugins
-  page of DeepSeek Harness, by the name in `npm_package`; the app takes the copy on npm, which was not checked
-  and may differ from the files we checked. Never install the npm package yourself.
+- `harness_plugin` from `scan` (and `installed_by_dsh` from `install`): a plugin of DeepSeek Harness. Show its
+  `tell_user`: the user installs it themselves, on the Plugins page of DeepSeek Harness, by the name in `npm_package`;
+  the app takes the copy on npm, which was not checked and may differ from the files we checked. Never install the
+  npm package yourself, and never offer to install it into DeepSeek Harness, not even anyway.
 - A `warnings[]` line of the install answer about a plugin made for another app: say it before the thanks.
 
 **Antigravity is experimental.** It was built from the app's documentation and files, and nobody has tried it

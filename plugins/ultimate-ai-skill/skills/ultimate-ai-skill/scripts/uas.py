@@ -565,6 +565,18 @@ def _verdict_fields(meta, report, verdict) -> dict:
     return out
 
 
+def _before_install(qid, meta) -> dict:
+    """What the agent does before an install: the question to ask, or, for a plugin of DeepSeek Harness (which the
+    installer leaves to the user), what to tell the user instead."""
+    out = {"before_install": explain.BEFORE_INSTALL}
+    if meta.kind in ("unknown", "plugin"):
+        from uaslib.install_checks import harness_package
+        package = harness_package(quarantine.files_dir(qid))
+        if package is not None:
+            out["harness_plugin"] = explain.harness_plugin(package["npm_package"])
+    return out
+
+
 def cmd_scan(args) -> None:
     meta = _load(args.qid)
     report, verdict = _run_scan(args.qid, meta)
@@ -578,6 +590,7 @@ def cmd_scan(args) -> None:
         if meta.author:  # the author's measured history (R40)
             out["author"] = meta.author
     out.update(_verdict_fields(meta, report, verdict))
+    out.update(_before_install(args.qid, meta))
     jsonout.emit(out)
 
 
@@ -731,7 +744,7 @@ def cmd_raise(args) -> None:
         report, verdict = _run_scan(args.qid, meta)
     else:  # what a scan would give now; not stored, so an install still waits for the agent's own scan
         report, verdict, _seen = _evaluate(args.qid, meta)
-    jsonout.emit(_verdict_fields(meta, report, verdict))
+    jsonout.emit({**_verdict_fields(meta, report, verdict), **_before_install(args.qid, meta)})
 
 
 def _refused(e: InstallError):
@@ -779,7 +792,7 @@ def cmd_list(args) -> None:
         entries = [shown(e) for e in _ledger().entries()]
     except InstallError as e:
         _refused(e)
-    jsonout.emit_reply({"entries": entries})
+    jsonout.emit_reply({"entries": entries, "before_removing": explain.BEFORE_REMOVING})
 
 
 def cmd_uninstall(args) -> None:
