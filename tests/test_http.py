@@ -666,6 +666,24 @@ class GhProgramTest(unittest.TestCase):
             self.assertIsNone(uhttp._github_token())
         self.assertFalse(self.marker.exists())
 
+    @unittest.skipUnless(os.name == "nt", "batch launchers are a Windows matter")
+    def test_a_batch_gh_on_path_does_not_hide_the_real_program(self):
+        # DeepSeek Harness test 2026-12-14: an agent put a gh.cmd launcher on PATH, and the plugin lost the GitHub CLI
+        bindir, later, own = (Path(self.tmp.name) / d for d in ("bin", "later", "GitHub CLI"))
+        for d in (bindir, later, own):
+            d.mkdir()
+        self.plant(bindir, "gh.cmd")
+        (own / "gh.exe").write_bytes(b"MZ")
+        with mock.patch.dict(os.environ, {"PATH": str(bindir), "PATHEXT": ".COM;.EXE;.BAT;.CMD"}), \
+                mock.patch.object(procrun, "_gh_folders", lambda: [own]):
+            self.assertEqual(uhttp._gh_program(), str(own / "gh.exe"))  # winget's own folder, after PATH
+        (later / "gh.exe").write_bytes(b"MZ")
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join([str(bindir), str(later)]),
+                                          "PATHEXT": ".COM;.EXE;.BAT;.CMD"}):
+            self.assertEqual(uhttp._gh_program(), str(later / "gh.exe"))  # the next folder of PATH
+            self.assertEqual(procrun.find_program("gh"), str(bindir / "gh.cmd"))  # elsewhere: as Windows finds it
+        self.assertFalse(self.marker.exists())
+
     @unittest.skipUnless(os.name == "nt", "the folders of winget")
     def test_the_folders_of_winget_are_absolute_and_come_from_windows(self):
         own = {"ProgramFiles": r"C:\Program Files", "ProgramW6432": r"C:\Program Files",

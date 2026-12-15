@@ -465,8 +465,9 @@ def github_token_source() -> str:
 def _gh_program() -> str | None:
     """The GitHub CLI by its absolute path, from the absolute folders of PATH only: never the current
     folder (the commands run in the user's project, where a planted ``gh.bat`` would otherwise run),
-    and never a batch launcher (the real program is gh.exe; cmd.exe is not started for it)."""
-    gh = find_program("gh")
+    and never a batch launcher (the real program is gh.exe; cmd.exe is not started for it): a launcher found first
+    does not hide the program in a later folder (DeepSeek Harness test: an agent had put a gh.cmd on PATH)."""
+    gh = find_program("gh", batch=False)
     if gh is None or is_batch(gh) or not os.path.isabs(gh):
         return None
     return gh

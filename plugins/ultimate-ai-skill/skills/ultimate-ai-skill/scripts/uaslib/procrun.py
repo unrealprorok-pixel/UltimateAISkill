@@ -83,11 +83,12 @@ def _gh_folders() -> list:
     return out + ours
 
 
-def find_program(name) -> "str | None":
+def find_program(name, batch: bool = True) -> "str | None":
     """The absolute path of program ``name``: an absolute path as given, or the first match in an
     absolute PATH folder (with PATHEXT on Windows). Never the current folder, never a relative path,
     never a name that Windows would read as another file: a trailing space or dot is dropped there
-    ("tool.cmd " runs tool.cmd), and a ':' after the drive names a data stream."""
+    ("tool.cmd " runs tool.cmd), and a ':' after the drive names a data stream. ``batch=False``: a
+    launcher (.cmd, .bat) is passed over and the search goes on."""
     if not isinstance(name, str) or not name or "\0" in name:
         return None
     given = Path(name)
@@ -101,6 +102,7 @@ def find_program(name) -> "str | None":
         exts = [e.strip().lower() for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e.strip()]
         names = [name] if name.lower().endswith(tuple(exts)) else [name + e for e in exts]
         names = [n for n in names if n == n.rstrip(" .") and ":" not in n]  # a PATHEXT of ".CMD." or "."
+        names = names if batch else [n for n in names if not is_batch(n)]
     else:
         names = [name]
     for folder in _path_folders():
