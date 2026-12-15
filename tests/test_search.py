@@ -24,6 +24,7 @@ from uaslib.scanner import scan  # noqa: E402
 from uaslib.search import (  # noqa: E402
     SearchResult, merge, per_source, rank, run_search, score, tier,
 )
+from uaslib.search.providers_extra import skillsllm_url  # noqa: E402
 from uaslib.search.providers_main import AITMPL_API, SkillsSh, skills_sh_url  # noqa: E402
 from uaslib.search.registry import (  # noqa: E402
     SourceSpec, build_providers, clean_text, load_sources, sanitize_candidate,
@@ -784,6 +785,8 @@ class CliSearchTest(unittest.TestCase):
             body = (RESPONSES / ("github_excel_%s.json" % topic)).read_text(encoding="utf-8")
             for limit in (3, 10):  # per_source(3) and per_source(10) ask GitHub for 10 and 20 results
                 self.routes[GitHub.search_repos_url(gh_q("excel", topic), per_source(limit), sort="stars")] = body
+        for limit in (3, 10):  # SkillsLLM, a main source: an empty answer
+            self.routes[skillsllm_url("excel", per_source(limit))] = {"skills": []}
         self.http = FakeHttp(self.routes)
         self.gh = GitHub(self.http)
         self._tmp = tempfile.TemporaryDirectory()
@@ -887,6 +890,7 @@ class CliSearchTest(unittest.TestCase):
         for topic in ("claude-skills", "agent-skills", "claude-code-plugin"):
             body = (RESPONSES / ("github_excel_%s.json" % topic)).read_text(encoding="utf-8")
             routes[GitHub.search_repos_url(gh_q(needle, topic), per_source(10), sort="stars")] = body
+        routes[skillsllm_url(needle, per_source(10))] = {"skills": []}
         http = FakeHttp(routes)
         seen = []
 
@@ -903,7 +907,8 @@ class CliSearchTest(unittest.TestCase):
         self.assertNotIn(needle, json.dumps([dict(c, matched=[]) for c in out["candidates"]]))
         self.assertTrue(all(phrases == [needle] for c in out["candidates"] for phrases in c["matched"].values()))
         self.assertEqual({u.split("/")[2] for u in http.requests},
-                         {"api.github.com", "www.aitmpl.com", "raw.githubusercontent.com", "www.skills.sh"})
+                         {"api.github.com", "www.aitmpl.com", "raw.githubusercontent.com", "www.skills.sh",
+                          "discover.skillsllm.com"})
         self.assertFalse([u for u in http.requests if "/api/" in u and SKILLS_SH in u])  # skills.sh search is off
 
     def test_curated_lists_and_marketplaces_in_the_cli(self):

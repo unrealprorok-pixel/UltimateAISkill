@@ -155,6 +155,13 @@ class CleanTest(_CleanHome):
                 self.assertEqual(ctx.exception.code, "usage")
         self.assertEqual(snapshot(self.home), before)
 
+    def test_cache_keeps_the_skillsllm_pause(self):
+        # SkillsLLM's terms: after a refusal it is not asked for a while, in later runs too; a clean keeps that
+        (self.home / "cache" / "skillsllm_stop.json").write_bytes(b'{"until": "2026-12-14T12:15:00+00:00"}')
+        code, out = self.run_clean("--cache")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(os.listdir(self.home / "cache")), ["skillsllm_stop.json", "skillsmp_budget.json"])
+
     def test_cache_keeps_the_daily_budget_and_the_rest_of_the_home(self):
         before = snapshot(self.home)
         code, out = self.run_clean("--cache")

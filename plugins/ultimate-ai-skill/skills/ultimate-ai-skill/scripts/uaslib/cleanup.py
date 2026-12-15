@@ -2,7 +2,7 @@
 
 Only two folders of the UltimateAISkill home are ever touched: ``quarantine`` and ``cache``.  The
 journal of installs (installed.json), the installed copies (the local marketplace and the app
-folders), the daily request budget and a skills.sh stop mark still in force are never removed (the
+folders), the daily request budget, the SkillsLLM pause and a skills.sh stop mark still in force are never removed (the
 skills.sh cache keeps only that mark).  An install copies the checked files out of the quarantine and
 nothing reads the quarantine afterwards; still, a quarantine that a journal entry points into is kept
 (and so is every quarantine when the journal cannot be read).
@@ -28,7 +28,7 @@ DAY = 86400
 # Owner decision 2026-12-05: every fetch first removes the downloads not used for this many days.
 AUTO_CLEAN_DAYS = 1
 # Not a cache of answers: the count of requests already made today to a service with a daily limit.
-KEEP_IN_CACHE = frozenset(("skillsmp_budget.json",))
+KEEP_IN_CACHE = frozenset(("skillsmp_budget.json", "skillsllm_stop.json"))  # a budget and a pause of a source
 
 
 class CleanError(Exception):

@@ -19,7 +19,7 @@ import os
 import re
 import tempfile
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..http import HttpError
@@ -30,7 +30,9 @@ from .providers_main import (
     RISK_LEVELS, MAX_ITEMS, Skillselion, _answer, _github_ref, _items, _json_or_none, _kind, _query_text, _risk, _str,
 )
 from .providers_skills_sh import robots_rules, site_allows, skills_sh_get
-from .registry import clean_text, load_sources, normalize_repo, register, sanitize_candidate, valid_repo, valid_subpath
+from .registry import (
+    clean_text, load_sources, normalize_repo, parse_time, register, sanitize_candidate, valid_repo, valid_subpath,
+)
 
 SKILLSMP_API = "https://skillsmp.com/api/v1/skills/search"
 SKILLSMP_DAILY_BUDGET = 45  # the service allows 50 a day without a key; 5 are left for other uses
@@ -38,7 +40,15 @@ SKILLSMP_MAX_RESULTS = 21
 CLAUDE_PLUGINS_DEV_PLUGINS = "https://api.claude-plugins.dev/api/search"
 CLAUDE_PLUGINS_DEV_SKILLS = "https://api.claude-plugins.dev/api/skills/search"
 CLAUDEPLUGINHUB_API = "https://claudepluginhub.com/api/plugins"
-SKILLSLLM_API = "https://skillsllm.com/api/skills"
+SKILLSLLM_API = "https://discover.skillsllm.com/api/v1/search"  # their Discover API, offered to us on 2026-12-14
+SKILLSLLM_PAGE = "https://skillsllm.com/skill/"
+SKILLSLLM_MAX_RESULTS = 20  # the API refuses 50 (HTTP 400 on 2026-12-14)
+# Seconds without a request to SkillsLLM after it refused one, kept for later runs (their terms: back off on 429/403)
+SKILLSLLM_PAUSE = {429: 900, 403: 3600}
+_SKILLSLLM_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z", re.ASCII)
+# Their securityStatus words. PASSED says nothing: another service's rating only ever raises risk.
+_SKILLSLLM_STATUS = {"passed": None, "pass": None, "warning": "medium", "warn": "medium", "failed": "high",
+                     "fail": "high"}
 HOL_API = "https://hol.org/registry/api/v1/search"
 SKILLS_SH_AUDIT = "https://www.skills.sh/tele/audit"
 
@@ -353,59 +363,147 @@ def parse_claudepluginhub(data, limit: int, source_id: str = "claudepluginhub",
 
 
 # ---- SkillsLLM ---------------------------------------------------------------------------------------
-def skillsllm_url(query: str) -> str:
-    return "%s?%s" % (SKILLSLLM_API, urllib.parse.urlencode([("q", query)]))
+def skillsllm_url(query: str, limit: int) -> str:
+    return "%s?%s" % (SKILLSLLM_API, urllib.parse.urlencode(
+        [("q", query), ("limit", max(1, min(limit, SKILLSLLM_MAX_RESULTS)))], quote_via=urllib.parse.quote))
+
+
+class PauseMark:
+    """A pause kept in a JSON file for later runs: ``{"until": "<ISO time>"}``. A file that cannot be read, is
+    not what we wrote, or names a time further away than the longest pause counts as a pause of
+    ``SKILLSLLM_PAUSE[429]`` from now and is rewritten so: a damaged file neither stops the source for good nor
+    lets a source that refused us be asked at once. The file is replaced atomically."""
+
+    def __init__(self, path: Path, now=None):
+        self.path = Path(path)
+        self._now = now or (lambda: datetime.now(timezone.utc))
+
+    def active(self) -> bool:
+        now = self._now()
+        try:
+            raw = self.path.read_bytes()
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+            until = parse_time(doc.get("until")) if isinstance(doc, dict) else None
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            until = None
+        if until is None or until - now > timedelta(seconds=max(SKILLSLLM_PAUSE.values()) + 60):
+            self.start(SKILLSLLM_PAUSE[429])
+            return True
+        return now < until
+
+    def start(self, seconds: int) -> None:
+        tmp = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".pause-", suffix=".tmp", dir=str(self.path.parent))
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump({"until": (self._now() + timedelta(seconds=seconds)).isoformat()}, fh)
+            os.replace(tmp, self.path)
+        except OSError:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
 
 @register("skillsllm")
 class SkillsLlm:
-    """``GET https://skillsllm.com/api/skills?q=...``: skills from 100 stars with a daily ``securityStatus``
-    (PASS / WARNING / FAIL). OFF in sources.json: robots.txt disallows ``/api/``."""
+    """``GET https://discover.skillsllm.com/api/v1/search?q=...&limit=...``: SkillsLLM's Discover API, which
+    SkillsLLM offered to us on 2026-12-14 (no key; 30 requests a minute per address; a search asks it once per
+    phrase, at most 6, and the day cache of the HTTP layer answers a repeated one). After HTTP 429 or 403 it is
+    not asked for ``SKILLSLLM_PAUSE`` seconds, in later runs too (``uas_home()/cache/skillsllm_stop.json``).
+    Their old ``skillsllm.com/api/skills`` is never asked: its robots.txt disallows it."""
 
     id = "skillsllm"
     hosts = ("skillsllm.com",)
 
-    def __init__(self, spec, http, gh):
+    def __init__(self, spec, http, gh, stop_path: Path | None = None, now=None):
         self.spec, self.http = spec, http
         self.warnings: list[dict] = []
+        self._pause = PauseMark(stop_path or uas_home() / "cache" / "skillsllm_stop.json", now)
 
     def search(self, query: str, limit: int) -> list[Candidate]:
         self.warnings = []
         q = _query_text(query)
         if not q:
             return []
-        url = skillsllm_url(q)
-        data = _json_or_none(self.http.get_text(url))
+        url = skillsllm_url(q, limit)
+        if self._pause.active():
+            raise HttpError("SkillsLLM refused a request a short while ago: not asked until the pause is over",
+                            None, url)
+        try:
+            data = _json_or_none(self.http.get_text(url))
+        except HttpError as e:
+            if getattr(e, "status", None) in SKILLSLLM_PAUSE:
+                self._pause.start(SKILLSLLM_PAUSE[e.status])
+            raise
         if _skillsllm_items(data) is None:
             raise HttpError("unexpected response", None, url)
         return parse_skillsllm(data, limit, self.id, self.hosts)
 
 
 def _skillsllm_items(data):
-    """The list of skills: ``skills[]`` at the top (the shape we expect), or any envelope ``_items`` knows."""
-    if isinstance(data, dict) and isinstance(data.get("skills"), list):
-        return data["skills"]
-    return _items(data)
+    """The list ``skills[]`` of a Discover answer; None for another shape."""
+    skills = data.get("skills") if isinstance(data, dict) else None
+    return skills if isinstance(skills, list) else None
+
+
+def _skillsllm_page(item: dict) -> str:
+    """Their page of the entry (``skillsllm.com/skill/<slug>``) from ``skillsllmUrl`` or ``slug``; empty when
+    neither is such a page with a plain slug."""
+    url = item.get("skillsllmUrl")
+    slug = url[len(SKILLSLLM_PAGE):] if isinstance(url, str) and url.startswith(SKILLSLLM_PAGE) else item.get("slug")
+    if not isinstance(slug, str) or len(slug) > 60 or not _SKILLSLLM_SLUG.match(slug):
+        return ""
+    return SKILLSLLM_PAGE + slug
+
+
+def _skillsllm_status(value) -> tuple[str, str] | None:
+    """``(their word in capitals, our level)`` for a status word we know that says something, else None."""
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    word = value.strip().lower()
+    level = _SKILLSLLM_STATUS[word] if word in _SKILLSLLM_STATUS else RISK_LEVELS.get(word)
+    return (word.upper(), level) if level else None
+
+
+def _scan_date(value) -> str:
+    stamp = parse_time(value) if isinstance(value, str) and len(value) <= 40 else None
+    return stamp.astimezone(timezone.utc).strftime("%Y-%m-%d") if stamp else ""
 
 
 def parse_skillsllm(data, limit: int, source_id: str = "skillsllm", hosts=("skillsllm.com",)) -> list[Candidate]:
+    """The pure parser of a Discover answer: ``skills[]{slug, name, description, repoUrl, skillsllmUrl, stars,
+    category, securityStatus, lastSecurityCheck}``. Entries are whole repositories, MCP servers among them: what
+    a repository holds is for the scan to say. ``url`` and ``flags.skillsllm_page`` are their page (each result
+    links to it, by their terms; the flag outlives a merge); a status that says something adds
+    ``third_party_risk`` and ``skillsllm_scan`` (their word and the date of their scan: "FAILED, 2026-11-11")."""
     out: list[Candidate] = []
     for item in (_skillsllm_items(data) or [])[:MAX_ITEMS]:
         if len(out) >= limit:
             break
         if not isinstance(item, dict):
             continue
-        ref = next((r for r in (_github_ref(item.get(k)) for k in ("githubUrl", "repositoryUrl", "repo", "repository"))
-                    if r), None)
+        ref = _github_ref(item.get("repoUrl"))
         if ref is None:
             continue
-        risk = _risk(source_id, item.get("securityStatus"))
-        slug = _str(item.get("slug"))
+        page = _skillsllm_page(item)
+        flags = {"skillsllm_page": page} if page else {}
+        status = _skillsllm_status(item.get("securityStatus"))
+        if status is not None:
+            date = _scan_date(item.get("lastSecurityCheck"))
+            flags["third_party_risk"] = ["%s:%s" % (source_id, status[1])]
+            flags["skillsllm_scan"] = "%s, %s" % (status[0], date) if date else status[0]
         c = sanitize_candidate(Candidate(
-            name=_str(item.get("name")), kind="skill", repo=ref[0], subpath=ref[1],
-            url="https://skillsllm.com/skill/" + urllib.parse.quote(slug, safe="") if slug else "",
+            name=_str(item.get("name")), kind="skill", repo=ref[0], subpath=ref[1], url=page,
             description=_str(item.get("description")), sources=[source_id], stars=item.get("stars"),
-            flags={"third_party_risk": risk} if risk else {}), hosts)
+            flags=flags), hosts)
         if c is not None:
             out.append(c)
     return out
@@ -619,7 +717,11 @@ def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: 
                 if c.subpath and names and c.subpath.rsplit("/", 1)[-1] not in names:
                     continue  # another skill of the same repository
                 for src, level in parse_risk_flags(c.flags):
-                    f = _rating_finding(src, level, c.name) if src != "claudepluginhub" else None
+                    label = src
+                    if src == "skillsllm":  # their terms: their status is "SkillsLLM catalog scan", with its date
+                        scan = c.flags.get("skillsllm_scan")
+                        label = "SkillsLLM catalog scan" + (" (%s)" % scan if isinstance(scan, str) and scan else "")
+                    f = _rating_finding(label, level, c.name, service=src) if src != "claudepluginhub" else None
                     if f is not None:  # claudepluginhub's own high rating is the mismatch finding below
                         findings.append(f)
                 if c.flags.get("repository_mismatch") is True:

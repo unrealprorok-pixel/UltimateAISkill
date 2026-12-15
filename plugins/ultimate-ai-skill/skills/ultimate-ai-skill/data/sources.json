@@ -207,11 +207,11 @@
     },
     {
       "id": "skillsllm",
-      "tier": "extra",
-      "url": "https://skillsllm.com/api/skills",
-      "documented": false,
-      "enabled": false,
-      "note": "skills from 100 stars; daily securityStatus. OFF: robots.txt disallows /api/ for every agent (checked 2026-12-01); no real sample, the parser follows a guessed shape"
+      "tier": "main",
+      "url": "https://discover.skillsllm.com/api/v1/search",
+      "documented": true,
+      "enabled": true,
+      "note": "SkillsLLM's Discover API, offered to us by SkillsLLM on 2026-12-14: no key, 30 requests a minute per address, a day of cache, a User-Agent with the project address, a pause after HTTP 429 or 403, each result linked to its skillsllm.com page, their status shown as \"SkillsLLM catalog scan\" with its date. Their old skillsllm.com/api/skills stays unused (robots.txt disallows /api/). Enabled by the user's decision on 2026-12-14"
     },
     {
       "id": "hol",

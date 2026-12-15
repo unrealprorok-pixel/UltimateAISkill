@@ -37,7 +37,7 @@ ALLOWED_HOSTS = frozenset({
     "github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com",
     "registry.npmjs.org", "pypi.org",
     "skills.sh", "www.skills.sh", "skillselion.com", "claudeskills.info", "www.aitmpl.com", "skillsmp.com",
-    "api.claude-plugins.dev", "claudepluginhub.com", "skillsllm.com", "hol.org",
+    "api.claude-plugins.dev", "claudepluginhub.com", "skillsllm.com", "discover.skillsllm.com", "hol.org",
     "geminicli.com", "awesome-dsh-plugin.com",
     "habr.com", "api.vc.ru", "hn.algolia.com", "news.ycombinator.com", "dev.to"})
 

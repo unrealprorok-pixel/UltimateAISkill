@@ -279,7 +279,7 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
    matches official ones first, then by fit and reputation). Move a candidate up only when its name
    and description fit the task better; being official or popular alone is no reason.
    A candidate with `flags.skills_sh_listed` comes from the skills.sh catalog: show its `url`, the
-   skills.sh page, next to it.
+   skills.sh page, next to it; `flags.skillsllm_page` (its SkillsLLM page) too.
 6. Reputation for each non-official one you keep: `installs`, `stars`, `updated_at`, `sources`,
    `flags.curated` (curated lists), `flags.community_marketplace`, `flags.archived`,
    `flags.third_party_risk` (high or critical there: never 🟢, at least 🟡 «другие сервисы проверки считают его

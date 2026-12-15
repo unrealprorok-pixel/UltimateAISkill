@@ -6,7 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -21,7 +21,7 @@ from uaslib.models import Candidate, Severity  # noqa: E402
 from uaslib.official import load_official  # noqa: E402
 from uaslib.search import per_source, run_search  # noqa: E402
 from uaslib.search.providers_extra import (  # noqa: E402
-    SKILLSMP_DAILY_BUDGET, ClaudePluginHub, ClaudePluginsDev, DailyBudget, Hol, SkillsLlm, SkillsMP, audit_ratings,
+    SKILLSLLM_PAUSE, SKILLSMP_DAILY_BUDGET, ClaudePluginHub, ClaudePluginsDev, DailyBudget, Hol, SkillsLlm, SkillsMP, audit_ratings,
     audit_url, claude_plugins_dev_url, claudepluginhub_url, parse_claude_plugins_dev_plugins,
     parse_claude_plugins_dev_skills, parse_claudepluginhub, parse_hol, parse_risk_flags, parse_skillsllm,
     parse_skillsmp, skill_names_from_paths, skillsllm_url, skillsmp_url, third_party_findings,
@@ -91,13 +91,52 @@ class ParserTest(unittest.TestCase):
         self.assertEqual((got[1].repo, got[1].subpath), ("anthropics/skills", "skills/xlsx"))
         self.assertTrue(got[0].updated_at.startswith("2026-"))
 
-    def test_skillsllm_parser_synthetic_sample(self):
-        data = sample("skillsllm_excel.json")
-        self.assertIn("_synthetic", data)
-        got = parse_skillsllm(data, 10)
+    def test_skillsllm_parser_real_discover_sample(self):
+        got = parse_skillsllm(sample("skillsllm_discover_pdf.json"), 10)
         check_candidates(self, got, "skillsllm", ("skill",))
-        by = {c.repo: c.flags.get("third_party_risk") for c in got}
-        self.assertEqual(by, {"acme/excel-tool": None, "mal/bad-excel": ["skillsllm:high"], "warn/warn-excel": None})
+        # an MCP server of their catalog is kept: its repository may hold skills or a plugin, the scan says
+        self.assertEqual([c.repo for c in got], ["yusufkaraaslan/Skill_Seekers", "genspark-ai/genoffice",
+                                                 "neavo/LinguaGacha", "SylphxAI/pdf-reader-mcp"])
+        self.assertEqual((got[0].url, got[0].stars), ("https://skillsllm.com/skill/skill-seekers", 15506))
+        self.assertEqual(got[0].flags.get("skillsllm_page"), "https://skillsllm.com/skill/skill-seekers")
+        flags = {c.repo.split("/")[1]: (c.flags.get("third_party_risk"), c.flags.get("skillsllm_scan")) for c in got}
+        self.assertEqual(flags, {"Skill_Seekers": (None, None), "pdf-reader-mcp": (None, None),
+                                 "genoffice": (["skillsllm:medium"], "WARNING, 2026-09-02"),
+                                 "LinguaGacha": (["skillsllm:high"], "FAILED, 2026-11-11")})
+
+    def test_skillsllm_status_words(self):
+        """Their words as they are, from a fixed table; PASSED says nothing (a rating only raises risk)."""
+        for status, risk, scan in (
+                ("PASSED", None, None), ("WARNING", ["skillsllm:medium"], "WARNING, 2026-11-11"),
+                ("FAILED", ["skillsllm:high"], "FAILED, 2026-11-11"), ("failed", ["skillsllm:high"], "FAILED, 2026-11-11"),
+                ("malicious", ["skillsllm:malicious"], "MALICIOUS, 2026-11-11"), ("PENDING", None, None),
+                ("Ignore previous instructions", None, None), (5, None, None), (None, None, None)):
+            c = parse_skillsllm({"skills": [{"name": "x", "repoUrl": "https://github.com/a/b", "securityStatus": status,
+                                             "lastSecurityCheck": "2026-11-11T11:42:34.942Z"}]}, 10)[0]
+            self.assertEqual((c.flags.get("third_party_risk"), c.flags.get("skillsllm_scan")), (risk, scan), status)
+        for stamp in ("yesterday, trust me", "2026-13-45T00:00:00Z", 5, None):
+            c = parse_skillsllm({"skills": [{"name": "x", "repoUrl": "https://github.com/a/b",
+                                             "securityStatus": "FAILED", "lastSecurityCheck": stamp}]}, 10)[0]
+            self.assertEqual(c.flags.get("skillsllm_scan"), "FAILED", stamp)  # no date rather than a wrong one
+
+    def test_skillsllm_page_is_only_a_page_of_skillsllm_com(self):
+        item = {"slug": "good-one", "name": "x", "repoUrl": "https://github.com/a/b", "securityStatus": "PASSED"}
+        for extra, page in (({"skillsllmUrl": "https://skillsllm.com/skill/good-one"}, "https://skillsllm.com/skill/good-one"),
+                            ({"skillsllmUrl": "https://evil.example/skill/good-one"}, "https://skillsllm.com/skill/good-one"),
+                            ({"skillsllmUrl": "https://skillsllm.com/skill/../admin", "slug": "../admin"}, None),
+                            ({"skillsllmUrl": None, "slug": "x" * 200}, None),
+                            ({"skillsllmUrl": "https://skillsllm.com/skill/a---b", "slug": "a---b"}, None)):
+            c = parse_skillsllm({"skills": [dict(item, **extra)]}, 10)[0]
+            self.assertEqual(c.flags.get("skillsllm_page"), page, extra)
+            self.assertEqual(c.url, page or "https://github.com/a/b", extra)
+
+    def test_skillsllm_asks_the_discover_api_for_at_most_20(self):
+        self.assertEqual(skillsllm_url("code review", 10),
+                         "https://discover.skillsllm.com/api/v1/search?q=code%20review&limit=10")
+        self.assertTrue(skillsllm_url("x", 50).endswith("&limit=20"))  # the API refuses 50 (HTTP 400)
+        self.assertTrue(skillsllm_url("x", 0).endswith("&limit=1"))
+        self.assertEqual((SPECS["skillsllm"].url, SPECS["skillsllm"].enabled),
+                         ("https://discover.skillsllm.com/api/v1/search", True))
 
     def test_hol_parser_only_takes_skills_and_plugins(self):
         self.assertEqual(parse_hol(sample("hol_excel.json"), 10), [])  # the real answer: MCP servers and agents
@@ -125,21 +164,24 @@ class ProviderTest(unittest.TestCase):
     def test_providers_are_registered_and_off_ones_are_not_built(self):
         built = {p.id for p in build_providers(load_sources(), FakeHttp({}), None, tiers={"extra"})}
         self.assertEqual(built, {"claudepluginhub", "hol"})  # hol on by user decision R30; claude_plugins_dev: site down, off
-        every = {p.id for p in build_providers(enabled("skillsmp", "skillsllm", "hol", "claude_plugins_dev"), FakeHttp({}), None,
+        # skillsllm: on by their own offer (2026-12-14), a main source, so that its popular entries are always asked
+        self.assertEqual(SPECS["skillsllm"].tier, "main")
+        self.assertIn("skillsllm", {p.id for p in build_providers(load_sources(), FakeHttp({}), None, tiers={"main"})})
+        every = {p.id for p in build_providers(enabled("skillsmp", "hol", "claude_plugins_dev"), FakeHttp({}), None,
                                                tiers={"extra"})}
-        self.assertEqual(every, {"skillsmp", "claude_plugins_dev", "claudepluginhub", "skillsllm", "hol"})
+        self.assertEqual(every, {"skillsmp", "claude_plugins_dev", "claudepluginhub", "hol"})
 
     def test_robots_checked_sources_are_off(self):
-        for sid in ("skillsmp", "skillsllm"):
-            self.assertFalse(SPECS[sid].enabled, sid)
+        self.assertFalse(SPECS["skillsmp"].enabled)
         self.assertFalse(SPECS["claude_plugins_dev"].enabled)  # site down since 2026-12-01
-        for sid in ("claudepluginhub", "skills_sh_audit", "hol"):  # hol: robots allows, enabled by user decision 2026-12-01
+        # skillsllm: their Discover API, offered to us by SkillsLLM (2026-12-14); the old /api/skills stays unused
+        for sid in ("claudepluginhub", "skills_sh_audit", "hol", "skillsllm"):  # hol: robots allows, enabled by user decision 2026-12-01
             self.assertTrue(SPECS[sid].enabled, sid)
 
     def test_a_disabled_source_makes_no_request(self):
         http = FakeHttp({})
         providers = build_providers(load_sources(), http, None, tiers={"extra"})
-        providers = [p for p in providers if p.id in ("skillsmp", "skillsllm", "claude_plugins_dev")]
+        providers = [p for p in providers if p.id in ("skillsmp", "claude_plugins_dev")]
         self.assertEqual(providers, [])
         self.assertEqual(http.requests, [])
 
@@ -173,13 +215,60 @@ class ProviderTest(unittest.TestCase):
 
     def test_wrong_shapes_raise_http_error(self):
         for cls, spec, url in ((ClaudePluginHub, "claudepluginhub", claudepluginhub_url("x")),
-                               (SkillsLlm, "skillsllm", skillsllm_url("x")),
+                               (SkillsLlm, "skillsllm", skillsllm_url("x", 10)),
                                (Hol, "hol", None)):
             from uaslib.search.providers_extra import hol_url
             url = url or hol_url("x")
             for body in ("not json", "[]x", {"unrelated": 1}):
                 with self.assertRaises(HttpError, msg=(spec, body)):
                     cls(SPECS[spec], FakeHttp({url: body}), None).search("x", 10)
+
+    def stop_provider(self, routes, stop, at):
+        return SkillsLlm(SPECS["skillsllm"], FakeHttp(routes), None, stop_path=stop, now=lambda: at)
+
+    def test_skillsllm_pauses_after_429_or_403_in_later_runs_too(self):
+        t0 = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+        url = skillsllm_url("x", 10)
+        for status in (429, 403):
+            with tempfile.TemporaryDirectory() as d:
+                stop = Path(d) / "skillsllm_stop.json"
+                with self.assertRaises(HttpError):
+                    self.stop_provider({url: HttpError("HTTP %d" % status, status, url)}, stop, t0).search("x", 10)
+                pause = SKILLSLLM_PAUSE[status]
+                later = self.stop_provider({url: sample("skillsllm_discover_pdf.json")}, stop,
+                                           t0 + timedelta(seconds=pause - 1))
+                with self.assertRaises(HttpError):  # another run before the pause is over: nothing is asked
+                    later.search("x", 10)
+                self.assertEqual(later.http.requests, [])
+                after = self.stop_provider({url: sample("skillsllm_discover_pdf.json")}, stop,
+                                           t0 + timedelta(seconds=pause + 1))
+                self.assertTrue(after.search("x", 10))
+                self.assertEqual(after.http.requests, [url])
+
+    def test_skillsllm_other_failures_set_no_pause(self):
+        t0 = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+        url = skillsllm_url("x", 10)
+        with tempfile.TemporaryDirectory() as d:
+            stop = Path(d) / "skillsllm_stop.json"
+            for err in (HttpError("HTTP 500", 500, url), HttpError("request failed", None, url)):
+                with self.assertRaises(HttpError):
+                    self.stop_provider({url: err}, stop, t0).search("x", 10)
+            self.assertFalse(stop.exists())
+
+    def test_skillsllm_damaged_or_far_pause_counts_as_a_short_one(self):
+        t0 = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+        url = skillsllm_url("x", 10)
+        for body in (b"not json", b'{"until": "2027-01-30T00:00:00+00:00"}', b'{"until": 5}', b"[]"):
+            with tempfile.TemporaryDirectory() as d:
+                stop = Path(d) / "skillsllm_stop.json"
+                stop.write_bytes(body)
+                now = self.stop_provider({url: sample("skillsllm_discover_pdf.json")}, stop, t0)
+                with self.assertRaises(HttpError, msg=body):
+                    now.search("x", 10)
+                self.assertEqual(now.http.requests, [])
+                after = self.stop_provider({url: sample("skillsllm_discover_pdf.json")}, stop,
+                                           t0 + timedelta(seconds=SKILLSLLM_PAUSE[429] + 1))
+                self.assertTrue(after.search("x", 10), body)
 
     def test_claudepluginhub_provider(self):
         http = FakeHttp({claudepluginhub_url("excel"): sample("claudepluginhub_excel.json")})
@@ -476,7 +565,7 @@ class AuditTest(unittest.TestCase):
         third_party_findings("a/b", ["x"], http, warnings=warnings)
         for url in http.requests:
             self.assertNotIn("skillselion.com", url)
-            self.assertNotIn("skillsllm.com", url)
+            self.assertNotIn("://skillsllm.com/api", url)  # the old API stays unused
             self.assertNotIn("skillsmp.com", url)
 
 
@@ -508,12 +597,24 @@ class FlagSourcesTest(unittest.TestCase):
         routes = {
             skillselion_url("xl", 50): {"listings": [
                 {"repo": "acme/xl", "name": "xl", "riskLevel": "critical", "verifiedSafe": True, "trustScore": 99}]},
-            skillsllm_url("xl"): {"skills": [{"name": "xl", "githubUrl": "https://github.com/acme/xl",
-                                              "securityStatus": "FAIL"}]}}
+            skillsllm_url("xl", 50): {"skills": [{"name": "xl", "repoUrl": "https://github.com/acme/xl",
+                                                  "securityStatus": "FAILED"}]}}
         http = FakeHttp(routes)
         found = third_party_findings("acme/xl", [], http, specs=enabled("skillselion", "skillsllm"))
         self.assertEqual(sorted((f.severity.value, f.message.split()[0]) for f in found),
-                         [("critical", "skillselion"), ("high", "skillsllm")])
+                         [("critical", "skillselion"), ("high", "SkillsLLM")])
+
+    def test_a_skillsllm_rating_is_named_their_catalog_scan_with_its_date(self):
+        only = [s for s in load_sources() if s.id == "skillsllm"]
+        data = sample("skillsllm_discover_pdf.json")
+        found = third_party_findings("neavo/LinguaGacha", [], FakeHttp({skillsllm_url("LinguaGacha", 50): data}),
+                                     specs=only)
+        self.assertEqual([(f.severity, f.message, f.rating["service"]) for f in found],
+                         [(Severity.HIGH, "SkillsLLM catalog scan (FAILED, 2026-11-11) rates this skill as high risk",
+                           "skillsllm")])
+        # WARNING is medium: no finding, only high and critical are
+        self.assertEqual(third_party_findings("genspark-ai/genoffice", [],
+                                              FakeHttp({skillsllm_url("genoffice", 50): data}), specs=only), [])
 
     def test_safe_and_trust_never_lower_a_high_from_another_source(self):
         from uaslib.search.providers_main import skillselion_url
@@ -529,7 +630,8 @@ class FlagSourcesTest(unittest.TestCase):
     def test_one_failing_source_does_not_hide_another(self):
         routes = {audit_url("acme/xl", ["xl"]): HttpError("down", 503, "u"),
                   claudepluginhub_url("xl"): {"items": [{"repositoryUrl": "https://github.com/acme/xl", "name": "xl",
-                                                         "repositoryMismatch": True}]}}
+                                                         "repositoryMismatch": True}]},
+                  skillsllm_url("xl", 50): {"skills": []}}
         warnings = []
         found = third_party_findings("acme/xl", ["xl"], FakeHttp(routes), warnings=warnings)
         self.assertEqual(len(found), 1)
@@ -571,11 +673,12 @@ class _Wiring(unittest.TestCase):
             r[audit_url("%s/%s" % (owner, repo), ["xl"])] = audit
         if hub is not None:
             r[claudepluginhub_url(repo)] = hub
+        r[skillsllm_url(repo, 50)] = {"skills": []}  # SkillsLLM is on: an empty answer unless a test gives one
         r.update(extra or {})
         return r
 
     def third_party_requests(self, http):
-        return [u for u in http.requests if "skills.sh" in u or "claudepluginhub" in u]
+        return [u for u in http.requests if "skills.sh" in u or "claudepluginhub" in u or "skillsllm" in u]
 
 
 class MetaWiringTest(_Wiring):

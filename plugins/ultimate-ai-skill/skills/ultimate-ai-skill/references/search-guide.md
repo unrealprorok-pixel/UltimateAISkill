@@ -186,6 +186,11 @@ In use:
 - Curated lists, as a reputation flag: ComposioHQ/awesome-claude-skills,
   hesreallyhim/awesome-claude-code, VoltAgent/awesome-agent-skills, travisvn/awesome-claude-skills,
   BehiSecc/awesome-claude-skills, zhuyansen/awesome-claude-video-skills.
+- SkillsLLM, through the Discover API that SkillsLLM opened to us (one request per phrase, at most 6
+  a search; after a refusal it is not asked for 15 minutes, or an hour after HTTP 403). It lists whole
+  repositories, MCP servers among them: such a repository often holds skills or a plugin, and the
+  scan says what it holds. Its candidates carry `flags.skillsllm_page`, their page on skillsllm.com, and
+  for a WARNING or FAILED of SkillsLLM's own check `flags.skillsllm_scan` ("FAILED, 2026-11-11").
 - When the main sources find few: claudepluginhub.com and the HOL registry. claudepluginhub.com is
   also asked about every non-official candidate that is checked (its repository name), for what its
   listing says about it.
@@ -195,8 +200,8 @@ In use:
 Switched off until their owners allow access:
 
 - skills.sh search (permission requested);
-- skillselion.com, claudeskills.info, SkillsMP, skillsllm.com: their robots.txt disallows
-  automated use of their API;
+- skillselion.com, claudeskills.info, SkillsMP: their robots.txt disallows automated use of their
+  API (the old skillsllm.com/api/skills too: SkillsLLM is asked only through its Discover API);
 - vc.ru: its robots.txt and terms disallow it;
 - claude-plugins.dev: the site is down.
 

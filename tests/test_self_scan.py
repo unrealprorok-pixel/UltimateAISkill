@@ -85,7 +85,7 @@ NAME_BY_ID = {
     "aitmpl": "aitmpl.com", "github": "GitHub", "claudepluginhub": "claudepluginhub", "hol": "HOL",
     "habr_rss": "Habr", "habr_comments": "Habr", "hn": "Hacker News", "devto": "dev.to",
     "github_issues": "GitHub", "mkt_google_skills": "google/skills", "gemini_extensions": "geminicli.com",
-    "dsh_skills": "awesome-dsh-skills", "dsh_plugins": "awesome-dsh-plugin.com",
+    "dsh_skills": "awesome-dsh-skills", "dsh_plugins": "awesome-dsh-plugin.com", "skillsllm": "SkillsLLM",
 }
 
 
@@ -99,7 +99,6 @@ OFF_NAME_BY_ID = {
     "skillselion": {"en": "skillselion.com", "ru": "skillselion.com"},
     "skillsmp": {"en": "skillsmp.com", "ru": "skillsmp.com"},
     "claudeskills_info": {"en": "claudeskills.info", "ru": "claudeskills.info"},
-    "skillsllm": {"en": "skillsllm.com", "ru": "skillsllm.com"},
     "claude_plugins_dev": {"en": "claude-plugins.dev", "ru": "claude-plugins.dev"},
     "vcru": {"en": "vc.ru", "ru": "vc.ru"},
 }

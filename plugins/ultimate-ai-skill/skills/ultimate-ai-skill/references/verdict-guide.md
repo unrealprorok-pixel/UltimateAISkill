@@ -187,9 +187,12 @@ nothing about its popularity: neither "new or little-known" nor "popular".
 Reputation words: stars as `1.2k★ GitHub`, installs as «8 тыс. установок» / "8k installs", age
 as «создан 3 дня назад» / "created 3 days ago", curated lists as «в подборке awesome-claude-skills»
 / "listed in awesome-claude-skills", `flags.archived` as «архивирован» / "archived",
-`flags.third_party_risk` as «чужой аудит: <source> <level>» / "another audit: <source> <level>".
+`flags.third_party_risk` as «чужой аудит: <source> <level>» / "another audit: <source> <level>",
+except SkillsLLM's: `flags.skillsllm_scan` as «SkillsLLM catalog scan: FAILED, 2026-11-11» (their
+name and word, the same in both languages; PASSED is not shown).
 A candidate with `flags.skills_sh_listed` gets its skills.sh page (`url`) on its line or under it:
-«страница на skills.sh: <url>» / "skills.sh page: <url>". A candidate without a `description` or
+«страница на skills.sh: <url>» / "skills.sh page: <url>"; one with `flags.skillsllm_page` gets that
+page the same way: «страница на SkillsLLM: <page>» / "SkillsLLM page: <page>". A candidate without a `description` or
 `about` text: say «описания нет» / "no description"; never make one up.
 
 ## Verdicts
@@ -387,7 +390,8 @@ the author can be established.
 
 A finding with `category` `third_party` and a `rating` object (`service`, `level`, `malicious`) is one
 service's security rating. `rating.service` says who: `skills_sh_audit/snyk`, `skills_sh_audit/socket`,
-`skillselion`, `skillsllm`. One service alone gives 🟡, never 🔴: one service can be wrong. Several
+`skillselion`, `skillsllm` (its finding says "SkillsLLM catalog scan" and the date of their scan). One
+service alone gives 🟡, never 🔴: one service can be wrong. Several
 findings from the same service count once. 🔴 comes when two or more different services rate it high or
 critical, when one service agrees with a finding of ours (medium or above), or when a service calls it
 malicious (`rating.malicious`). "One of our findings" means a finding about behaviour: running programs

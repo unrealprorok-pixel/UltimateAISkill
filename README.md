@@ -112,6 +112,7 @@ Skills and plugins from the official repositories of Anthropic, OpenAI and Googl
 | [aitmpl.com](https://www.aitmpl.com) | its catalog of skills and plugins |
 | [claudepluginhub](https://claudepluginhub.com) | its catalog of plugins |
 | [HOL](https://hol.org) | its registry; it holds few skills so far |
+| [SkillsLLM](https://skillsllm.com) | its catalog, through the Discover API that SkillsLLM opened to this project; each result links to its SkillsLLM page, and a warning of their own check is shown as "SkillsLLM catalog scan" with its date |
 
 ### For one app only
 
@@ -163,18 +164,17 @@ Support for these sources is written and tested, but they stay off until the sit
 | skillselion.com | catalog with risk levels and trust scores | robots.txt closes the API; access requested |
 | skillsmp.com | catalog search | robots.txt closes the API; access requested |
 | claudeskills.info | search of skills and plugins | robots.txt opens the API only to a few named search bots; access requested |
-| skillsllm.com | popular skills with daily security status | robots.txt closes the API; access requested |
 | claude-plugins.dev | catalog search | the site has been down since 2026-12-01 |
 | vc.ru | reviews and mentions in Russian | the site's terms forbid automated access |
 
 ### Source policy
 
-Only sites whose robots.txt and terms allow it are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand between 2026-12-01 and 2026-12-11, as recorded in `data/sources.json`. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
+Only sites whose robots.txt and terms allow it are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand between 2026-12-01 and 2026-12-11, as recorded in `data/sources.json`. SkillsLLM opened its Discover API to this project itself, on 2026-12-14, and its terms are kept: at most 30 requests a minute, a day of cache, a pause after a refusal. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
 
 ## Privacy
 
 - There is no telemetry. Nothing is sent to the project's authors, and nothing about your machine (its name, paths, what is installed) leaves it.
-- Your search queries are seen by the external catalogs and sites listed above that are switched on: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to every service enabled in `data/sources.json` that rates them, counts their installs or holds reviews of them: GitHub, skills.sh (its security audit and its skill pages with install counts), claudepluginhub, Habr, Hacker News and dev.to.
+- Your search queries are seen by the external catalogs and sites listed above that are switched on: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to every service enabled in `data/sources.json` that rates them, counts their installs or holds reviews of them: GitHub, skills.sh (its security audit and its skill pages with install counts), claudepluginhub, SkillsLLM, Habr, Hacker News and dev.to.
 - The GitHub token goes only to `api.github.com`, never to catalogs or file download servers.
 - `registry.npmjs.org` and `pypi.org` are asked only for the current version of a package.
 - The ledger and the quarantine are kept locally in `~/.ultimateaiskill/` (override the folder with `UAS_HOME`).

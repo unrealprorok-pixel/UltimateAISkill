@@ -376,7 +376,7 @@ _SAFE_TOKEN = r"[A-Za-z0-9._/@-]{1,60}"
 _SAFE_EVIDENCE = re.compile(_SAFE_TOKEN + r"(?: -> " + _SAFE_TOKEN + r")?\Z")
 _SAFE_ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,29}\Z")
 _SERVICES = {"snyk": "Snyk", "socket": "Socket", "gen": "Gen", "ath": "ATH", "skillselion": "skillselion",
-             "skillsllm": "SkillsLLM", "claudepluginhub": "claudepluginhub"}
+             "skillsllm": "SkillsLLM catalog scan", "claudepluginhub": "claudepluginhub"}
 _LEVELS = frozenset(("high", "critical"))
 # Rules that only mention an ordinary site come last among equals: they say the least.
 _LEAST = frozenset(("UAS-NET-001",))

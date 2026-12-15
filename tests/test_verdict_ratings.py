@@ -118,8 +118,8 @@ class FindingsCarryTheServiceTest(unittest.TestCase):
 
     def test_skillselion_and_skillsllm_are_services(self):
         routes = {skillselion_url("xl", 50): {"listings": [{"repo": "acme/xl", "name": "xl", "riskLevel": "high"}]},
-                  skillsllm_url("xl"): {"skills": [{"name": "xl", "githubUrl": "https://github.com/acme/xl",
-                                                    "securityStatus": "FAIL"}]}}
+                  skillsllm_url("xl", 50): {"skills": [{"name": "xl", "repoUrl": "https://github.com/acme/xl",
+                                                        "securityStatus": "FAILED"}]}}
         found = self.find(routes, specs=enabled("skillselion", "skillsllm"))
         self.assertEqual(sorted(f.rating["service"] for f in found), ["skillselion", "skillsllm"])
         self.assertEqual(verdict(found), Verdict.RED)
