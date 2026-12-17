@@ -515,6 +515,12 @@ def signed_in_hints(value):
     return out
 
 
+def forget_token_seen() -> None:
+    """A command starts not knowing whether a token was found: the tests run many commands in one process."""
+    global _TOKEN_SEEN
+    _TOKEN_SEEN = None
+
+
 def default_http() -> Http:
     global _TOKEN_SEEN
     intervals = dict(BUILTIN_MIN_INTERVAL)

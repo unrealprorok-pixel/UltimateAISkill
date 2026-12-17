@@ -2,14 +2,17 @@
 answer said "Sign in to GitHub" although the GitHub CLI was signed in, and the agent offered the sign-in again)."""
 import io
 import json
+import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
-from tests.helpers import SCRIPTS
+from tests.helpers import GH_API, SCRIPTS, FakeHttp, load_cli, run_cli_inproc
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import http as uhttp, jsonout  # noqa: E402
+from uaslib.github import GitHub  # noqa: E402
 from uaslib.search import RATE_LIMIT_HINT, RESERVE_HINT  # noqa: E402
 
 
@@ -72,6 +75,15 @@ class LimitHintsTest(unittest.TestCase):
             with mock.patch.object(uhttp, "_github_token", return_value=token):
                 uhttp.default_http()
             self.assertIs(uhttp._TOKEN_SEEN, seen)
+
+    def test_each_command_finds_out_anew(self):
+        # the tests run many commands in one process: a token that an earlier one found is not this one's
+        uhttp._TOKEN_SEEN = True
+        routes = {GH_API + "/repos/acme/one": uhttp.LimitReserved("kept")}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"UAS_HOME": tmp}):
+            _code, out = run_cli_inproc(load_cli(), ["meta", "acme/one", "acme/two"], GitHub(FakeHttp(routes)))
+        self.assertIn("sign-in", out["results"][0]["error"]["message"])
+        self.assertNotIn("already signed in", out["results"][0]["error"]["message"])
 
 
 if __name__ == "__main__":

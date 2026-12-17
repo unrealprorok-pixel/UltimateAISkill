@@ -921,6 +921,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    uhttp.forget_token_seen()  # whether this command found a token (signed_in_hints)
     try:
         args.func(args)
     except Exception as exc:  # never a traceback on stdout: a JSON error instead
