@@ -12,15 +12,21 @@ New since 0.4.0:
   skill is safe or verified. A phrase in quotes, given as an example of an attack, does not count.
 - `fetch` and `scan` say `mcp_server` and give `mcp_note` themselves when the candidate is an MCP server, so the
   agent tells the user that this plugin checks MCP servers but does not install them yet.
+- A search answer carries the hidden risky finds (`risky[]`), so the word "risky" (in Russian too) shows them
+  at once, with no new search.
+- The GraphML schema address is read as a name, not as a connection (a false 🔴 on a large MCP server).
+- Fewer unrelated finds (category run of 2026-12-17): a SkillsLLM find is kept only when its own name or
+  description holds the phrase (their search takes any one word), and a phrase of one short word ("vk", "1c",
+  "bsl") counts on GitHub only in a repository's name, topics or description, not in its README.
 - Acceptance runs for 1.0: the 20 most installed community skills (docs/acceptance/2026-12-17-popular-20.md) and
   every source (docs/acceptance/2026-12-17-sources.md).
 
 ## 0.4.0 (2026-12-17)
 
-- A new mark, 🟠 «Опасные возможности» / "Risky powers": strong powers with no sign of harm (a downloaded script
-  piped into a shell, packages without a fixed version, a shell in `allowed-tools`, an MCP server set up in a
-  skill and the like). The warning says that no signs of malicious code were found but an update can change what
-  it does. It is installed on the user's yes. 🔴 stays for signs of harm and for what could not be checked.
+- A new mark, 🟠 "Risky powers": strong powers with no sign of harm (a downloaded script piped into a shell,
+  packages without a fixed version, a shell in `allowed-tools`, an MCP server set up in a skill and the like).
+  The warning says that no signs of malicious code were found but an update can change what it does. It is
+  installed on the user's yes. 🔴 stays for signs of harm and for what could not be checked.
 - An MCP configuration is told as "sets up an MCP server", no longer as "possibly malicious lines of code".
 - A search lists MCP servers apart (`mcp_servers`, `mcp_note`): checked, not installed yet.
 

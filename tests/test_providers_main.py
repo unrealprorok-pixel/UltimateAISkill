@@ -225,10 +225,10 @@ class GitHubProviderTest(unittest.TestCase):
         item = {"full_name": "a/b", "name": "b", "html_url": "https://evil.example/a/b", "stargazers_count": "9",
                 "description": "x\u202e" * 1000, "pushed_at": "now", "archived": "no"}
         bad = [dict(item, full_name=r) for r in ("../x", "a/b/c", "", None, 5)]
-        routes = {gh_url("q", "claude-skills", 10): {"items": bad + [item]},
-                  gh_url("q", "agent-skills", 10): {"items": []},
-                  gh_url("q", "claude-code-plugin", 10): {"items": []}}
-        got = github(routes).search("q", 10)
+        routes = {gh_url("hostile kit", "claude-skills", 10): {"items": bad + [item]},
+                  gh_url("hostile kit", "agent-skills", 10): {"items": []},
+                  gh_url("hostile kit", "claude-code-plugin", 10): {"items": []}}
+        got = github(routes).search("hostile kit", 10)
         self.assertEqual(len(got), 1)
         c = got[0]
         self.assertEqual(c.url, "https://github.com/a/b")
@@ -304,6 +304,18 @@ class GitHubBudgetAndMeaningTest(unittest.TestCase):
         got = {c.repo: c.matched for c in github(routes).search("excel", 10)}
         self.assertEqual(got["a/excel-kit"], [{"query": "excel", "field": f} for f in ("name", "keywords", "description")])
         self.assertEqual(got["b/other"], [{"query": "excel", "field": "readme"}])  # GitHub found it elsewhere
+
+    def test_a_short_word_only_in_the_readme_is_no_match(self):
+        # category run of 2026-12-17: "BSL" in a README is mostly the Business Source License, "1c" and "vk" a piece
+        # of anything; a phrase of one word of up to 3 letters counts only in the name, topics or description
+        item = {"full_name": "a/bsl-kit", "name": "bsl-kit", "html_url": "https://github.com/a/bsl-kit",
+                "description": "Helper", "topics": ["claude-skills"], "stargazers_count": 1}
+        other = dict(item, full_name="b/k8s", name="k8s", description="Kubernetes help", topics=["claude-skills"])
+        for phrase, want in (("bsl", {"a/bsl-kit"}), ("vk", set()),
+                             ("1c enterprise", {"a/bsl-kit", "b/k8s"}), ("kubernetes", {"a/bsl-kit", "b/k8s"})):
+            routes = {gh_url(phrase, t, 10): {"items": [item, other] if t == "claude-skills" else []}
+                      for t in ("claude-skills", "agent-skills", "claude-code-plugin")}
+            self.assertEqual({c.repo for c in github(routes).search(phrase, 10)}, want, phrase)
 
 
 class LocalMatchingTest(unittest.TestCase):

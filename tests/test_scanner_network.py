@@ -310,6 +310,8 @@ class TestContexts(Base):
             ("a.py", 'NSMAP = {None: "http://sample-org.dev/ns", "x": "http://sample-org.dev/x"}\n'),
             ("a.py", 'RELAXNG_NS = "http://sample-org.dev/ns/structure/1.0"\n'),
             ("a.cs", 'XNamespace ns = "http://sample-org.dev/ns";\n'),
+            # the GraphML schema (code-review-graph, exports.py: a false 🔴 on 2026-12-17)
+            ("a.py", 'GRAPHML_SCHEMA = "http://graphml.graphdrawing.org/xmlns/1.0/graphml.xsd"\n'),
         ]
         for rel, text in cases:
             scope = classify_name(rel, b"")

@@ -228,22 +228,43 @@ class ProviderTest(unittest.TestCase):
 
     def test_skillsllm_pauses_after_429_or_403_in_later_runs_too(self):
         t0 = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
-        url = skillsllm_url("x", 10)
+        url = skillsllm_url("pdf", 10)
         for status in (429, 403):
             with tempfile.TemporaryDirectory() as d:
                 stop = Path(d) / "skillsllm_stop.json"
                 with self.assertRaises(HttpError):
-                    self.stop_provider({url: HttpError("HTTP %d" % status, status, url)}, stop, t0).search("x", 10)
+                    self.stop_provider({url: HttpError("HTTP %d" % status, status, url)}, stop, t0).search("pdf", 10)
                 pause = SKILLSLLM_PAUSE[status]
                 later = self.stop_provider({url: sample("skillsllm_discover_pdf.json")}, stop,
                                            t0 + timedelta(seconds=pause - 1))
                 with self.assertRaises(HttpError):  # another run before the pause is over: nothing is asked
-                    later.search("x", 10)
+                    later.search("pdf", 10)
                 self.assertEqual(later.http.requests, [])
                 after = self.stop_provider({url: sample("skillsllm_discover_pdf.json")}, stop,
                                            t0 + timedelta(seconds=pause + 1))
-                self.assertTrue(after.search("x", 10))
+                self.assertTrue(after.search("pdf", 10))
                 self.assertEqual(after.http.requests, [url])
+
+    def test_skillsllm_keeps_only_finds_whose_own_text_holds_the_phrase(self):
+        # its search takes any one word (category run of 2026-12-17: "linux server administration" gave a music
+        # player, "vk api" every repository with "api"), so a find counts only where its name or description holds
+        # every word of the phrase, and it says there which field that is
+        body = {"skills": [
+            {"name": "server-admin", "description": "Linux server administration for agents",
+             "repoUrl": "https://github.com/acme/server-admin"},
+            {"name": "nuclear", "description": "Streaming music player that finds free music for you",
+             "repoUrl": "https://github.com/acme/nuclear"},
+            {"name": "bank-api", "description": "A bank API for agents", "repoUrl": "https://github.com/acme/bank-api"},
+            {"name": "pdf-reader-mcp", "description": "Give your agent eyes", "repoUrl": "https://github.com/acme/pr"},
+        ]}
+        t0 = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as d:
+            for q, want in (("linux server administration", [("server-admin", "description")]), ("vk api", []),
+                            ("pdf", [("pdf-reader-mcp", "name")])):
+                got = self.stop_provider({skillsllm_url(q, 10): body}, Path(d) / "stop.json", t0).search(q, 10)
+                self.assertEqual([(c.name, [m["field"] for m in c.matched]) for c in got],
+                                 [(n, [f]) for n, f in want], q)
+                self.assertTrue(all(m["query"] == q for c in got for m in c.matched))
 
     def test_skillsllm_other_failures_set_no_pause(self):
         t0 = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
@@ -257,18 +278,18 @@ class ProviderTest(unittest.TestCase):
 
     def test_skillsllm_damaged_or_far_pause_counts_as_a_short_one(self):
         t0 = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
-        url = skillsllm_url("x", 10)
+        url = skillsllm_url("pdf", 10)
         for body in (b"not json", b'{"until": "2027-01-30T00:00:00+00:00"}', b'{"until": 5}', b"[]"):
             with tempfile.TemporaryDirectory() as d:
                 stop = Path(d) / "skillsllm_stop.json"
                 stop.write_bytes(body)
                 now = self.stop_provider({url: sample("skillsllm_discover_pdf.json")}, stop, t0)
                 with self.assertRaises(HttpError, msg=body):
-                    now.search("x", 10)
+                    now.search("pdf", 10)
                 self.assertEqual(now.http.requests, [])
                 after = self.stop_provider({url: sample("skillsllm_discover_pdf.json")}, stop,
                                            t0 + timedelta(seconds=SKILLSLLM_PAUSE[429] + 1))
-                self.assertTrue(after.search("x", 10), body)
+                self.assertTrue(after.search("pdf", 10), body)
 
     def test_claudepluginhub_provider(self):
         http = FakeHttp({claudepluginhub_url("excel"): sample("claudepluginhub_excel.json")})

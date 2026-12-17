@@ -163,7 +163,9 @@ In use:
 
 - GitHub: repository search (name, description, topics and README) and the repositories
   themselves. The topics depend on the app: skills for every app, Claude Code plugins for the apps that take
-  them, and the app's own ones (`dsh-skill` and `dsh-plugin`, `antigravity-plugin`).
+  them, and the app's own ones (`dsh-skill` and `dsh-plugin`, `antigravity-plugin`). A phrase of one short word
+  (up to 3 letters: "vk", "1c", "bsl") counts there only in the name, topics or description: in a README such a
+  word is mostly something else (BSL is also a licence).
 - The skills.sh catalog, through its public sitemap: robots.txt advertises it, and the tool reads
   robots.txt first and requests nothing it disallows (when robots.txt cannot be read, the catalog is
   skipped for that search; `/api/`, `/search`, `/internal/` and `/debug-security/` are never asked,
@@ -191,7 +193,9 @@ In use:
   repositories, MCP servers among them: such a repository often holds skills or a plugin, and the
   scan says what it holds. Their `url` is the repository; they carry `flags.skillsllm_page`, their page on
   skillsllm.com, and
-  for a WARNING or FAILED of SkillsLLM's own check `flags.skillsllm_scan` ("FAILED, 2026-11-11").
+  for a WARNING or FAILED of SkillsLLM's own check `flags.skillsllm_scan` ("FAILED, 2026-11-11"). Their search
+  takes any one word of a phrase, so a find of theirs is kept only when its own name or description holds the
+  whole phrase.
 - When the main sources find few: claudepluginhub.com and the HOL registry. claudepluginhub.com is
   also asked about every non-official candidate that is checked (its repository name), for what its
   listing says about it.

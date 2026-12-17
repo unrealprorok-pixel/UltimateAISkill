@@ -25,7 +25,7 @@ from pathlib import Path
 from ..http import HttpError
 from ..models import Candidate, Finding, Severity
 from ..paths import uas_home
-from . import merge
+from . import matching, merge
 from .providers_main import (
     RISK_LEVELS, MAX_ITEMS, Skillselion, _answer, _github_ref, _items, _json_or_none, _kind, _query_text, _risk, _str,
 )
@@ -418,7 +418,11 @@ class SkillsLlm:
     SkillsLLM offered to us on 2026-12-14 (no key; 30 requests a minute per address; a search asks it once per
     phrase, at most 6, and the day cache of the HTTP layer answers a repeated one). After HTTP 429 or 403 it is
     not asked for ``SKILLSLLM_PAUSE`` seconds, in later runs too (``uas_home()/cache/skillsllm_stop.json``).
-    Their old ``skillsllm.com/api/skills`` is never asked: its robots.txt disallows it."""
+    Their old ``skillsllm.com/api/skills`` is never asked: its robots.txt disallows it.
+
+    Their search takes any one word of the phrase (category run of 2026-12-17: a music player for "linux server
+    administration", every "api" repository for "vk api"), so a find is kept only when its own name or
+    description holds the whole phrase (``matching.match``), and ``matched`` names that field."""
 
     id = "skillsllm"
     hosts = ("skillsllm.com",)
@@ -445,7 +449,15 @@ class SkillsLlm:
             raise
         if _skillsllm_items(data) is None:
             raise HttpError("unexpected response", None, url)
-        return parse_skillsllm(data, limit, self.id, self.hosts)
+        prepared, kept = matching.prepare(q), []
+        for c in parse_skillsllm(data, MAX_ITEMS, self.id, self.hosts):
+            name = [c.name, c.subpath.rsplit("/", 1)[-1]] if c.subpath else [c.name]
+            _points, fields = matching.match(prepared, {"name": name, "keywords": c.categories,
+                                                       "description": c.description})
+            if fields:
+                c.matched = [{"query": query, "field": f} for f in fields]
+                kept.append(c)
+        return kept[:limit]
 
 
 def _skillsllm_items(data):

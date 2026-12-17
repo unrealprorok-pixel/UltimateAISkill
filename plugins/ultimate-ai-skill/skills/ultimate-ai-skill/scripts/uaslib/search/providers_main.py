@@ -112,6 +112,16 @@ def _github_query(query: str) -> str:
     return " ".join(clean_text(query, MAX_QUERY).replace('"', " ").split())
 
 
+SHORT_WORD = 3  # a phrase of one word this long or shorter counts only in a repository's own name, topics or text
+
+
+def _short_word(phrase: str) -> bool:
+    """One word of at most ``SHORT_WORD`` characters ("vk", "1c", "bsl"): GitHub's README match of it is mostly noise
+    (category run of 2026-12-17: the Business Source License for "bsl", hex codes and part numbers for "1c")."""
+    words = phrase.split() if isinstance(phrase, str) else []
+    return len(words) == 1 and len(words[0]) <= SHORT_WORD
+
+
 @register("github")
 class GitHubSearch:
     """Three topic searches (`"<q>" in:name,description,topics,readme topic:...`) through
@@ -187,6 +197,8 @@ class GitHubSearch:
         description = item.get("description") if isinstance(item.get("description"), str) else ""
         # where the phrase is: name, topics, description; else GitHub found it in the README
         _p, fields = matching.match(prepared, {"name": name, "keywords": topics, "description": description})
+        if not fields and _short_word(query):
+            return None  # one short word only in the README: a licence name (BSL), a piece of a code (1c), noise
         return sanitize_candidate(Candidate(
             name=name, kind=kind, repo=repo, url=item.get("html_url"), description=description,
             sources=[self.id], stars=item.get("stargazers_count"), updated_at=item.get("pushed_at"), flags=flags,

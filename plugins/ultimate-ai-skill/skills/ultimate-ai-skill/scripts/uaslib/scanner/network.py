@@ -95,7 +95,7 @@ _IDENT_HOSTS = frozenset((
     "w3.org", "openxmlformats.org", "schemas.microsoft.com", "xmlsoap.org", "purl.org", "ns.adobe.com",
     "json-schema.org", "schema.org", "1c.ru", "xmlns.com", "schemas.android.com", "java.sun.com", "xmlns.jcp.org",
     "oasis-open.org", "opengis.net", "creativecommons.org", "opensource.org", "spdx.org", "purl.oclc.org",
-    "relaxng.org"))
+    "relaxng.org", "graphdrawing.org"))
 _PRIVATE_SUFFIXES = frozenset(("local", "internal", "lan", "home.arpa", "intranet", "corp", "localdomain"))
 # Top-level names reserved for examples and tests (RFC 2606): they never resolve.
 # The example domains of RFC 2606 / 6761 as whole names: matched by labels, so a name that only starts with
