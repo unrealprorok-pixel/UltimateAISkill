@@ -7,6 +7,7 @@ never raises out of ``run_search``.
 from __future__ import annotations
 
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
@@ -47,6 +48,13 @@ RELEVANCE_CAP = 2.0
 TIERS = {"name": 1, "description": 1, "keywords": 2, "repo": 2, "readme": 3, "source": 3}
 LAST_TIER = 3  # also for a candidate with no usable matched information
 MAX_PER_REPO = 3  # candidates of one repository that rank before the others of their tier
+# A candidate under this share of the strongest match of the list follows the strong ones of its tier, and only a
+# strong one is put first for being official (DeepSeek Harness test of 0.3.4: code-review-graph matched three
+# phrases by its name and was 14th, under official skills of google/skills that matched one)
+STRONG_SHARE = 0.5
+# how strongly a phrase counts when the candidate's own text does not show it (the source found it elsewhere): in
+# the description that means past the part the list keeps, a mention, counted as a synonym there (0.2)
+_FIELD_STRENGTH = {"name": 1.0, "keywords": 2 / 3, "repo": 0.5, "description": 0.2, "readme": 0.1, "source": 0.1}
 OWN_CATALOGS = {"kilo": "mkt_kilo"}  # the source that an app's own team keeps
 # Sources that name a skill by its skills.sh slug (subpath "xlsx") where others give its folder ("skills/xlsx").
 BARE_SLUG_SOURCES = ("skills_sh_sitemap", "skills_sh")
@@ -234,21 +242,49 @@ def _own_catalog(c: Candidate, for_apps) -> bool:
             and any(isinstance(m, dict) and m.get("field") == "name" for m in c.matched or []))
 
 
+def meaning(c: Candidate, prepared=None) -> float:
+    """How strongly the candidate matches the phrases that found it: for each phrase of ``matched`` its strength
+    in the candidate's own name, keywords and description (``matching.strength``, 0 to 1), else by the field the
+    source named (``_FIELD_STRENGTH``); summed. ``prepared``: a cache of prepared phrases."""
+    prepared = {} if prepared is None else prepared
+    best: dict[str, float] = {}
+    for m in c.matched if isinstance(c.matched, list) else []:
+        if isinstance(m, dict) and isinstance(m.get("query"), str) and m.get("field") in _FIELD_STRENGTH:
+            best[m["query"]] = max(best.get(m["query"], 0.0), _FIELD_STRENGTH[m["field"]])
+    name = [c.name, c.subpath.rsplit("/", 1)[-1]] if c.subpath else [c.name]
+    total = 0.0
+    for q, fallback in best.items():
+        if q not in prepared:
+            prepared[q] = matching.prepare(q)
+        own = matching.strength(prepared[q], {"name": name, "keywords": c.categories, "description": c.description})
+        total += own or fallback  # the text the list holds decides; the source's word only where it says nothing
+    return total
+
+
 def rank(cands: list[Candidate], now: datetime, for_apps=None) -> list[Candidate]:
-    """By relevance tier first (R36: meaning before popularity, and before "official"), then official ones
-    first inside a tier (R36b), then name matches of the own catalog of an app in ``for_apps``, then by
-    descending score; ties by repository, subpath and name.  Inside a tier
-    only the first ``MAX_PER_REPO`` of one repository keep their places, its others follow the rest of the tier:
-    a large collection (one official repository gave 29 of 30 places for "sql") never fills the pages alone."""
+    """By relevance tier first (R36: meaning before popularity, and before "official"); inside a tier the strong
+    matches first (at least ``STRONG_SHARE`` of the strongest ``meaning`` of the list), among them official ones
+    first (R36b), then name matches of the own catalog of an app in ``for_apps``, then by descending score; ties by
+    repository, subpath and name.  Inside a tier only the first ``MAX_PER_REPO`` of one repository keep their places,
+    its others follow the rest of the tier: a large collection (one official repository gave 29 of 30 places for
+    "sql") never fills the pages alone."""
+    prepared: dict = {}
+    strength = {id(c): meaning(c, prepared) for c in cands}
+    top = max(strength.values(), default=0.0)
+
+    def weak(c) -> bool:
+        return top > 0 and strength[id(c)] < STRONG_SHARE * top
+
     scored = [(c, score(c, now)) for c in cands]
-    scored.sort(key=lambda p: (tier(p[0]), not p[0].official, not _own_catalog(p[0], for_apps), -p[1],
+    scored.sort(key=lambda p: (tier(p[0]), weak(p[0]), weak(p[0]) or not p[0].official,
+                               not _own_catalog(p[0], for_apps), -p[1],
                                p[0].repo.lower(), p[0].subpath.lower(), p[0].name.lower()))
-    seen: dict[tuple[int, str], int] = {}
+    seen: dict[tuple, int] = {}
     placed = []
     for c, _s in scored:
-        group = (tier(c), c.repo.lower())
+        group = (tier(c), weak(c), c.repo.lower())
         seen[group] = seen.get(group, 0) + 1
-        placed.append((group[0], bool(c.repo) and seen[group] > MAX_PER_REPO, c))
+        placed.append((group[:2], bool(c.repo) and seen[group] > MAX_PER_REPO, c))
     placed.sort(key=lambda p: p[:2])  # stable: the order above is kept on both sides
     return [c for _t, _over, c in placed]
 
@@ -457,20 +493,49 @@ def _check_one(c, fn, warnings, gone: set | None = None) -> bool:
     return True
 
 
-def _quick_checks(ranked, count, fn, warnings, *, budget=None, shown=None, gone=None) -> tuple[set, bool]:
+STOP_WARNINGS = ("github_rate_limited", "github_limit_reserved")
+
+
+def _check_batch(batch, fn, gone, workers) -> list:
+    """(whether GitHub answers more, the warnings of the check) of each candidate of ``batch``, in its order;
+    with ``workers`` over 1 the checks run at the same time (each one waits for the network most of its time)."""
+    def one(c):
+        said: list[dict] = []
+        return _check_one(c, fn, said, gone), said
+    if workers <= 1 or len(batch) <= 1:
+        return [one(c) for c in batch]
+    with ThreadPoolExecutor(max_workers=min(workers, len(batch))) as pool:
+        return list(pool.map(one, batch))
+
+
+def _quick_checks(ranked, count, fn, warnings, *, budget=None, shown=None, gone=None,
+                  workers: int = 1) -> tuple[set, bool]:
     """Quick-check ``ranked`` in order until ``count`` of the checked ones stay in the list (``shown(c)``, read
     after its check: the floor and hiding red ones can drop it) or ``budget`` checks were made (default
-    ``count``). ``gone``: see ``_check_one``; such a candidate takes no place. Returns (ids of the candidates tried, whether a rate limit stopped the checks)."""
+    ``count``). ``gone``: see ``_check_one``; such a candidate takes no place. Returns (ids of the candidates tried, whether a rate limit stopped the checks).
+
+    ``workers``: how many checks run at once (DeepSeek Harness test of 0.3.4: five checks one after another took
+    42 s of a search of 75 s). A batch is never larger than the places still to fill, so no more is checked than
+    one by one; its marks and warnings go in rank order, and a limit of GitHub ends the checks after its batch."""
     budget = count if budget is None else budget
-    tried, kept = set(), 0
-    for c in ranked:
-        if kept >= count or len(tried) >= budget:
-            break
-        if not _check_one(c, fn, warnings, gone):
+    workers = workers if isinstance(workers, int) and not isinstance(workers, bool) and workers > 1 else 1
+    tried, kept, i = set(), 0, 0
+    while i < len(ranked) and kept < count and len(tried) < budget:
+        batch = ranked[i:i + min(count - kept, budget - len(tried), workers)]
+        i += len(batch)
+        stopped = False
+        for c, (more, said) in zip(batch, _check_batch(batch, fn, gone, workers)):
+            for w in said:  # one warning of a limit: the first, in rank order
+                if not (w["code"] in STOP_WARNINGS and any(x["code"] in STOP_WARNINGS for x in warnings)):
+                    warnings.append(w)
+            if not more:
+                stopped = True
+                continue
+            tried.add(id(c))
+            if not (gone and id(c) in gone) and (shown is None or shown(c)):
+                kept += 1
+        if stopped:
             return tried, True
-        tried.add(id(c))
-        if not (gone and id(c) in gone) and (shown is None or shown(c)):
-            kept += 1
     return tried, False
 
 
@@ -478,9 +543,9 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
                quick_check_fn=None, extra_providers=(), hide_red: bool = False,
                now: datetime | None = None, official_list=None,
                curated: dict[str, list[str]] | None = None, floor: bool = True,
-               quick_check_budget: int | None = None, for_apps=None) -> SearchResult:
+               quick_check_budget: int | None = None, for_apps=None, quick_check_workers: int = 1) -> SearchResult:
     """Ask the providers in order, merge, rank, run the quick check on the top ``quick_check`` that are shown
-    (at most ``quick_check_budget`` checks; see ``finish``).
+    (at most ``quick_check_budget`` checks, ``quick_check_workers`` at once; see ``finish``).
 
     ``extra_providers`` are asked only when the main ones found fewer than 5 distinct candidates.
     ``hide_red`` drops candidates whose quick check is red and counts them in ``hidden_red``.
@@ -509,7 +574,7 @@ def run_search(queries: list[str], providers: list, *, limit: int = 10, quick_ch
     _apply_curated(merged, curated)
     return finish(merged, now=now, limit=limit, quick_check=quick_check, quick_check_fn=quick_check_fn,
                   hide_red=hide_red, missing=missing, warnings=warnings, floor=floor,
-                  quick_check_budget=quick_check_budget, for_apps=for_apps)
+                  quick_check_budget=quick_check_budget, for_apps=for_apps, quick_check_workers=quick_check_workers)
 
 
 def _red(c: Candidate) -> bool:
@@ -522,7 +587,7 @@ def _fits_apps(c: Candidate, for_apps) -> bool:
 
 def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: int = 0, quick_check_fn=None,
            hide_red: bool = False, missing=None, warnings=None, floor: bool = True,
-           quick_check_budget: int | None = None, for_apps=None) -> SearchResult:
+           quick_check_budget: int | None = None, for_apps=None, quick_check_workers: int = 1) -> SearchResult:
     """Rank merged candidates, quick-check them so that the first ``quick_check`` shown carry a mark, apply the
     popularity floor, hide the red ones (when asked) and cut to ``limit``. The tail of ``run_search``; the
     category search calls it on the merge of several runs (and its single runs with ``floor=False``).
@@ -534,6 +599,8 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
     place: the checks go on in rank order until ``quick_check`` of the checked ones stay in the list, at most
     ``quick_check_budget`` checks in all (default ``quick_check``: GitHub's request limit is the caller's).
     When the budget ran out first, ``quick_check_unfinished`` says how many of the first shown have no mark.
+    ``quick_check_workers``: how many checks run at once (``_quick_checks``); ``quick_check_fn`` must then be
+    safe to call from several threads.
 
     ``for_apps``: a candidate that does not fit every one of these apps (``apps.fits``: a Claude Code plugin in
     Kilo Code, say) is neither listed nor quick-checked; the proven ones among them are counted in
@@ -559,7 +626,7 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
             return (_fits_apps(c, for_apps) and (not floor or popularity.of_candidate(c) is True)
                     and not (hide_red and _red(c)))
         tried, stopped = _quick_checks(eligible, quick_check, quick_check_fn, warnings, budget=quick_check_budget,
-                                       shown=stays, gone=gone)
+                                       shown=stays, gone=gone, workers=quick_check_workers)
     if gone:
         lost = ["%s/%s" % (c.repo, c.subpath) if c.subpath else c.repo for c in ranked if id(c) in gone]
         warnings.append(_warning("candidates_gone", "Left out, a catalog lists them but their repositories no longer "

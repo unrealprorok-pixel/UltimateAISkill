@@ -5,6 +5,7 @@ import math
 import os
 import re
 import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -332,6 +333,7 @@ QUICK_CHECK_CAP_ANONYMOUS = 12
 QUICK_CHECK_CAP_TOKEN = 30
 MAX_SEARCH_LIMIT = 50
 MAX_SEARCH_RATINGS = 10
+QUICK_CHECK_WORKERS = 4  # quick checks of a search at once: each waits for the network most of its time
 
 
 def _load_categories():
@@ -443,20 +445,22 @@ def cmd_search(args) -> None:
     lst = official.load_official()
     cap = QUICK_CHECK_CAP_TOKEN if getattr(http, "github_token", None) else QUICK_CHECK_CAP_ANONYMOUS
     count = min(quick_requested, cap, args.limit)  # never more than the list can show
-    popular, state = typosquat.load_popular(), {}
+    popular, state, lock = typosquat.load_popular(), {}, threading.Lock()
 
     def check(c):  # the candidate's own repository and subpath only: the query never gets here
         owner, repo = c.repo.split("/")
-        if "index" not in state and not official.is_official_repo(RepoRef(owner, repo), lst):
-            state["index"] = _official_index(gh)  # read once, only when a non-official one is checked
+        with lock:  # QUICK_CHECK_WORKERS checks call it at once
+            if "index" not in state and not official.is_official_repo(RepoRef(owner, repo), lst):
+                state["index"] = _official_index(gh)  # read once, only when a non-official one is checked
+            # other services' ratings: for the first MAX_SEARCH_RATINGS candidates only (two requests each, cached)
+            state["rated"] = state.get("rated", 0) + 1
+            rated = http if state["rated"] <= MAX_SEARCH_RATINGS else None
+            index = state.get("index", {})
         target = Target(kind="repo", repo=RepoRef(owner, repo, None, c.subpath), raw=c.repo)
-        # other services' ratings: asked for the first MAX_SEARCH_RATINGS candidates only (two requests each, cached)
-        state["rated"] = state.get("rated", 0) + 1
-        rated = http if state["rated"] <= MAX_SEARCH_RATINGS else None
         # R40 counts skills.sh installs only, looked up as meta and fetch look them up (issue #15): the
         # merged count of the list (the largest of any catalog) never stands in for them
         return quick.quick_check(target, gh, official_list=lst, popular=popular,
-                                 official_marketplace_index=state.get("index", {}), third_party_http=rated,
+                                 official_marketplace_index=index, third_party_http=rated,
                                  settle_proven=False)  # the list's own counts decide its floor
 
     # Main sources and the eight community marketplaces are asked together (one answer, ranked together).
@@ -474,12 +478,13 @@ def cmd_search(args) -> None:
             sub, main, github_providers=[p for p in main if p.id == "github"],
             marketplace_providers=finder.build_providers(specs, http, gh, tiers={"marketplace"}, for_apps=asked_for),
             extra_providers=extra, limit=args.limit, quick_check=count, quick_check_fn=check if count else None,
-            hide_red=hide_red, official_list=lst, curated=curated, quick_check_budget=cap, for_apps=for_apps)
+            hide_red=hide_red, official_list=lst, curated=curated, quick_check_budget=cap, for_apps=for_apps,
+            quick_check_workers=QUICK_CHECK_WORKERS)
     else:  # the cap bounds every quick check, also those of hidden candidates ranked above the shown ones
         result = finder.run_search(queries, main, limit=args.limit, quick_check=count,
                                    quick_check_fn=check if count else None, extra_providers=extra,
                                    hide_red=hide_red, official_list=lst, curated=curated, quick_check_budget=cap,
-                                   for_apps=for_apps)
+                                   for_apps=for_apps, quick_check_workers=QUICK_CHECK_WORKERS)
     result.warnings.extend(curated_warnings + app_warnings)
     _fail_if_no_source_answered(main, result)
     if count < min(quick_requested, args.limit):  # only the budget cap is worth a warning

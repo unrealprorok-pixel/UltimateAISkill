@@ -11,7 +11,7 @@ sys.path.insert(0, str(SCRIPTS))
 from uaslib.robots import parse_robots, robots_allows  # noqa: E402
 from uaslib.scanner import scan  # noqa: E402
 from uaslib.search.matching import (  # noqa: E402
-    FIELDS, load_synonyms, match, prepare, stem, tokens,
+    FIELDS, load_synonyms, match, prepare, stem, strength, tokens,
 )
 
 DATA = SKILL_DIR / "data"
@@ -101,6 +101,28 @@ class MatchTest(unittest.TestCase):
         self.assertEqual(fields, ["name", "repo", "description"])
         self.assertTrue(set(fields) <= set(FIELDS))
 
+    def test_a_phrase_counts_in_a_field_only_when_the_field_holds_all_its_words(self):
+        # DeepSeek Harness test of 0.3.4: "code graph" counted as a name match of graph-flow-gnn ("graph" in the
+        # name, "code" only in the description), and an unrelated official skill took the first place
+        _p, fields = self.m("code graph", name="graph-flow-gnn", description="Write dgf code for a graph model")
+        self.assertEqual(fields, ["description"])
+        _p, fields = self.m("code graph", name="code-review-graph", description="A code graph for reviews")
+        self.assertEqual(fields, ["name", "description"])
+
+    def test_a_phrase_spread_over_fields_counts_in_the_weakest(self):
+        points, fields = self.m("code graph", name="graph-tools", description="Writes code")
+        self.assertGreater(points, 0)
+        self.assertEqual(fields, ["description"])
+
+    def test_strength_of_a_phrase(self):
+        s = lambda q, **f: strength(prepare(q, self.syn), f)  # noqa: E731
+        self.assertEqual(s("code graph", name="code-graph-rag"), 1.0)
+        self.assertAlmostEqual(s("code graph", name="graph-flow-gnn", description="code for a graph"), 1 / 3)
+        self.assertAlmostEqual(s("spreadsheet", name="excel-kit"), 0.6)
+        self.assertAlmostEqual(s("excel", description="tables or CSV files"), 0.2)
+        self.assertEqual(s("code graph", name="graph-tools"), 0.0)
+        self.assertEqual(strength(None, {"name": "x"}), 0.0)
+
     def test_whole_phrase_in_the_name_ranks_first(self):
         both, _f = self.m("pdf tools", name="pdf-tools")
         apart, _f = self.m("pdf tools", name="tools-for-pdf")
@@ -136,7 +158,8 @@ class SynonymDataTest(unittest.TestCase):
         self.assertGreaterEqual(len(index), 200)
         # fix round 1 (M3): words that pull in unrelated skills are not synonyms
         terms = {term for g in groups for term in g["en"] + g["ru"]}
-        for noisy in ("highlights", "cv", "word", "sheet", "support", "post", "store"):
+        # 0.3.5: "pivot" made "tunneling-and-pivoting" (network tunnels) a name match of "excel"
+        for noisy in ("highlights", "cv", "word", "sheet", "support", "post", "store", "pivot"):
             self.assertNotIn(noisy, terms)
         for need in ("office.excel", "video.editing", "video.shorts", "office.pdf", "quality.testing",
                      "devops.ci-cd", "ru.1c", "quality.code-docs"):

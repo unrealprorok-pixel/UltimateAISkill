@@ -1,7 +1,7 @@
 {
   "_comment": "Words that mean the same thing in a skill search (R32). Data only: nothing here is run or sent anywhere. A query word found in a group also matches the group's other words, with less weight than the word itself. Every term is one word (letters and digits); en holds English terms, ru Russian ones that mean the same. category names the subcategory of categories.json the group belongs to.",
   "groups": [
-    {"id": "spreadsheet", "category": "office.excel", "en": ["excel", "spreadsheet", "xlsx", "xls", "xlsm", "csv", "tsv", "workbook", "pivot"], "ru": ["эксель", "таблица", "ексель"]},
+    {"id": "spreadsheet", "category": "office.excel", "en": ["excel", "spreadsheet", "xlsx", "xls", "xlsm", "csv", "tsv", "workbook"], "ru": ["эксель", "таблица", "ексель"]},
     {"id": "word-document", "category": "office.word", "en": ["docx", "msword"], "ru": ["ворд"]},
     {"id": "presentation", "category": "office.slides", "en": ["presentation", "slides", "slide", "pptx", "powerpoint", "deck", "keynote"], "ru": ["презентация", "слайды", "слайд"]},
     {"id": "pdf", "category": "office.pdf", "en": ["pdf", "acrobat"], "ru": ["пдф"]},

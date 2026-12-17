@@ -208,7 +208,8 @@ def category_search(sub: Subcategory, providers: list, *, github_providers=(), m
                     extra_providers=(), limit: int = 10, quick_check: int = 10, quick_check_fn=None,
                     hide_red: bool = True, official_list=None, curated=None,
                     now: datetime | None = None, floor: bool = True,
-                    quick_check_budget: int | None = None, for_apps=None) -> SearchResult:
+                    quick_check_budget: int | None = None, for_apps=None,
+                    quick_check_workers: int = 1) -> SearchResult:
     """The candidates of one subcategory (R11).
 
     1. ``queries_en`` (up to 3) over ``providers`` (every catalog and marketplace; ``extra_providers``
@@ -220,7 +221,8 @@ def category_search(sub: Subcategory, providers: list, *, github_providers=(), m
        candidates whose own category equals one of the values (case-insensitive; filtered before the cut).
 
     The three lists are merged (one entry per repository and subpath), then ranked, quick-checked
-    (``quick_check_fn``, the top ``quick_check``) and, with ``hide_red``, stripped of red ones. A source
+    (``quick_check_fn``, the top ``quick_check``, ``quick_check_workers`` at once) and, with ``hide_red``,
+    stripped of red ones. A source
     that fails is listed in ``missing_sources`` and ``warnings``; the search always returns what it has."""
     now = now or datetime.now(timezone.utc)
     if official_list is None:
@@ -262,4 +264,4 @@ def category_search(sub: Subcategory, providers: list, *, github_providers=(), m
         found += mk.candidates if mk else []
     return finish(merge(found), now=now, limit=limit, quick_check=quick_check, quick_check_fn=quick_check_fn,
                   hide_red=hide_red, missing=missing, warnings=warnings, floor=floor,
-                  quick_check_budget=quick_check_budget, for_apps=for_apps)
+                  quick_check_budget=quick_check_budget, for_apps=for_apps, quick_check_workers=quick_check_workers)

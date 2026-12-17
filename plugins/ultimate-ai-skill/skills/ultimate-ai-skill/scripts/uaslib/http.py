@@ -11,6 +11,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -223,7 +224,8 @@ class Http:
         self._monotonic = monotonic
         self._sleep = sleep
         self._now = now
-        self._last: dict[str, float] = {}
+        self._last: dict[str, float] = {}  # host -> when its last request may start (taken under _pace)
+        self._pace = threading.Lock()
         self._blocked: dict[str, tuple[float, int]] = {}  # host -> (until, status): back off after 403/429
         context = ssl_context()
         self._opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context),
@@ -295,14 +297,16 @@ class Http:
             pass
 
     def _throttle(self, host: str) -> None:
-        interval = self.min_interval.get(host)
-        if interval:
+        """Keep the host's pause between requests, also when quick checks ask it from several threads at once:
+        each request takes its start time under a lock, then waits for it outside the lock."""
+        interval = self.min_interval.get(host) or 0
+        with self._pace:
+            now = self._monotonic()
             last = self._last.get(host)
-            if last is not None:
-                wait = interval - (self._monotonic() - last)
-                if wait > 0:
-                    self._sleep(wait)
-        self._last[host] = self._monotonic()
+            start = now if last is None or not interval else max(now, last + interval)
+            self._last[host] = start
+        if start > now:
+            self._sleep(start - now)
 
     def _counted(self, url: str, host: str) -> bool:
         """Whether GitHub takes this request from the hour's limit (a search has another one, 10 a minute)."""

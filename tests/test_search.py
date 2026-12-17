@@ -513,9 +513,55 @@ class TierTest(unittest.TestCase):
 
     def test_inside_a_tier_popularity_orders(self):
         a = cand("a/x", stars=5, matched=hit("name"))
-        b = cand("b/x", stars=500, matched=hit("description"))
+        b = cand("b/x", stars=500, matched=hit("name", "description"))
         c = cand("c/x", installs=9000, matched=hit("name"))
         self.assertEqual([x.repo for x in rank([a, b, c], NOW)], ["c/x", "b/x", "a/x"])
+
+    def test_a_much_weaker_match_follows_the_strong_ones_of_its_tier(self):
+        # under half the strength of the best: popularity does not lift it over a match by name
+        weak = cand("b/x", stars=500, matched=hit("description"))
+        strong = cand("a/x", stars=5, matched=hit("name"))
+        self.assertEqual([x.repo for x in rank([weak, strong], NOW)], ["a/x", "b/x"])
+
+    def test_more_phrases_matched_by_name_beat_popularity(self):
+        # DeepSeek Harness test of 0.3.4, "код-ревью с графом кода": code-review-graph matched three phrases by its
+        # name and was 14th, under three official graph skills of google/skills and a skill with a million installs
+        qs = ("code graph", "code review", "graph", "codebase analysis")
+        crg = cand("tirth8205/code-review-graph", name="code-review-graph", stars=33000,
+                   description="Code graph for code review", matched=[{"query": q, "field": "name"} for q in qs[:3]])
+        review = cand("mattpocock/skills", "code-review", name="code-review", installs=1000000,
+                      description="Review code changes", matched=hit("name", query="code review"))
+        gnn = cand("google/skills", "skills/cloud/graph-flow-gnn", name="graph-flow-gnn", official=True,
+                   description="Write dgf code for graph neural networks",
+                   matched=hit("name", "description", query="code graph") + hit("name", query="graph"))
+        ml = cand("google/skills", "skills/cloud/graph-ml", name="graph-ml", official=True,
+                  description="Graph ML on Google Cloud", matched=hit("name", query="graph"))
+        ranked = [c.name for c in rank([gnn, ml, review, crg], NOW)]
+        self.assertEqual(ranked[0], "code-review-graph")
+        self.assertLess(ranked.index("code-review"), ranked.index("graph-ml"))
+
+    def test_a_match_the_source_saw_deep_in_a_long_description_is_weak(self):
+        # the same Excel search: bigquery-migration-metadata-extractor matched all four phrases in the part of its
+        # description that the list no longer holds (CSV, report), and stayed 2nd
+        qs = ("excel", "spreadsheet", "xlsx", "csv report")
+        deep = cand("google/skills", "skills/cloud/bq-extractor", name="bq-extractor", official=True,
+                    description="Extracts database catalog metadata and query logs from data warehouses",
+                    matched=[{"query": q, "field": "description"} for q in qs])
+        xlsx = cand("davila7/t", "xlsx", name="xlsx", installs=4000, description="Excel files and a csv report",
+                    matched=[{"query": q, "field": "name"} for q in qs[:3]] + hit("description", query=qs[3]))
+        self.assertEqual([c.name for c in rank([deep, xlsx], NOW)], ["xlsx", "bq-extractor"])
+
+    def test_an_official_one_goes_first_only_among_the_strong_matches(self):
+        # the Excel search of the same test: two official skills that only mention CSV files were 2nd and 3rd
+        qs = ("excel", "spreadsheet", "xlsx")
+        xlsx = cand("anthropics/skills", "skills/xlsx", name="xlsx", official=True, description="Excel files",
+                    matched=[{"query": q, "field": "name"} for q in qs])
+        gnn = cand("google/skills", "skills/cloud/graph-flow-gnn", name="graph-flow-gnn", official=True,
+                   description="Builds graph models from tables or CSV files",
+                   matched=[{"query": q, "field": "description"} for q in qs])
+        auto = cand("claude-office-skills/skills", "excel-automation", name="excel-automation", installs=16000,
+                    description="Automate Excel workbooks", matched=[{"query": q, "field": "name"} for q in qs])
+        self.assertEqual([c.name for c in rank([gnn, auto, xlsx], NOW)], ["xlsx", "excel-automation", "graph-flow-gnn"])
 
     def test_official_tier_three_ranks_below_a_community_tier_one(self):
         # R36b: meaning beats "official first"

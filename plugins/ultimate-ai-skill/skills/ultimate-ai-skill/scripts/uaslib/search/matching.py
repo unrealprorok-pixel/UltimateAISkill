@@ -197,34 +197,72 @@ def _text(value) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _values(query: Query, fields: dict) -> "tuple[dict, list[dict]] | None":
+    """``(stems of each field, [{field: value} for each word of the phrase]])``: a word's value in a field is the
+    field's weight, ``SYNONYM_FACTOR`` of it through a synonym, 0 when absent; None when some word is nowhere."""
+    texts = {f: _text(fields.get(f))[:MAX_FIELD_CHARS] for f in FIELD_WEIGHTS}
+    texts = {f: t for f, t in texts.items() if t}
+    low = _norm(" ".join(texts.values()))
+    if not all(any(p in low for p in probes) for probes in query.probes):
+        return None  # cheap: a word that is nowhere, not even as a piece of a longer word
+    stems = {f: [stem(w) for w in tokens(t)] for f, t in texts.items()}
+    sets = {f: set(v) for f, v in stems.items()}
+    rows = []
+    for s, others in query.words:
+        row = {f: FIELD_WEIGHTS[f] if s in have else FIELD_WEIGHTS[f] * SYNONYM_FACTOR if others & have else 0.0
+               for f, have in sets.items()}
+        if not any(row.values()):
+            return None
+        rows.append(row)
+    return stems, rows
+
+
+def _held(rows: list) -> dict:
+    """{field: its value for the phrase} for every field that holds every word of it: its weakest word."""
+    out = {}
+    for f in FIELD_WEIGHTS:
+        values = [row.get(f, 0.0) for row in rows]
+        if values and all(values):
+            out[f] = min(values)
+    return out
+
+
 def match(query: Query | None, fields: dict) -> tuple[float, list[str]]:
     """``(points, matched fields)``; ``(0.0, [])`` unless every word of the phrase matches somewhere.
 
     ``fields`` maps ``name``, ``keywords``, ``repo`` and ``description`` to text (or a list of texts).
     Per word the best field counts (a synonym at ``SYNONYM_FACTOR``); the whole phrase in the name, in
-    order, adds ``PHRASE_BONUS``. The matched fields are every field where some word matched."""
+    order, adds ``PHRASE_BONUS``. The matched fields are the fields that hold every word of the phrase; when
+    no one field holds them all, the field of the weakest word's best (DeepSeek Harness test of 0.3.4: "code
+    graph" was a name match of graph-flow-gnn, with only "graph" in its name)."""
     if query is None:
         return 0.0, []
-    texts = {f: _text(fields.get(f))[:MAX_FIELD_CHARS] for f in FIELD_WEIGHTS}
-    texts = {f: t for f, t in texts.items() if t}
-    low = _norm(" ".join(texts.values()))
-    if not all(any(p in low for p in probes) for probes in query.probes):
-        return 0.0, []  # cheap: a word that is nowhere, not even as a piece of a longer word
-    stems = {f: [stem(w) for w in tokens(t)] for f, t in texts.items()}
-    sets = {f: set(v) for f, v in stems.items()}
-    points, hit = 0.0, set()
-    for s, others in query.words:
-        best = 0.0
-        for f, have in sets.items():
-            value = FIELD_WEIGHTS[f] if s in have else FIELD_WEIGHTS[f] * SYNONYM_FACTOR if others & have else 0.0
-            if value:
-                hit.add(f)
-                best = max(best, value)
-        if not best:
-            return 0.0, []
-        points += best
+    got = _values(query, fields)
+    if got is None:
+        return 0.0, []
+    stems, rows = got
+    points = sum(max(row.values()) for row in rows)
     want = [s for s, _o in query.words]
     name = stems.get("name", [])
     if len(want) > 1 and any(name[i:i + len(want)] == want for i in range(len(name) - len(want) + 1)):
         points += PHRASE_BONUS
-    return points, [f for f in FIELD_WEIGHTS if f in hit]
+    held = _held(rows)
+    if held:
+        return points, [f for f in FIELD_WEIGHTS if f in held]
+    weakest = min(rows, key=lambda row: max(row.values()))
+    return points, [max(FIELD_WEIGHTS, key=lambda f: (weakest.get(f, 0.0), -list(FIELD_WEIGHTS).index(f)))]
+
+
+def strength(query: Query | None, fields: dict) -> float:
+    """How strongly the phrase matches, from 0 to 1: the value of the best field that holds all its words,
+    relative to the name's weight (a name 1, a synonym in the name 0.6, the description 1/3); words spread over
+    several fields count as the weakest of them; 0 when some word is nowhere."""
+    if query is None:
+        return 0.0
+    got = _values(query, fields)
+    if got is None:
+        return 0.0
+    rows = got[1]
+    held = _held(rows)
+    best = max(held.values()) if held else min(max(row.values()) for row in rows)
+    return best / FIELD_WEIGHTS["name"]
