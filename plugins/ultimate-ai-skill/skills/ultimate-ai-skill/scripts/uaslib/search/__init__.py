@@ -80,6 +80,9 @@ class SearchResult:
     other_app: list[Candidate] = field(default_factory=list)
     # 0.4.0: the quick check took them for MCP servers (programs that give the agent new tools): listed apart
     mcp_servers: list[Candidate] = field(default_factory=list)
+    # 1.0: the red ones counted in ``hidden_red``, ranked: "risky" shows them from the same answer (a second search
+    # with --show-red cut them to its limit: the owner's test of 0.3.3)
+    risky: list[Candidate] = field(default_factory=list)
 
 
 # ---- merge ----------------------------------------------------------------------------------------
@@ -626,6 +629,7 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
     (the tool's only way to say "not looked at": never a good or a bad sign)."""
     warnings = warnings if warnings is not None else []
     ranked = rank(merged, now, for_apps)
+    order = {id(c): i for i, c in enumerate(ranked)}
     for c in ranked:
         c.formats = apps.formats_of(c.kind, c.formats)
         c.fits = apps.fits(c.kind, c.formats)
@@ -647,7 +651,8 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
     # only a quick check says so, so each one has its mark; one below the floor stays with the hidden ones
     servers = [c for c in ranked if _mcp(c) and (not floor or popularity.of_candidate(c) is True)]
     ranked = [c for c in ranked if not any(c is s for s in servers)]
-    hidden_servers = sum(1 for c in servers if hide_red and _red(c))
+    risky = [c for c in servers if hide_red and _red(c)]
+    hidden_servers = len(risky)
     servers = [c for c in servers if not (hide_red and _red(c))]
     others = [c for c in ranked if not _fits_apps(c, for_apps) and not (hide_red and _red(c))
               and (not floor or popularity.of_candidate(c) is True)]
@@ -661,6 +666,7 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
     hidden = hidden_servers
     if hide_red:  # a red quick mark is hidden from both lists
         kept, kept_unproven = [c for c in ranked if not _red(c)], [c for c in unproven if not _red(c)]
+        risky = sorted(risky + [c for c in ranked + unproven if _red(c)], key=lambda c: order[id(c)])
         hidden += len(ranked) - len(kept) + len(unproven) - len(kept_unproven)
         ranked, unproven = kept, kept_unproven
     shown_list = ranked[:limit]
@@ -678,4 +684,4 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
                 "Say they are not checked yet, or run meta on the ones you show" % (len(left),
                                                                                    min(quick_check, len(shown_list))))))
     return SearchResult(shown_list, list(missing or []), warnings, hidden, len(unproven), unproven[:MAX_UNPROVEN],
-                        len(others), others[:MAX_OTHER_APP], servers[:MAX_MCP_SERVERS])
+                        len(others), others[:MAX_OTHER_APP], servers[:MAX_MCP_SERVERS], risky)

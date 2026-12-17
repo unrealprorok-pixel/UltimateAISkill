@@ -253,6 +253,7 @@ def cmd_fetch(args) -> None:
            "rejected": meta.rejected}
     if meta.author:
         out["author"] = meta.author
+    out.update(_mcp_fields(qid, meta))
     if cleaned:
         out["cleaned"] = cleaned
     if warnings:
@@ -570,6 +571,23 @@ def _verdict_fields(meta, report, verdict) -> dict:
     return out
 
 
+def _mcp_fields(qid, meta) -> dict:
+    """1.0: ``mcp_server`` and ``mcp_note`` when the fetched candidate is taken for an MCP server (the signs of the
+    quick check, read from its copy): agents follow an answer more than the docs. Nothing otherwise."""
+    if meta.kind != "unknown":
+        return {}
+    from uaslib.install_checks import harness_package
+    root = Path(quarantine.files_dir(qid))
+    if harness_package(root) is not None:  # a plugin of DeepSeek Harness
+        return {}
+    rels = [f.relative_to(root).as_posix() for f in root.rglob("*") if f.is_file()]
+    code = sum(1 for rel in rels if quick._file_kind(rel) == "code")
+    name = meta.repo.repo if meta.repo is not None else Path(meta.source).name
+    if not quick.mcp_server("unknown", [], rels, name, meta.subpath or "", code):
+        return {}
+    return {"mcp_server": True, "mcp_note": listing.MCP_NOTE}
+
+
 def _how_to_show(verdict) -> dict:
     """The last fields of an answer with a verdict: the ready disclaimer (none for an official source, which is not
     checked) and how to show it all, read last."""
@@ -604,6 +622,7 @@ def cmd_scan(args) -> None:
             out["author"] = meta.author
     out.update(_verdict_fields(meta, report, verdict))
     out.update(_before_install(args.qid, meta))
+    out.update(_mcp_fields(args.qid, meta))
     out.update(_how_to_show(verdict))
     jsonout.emit(out)
 

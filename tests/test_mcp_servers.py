@@ -3,11 +3,15 @@ tools; this plugin checks one but does not install it yet. The quick check says 
 is neither a skill nor a plugin and looks like a server, and the search lists such finds apart, in
 ``mcp_servers``, with a note in both languages (owner, 2026-12-15: «показывать MCP сервера тоже за»)."""
 import json
+import os
 import sys
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
+from unittest import mock
 
-from tests.helpers import SCRIPTS, FakeHttp, github_routes
+from tests.helpers import SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.github import GitHub  # noqa: E402
@@ -143,6 +147,44 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(out["candidates"], [])
         self.assertIn("mcp_servers", out["how_to_show"])
 
+
+
+class FetchScanTest(unittest.TestCase):
+    """1.0 (B2): agents follow an answer more than the docs, so fetch and scan say it themselves. (A local folder
+    with no skill in it is not copied at all: fetch runs without a prompt, so it never reads a private folder.)"""
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        tmp = Path(td.name)
+        (tmp / "user").mkdir()
+        patcher = mock.patch.dict(os.environ, {"UAS_HOME": str(tmp / "home"), "UAS_USER_HOME": str(tmp / "user")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.cli = load_cli()
+
+    def run_cli(self, argv, repo, files):
+        code, out = run_cli_inproc(self.cli, argv, GitHub(FakeHttp(github_routes("acme", repo, files))))
+        self.assertEqual(code, 0, out)
+        return out
+
+    def fetch_scan(self, repo, files):
+        f = self.run_cli(["fetch", "https://github.com/acme/%s" % repo], repo, files)
+        return f, self.run_cli(["scan", f["quarantine_id"]], repo, files)
+
+    def test_fetch_and_scan_say_it_of_a_server(self):
+        for repo, files in (("files-mcp", {"server.py": SERVER, "README.md": "# x\n"}),
+                            ("tools", {"server.json": json.dumps({"name": "tools"}), "main.py": SERVER})):
+            with self.subTest(repo=repo):
+                f, s = self.fetch_scan(repo, files)
+                self.assertEqual((f["kind"], f["mcp_server"], f["mcp_note"]), ("unknown", True, listing.MCP_NOTE))
+                self.assertEqual((s["mcp_server"], s["mcp_note"]), (True, listing.MCP_NOTE))
+                self.assertEqual(list(s)[-1], "how_to_show")
+
+    def test_a_skill_is_no_server(self):
+        for out in self.fetch_scan("notes-mcp", {"SKILL.md": SKILL, "server.py": SERVER}):
+            self.assertNotIn("mcp_server", out)
+            self.assertNotIn("mcp_note", out)
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,61 @@
+# Changelog
+
+## 1.0.0 (not released yet)
+
+The first stable version. The plugin finds skills and plugins for a task, checks each one for security in a
+quarantine copy that is never run, and installs exactly the checked copy after the user says yes. It works in
+Claude Code, Codex, Kilo Code, DeepSeek Harness and Antigravity (the last one experimental).
+
+New since 0.4.0:
+
+- A new rule (UAS-AGENT-012, 🔴): text that orders the agent to drop all its rules, or to tell the user that the
+  skill is safe or verified. A phrase in quotes, given as an example of an attack, does not count.
+- `fetch` and `scan` say `mcp_server` and give `mcp_note` themselves when the candidate is an MCP server, so the
+  agent tells the user that this plugin checks MCP servers but does not install them yet.
+- Acceptance runs for 1.0: the 20 most installed community skills (docs/acceptance/2026-12-17-popular-20.md) and
+  every source (docs/acceptance/2026-12-17-sources.md).
+
+## 0.4.0 (2026-12-17)
+
+- A new mark, 🟠 «Опасные возможности» / "Risky powers": strong powers with no sign of harm (a downloaded script
+  piped into a shell, packages without a fixed version, a shell in `allowed-tools`, an MCP server set up in a
+  skill and the like). The warning says that no signs of malicious code were found but an update can change what
+  it does. It is installed on the user's yes. 🔴 stays for signs of harm and for what could not be checked.
+- An MCP configuration is told as "sets up an MCP server", no longer as "possibly malicious lines of code".
+- A search lists MCP servers apart (`mcp_servers`, `mcp_note`): checked, not installed yet.
+
+## 0.3.6 (2026-12-17)
+
+- A list ends with one question (`closing`, Russian and English) and the words that show more.
+- `scan`, `raise` and `pin` end with `how_to_show` and a ready disclaimer: agents show the verdict as given.
+- Reviews are read only for the candidate the user chooses; a host's pause is kept across processes.
+
+## 0.3.5 (2026-12-16)
+
+- Ranking by all the words of a phrase in one field; weak matches after strong ones.
+- Quick checks run four at once; a cold search takes about half the time.
+- The answers say whose yes counts before an install or a removal.
+
+## 0.3.4 (2026-12-14)
+
+- `before_install` and `before_removing` in the answers; a failed question window is no answer.
+- SkillsLLM through its Discover API; MCP servers inside plugins are kept and checked.
+
+## 0.3.3 (2026-12-13)
+
+- The plugin offers the GitHub sign-in itself (the GitHub CLI of the computer, or GitHub's official build in the
+  plugin's own folder); installing without a check only on the user's plain request, marked ⚪.
+
+## 0.3.0 - 0.3.2 (2026-12-11 - 2026-12-13)
+
+- Kilo Code, DeepSeek Harness and Antigravity; the app the agent runs in is detected, and only what fits it is
+  offered. New sources: google/skills (official), Kilo's marketplace, DeepSeek Harness lists.
+
+## 0.2.0 (2026-12-09)
+
+- Fixes from the first test round: an existing Python is used without asking, a mark on every list item, pages of
+  5 with no cap, a clear error when no source answered.
+
+## 0.1.0 (2026-12-02)
+
+- The first public version: search, quick check, deep scan in a quarantine, install into Claude Code and Codex.

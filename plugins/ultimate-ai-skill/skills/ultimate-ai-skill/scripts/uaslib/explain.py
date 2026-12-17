@@ -144,9 +144,10 @@ BEFORE_REMOVING = ("Before an uninstall, name each app it is removed from and as
 SHOW_VERDICT = (
     "Show the verdict as the block of references/verdict-guide.md, Verdicts, in the user's language (ru, else en), "
     "never in your own words: the name, its source and version (the first 7 characters of sha), the circle and its "
-    "word; one line per finding (what, file:line, why it matters); for yellow and red the block \"Why\" with each "
-    "explanation.why item, then every line of explanation.plain.letter and explanation.plain.warning, word for word; "
-    "one line of reviews; the disclaimer, word for word; then what before_install says. An official source: a check "
+    "word; one line per finding (what, file:line, why it matters); for yellow, orange and red the block \"Why\" with "
+    "each explanation.why item, then every line of explanation.plain.letter and explanation.plain.warning, word for "
+    "word; one line of reviews; the disclaimer, word for word; then what before_install says, or, when there is "
+    "mcp_note (an MCP server), mcp_note word for word instead of an install question. An official source: a check "
     "mark, \"official source\", not checked by the project author's decision, no disclaimer.")
 DISCLAIMER = {"ru": "Это оценка риска, а не гарантия: ни один сканер не находит всё.",
               "en": "This is a risk assessment, not a guarantee: no scanner catches everything."}

@@ -32,7 +32,8 @@ HOW_TO_SHOW = (
     "explanation.plain.short (why) and explanation.plain.warning, each word for word in the user's language (ru, else "
     "en). Never one without a mark: where there is none, run meta first. A tool they have already goes in one line "
     "after the list, never instead of it. Then mcp_servers, if any (one whose meta says mcp_server joins them), the "
-    "same way under the heading MCP servers, and mcp_note word for word; never offer to install one. End with closing, word for word in the user's language (a later page: "
+    "same way under the heading MCP servers, and mcp_note word for word; never offer to install one. On \"risky\", "
+    "show risky the same way, from this answer, with no new search. End with closing, word for word in the user's language (a later page: "
     "that of its search): it is the only "
     "question (drop its \"more\" part once no more remain); to a bare yes, ask which one they mean. The shape: "
     "references/verdict-guide.md, Lists.")
@@ -223,6 +224,8 @@ def answer(result: SearchResult, for_apps) -> dict:
                "unproven": [_row(c, hidden, None) for c in result.unproven[:named]], "for_apps": for_apps,
                "hidden_other_app": result.hidden_other_app,
                "other_app": [_row(c, hidden, None) for c in result.other_app[:named]]}
+        if result.risky:
+            out["risky"] = [_row(c, hidden, None) for c in result.risky[:named]]
         if result.mcp_servers:
             out.update(mcp_servers=[_row(c, rest, own) for c in result.mcp_servers], mcp_note=MCP_NOTE)
         last = closing(result)

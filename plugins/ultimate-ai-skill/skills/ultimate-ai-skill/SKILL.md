@@ -222,7 +222,7 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
 - `search '<phrase>' ['<phrase 2>' ...] --app <id> [--quick-check N] [--limit N] [--hide-red]`: catalogs and GitHub;
   up to 6 phrases are used. Gives `candidates[]` (each with `kind`, `description`, `matched` and, when quick-checked,
   `about` and `quick_check`: `mark`, `reason` and for 🟡/🟠/🔴 `explanation`), `missing_sources[]`, `warnings[]`,
-  `hidden_red`, `hidden_unproven`, `unproven[]`, `hidden_other_app`, `other_app[]` (Scenario A, step 8), `mcp_servers[]`
+  `hidden_red`, `risky[]`, `hidden_unproven`, `unproven[]`, `hidden_other_app`, `other_app[]` (Scenario A, step 8), `mcp_servers[]`
   and `mcp_note` (step 9). An empty field is left out, and so is `fits` when every app takes it.
 - `search --category '<subcategory id or name>' --app <id> [--show-red] [--quick-check N] [--limit N]`.
 - `meta '<link>' ['<link 2>' ...]`: quick check without downloading, up to 5 at once (then `results[]`, each with
@@ -340,8 +340,8 @@ they saw somewhere, or a folder on their computer.
    `name_en` and `hint_en` (other languages), and end with "Pick a number or say what you are looking for".
 2. A number or a name: `uas.py categories '9'` gives that group's subcategories.
 3. A subcategory: `uas.py search --category 'video.shorts' --app <id>`. It quick-checks the top 10, hides the
-   ones whose quick mark is 🔴 (`hidden_red`; on «с риском» / "risky" from `closing` run
-   the same search with `--show-red`) and keeps the popularity floor of Scenario A, step 8. Show
+   ones whose quick mark is 🔴 (`hidden_red`; on «с риском» / "risky" from `closing` show `risky[]` of
+   the same answer, no new search) and keeps the popularity floor of Scenario A, step 8. Show
    pages of 5 as Scenario A, step 2 says, in the list shape above, "Why" and warning under every 🟡, 🟠 and 🔴.
 4. Continue as in Scenario A from step 3 (re-rank by meaning).
 
@@ -360,7 +360,7 @@ they saw somewhere, or a folder on their computer.
      plugin, often a collection or a project template. Name its `skills[]` (`show <qid>`), let the user
      pick, and fetch that folder (`github.com/<owner>/<repo>/tree/<sha>/<folder>`). Installing the whole of it
      gives `not_installable`: that is about its form, not its safety; say so, never as "the check rejected it".
-     An MCP server (`meta` says `mcp_server`): `scan` it, show the verdict, then `mcp_note` instead of installing.
+     An MCP server (`meta`, `fetch` or `scan` says `mcp_server`): `scan` it, show the verdict, then `mcp_note`.
    - `rejected[]`: files not copied (links, oversized files and so on); the scan counts them as findings.
 2. `uas.py scan <qid>`: `verdict` is `official`, `green`, `yellow`, `orange` or `red`. Each finding has
    `rule`, `severity`, `category`, `message`, `file`, `line`, `evidence` (and `rating`, only on another
