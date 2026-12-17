@@ -11,7 +11,7 @@ jobs:
   unittest:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30  # macOS with Python 3.10 took 15 of 20 minutes at 0.4.0
     strategy:
       fail-fast: false
       matrix:
