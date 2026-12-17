@@ -189,7 +189,8 @@ In use:
 - SkillsLLM, through the Discover API that SkillsLLM opened to us (one request per phrase, at most 6
   a search; after a refusal it is not asked for 15 minutes, or an hour after HTTP 403). It lists whole
   repositories, MCP servers among them: such a repository often holds skills or a plugin, and the
-  scan says what it holds. Its candidates carry `flags.skillsllm_page`, their page on skillsllm.com, and
+  scan says what it holds. Their `url` is the repository; they carry `flags.skillsllm_page`, their page on
+  skillsllm.com, and
   for a WARNING or FAILED of SkillsLLM's own check `flags.skillsllm_scan` ("FAILED, 2026-11-11").
 - When the main sources find few: claudepluginhub.com and the HOL registry. claudepluginhub.com is
   also asked about every non-official candidate that is checked (its repository name), for what its

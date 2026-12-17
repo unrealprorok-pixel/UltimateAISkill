@@ -48,6 +48,29 @@ REASONS = {
     "agent_review": "the agent's own review raised the risk",
     "other": "other risky findings",
 }
+REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning"): the warning line in Russian
+    "new_author": "автор — новый пользователь без истории",
+    "malicious_code": "возможно, вредоносные строки кода",
+    "agent_instructions": "неподобающие инструкции для вашего агента (IDE)",
+    "swappable_installer": "скачивает и запускает код, который автор может подменить в любой момент",
+    "secrets": "обращается к паролям и ключам",
+    "data_exfiltration": "может отправлять ваши данные на сторонние адреса",
+    "runs_commands": "позволяет агенту запускать команды без вашего вопроса",
+    "unclear_permissions": "неясно, какие команды он может запускать без вашего вопроса",
+    "lookalike_name": "имя похоже на известный скилл другого автора — возможная подделка",
+    "third_party_rating": "другие сервисы проверки считают его опасным",
+    "popular_but_updates": "популярный, от проверенного автора, но его инструмент скачивается заново при каждом запуске",
+    "network": "обращается к сторонним адресам",
+    "unchecked": "часть содержимого не удалось проверить",
+    "too_big": "слишком большой для полной проверки; непроверенные файлы не будут установлены",
+    "has_code": "содержит код, который запускается на вашем компьютере",
+    "agent_memory": "вписывает постоянные инструкции в файлы памяти вашего агента",
+    "moved_repository": "репозиторий переехал, а старый адрес может занять кто угодно",
+    "foreign_commit": "эта версия может быть из чужой копии репозитория",
+    "not_read_yet": "быстрая проверка прочитала ещё не всё",
+    "agent_review": "ваш агент при собственной проверке повысил риск",
+    "other": "другие рискованные находки",
+}
 # The family of a finding is its ``category``; this maps each family to a kind of danger.  A family that
 # is not here is "other": it is never dropped.
 _BY_CATEGORY = {
@@ -82,6 +105,10 @@ _TEMPLATES = {
     "red": "Not recommended: %s. It can be installed only on your explicit decision.",
 }
 WARNINGS = _TEMPLATES  # the colours that carry an explanation
+_TEMPLATES_RU = {
+    "yellow": "Осторожно: %s. Ставьте, только если доверяете автору и вам это действительно нужно.",
+    "red": "Не рекомендуем устанавливать: %s. Установить можно только по вашему прямому решению.",
+}
 NO_CHECK_WARNING = {  # installed without a check, on the user's word
     "ru": "Что внутри, никто не проверял. Скилл работает с вашими правами: может читать и менять ваши файлы и "
           "запускать программы.",
@@ -132,6 +159,13 @@ def warning(colour, categories) -> str:
     """The warning of a colour that names each kind of danger; unknown ids are read as "other"."""
     ids = list(dict.fromkeys(c if c in REASONS else "other" for c in categories or ()))[:MAX_CATEGORIES] or ["other"]
     return _TEMPLATES[colour] % "; ".join(REASONS[c] for c in ids)
+
+
+def warnings_in(colour, categories) -> dict:
+    """The warning of a colour in Russian and English (``en`` is ``warning``): the agent shows the user's own
+    language and never translates it itself (DeepSeek Harness test of 0.3.4: an English line in a Russian answer)."""
+    ids = list(dict.fromkeys(c if c in REASONS else "other" for c in categories or ()))[:MAX_CATEGORIES] or ["other"]
+    return {"ru": _TEMPLATES_RU[colour] % "; ".join(REASONS_RU[c] for c in ids), "en": warning(colour, ids)}
 
 
 def clean_categories(categories) -> list:
@@ -356,14 +390,17 @@ PLAIN = {
 _PLAIN_HEADER = {"ru": "Простыми словами:", "en": "In plain words:"}
 
 
-def plain(categories) -> dict:
+def plain(categories, colour=None) -> dict:
     """The plain-language letter of the kinds of danger ``categories`` (R47): ``short`` (the short sentence of
     the first kind) and ``letter`` (a header line, then one bullet per kind: what it means and what can happen),
-    in Russian and English, from PLAIN alone."""
+    in Russian and English, from PLAIN alone; with a ``colour`` (yellow, red) also its ``warning`` line in both."""
     kinds = clean_categories(categories)
-    return {"short": {lang: PLAIN[kinds[0]][lang][0] for lang in ("ru", "en")},
-            "letter": {lang: [_PLAIN_HEADER[lang]] + ["• %s %s" % (PLAIN[k][lang][1], PLAIN[k][lang][2])
-                                                      for k in kinds] for lang in ("ru", "en")}}
+    out = {"short": {lang: PLAIN[kinds[0]][lang][0] for lang in ("ru", "en")},
+           "letter": {lang: [_PLAIN_HEADER[lang]] + ["• %s %s" % (PLAIN[k][lang][1], PLAIN[k][lang][2])
+                                                     for k in kinds] for lang in ("ru", "en")}}
+    if colour in _TEMPLATES:
+        out["warning"] = warnings_in(colour, kinds)
+    return out
 
 
 MAX_WHY = 3
@@ -534,4 +571,4 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     if unread and not kinds:
         kinds.append("not_read_yet")
     kinds = clean_categories(kinds)
-    return {"why": why, "categories": kinds, "warning": warning(colour, kinds), "plain": plain(kinds)}
+    return {"why": why, "categories": kinds, "warning": warning(colour, kinds), "plain": plain(kinds, colour)}

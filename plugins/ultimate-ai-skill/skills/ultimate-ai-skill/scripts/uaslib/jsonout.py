@@ -25,7 +25,8 @@ def dumps(payload: dict) -> str:
 
 
 def _write(payload: dict) -> None:
-    data = dumps(payload)
+    from .http import signed_in_hints  # GitHub's limit reached by a signed-in user: no "sign in" in the answer
+    data = dumps(signed_in_hints(to_jsonable(payload)))
     sys.stdout.flush()
     sys.stdout.buffer.write((data + "\n").encode("utf-8"))
     sys.stdout.buffer.flush()

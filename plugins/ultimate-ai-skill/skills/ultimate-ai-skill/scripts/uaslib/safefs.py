@@ -4,11 +4,17 @@ A symbolic link, a Windows junction and any other reparse point count as links (
 are never written through, never descended into, and a link is only ever removed as itself -- on
 Python before 3.12, ``shutil.rmtree`` on a junction deletes what it points to, so it is not used.
 """
+import contextlib
 import os
 import secrets
 import stat
+import tempfile
 import time
 from pathlib import Path
+
+# Python 3.13+ gives a folder made with mode 0o700 on Windows an owner-only access list, which the Windows
+# sandbox of some apps (DeepSeek Harness) cannot write into: there a folder keeps the access list it inherits.
+WINDOWS = os.name == "nt"
 
 # A folder just written may be locked for a moment on Windows (antivirus, search indexer).
 _RETRY_DELAYS = (0.05, 0.2, 0.5)
@@ -92,6 +98,33 @@ def remove_tree(path) -> None:
         else:
             _unlink(e.path)
     os.rmdir(path)
+
+
+@contextlib.contextmanager
+def scratch_dir(prefix: str):
+    """A new empty folder in the system's temporary folder, removed (never following a link) on exit.
+
+    Unlike ``tempfile.mkdtemp`` it is not made with mode 0o700 on Windows, where that mode means an owner-only
+    access list (Python 3.13+) that a sandboxed app cannot write into; the user's own temporary folder is
+    private already. Elsewhere it is made with mode 0o700."""
+    base = tempfile.gettempdir()
+    for _attempt in range(100):
+        path = os.path.join(base, prefix + secrets.token_hex(6))
+        try:
+            if WINDOWS:
+                os.mkdir(path)
+            else:
+                os.mkdir(path, 0o700)
+        except FileExistsError:
+            continue
+        break
+    else:
+        raise FileExistsError("no free name for a temporary folder in %s" % base)
+    try:
+        yield path
+    finally:
+        if is_link(path) or os.path.isdir(path):
+            remove_tree(path)
 
 
 def sibling(dest: Path, tag: str) -> Path:

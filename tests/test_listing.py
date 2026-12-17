@@ -87,6 +87,38 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual(jsonout.to_jsonable(c), before)
 
 
+class CheckableUrlTest(unittest.TestCase):
+    """The url of a row is one that meta checks (DeepSeek Harness test of 0.3.4: the SkillsLLM page of a find was
+    its url, meta refused it as bad_target, and the find stayed without a mark)."""
+
+    def test_a_skillsllm_find_links_its_repository_and_keeps_its_page(self):
+        page = "https://skillsllm.com/skill/excel-mcp-server"
+        row = one(cand(repo="haris-musa/excel-mcp-server", subpath="", url=page, sources=["skillsllm"],
+                       flags={"skillsllm_page": page}))
+        self.assertEqual(row["url"], "https://github.com/haris-musa/excel-mcp-server")
+        self.assertEqual(row["flags"]["skillsllm_page"], page)
+        self.assertNotIn("page", row)
+
+    def test_another_catalogs_page_moves_to_page(self):
+        page = "https://www.aitmpl.com/component/skills/document-processing/docx"
+        row = one(cand(repo="davila7/claude-code-templates", subpath="cli-tool/components/skills/document-processing/docx",
+                       url=page, sources=["aitmpl"], flags={}))
+        self.assertEqual(row["url"], "https://github.com/davila7/claude-code-templates/tree/HEAD/"
+                                     "cli-tool/components/skills/document-processing/docx")
+        self.assertEqual(row["page"], page)
+
+    def test_github_and_skills_sh_links_stay(self):
+        for url in ("https://www.skills.sh/anthropics/skills/xlsx",
+                    "https://github.com/google/skills/tree/HEAD/skills/cloud/bigquery"):
+            row = one(cand(url=url))
+            self.assertEqual(row["url"], url)
+            self.assertNotIn("page", row)
+
+    def test_without_a_repository_the_url_stays(self):
+        row = one(cand(repo="", subpath="", url="https://www.aitmpl.com/component/skills/x/y"))
+        self.assertEqual(row["url"], "https://www.aitmpl.com/component/skills/x/y")
+
+
 class HowToShowTest(unittest.TestCase):
     """The self-test of 0.3.3 in Codex: it read the rules of the list, got five marks, and showed three finds without
     marks under a skill of its own. What an answer itself says it does."""

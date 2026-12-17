@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import posixpath
 import re
-import tempfile
 import unicodedata
 import urllib.parse
 from dataclasses import replace
@@ -37,6 +36,7 @@ from .install_checks import MAX_SKILLS_NAMED, harness_package, one_skill_plugin
 from .models import Finding, Severity
 from .official import OFFICIAL_REASON, is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
+from .safefs import scratch_dir
 from .scanner import (SIZE_REASONS, instruct, instruction_findings, manifests, name_findings, rejected_finding,
                       typosquat)
 from .scanner.evasion import reveal
@@ -928,7 +928,7 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         prefix = sub + "/" if sub else ""
         files = [(e.path[len(prefix):], e) for e in entries
                  if e.type == "blob" and e.path.startswith(prefix) and len(e.path) > len(prefix)]
-        with tempfile.TemporaryDirectory(prefix="uas-meta-") as tmp:
+        with scratch_dir("uas-meta-") as tmp:
             found, kind, formats, autorun, complete, copied = _components(gh, ref.owner, ref.repo, sha, files,
                                                                           Path(tmp), sub)
             found += fetched_name_findings(tmp, owner=ref.owner, repo=ref.repo, subpath=sub, official_list=lst,

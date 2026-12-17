@@ -473,9 +473,50 @@ def _gh_program() -> str | None:
     return gh
 
 
+# Whether default_http found a GitHub token in this process (None: it was not asked). A limit reached with one is
+# not cured by signing in, and the answer must not offer the sign-in (DeepSeek Harness test of 0.3.4).
+_TOKEN_SEEN: "bool | None" = None
+
+SIGNED_IN_HINTS = {
+    "github_rate_limited": (
+        "GitHub's hourly request limit is used up, although the user is already signed in to GitHub (or a token is "
+        "set): signing in again does not help, so do not offer it. Say that GitHub's limit is used up for now; wait "
+        "until it renews (within the hour) and try again"),
+    "github_limit_reserved": (
+        "Only the last requests of GitHub's hourly limit are left, although the user is already signed in to GitHub "
+        "(or a token is set); they are kept for checking the one the user chooses. Signing in again does not help, "
+        "so do not offer it: wait until the limit renews (within the hour) to check more"),
+    "github_queries_capped": (
+        "GitHub was searched for the first phrases only, to stay within its search limit; the user is already "
+        "signed in, so do not offer the sign-in"),
+    "quick_check_capped": (
+        "The quick check was limited to the first candidates to stay within GitHub's request limit; the others are "
+        "checked when the user chooses one. The user is already signed in, so do not offer the sign-in"),
+}
+
+
+def signed_in_hints(value):
+    """``value`` (JSON data) with the message of every GitHub-limit warning or error replaced by the one for a user
+    who is already signed in, when this process found a token; otherwise ``value`` as it is."""
+    if _TOKEN_SEEN is not True:
+        return value
+    if isinstance(value, list):
+        return [signed_in_hints(v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    out = {k: signed_in_hints(v) for k, v in value.items()}
+    hint = SIGNED_IN_HINTS.get(out.get("code")) if isinstance(out.get("code"), str) else None
+    if hint and isinstance(out.get("message"), str):
+        out["message"] = hint
+    return out
+
+
 def default_http() -> Http:
+    global _TOKEN_SEEN
     intervals = dict(BUILTIN_MIN_INTERVAL)
     intervals.update(_source_intervals())
+    token = _github_token()
+    _TOKEN_SEEN = bool(token)
     return Http(cache_dir=uas_home() / "cache",
                 user_agent="UltimateAISkill/%s (+%s)" % (__version__, PROJECT_URL),
-                github_token=_github_token(), min_interval=intervals)
+                github_token=token, min_interval=intervals)

@@ -969,7 +969,7 @@ class CliSearchTest(unittest.TestCase):
         self.assertEqual(checked[0]["quick_check"], {"mark": "yellow", "reason": "has scripts", "explanation": {
             "categories": ["other"],
             "warning": "Caution: other risky findings. Install only if you trust the author and you really need it.",
-            "plain": {"short": plain(["other"])["short"]}}})
+            "plain": {"short": plain(["other"])["short"], "warning": plain(["other"], "yellow")["warning"]}}})
 
     def test_quick_check_budget_without_a_token_is_capped(self):
         calls = []

@@ -399,7 +399,7 @@ def _check_result(result) -> dict | None:
         kinds = clean_categories(given.get("categories") if isinstance(given, dict) else None)
         out["explanation"] = {"why": why or [out["reason"] or "the quick check gave no reason"],
                               "categories": kinds, "warning": warning(out["mark"], kinds),
-                              "plain": plain(kinds)}  # R47: rebuilt from our table, whatever came in
+                              "plain": plain(kinds, out["mark"])}  # R47: rebuilt from our table, whatever came in
     return out
 
 

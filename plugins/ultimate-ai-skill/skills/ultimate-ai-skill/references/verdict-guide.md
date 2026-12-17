@@ -102,14 +102,17 @@ Which one should I check and install?
 ### Why and the warning (every 🟡 and 🔴)
 
 The script gives `explanation` for every yellow and red verdict or mark: in `scan`, in `meta` and in
-`quick_check` of a search candidate (only what a list shows: `categories`, `warning` and `plain.short`), and in
+`quick_check` of a search candidate (only what a list shows: `categories`, `warning`, `plain.short` and
+`plain.warning`), and in
 `raise` and `pin` for the verdict they leave (show that one: it is what a new `scan` would give). `why` is 1
 to 3 detailed reasons, the most severe first;
 `categories` is up to 3 kinds of danger; `warning` names those kinds in a fixed frame; `plain` tells
 them in plain words (below). All of it is always shown, in the user's language, never shortened or
 softened, never dropping a kind of danger.
 
-The frame of the warning (`<причины>` / `<reasons>`: the phrases of `categories`, joined with ";"):
+The frame of the warning (`<причины>` / `<reasons>`: the phrases of `categories`, joined with ";"). The script
+gives it ready in both languages as `plain.warning` (`ru`, `en`; `warning` is the English one): show it as it is,
+never translated by you:
 
 | | RU | EN (`explanation.warning`) |
 |---|---|---|
@@ -192,7 +195,9 @@ except SkillsLLM's: `flags.skillsllm_scan` as «SkillsLLM catalog scan: FAILED, 
 name and word, the same in both languages; PASSED is not shown).
 A candidate with `flags.skills_sh_listed` gets its skills.sh page (`url`) on its line or under it:
 «страница на skills.sh: <url>» / "skills.sh page: <url>"; one with `flags.skillsllm_page` gets that
-page the same way: «страница на SkillsLLM: <page>» / "SkillsLLM page: <page>". A candidate without a `description` or
+page the same way: «страница на SkillsLLM: <page>» / "SkillsLLM page: <page>". A candidate's `url` is always one
+that `meta` checks (its GitHub folder when the catalog gave only its own page); that page, when there is one, is
+`page`: «страница в каталоге: <page>» / "catalog page: <page>". A candidate without a `description` or
 `about` text: say «описания нет» / "no description"; never make one up.
 
 ## Verdicts

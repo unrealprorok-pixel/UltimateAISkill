@@ -42,7 +42,7 @@ def allowed_lines():
 
 
 def assert_plain_is_ours(test, plain, categories):
-    test.assertEqual(set(plain), {"short", "letter"})
+    test.assertTrue({"short", "letter"} <= set(plain) <= {"short", "letter", "warning"})
     for lang in LANGS:
         test.assertEqual(plain["short"][lang], explain.PLAIN[categories[0]][lang][0])
         letter = plain["letter"][lang]
@@ -249,6 +249,55 @@ class DocsLetterTest(unittest.TestCase):  # fix round F5: the examples show the 
                     seen += 1
                     j += 1
             self.assertGreater(seen, 0, path.name)
+
+
+class WarningInBothLanguagesTest(unittest.TestCase):
+    """The warning line in Russian too (DeepSeek Harness test of 0.3.4: an English «⛔ Not recommended: ...» in a
+    Russian answer, because only the English text came with the answer)."""
+
+    GUIDE = SCRIPTS.parent / "references" / "verdict-guide.md"
+
+    def _guide_rows(self):
+        import re
+        text = self.GUIDE.read_text(encoding="utf-8")
+        return {m.group(1): (m.group(2), m.group(3))
+                for m in re.finditer(r"^\| `([a-z_]+)` \| «([^»]+)» \| \"([^\"]+)\" \|$", text, re.M)}
+
+    def test_every_kind_has_the_russian_phrase_of_the_guide(self):
+        rows = self._guide_rows()
+        self.assertEqual(set(explain.REASONS_RU), set(explain.REASONS))
+        self.assertEqual(set(rows), set(explain.REASONS))
+        for kind, (ru, en) in rows.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(explain.REASONS_RU[kind], ru)
+                self.assertEqual(explain.REASONS[kind], en)
+
+    def _expected(self, colour, kinds):
+        frame = {"red": "Не рекомендуем устанавливать: %s. Установить можно только по вашему прямому решению.",
+                 "yellow": "Осторожно: %s. Ставьте, только если доверяете автору и вам это действительно нужно."}
+        return {"ru": frame[colour] % "; ".join(explain.REASONS_RU[k] for k in kinds),
+                "en": explain.warning(colour, kinds)}
+
+    def test_an_explanation_carries_the_warning_in_both_languages(self):
+        findings = [Finding("UAS-PERM-001", H, "permissions", "allowed-tools: Bash", file="SKILL.md", line=3),
+                    Finding("UAS-NET-002", M, "network", "Connects out", file="run.py", line=1)]
+        for colour in ("red", "yellow"):
+            e = explain.explanation(colour, findings, text_only=False)
+            self.assertEqual(e["plain"]["warning"], self._expected(colour, e["categories"]))
+            self.assertEqual(e["plain"]["warning"]["en"], e["warning"])
+
+    def test_a_search_candidate_and_its_list_row_carry_it_too(self):
+        from uaslib.search import listing
+        got = finder._check_result({"mark": "yellow", "reason": "r", "explanation": {
+            "categories": ["network", INJECTION], "plain": {"warning": {"ru": INJECTION, "en": INJECTION}}}})
+        want = self._expected("yellow", ["network", "other"])
+        self.assertEqual(got["explanation"]["plain"]["warning"], want)
+        self.assertEqual(listing._check(got)["explanation"]["plain"]["warning"], want)
+        self.assertNotIn(INJECTION, json.dumps(got, ensure_ascii=False))
+
+    def test_the_answer_of_a_list_says_to_show_it_in_the_users_language(self):
+        from uaslib.search import listing
+        self.assertIn("explanation.plain.warning", listing.HOW_TO_SHOW)
 
 
 if __name__ == "__main__":

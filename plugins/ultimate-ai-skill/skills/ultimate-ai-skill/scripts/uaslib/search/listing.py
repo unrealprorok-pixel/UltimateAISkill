@@ -9,7 +9,9 @@ from __future__ import annotations
 
 from .. import apps, jsonout
 from ..models import Candidate, to_jsonable
+from ..targets import parse_target
 from . import RELEVANCE, TIERS, SearchResult
+from .registry import valid_repo
 
 MAX_CHARS = 28000
 PAGE = 5  # the first page: its descriptions are the last ones to be shortened
@@ -25,7 +27,7 @@ HOW_TO_SHOW = (
     "Show the user a numbered list, up to 5 on a page, in their language. Each one: name, author or installs and stars, "
     "its mark as a circle (green, yellow, red; white: could not be checked) or a check mark for an official source, its "
     "url, and 1-2 short paragraphs on what it does; under yellow and red also explanation.plain.short (why) and "
-    "explanation.warning, word for word. Never one without a mark: where there is none, run meta first. Then offer the "
+    "explanation.plain.warning, each word for word in the user's language (ru, else en). Never one without a mark: where there is none, run meta first. Then offer the "
     "next 5 and the hidden ones. A tool they have already goes in one line after the list, never instead of it. The "
     "shape: references/verdict-guide.md, Lists.")
 
@@ -56,9 +58,21 @@ def _check(check: dict) -> dict:
     out = dict(check, reason=_cut(check.get("reason") or "", 120))
     said = out.get("explanation")
     if isinstance(said, dict) and isinstance(said.get("plain"), dict):
-        out["explanation"] = {"categories": said.get("categories"), "warning": said.get("warning"),
-                              "plain": {"short": said["plain"].get("short")}}
+        shown = {"short": said["plain"].get("short")}
+        if said["plain"].get("warning"):
+            shown["warning"] = said["plain"]["warning"]
+        out["explanation"] = {"categories": said.get("categories"), "warning": said.get("warning"), "plain": shown}
     return out
+
+
+def _checkable(url: str, repo: str, subpath: str) -> "tuple[str, str]":
+    """``(url, page)``: a url that ``meta`` checks, and the catalog page it replaced ("" when none was replaced).
+    A page of SkillsLLM or aitmpl is no target of meta (DeepSeek Harness test of 0.3.4: the find stayed without a
+    mark), so the row links the candidate's own repository and names the page next to it."""
+    if parse_target(url).kind in ("repo", "plugin_ref") or not valid_repo(repo):
+        return url, ""
+    own = "https://github.com/%s" % repo + ("/tree/HEAD/%s" % subpath if subpath else "")
+    return (own, url) if parse_target(own).kind == "repo" else (url, "")
 
 
 def _row(c: Candidate, description: int, own: "tuple[int, int] | None") -> dict:
@@ -72,8 +86,11 @@ def _row(c: Candidate, description: int, own: "tuple[int, int] | None") -> dict:
     said = (raw["about"] or {}).get("description") or "" if about else ""
     if text and said and said.startswith(text.rstrip("…").rstrip()):  # the same text, said once
         text = ""
+    url, page = _checkable(raw["url"], raw["repo"], raw["subpath"])
+    if page and page == (raw["flags"] or {}).get("skillsllm_page"):
+        page = ""  # named in flags already
     out = {"name": raw["name"], "kind": raw["kind"], "repo": raw["repo"], "subpath": raw["subpath"],
-           "url": raw["url"], "official": raw["official"], "description": _cut(text, description),
+           "url": url, "page": page, "official": raw["official"], "description": _cut(text, description),
            "installs": raw["installs"], "stars": raw["stars"], "updated_at": (raw["updated_at"] or "")[:10],
            "flags": {k: v for k, v in raw["flags"].items() if v not in (None, "", False, [], {})}}
     if own is not None:
