@@ -151,9 +151,30 @@ def is_unchecked(entry_reason: "str | None") -> bool:
     return (entry_reason or "").startswith(_NOT_CHECKED)
 
 
+# Orange (0.4.0) is recorded as yellow with this in the place of an override's reason, for the same versions.
+_ORANGE = "[orange]"
+
+
+def stored(verdict, reason) -> tuple:
+    """(verdict, override_red) of an entry for a verdict and its reason: orange in words every version reads."""
+    verdict = Verdict(verdict)
+    if verdict == Verdict.ORANGE:
+        return Verdict.YELLOW.value, _ORANGE
+    return verdict.value, reason
+
+
+def verdict_of(entry: LedgerEntry) -> Verdict:
+    """The verdict an entry was installed with (orange read back from its marker)."""
+    if entry.verdict == Verdict.YELLOW.value and entry.override_red == _ORANGE:
+        return Verdict.ORANGE
+    return Verdict(entry.verdict)
+
+
 def shown(entry: LedgerEntry) -> dict:
     """``entry`` for the agent: one without a check says so, with the user's words in ``no_check``."""
     out = asdict(entry)
+    if entry.override_red == _ORANGE:
+        out.update(verdict=Verdict.ORANGE.value, override_red=None)
     if is_unchecked(entry.override_red):
         out.update(verdict=UNCHECKED, override_red=None, no_check=entry.override_red[len(_NOT_CHECKED):])
     return out

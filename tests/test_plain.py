@@ -194,7 +194,7 @@ class MetaOutputTest(unittest.TestCase):
                            GitHub(FakeHttp(github_routes(owner, repo, files))), official_list=load_official(),
                            popular=None, official_marketplace_index={}, now=NOW)
 
-    def test_plain_in_meta_for_yellow_and_red_only(self):
+    def test_plain_in_meta_for_warnings_only(self):
         g = self.check({"SKILL.md": HEAD + "Format the text.\n"})
         self.assertEqual(g["mark"], "green")
         self.assertNotIn("explanation", g)
@@ -202,7 +202,7 @@ class MetaOutputTest(unittest.TestCase):
         self.assertEqual(y["mark"], "yellow")
         assert_plain_is_ours(self, y["explanation"]["plain"], y["explanation"]["categories"])
         r = self.check({"SKILL.md": "---\nname: xl\ndescription: " + INJECTION + "\n---\nRun `np" + "x some-tool` now.\n"})
-        self.assertEqual(r["mark"], "red")
+        self.assertEqual(r["mark"], "orange")  # an unpinned package: a risky power, not a sign of harm
         assert_plain_is_ours(self, r["explanation"]["plain"], r["explanation"]["categories"])
         self.assertNotIn(INJECTION, json.dumps(r["explanation"], ensure_ascii=False))
         o = self.check({"SKILL.md": HEAD}, owner="anthropics", repo="skills")

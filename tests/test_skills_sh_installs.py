@@ -105,10 +105,10 @@ class SameCountTest(_Base):
 
     def test_a_page_read_is_kept_for_the_next_check(self):
         res = self.meta(self.routes(page_installs=3))
-        self.assertEqual((res["author"]["installs"], res["author"]["state"], res["mark"]), (3, "neither", "red"))
+        self.assertEqual((res["author"]["installs"], res["author"]["state"], res["mark"]), (3, "neither", "orange"))
         self.assertEqual(self.cached(), (True, 3))
         f, s = self.fetch_scan(self.routes(page_installs=250_000))  # the page changed in between
-        self.assertEqual((f["author"]["installs"], f["author"]["state"], s["verdict"]), (3, "neither", "red"))
+        self.assertEqual((f["author"]["installs"], f["author"]["state"], s["verdict"]), (3, "neither", "orange"))
         self.assertEqual(self.page_reads(), [])
 
     def test_a_folder_link_asks_for_the_skill_not_its_path(self):
@@ -186,7 +186,7 @@ class SearchListTest(_Base):
         cand = Candidate(name="helper", kind="skill", repo="acme/helper", installs=99_999, stars=40)
         mark = self.search(cand, self.routes(page_installs=3))
         _f, s = self.fetch_scan(self.routes(page_installs=3))
-        self.assertEqual((mark, s["verdict"]), ("red", "red"))
+        self.assertEqual((mark, s["verdict"]), ("orange", "orange"))
 
     def test_the_skills_sh_count_of_the_list_is_the_one_used(self):
         self.listed(installs=250_000)

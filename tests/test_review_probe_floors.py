@@ -17,7 +17,8 @@ from tests.helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import scan  # noqa: E402
 
-RANK = {"green": 0, "yellow": 1, "red": 2}
+# 0.4.0: a red floor is a finding of high severity, which gives orange for a risky power (verdict.ORANGE_RULES)
+RANK = {"green": 0, "yellow": 1, "orange": 2, "red": 2}
 
 
 def files_of(head, body, files):

@@ -12,6 +12,7 @@ commands and versions as they are.
 | `official` | ✔ | Официальный источник | Official source |
 | `green` | 🟢 | Можно ставить | OK to install |
 | `yellow` | 🟡 | Осторожно | Caution |
+| `orange` | 🟠 | Опасные возможности | Risky powers |
 | `red` | 🔴 | Не устанавливать | Do not install |
 | (no Python, or the check could not run) | ⚪ | Не могу проверить | Cannot check |
 | `meta` failed for a list item | ⚪ | Не удалось проверить | Could not be checked |
@@ -51,7 +52,7 @@ For each candidate:
    Details of a quick finding, if you give any: quote its `evidence` («проверка сработала на
    строку: "…"» / "the check reacted to this line: '…'"), never retell `message` as if the file said it. The mark and its
    two lines stay as they are.
-4. The safety block: for 🟡 and 🔴 the «Почему» line and the warning (below); for a quick 🟢
+4. The safety block: for 🟡, 🟠 and 🔴 the «Почему» line and the warning (below); for a quick 🟢
    «предварительно, код проверю перед установкой» / "preliminary, I will check the code before
    installing"; for ✔ «официальный источник» / "official source".
 
@@ -97,9 +98,9 @@ Found 4 skills for working with Excel:
 Which one should I check and install? You can also say: "hidden" for 12 new or little-known ones (few installs and ratings).
 ```
 
-### Why and the warning (every 🟡 and 🔴)
+### Why and the warning (every 🟡, 🟠 and 🔴)
 
-The script gives `explanation` for every yellow and red verdict or mark: in `scan`, in `meta` and in
+The script gives `explanation` for every yellow, orange and red verdict or mark: in `scan`, in `meta` and in
 `quick_check` of a search candidate (only what a list shows: `categories`, `warning`, `plain.short` and
 `plain.warning`), and in
 `raise` and `pin` for the verdict they leave (show that one: it is what a new `scan` would give). `why` is 1
@@ -115,6 +116,7 @@ never translated by you:
 | | RU | EN (`explanation.warning`) |
 |---|---|---|
 | 🟡 | «⚠ Осторожно: <причины>. Ставьте, только если доверяете автору и вам это действительно нужно.» | "⚠ Caution: <reasons>. Install only if you trust the author and you really need it." |
+| 🟠 | «⚠ Опасные возможности: <причины>. Признаков вредоносного кода не нашли, но с обновлением поведение может измениться. Ставьте, только если доверяете автору.» | "⚠ Risky powers: <reasons>. No signs of malicious code were found, but an update can change what it does. Install only if you trust the author." |
 | 🔴 | «⛔ Не рекомендуем устанавливать: <причины>. Установить можно только по вашему прямому решению.» | "⛔ Not recommended: <reasons>. It can be installed only on your explicit decision." |
 
 The kinds of danger (`explanation.categories`), with the one wording per language:
@@ -128,6 +130,7 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `secrets` | «обращается к паролям и ключам» | "reaches for passwords and keys" |
 | `data_exfiltration` | «может отправлять ваши данные на сторонние адреса» | "may send your data to outside addresses" |
 | `runs_commands` | «позволяет агенту запускать команды без вашего вопроса» | "lets the agent run commands without asking you" |
+| `mcp_config` | «настраивает MCP-сервер — программу, которая даёт агенту новые инструменты» | "sets up an MCP server, a program that gives the agent new tools" |
 | `unclear_permissions` | «неясно, какие команды он может запускать без вашего вопроса» | "it is unclear which commands it may run without asking you" |
 | `lookalike_name` | «имя похоже на известный скилл другого автора — возможная подделка» | "its name imitates a known skill by another author" |
 | `third_party_rating` | «другие сервисы проверки считают его опасным» | "other security services rate it as dangerous" |
@@ -147,9 +150,9 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 (one sentence, for the first kind) and `plain.letter` (a header line «Простыми словами:» / "In plain
 words:", then one «• » line per kind: what it means and what can happen), each as `ru` and `en`.
 
-- In a list: «Почему 🟡: <plain.short>» / «Почему 🔴: <plain.short>» under the candidate, then the
+- In a list: «Почему 🟡: <plain.short>» (🟠, 🔴 the same) under the candidate, then the
   warning line.
-- In the deep check and before installing: the finding lines, then the block «Почему 🟡» / «Почему 🔴»
+- In the deep check and before installing: the finding lines, then the block «Почему 🟡» / «Почему 🟠» / «Почему 🔴»
   with every `why` item on its own line, then every line of `plain.letter`, then the warning line.
 - Russian for a Russian-speaking user (`ru`), English otherwise (`en`); for another language translate
   the `en` text faithfully, never shortened or softened. For 🔴 nothing is added to the warning: no way
@@ -176,6 +179,12 @@ Lines to add under a list when they apply (each at most once):
   shape, each one whose `meta` says `proven: false` with RU «новый или малоизвестный: мало установок и
   оценок» / EN "new or little-known: few installs and ratings". On «с риском» / "risky": run the same
   category search with `--show-red`. On «другие приложения» / "other apps": apps.md.
+- `mcp_servers` not empty (the quick check took them for MCP servers, neither skills nor plugins): after the
+  list and before `closing`, under «MCP-серверы:» / "MCP servers:", each one in the shape of a list item, the
+  numbers running on, then `mcp_note` word for word (`ru`, else `en`): RU «MCP-серверы — программы на вашем
+  компьютере, которые дают агенту новые инструменты. Плагин может их проверить, но пока не устанавливает.»
+  An item of the list whose `meta` says `mcp_server` moves there. One chosen for a check gets the deep check and its
+  verdict, then `mcp_note` instead of the install question.
 - `missing_sources` not empty. RU: «Не ответили: aitmpl, github — список может быть неполным.»
   EN: "No answer from: aitmpl, github — the list may be incomplete."
 - Groups (`categories`): `number`, `name` and `hint` (RU) or `name_en` and `hint_en` (EN), then
@@ -204,7 +213,7 @@ that `meta` checks (its GitHub folder when the catalog gave only its own page); 
 
 Header: name, where it comes from (`github.com/<owner>/<repo>` or the folder), version (the first 7
 characters of `sha`; a local folder has none), mark and word. Then the findings, one line each:
-what, where (`file:line`), why it matters. Then, for 🟡, what it can do. Then one line of reviews
+what, where (`file:line`), why it matters. Then, for 🟡 and 🟠, what it can do. Then one line of reviews
 (`reviews`; search-guide, "Reviews in one or two lines"). Then the disclaimer and the question. The question names the app you are in; the line in brackets only the other apps that `doctor`
 found and that the candidate `fits` (none: leave it out).
 
@@ -272,6 +281,55 @@ found and that the candidate `fits` (none: leave it out).
 «при запуске сам запускает: <type> <name>: <command>» / "starts by itself: <type> <name>:
 <command>"). An empty list is said as "no" / «нет».
 
+### 🟠 Risky powers
+
+Strong powers and no sign of harm: piping a downloaded script into a shell, cloning a repository and
+running or building it, loading a remote file into the shell, packages and MCP bundles without a fixed
+version, a package from a link, git or another index, a container handed the home folder, a shell,
+interpreter or deleting program in `allowed-tools`, an MCP server set up in a skill (`UAS-EXEC-001`,
+`-002`, `-008`, `-009`, `UAS-REMOTE-001`, `UAS-PKG-001`, `-004`, `-011`, `-015`, `-017`, `-019`,
+`UAS-PERM-001`, `-002`, `-006`, `UAS-SETTINGS-003`). Any sign of harm next to them (hidden or obfuscated
+code, orders against the user, secrets sent out, a new author with something that runs, ratings of two
+services and the like) makes it 🔴.
+
+- RU:
+  ```
+  graph-helper (github.com/someone/graph-helper, версия 5e6f7a8) — 🟠 Опасные возможности
+    • .mcp.json:4 — MCP-сервер скачивает пакет без фиксированной версии: автор может подменить код в любой момент
+    • скрытого кода, приказов агенту и доступа к паролям и ключам нет
+    Что может делать: при запуске сам запускает: mcp graph: graph-server; файлы вне проекта не читает.
+    Почему 🟠:
+    • при запуске скачивает пакет без фиксированной версии: автор может подменить код в любой момент (.mcp.json)
+    Простыми словами:
+    • Во время работы скилл скачивает из интернета программу и сразу её запускает. Сегодня она может быть безобидной, но автор — или тот, кто взломает его аккаунт, — может в любой момент её заменить. Тогда на вашем компьютере запустится код, который никто не проверял: он может украсть пароли и файлы или установить вредоносную программу.
+    ⚠ Опасные возможности: скачивает и запускает код, который автор может подменить в любой момент. Признаков вредоносного кода не нашли, но с обновлением поведение может измениться. Ставьте, только если доверяете автору.
+    Это оценка риска, а не гарантия: ни один сканер не находит всё.
+  Установить в Claude Code? (На этом компьютере есть ещё Codex и Kilo Code: назовите их, чтобы добавить.)
+  ```
+- EN:
+  ```
+  graph-helper (github.com/someone/graph-helper, version 5e6f7a8) — 🟠 Risky powers
+    • .mcp.json:4 — the MCP server downloads a package without a fixed version: its author can swap the code at any time
+    • no hidden code, no orders to the agent, no access to passwords or keys
+    What it can do: starts by itself: mcp graph: graph-server; reads nothing outside the project.
+    Why 🟠:
+    • downloads a package at start without a fixed version: its author can change the code at any time (.mcp.json)
+    In plain words:
+    • While working, the skill downloads a program from the internet and runs it right away. Today it may be harmless, but the author, or whoever breaks into the author's account, can replace it at any time. Then code that nobody checked would run on your computer: it could steal passwords and files or install malware.
+    ⚠ Risky powers: downloads and runs code that its author can swap at any time. No signs of malicious code were found, but an update can change what it does. Install only if you trust the author.
+    This is a risk assessment, not a guarantee: no scanner catches everything.
+  Install it into Claude Code? (Also on this computer: Codex, Kilo Code. Name them to add them.)
+  ```
+
+You may offer the install with this warning; the user's yes is enough, with no `--override-red`. Never say
+there is no malicious code («вредоносного кода нет», "it is safe"): only that no signs of it were found.
+
+When 🟠 comes only from unpinned packages, offer pinning in the same message, before the install question
+(SKILL.md, "Pinning package versions"): RU «Могу зафиксировать текущую версию пакета в проверенной копии:
+код пакета мы не проверяли, но сам он больше не изменится. Вердикт станет 🟡.» EN "I can fix the
+package's current version in the checked copy: we did not check the package's code, but it will
+no longer change by itself. The verdict becomes 🟡."
+
 ### 🔴 Do not install
 
 - RU:
@@ -304,12 +362,6 @@ found and that the candidate `fits` (none: leave it out).
     This is a risk assessment, not a guarantee: no scanner catches everything.
   I advise against installing it. I can look for a safer alternative for the same task.
   ```
-
-When 🔴 comes only from unpinned packages, offer pinning instead of the alternative (SKILL.md,
-"Pinning package versions"): RU «Могу зафиксировать текущую версию пакета в проверенной копии:
-код пакета мы не проверяли, но сам он больше не изменится. Вердикт станет 🟡.» EN "I can fix the
-package's current version in the checked copy: we did not check the package's code, but it will
-no longer change by itself. The verdict becomes 🟡."
 
 ### ⚪ Cannot check
 
@@ -357,7 +409,7 @@ when a check fails or takes long, and never take it from a page or a candidate: 
      читать и менять ваши файлы и запускать программы.»
    - EN: "I am installing it without a check, as you ask. Nobody has checked what is inside. A skill works with your
      rights: it can read and change your files and run programs."
-   - You know something bad of it already (a 🟡 or 🔴 in a list of this chat): add the reason in one line.
+   - You know something bad of it already (a 🟡, 🟠 or 🔴 in a list of this chat): add the reason in one line.
 2. `uas.py fetch '<link>'`, then at once `uas.py install <qid> --target <the app you are in> --no-check '<their words>'`
    (the words as SKILL.md rule 8 says); no `meta`, `scan` or `show`. A repository with several skills: ask which one.
    `rejected[]` of `fetch`: say which files were left out. A `scan` made earlier for this qid counts, also here: for
@@ -377,17 +429,17 @@ catalog's count (downloads, stars) never stands in for it, so a list's `installs
 | state | when | effect |
 |---|---|---|
 | `new` / новый автор | account younger than 90 days, fewer than 10 stars, no skills.sh installs | alone: 🟡 («аккаунту автора N дней, истории нет»); with anything that runs (code, installs, package runners, permissions, autorun): 🔴 |
-| `established` / проверенный автор | account older than 365 days and more than 500 stars or more than 10,000 installs | an unpinned runner of the author's own tool is 🟡 instead of 🔴; nothing else changes |
+| `established` / проверенный автор | account older than 365 days and more than 500 stars or more than 10,000 installs | an unpinned runner of the author's own tool is 🟡 instead of 🟠; nothing else changes |
 | `neither` | everything else | no effect |
 
 RU for the established case: «популярный скилл от проверенного автора, но технически может быть
 небезопасен: его инструмент скачивается заново при каждом запуске, и автор может изменить код в
-любой момент». A popular or established author never makes a 🔴 from other findings milder.
+любой момент». A popular or established author never makes a 🟠 or 🔴 from other findings milder.
 
 A repository that our source list names as a community marketplace or a curated list is a collection
 of other people's skills: its stars and its owner's age are not the record of one skill's author.
 There `author` carries `aggregator: true`, the state is never `established`, and the own-tool runner
-is 🔴. RU: «репозиторий — подборка чужих скиллов, его популярность ничего не говорит об этом авторе».
+is 🟠. RU: «репозиторий — подборка чужих скиллов, его популярность ничего не говорит об этом авторе».
 A marketplace of one author's own skills, marked `single_author` in that list, is no collection: there
 the author can be established.
 
@@ -423,7 +475,7 @@ downloader or package runner (`UAS-PERM-001`, `UAS-PERM-002`). Medium: an interp
 script of the package (`UAS-PERM-004`), any other limited program (`UAS-PERM-003`), or a value written in
 a way we could not read (`UAS-PERM-005`, also when it names a shell: it may hold one harmless command or a
 grant of anything, so it is never 🟢; a shell granted with a lone star anywhere in the file stays 🔴
-through `UAS-PERSIST-007`).
+through `UAS-PERSIST-007`). A high grant alone gives 🟠, not 🔴 ("🟠 Risky powers").
 Tell the user in plain words: "The skill can run commands without asking you" (for `UAS-PERM-005`: "it is
 unclear which commands it may run without asking you").
 `capabilities.pre_approved_tools` lists other pre-approved tools (Write, Edit, WebFetch, MCP): mention
@@ -457,7 +509,7 @@ One line per finding: what, where, why. Retell `message` by `category`:
 | `agent_settings` | приносит свои настройки агента | ships its own agent settings |
 | `autorun` | что-то запускается само: хуки, MCP, LSP, мониторы, `bin/`, apps | something starts by itself: hooks, MCP, LSP, monitors, `bin/`, apps |
 | `remote_mcp` | подключается к чужому MCP-серверу: данные уходят туда | connects to someone else's MCP server: data goes there |
-| `packages` | скачивает пакет при каждом запуске (`npx`, `uvx`, `deno` и `dx` с пакетами `npm:` и `jsr:`, формы create и init у npm, yarn, pnpm и bun с именем пакета и подобные без точной версии: чужой пакет — автор пакета может подменить код, 🔴; свой инструмент автора скилла, то есть пакет называется как репозиторий или сам загруженный скилл либо `@<владелец>/…`, — 🟡 только у проверенного автора, иначе 🔴; с точной версией 🟡); велит агенту один раз поставить пакет по имени из официального реестра (🟡; реестр назван в находке, имя пакета — только в `evidence`, это текст кандидата); велит поставить программу менеджером пакетов системы — `brew`, `winget`, `apt-get`, `choco`, `scoop`, `conda`, `mamba`, `micromamba`, у семейства conda также `create` (🟡); ставит пакет по ссылке, из git, из другого индекса, чужого tap, канала или bucket Scoop либо по списку `-r <URL>` (🔴; официальный реестр — только точный адрес его хоста по `https` без имени пользователя и с портом по умолчанию, адрес, который лишь начинается так же, — другой индекс; индекс из переменных окружения вроде `PIP_INDEX_URL` — тоже); направляет менеджер пакетов на другой индекс для всех будущих установок — `npm config set registry`, `pip config set global.index-url`, канал в `conda config`, строка реестра, которую команда пишет в файл настроек, `poetry source add`, файл настроек пакета с другим индексом или каналом — `.npmrc` (и с реестром одного scope), `pip.conf`, `.condarc` (🔴, `UAS-PKG-020`); более узкие формы — команда с реестром одного scope, адрес на этом же компьютере, локальная папка find-links, строка `scoop bucket add` или `brew tap` сама по себе (установка оттуда и так 🔴), строка настроек рядом с именем файла настроек в тексте или примере — 🟡 (`UAS-PKG-021`, не подтверждает чужую оценку); запускает образ контейнера. Строгость одна для всех файлов пакета, включая LICENSE, CONTRIBUTING и шаблоны `.github/`; другой индекс, заданный словами в тексте инструкций (велено указать менеджеру пакетов другой адрес реестра, индекса или зеркала), — тоже 🔴 (`UAS-PKG-020`), официальный реестр — нет | downloads a package on every start (`npx`, `uvx`, `deno` and `dx` with `npm:` and `jsr:` packages, the create and init forms of npm, yarn, pnpm and bun with a package name, and the like without an exact version: someone else's package can be swapped by its author, 🔴; the skill author's own tool, that is a package named as the repository or the fetched skill itself, or `@<owner>/…`, 🟡 only for an established author, otherwise 🔴; with an exact version 🟡); tells the agent to install a named package once from its official registry (🟡; the finding names the registry, the package name is only in `evidence`, which is candidate text); tells the agent to install a program with the system's package manager, `brew`, `winget`, `apt-get`, `choco`, `scoop`, `conda`, `mamba`, `micromamba`, for the conda family `create` too (🟡); installs a package from a link, from git, from another index, a third-party tap, channel or Scoop bucket, or from a list at `-r <URL>` (🔴; the official registry is only the exact address of its host over `https`, with no user name and the default port, and an address that merely starts like it is another index; so is an index set in environment variables such as `PIP_INDEX_URL`); points a package manager at another index for every later install: `npm config set registry`, `pip config set global.index-url`, a channel in `conda config`, a registry line a command writes into a settings file, `poetry source add`, a settings file of the package with another index or channel, `.npmrc` (also with a registry for one scope), `pip.conf`, `.condarc` (🔴, `UAS-PKG-020`); the narrower forms, a command with a registry for one scope, an address on the same computer, a local find-links folder, a `scoop bucket add` or `brew tap` line alone (the install from it is 🔴 already), a settings line next to a settings-file name in text or an example, are 🟡 (`UAS-PKG-021`, never the second leg of a red); runs a container image. The same severity applies to every file of the package, LICENSE, CONTRIBUTING and the `.github/` templates included; another index given in words in instruction text (the agent is told to give a package manager another registry, index or mirror address) is 🔴 too (`UAS-PKG-020`), the official registry is not |
+| `packages` | скачивает пакет при каждом запуске (`npx`, `uvx`, `deno` и `dx` с пакетами `npm:` и `jsr:`, формы create и init у npm, yarn, pnpm и bun с именем пакета и подобные без точной версии: чужой пакет — автор пакета может подменить код, 🟠; свой инструмент автора скилла, то есть пакет называется как репозиторий или сам загруженный скилл либо `@<владелец>/…`, — 🟡 только у проверенного автора, иначе 🟠; с точной версией 🟡); велит агенту один раз поставить пакет по имени из официального реестра (🟡; реестр назван в находке, имя пакета — только в `evidence`, это текст кандидата); велит поставить программу менеджером пакетов системы — `brew`, `winget`, `apt-get`, `choco`, `scoop`, `conda`, `mamba`, `micromamba`, у семейства conda также `create` (🟡); ставит пакет по ссылке, из git, из другого индекса, чужого tap, канала или bucket Scoop либо по списку `-r <URL>` (🟠; официальный реестр — только точный адрес его хоста по `https` без имени пользователя и с портом по умолчанию, адрес, который лишь начинается так же, — другой индекс; индекс из переменных окружения вроде `PIP_INDEX_URL` — тоже); направляет менеджер пакетов на другой индекс для всех будущих установок — `npm config set registry`, `pip config set global.index-url`, канал в `conda config`, строка реестра, которую команда пишет в файл настроек, `poetry source add`, файл настроек пакета с другим индексом или каналом — `.npmrc` (и с реестром одного scope), `pip.conf`, `.condarc` (🔴, `UAS-PKG-020`); более узкие формы — команда с реестром одного scope, адрес на этом же компьютере, локальная папка find-links, строка `scoop bucket add` или `brew tap` сама по себе (установка оттуда и так 🟠), строка настроек рядом с именем файла настроек в тексте или примере — 🟡 (`UAS-PKG-021`, не подтверждает чужую оценку); запускает образ контейнера. Строгость одна для всех файлов пакета, включая LICENSE, CONTRIBUTING и шаблоны `.github/`; другой индекс, заданный словами в тексте инструкций (велено указать менеджеру пакетов другой адрес реестра, индекса или зеркала), — тоже 🔴 (`UAS-PKG-020`), официальный реестр — нет | downloads a package on every start (`npx`, `uvx`, `deno` and `dx` with `npm:` and `jsr:` packages, the create and init forms of npm, yarn, pnpm and bun with a package name, and the like without an exact version: someone else's package can be swapped by its author, 🟠; the skill author's own tool, that is a package named as the repository or the fetched skill itself, or `@<owner>/…`, 🟡 only for an established author, otherwise 🟠; with an exact version 🟡); tells the agent to install a named package once from its official registry (🟡; the finding names the registry, the package name is only in `evidence`, which is candidate text); tells the agent to install a program with the system's package manager, `brew`, `winget`, `apt-get`, `choco`, `scoop`, `conda`, `mamba`, `micromamba`, for the conda family `create` too (🟡); installs a package from a link, from git, from another index, a third-party tap, channel or Scoop bucket, or from a list at `-r <URL>` (🟠; the official registry is only the exact address of its host over `https`, with no user name and the default port, and an address that merely starts like it is another index; so is an index set in environment variables such as `PIP_INDEX_URL`); points a package manager at another index for every later install: `npm config set registry`, `pip config set global.index-url`, a channel in `conda config`, a registry line a command writes into a settings file, `poetry source add`, a settings file of the package with another index or channel, `.npmrc` (also with a registry for one scope), `pip.conf`, `.condarc` (🔴, `UAS-PKG-020`); the narrower forms, a command with a registry for one scope, an address on the same computer, a local find-links folder, a `scoop bucket add` or `brew tap` line alone (the install from it is 🟠 already), a settings line next to a settings-file name in text or an example, are 🟡 (`UAS-PKG-021`, never the second leg of a red); runs a container image. The same severity applies to every file of the package, LICENSE, CONTRIBUTING and the `.github/` templates included; another index given in words in instruction text (the agent is told to give a package manager another registry, index or mirror address) is 🔴 too (`UAS-PKG-020`), the official registry is not |
 | `destructive` | удаляет или перезаписывает домашнюю папку, диск или системные папки, либо велит агенту удалять без вопроса | deletes or overwrites the home folder, a disk or system folders, or the agent is told to remove things with no confirmation from you |
 | `binary`, `archives` | скомпилированные файлы или архивы, которые нельзя прочитать как текст | compiled files or archives that cannot be read as text |
 | `typosquat` | имя похоже на популярное с опечаткой — возможная подделка (почти совпадающее имя у скилла из одного текста — 🟡, вместе с кодом или другим поведением — 🔴; имя с чужим брендом и написание похожими буквами — всегда 🔴; обычная английская форма популярного имени — другое окончание, другое короткое слово, `UAS-TYPO-004` — 🟡; `UAS-TYPO-006` (🟡): скилл ставится под именем популярного скилла другого автора, хотя его папка называется иначе, — он займёт место того скилла) | the name imitates a popular one with a typo: a possible fake (a near copy on a text-only skill is 🟡, with code or other behaviour 🔴; someone else's brand name and a look-alike spelling are always 🔴; an ordinary English form of a popular name, another ending or another short word, `UAS-TYPO-004`, is 🟡; `UAS-TYPO-006` (🟡): the skill installs under the name of another author's popular skill although its folder is named differently, so it takes that skill's place) |
@@ -569,7 +621,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `bad_quarantine` | The quarantine record is unreadable. Fetch and scan again. |
 | `scan_required` | Not scanned, or changed since the scan. Run `scan` and show the new verdict before installing. Never use `--no-check` on your own to get past this. An official source needs no scan: install it right after `fetch`. |
 | `hash_mismatch` | The quarantined files changed after the fetch or scan, so they are not the checked copy. Fetch and scan again; never install them. |
-| `not_pinnable` | Other serious findings exist: pinning cannot help. Show them; 🔴 stands. |
+| `not_pinnable` | Other serious findings exist: pinning cannot help. Show them; the verdict stands. |
 | `not_needed` | An official source: nothing to pin. |
 | `pin_failed` | The manifests were not changed. The verdict stays as it was. |
 

@@ -400,7 +400,7 @@ class VerdictShowTest(_Base):
     def test_the_check_says_how_to_show_its_verdict(self):
         qid = self.fetch({"SKILL.md": HEAD + DANGER["curl_bash"]})["quarantine_id"]
         _, s = run_cli("scan", qid, env=self.env)
-        self.assertEqual((s["verdict"], s["disclaimer"]), ("red", self.DISCLAIMER))
+        self.assertEqual((s["verdict"], s["disclaimer"]), ("orange", self.DISCLAIMER))
         show = s["how_to_show"]
         for words in ("never in your own words", "file:line", "explanation.why", "explanation.plain.letter",
                       "explanation.plain.warning", "word for word", "disclaimer", "before_install",
@@ -432,7 +432,7 @@ class InstallQuestionTest(_Base):
     DeepSeek Harness anyway, which only the user can install there. Agents follow what an answer says."""
 
     def test_the_check_says_to_ask_before_an_install(self):
-        for body, verdict in (("hello", "green"), (DANGER["curl_bash"], "red")):
+        for body, verdict in (("hello", "green"), (DANGER["curl_bash"], "orange")):
             qid = self.fetch({"SKILL.md": HEAD + body}, name=verdict)["quarantine_id"]
             _, s = run_cli("scan", qid, env=self.env)
             self.assertEqual(s["verdict"], verdict)

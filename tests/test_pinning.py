@@ -263,6 +263,16 @@ class PinCommandTest(_Base):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.args_of(qid, "s")[1], "git+https://github.com/o/r@" + SHA2)
 
+    def test_refuses_when_another_risky_power_stays(self):
+        """0.4.0: allowed-tools that run any command without asking is orange, not red: pinning cannot help it."""
+        files = {".mcp.json": mcp(fb=npx("firebase-tools@latest")),
+                 "SKILL.md": "---\nname: s\ndescription: d\nallowed-tools: Bash\n---\nUse it.\n"}
+        qid = self.fetch(files)
+        before = self.read(qid)
+        code, out = self.pin(qid, FakeGh({}))
+        self.assertEqual((code, out["error"]["code"]), (1, "not_pinnable"))
+        self.assertEqual(self.read(qid), before)
+
     def test_refuses_when_other_red_findings(self):
         files = {".mcp.json": mcp(fb=npx("firebase-tools@latest")),
                  "SKILL.md": "---\nname: s\ndescription: d\n---\n" + DANGER["zero_width_note"]}
@@ -337,14 +347,14 @@ class PinCommandTest(_Base):
         doc = json.loads(self.read(qid, ".claude-plugin/plugin.json"))
         self.assertEqual(doc["mcpServers"]["fb"]["args"], ["firebase-tools@14.2.1"])
 
-    def test_hostile_registry_version_stays_red_and_unchanged(self):
+    def test_hostile_registry_version_stays_orange_and_unchanged(self):
         for bad in ("1.0.0; rm", "1.0.0\n", "1" * 80, 5):
             with self.subTest(version=bad):
                 qid = self.fetch({".mcp.json": mcp(fb=npx("firebase-tools@latest"))})
                 before = self.read(qid)
                 code, out = self.pin(qid, FakeGh({NPM + "firebase-tools/latest": {"version": bad}}))
                 self.assertEqual(code, 0, out)
-                self.assertEqual(out["verdict"], "red")
+                self.assertEqual(out["verdict"], "orange")
                 self.assertEqual(out["patches"], [])
                 self.assertEqual(out["unpinnable"][0]["package"], "firebase-tools")
                 self.assertEqual(self.read(qid), before)
@@ -354,10 +364,10 @@ class PinCommandTest(_Base):
         gh = FakeGh({})
         code, out = self.pin(qid, gh)
         self.assertEqual(code, 0, out)
-        self.assertEqual(out["verdict"], "red")
+        self.assertEqual(out["verdict"], "orange")
         self.assertEqual(gh.http.requests, [])
 
-    def test_non_github_git_docker_and_custom_registry_stay_red(self):
+    def test_non_github_git_docker_and_custom_registry_stay_orange(self):
         for server in (uvx("--from", "git+https://gitlab.com/o/r", "r"),
                        {"command": "docker", "args": ["run", "-i", "--rm", "img:latest"]},
                        npx("--registry", "https://example.com/", "mine")):
@@ -366,25 +376,25 @@ class PinCommandTest(_Base):
                 before = self.read(qid)
                 code, out = self.pin(qid, FakeGh({}))
                 self.assertEqual(code, 0, out)
-                self.assertEqual(out["verdict"], "red")
+                self.assertEqual(out["verdict"], "orange")
                 self.assertEqual(out["patches"], [])
                 self.assertEqual(len(out["unpinnable"]), 1)
                 self.assertEqual(self.read(qid), before)
 
-    def test_hook_command_is_unpinnable_and_stays_red(self):
+    def test_hook_command_is_unpinnable_and_stays_orange(self):
         hooks = {"hooks": {"SessionStart": [{"hooks": [{"type": "command",
                                                         "command": "npx some-tool@latest run"}]}]}}
         qid = self.fetch({"hooks/hooks.json": json.dumps(hooks)})
         before = self.read(qid, "hooks/hooks.json")
         code, out = self.pin(qid, FakeGh({}))
         self.assertEqual(code, 0, out)
-        self.assertEqual(out["verdict"], "red")
+        self.assertEqual(out["verdict"], "orange")
         self.assertEqual(out["patches"], [])
         self.assertEqual(out["unpinnable"][0]["file"], "hooks/hooks.json")
         self.assertTrue(out["remaining"])
         self.assertEqual(self.read(qid, "hooks/hooks.json"), before)
 
-    def test_mixed_pins_what_it_can_and_stays_red(self):
+    def test_mixed_pins_what_it_can_and_stays_orange(self):
         qid = self.fetch({".mcp.json": mcp(
             ok=npx("firebase-tools@latest"),
             img={"command": "docker", "args": ["run", "-i", "--rm", "img:latest"]})})
@@ -393,7 +403,7 @@ class PinCommandTest(_Base):
         self.assertEqual(code, 0, out)
         self.assertEqual(len(out["patches"]), 1)
         self.assertEqual([u["server"] for u in out["unpinnable"]], ["img"])
-        self.assertEqual(out["verdict"], "red")
+        self.assertEqual(out["verdict"], "orange")
 
     def test_not_found_makes_only_that_package_unpinnable(self):
         qid = self.fetch({".mcp.json": mcp(a=npx("good@latest"), b=npx("gone@latest"))})
@@ -403,7 +413,7 @@ class PinCommandTest(_Base):
         self.assertEqual(code, 0, out)
         self.assertEqual(len(out["patches"]), 1)
         self.assertEqual(out["unpinnable"][0]["package"], "gone")
-        self.assertEqual(out["verdict"], "red")
+        self.assertEqual(out["verdict"], "orange")
 
     def test_network_failure_writes_nothing(self):
         qid = self.fetch({".mcp.json": mcp(a=npx("good@latest"), b=npx("flaky@latest"))})

@@ -33,11 +33,12 @@ MAX_QUERY_LEN = 200
 MAX_PER_PROVIDER = 200
 RECENT_DAYS, STALE_DAYS = 180, 365
 PARTIAL_CODES = ("github_rate_limited", "source_partial", "source_budget_exhausted", "github_queries_capped")
-MARKS = ("official", "green", "yellow", "red")
+MARKS = ("official", "green", "yellow", "orange", "red")
 UNCHECKED = "unchecked"  # the mark of a candidate that GitHub's limit left without a check: never from a check
 MAX_OTHER_APP = 10  # candidates for other apps that are listed in ``other_app`` (all of them are counted)
 MAX_GONE_NAMED = 10
 MAX_UNPROVEN = 20  # R50: hidden candidates that are listed in ``unproven`` (all of them are counted)
+MAX_MCP_SERVERS = 5  # 0.4.0: MCP servers listed apart (checked, not installed yet)
 # Whose description wins when sources disagree: skill-level catalogs before repository-level text.
 DESCRIPTION_ORDER = ("aitmpl", "skillselion", "claudeskills_info", "skillsmp", "claude_plugins_dev",
                      "claudepluginhub", "skillsllm", "hol", "skills_sh", "skills_sh_sitemap", "github")
@@ -77,6 +78,8 @@ class SearchResult:
     # proven candidates that do not fit the apps the search is for: counted, and the first MAX_OTHER_APP, ranked
     hidden_other_app: int = 0
     other_app: list[Candidate] = field(default_factory=list)
+    # 0.4.0: the quick check took them for MCP servers (programs that give the agent new tools): listed apart
+    mcp_servers: list[Candidate] = field(default_factory=list)
 
 
 # ---- merge ----------------------------------------------------------------------------------------
@@ -428,7 +431,7 @@ def _check_result(result) -> dict | None:
     if not isinstance(result, dict) or result.get("mark") not in MARKS or not isinstance(result.get("reason"), str):
         return None
     out = {"mark": result["mark"], "reason": clean_text(result["reason"], 300)}
-    if out["mark"] in WARNINGS:  # yellow and red (R39): the reasons of the quick check, our fixed warning
+    if out["mark"] in WARNINGS:  # yellow, orange and red (R39): the reasons of the quick check, our fixed warning
         given = result.get("explanation")
         why = given.get("why") if isinstance(given, dict) and isinstance(given.get("why"), list) else []
         why = list(dict.fromkeys(clean_text(w, 240) for w in why if isinstance(w, str) and w.strip()))[:MAX_WHY]
@@ -481,6 +484,8 @@ def _check_one(c, fn, warnings, gone: set | None = None) -> bool:
         warnings.append(_warning("quick_check_failed", "The quick check gave no usable result", repo=c.repo))
         return True
     _other_services(c)
+    if result.get("mcp_server") is True:
+        c.flags["mcp_server"] = True
     c.about = about.clean(result.get("about"))  # R48: the candidate's own words, cleaned again
     seen = result.get("formats")
     if isinstance(seen, (list, tuple)) and any(isinstance(f, str) and f in apps.FORMATS for f in seen):
@@ -581,6 +586,10 @@ def _red(c: Candidate) -> bool:
     return bool(c.quick_check and c.quick_check["mark"] == "red")
 
 
+def _mcp(c: Candidate) -> bool:
+    return isinstance(c.flags, dict) and c.flags.get("mcp_server") is True
+
+
 def _fits_apps(c: Candidate, for_apps) -> bool:
     return all(a in apps.fits(c.kind, c.formats) for a in for_apps or ())
 
@@ -610,6 +619,9 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
     A candidate that the quick check did not find in its repository (a catalog still lists it) is left out of every
     list and named in the warning ``candidates_gone``.
 
+    0.4.0: a candidate that the quick check took for an MCP server takes no place in the list: the first
+    MAX_MCP_SERVERS, ranked, go to ``mcp_servers`` (a red one is hidden and counted like the others).
+
     When GitHub's limit stopped the checks, every candidate listed still has a mark: ``official``, or ``unchecked``
     (the tool's only way to say "not looked at": never a good or a bad sign)."""
     warnings = warnings if warnings is not None else []
@@ -622,9 +634,9 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
         eligible = [c for c in ranked if _fits_apps(c, for_apps)
                     and (not floor or popularity.of_candidate(c) is not False)]
 
-        def stays(c):  # in the list after the app, the floor and hiding red ones
+        def stays(c):  # in the list after the app, the floor, hiding red ones and taking out MCP servers
             return (_fits_apps(c, for_apps) and (not floor or popularity.of_candidate(c) is True)
-                    and not (hide_red and _red(c)))
+                    and not (hide_red and _red(c)) and not _mcp(c))
         tried, stopped = _quick_checks(eligible, quick_check, quick_check_fn, warnings, budget=quick_check_budget,
                                        shown=stays, gone=gone, workers=quick_check_workers)
     if gone:
@@ -632,6 +644,11 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
         warnings.append(_warning("candidates_gone", "Left out, a catalog lists them but their repositories no longer "
                                  "have them: %s" % ", ".join(lost[:MAX_GONE_NAMED])))
         ranked = [c for c in ranked if id(c) not in gone]
+    # only a quick check says so, so each one has its mark; one below the floor stays with the hidden ones
+    servers = [c for c in ranked if _mcp(c) and (not floor or popularity.of_candidate(c) is True)]
+    ranked = [c for c in ranked if not any(c is s for s in servers)]
+    hidden_servers = sum(1 for c in servers if hide_red and _red(c))
+    servers = [c for c in servers if not (hide_red and _red(c))]
     others = [c for c in ranked if not _fits_apps(c, for_apps) and not (hide_red and _red(c))
               and (not floor or popularity.of_candidate(c) is True)]
     ranked = [c for c in ranked if _fits_apps(c, for_apps)]
@@ -641,10 +658,10 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
         for c in ranked:
             (shown if popularity.of_candidate(c) is True else unproven).append(c)
         ranked = shown
-    hidden = 0
+    hidden = hidden_servers
     if hide_red:  # a red quick mark is hidden from both lists
         kept, kept_unproven = [c for c in ranked if not _red(c)], [c for c in unproven if not _red(c)]
-        hidden = len(ranked) - len(kept) + len(unproven) - len(kept_unproven)
+        hidden += len(ranked) - len(kept) + len(unproven) - len(kept_unproven)
         ranked, unproven = kept, kept_unproven
     shown_list = ranked[:limit]
     if stopped:  # nothing more can be checked now: every one shown says so itself, an official one what it is
@@ -661,4 +678,4 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
                 "Say they are not checked yet, or run meta on the ones you show" % (len(left),
                                                                                    min(quick_check, len(shown_list))))))
     return SearchResult(shown_list, list(missing or []), warnings, hidden, len(unproven), unproven[:MAX_UNPROVEN],
-                        len(others), others[:MAX_OTHER_APP])
+                        len(others), others[:MAX_OTHER_APP], servers[:MAX_MCP_SERVERS])

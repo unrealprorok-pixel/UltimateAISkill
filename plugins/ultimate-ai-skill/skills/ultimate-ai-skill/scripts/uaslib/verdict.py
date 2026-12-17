@@ -7,7 +7,23 @@ from .models import Finding, Severity, Verdict
 from .paths import data_dir
 
 # OFFICIAL is not a risk level: it sits below GREEN only so that it can be raised, never lowered.
-_RANK = {Verdict.OFFICIAL: 0, Verdict.GREEN: 1, Verdict.YELLOW: 2, Verdict.RED: 3}
+_RANK = {Verdict.OFFICIAL: 0, Verdict.GREEN: 1, Verdict.YELLOW: 2, Verdict.ORANGE: 3, Verdict.RED: 4}
+
+# ---- orange (0.4.0, the owner's decision of 2026-12-15) ------------------------------------------------
+# A finding of high severity under one of these rules is a risky power without a sign of malicious code: it
+# gives orange, and the agent may offer the install with the warning. Any other one, a future rule included,
+# gives red (fail closed). Named one by one: a download piped into a shell, a repository cloned and run or
+# built, a remote file sourced into the shell, packages that their author can change (unpinned, from a web
+# address or from git, an MCP server bundle, a container handed the home folder, the own tool of an author
+# who is not established), allowed-tools that run commands without asking, an MCP configuration outside a
+# plugin's root. Red stays for signs of harm: hidden or encoded code, secrets, data sent away, deceiving the
+# agent or the user, a program from a link handed to the user (the pattern of the malicious skills of 2026), code
+# fetched and run inside a program, a copy under another author's name, what could not be checked, and a new
+# author with no history whose skill runs code (fresh accounts carry most malicious skills).
+ORANGE_RULES = frozenset({
+    "UAS-EXEC-001", "UAS-EXEC-002", "UAS-EXEC-008", "UAS-EXEC-009", "UAS-REMOTE-001",
+    "UAS-PKG-001", "UAS-PKG-004", "UAS-PKG-011", "UAS-PKG-015", "UAS-PKG-017", "UAS-PKG-019",
+    "UAS-PERM-001", "UAS-PERM-002", "UAS-PERM-006", "UAS-SETTINGS-003"})
 
 
 def apply_raise(current: Verdict, requested: Verdict) -> Verdict:
@@ -219,23 +235,36 @@ def ratings_make_red(findings) -> bool:
     return len(services) >= 2 or _malicious(findings) or _own_medium_or_above(findings)
 
 
+def _severe(findings) -> list:
+    return [f for f in findings if not is_rating(f) and _ORDER[severity_of(f)] >= 2]
+
+
 def red_findings(findings) -> list:
-    """The findings that make the verdict red: our own and identity findings of severity high or critical,
-    and the ratings when ``ratings_make_red``. The one place that decides it."""
+    """The findings that make the verdict red: our own and identity findings of severity high or critical
+    except the risky powers of ``ORANGE_RULES``, and the ratings when ``ratings_make_red``. The one place that
+    decides it."""
     findings = list(findings)
-    red = [f for f in findings if not is_rating(f) and _ORDER[severity_of(f)] >= 2]
+    red = [f for f in _severe(findings) if f.rule not in ORANGE_RULES]
     if ratings_make_red(findings):
         red += [f for f in findings if is_rating(f)]
     return red
 
 
+def orange_findings(findings) -> list:
+    """The risky powers that make the verdict orange (``ORANGE_RULES``, high or critical); none when it is red."""
+    findings = list(findings)
+    if red_findings(findings):
+        return []
+    return [f for f in _severe(findings) if f.rule in ORANGE_RULES]
+
+
 def verdict_basis(findings, agent_raise=None, text_only=True) -> list:
-    """Rule ids behind a red verdict, or behind a yellow one that comes from a third-party rating. When one
+    """Rule ids behind a red or an orange verdict, or behind a yellow one that comes from a third-party rating. When one
     service's rating is red because of a finding of ours, that finding is listed as well. When the agent's
     raise actually changed the verdict (it is above what the findings give), the entry ``agent_raise:<verdict>``
     is added; a raise that changed nothing is not listed."""
     findings = list(findings)
-    red = red_findings(findings)
+    red = red_findings(findings) or orange_findings(findings)
     ratings = [f for f in findings if is_rating(f)]
     out = []
     if red or ratings:
@@ -258,6 +287,8 @@ def compute_verdict(findings: list, *, official: bool, text_only: bool,
         findings = list(findings)
         if red_findings(findings):
             base = Verdict.RED
+        elif orange_findings(findings):
+            base = Verdict.ORANGE
         elif (rating_services(findings) or not text_only
               or any(not is_rating(f) and severity_of(f) == Severity.MEDIUM for f in findings)):
             base = Verdict.YELLOW

@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.3.6.
+A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.4.0.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -86,7 +86,8 @@ For example: "find a skill for working with Excel", "what should I install to ed
 What you will see:
 
 - 5 candidates, the closest in meaning first, each with one or two paragraphs: what it does and what it is good for;
-- a numbered list with a mark on each (✔, 🟢, 🟡 or 🔴, see below; ⚪ if it could not be checked), and for 🟡 and 🔴 a reason and a warning;
+- a numbered list with a mark on each (✔, 🟢, 🟡, 🟠 or 🔴, see below; ⚪ if it could not be checked), and for 🟡, 🟠 and 🔴 a reason and a warning;
+- MCP servers (programs on your computer that give the agent new tools) in a list of their own after it: the plugin checks them but does not install them yet;
 - on "more", the next 5, and 5 more each time you ask, while candidates remain;
 - little-known skills (fewer than 20 installs and 5 stars, and not in a curated list) are hidden: the agent says how many there are and shows them when you ask;
 - only what works in the app you are in. Skills work in every app, plugins do not (Kilo Code, for example, takes no plugins of this kind). When something was left out because it is for other apps, the agent says how many, and shows them when you ask.
@@ -104,8 +105,8 @@ Give a link to GitHub or skills.sh, a name like `plugin@marketplace`, a folder o
 The agent downloads the skill into a separate quarantine folder, runs nothing from it, and shows:
 
 - the verdict and the findings, each with its file and line;
-- for 🟡, what the skill can do on your computer (run programs, use the network and so on);
-- for 🟡 and 🔴, a "Why" block, a "plain words" letter and a warning.
+- for 🟡 and 🟠, what the skill can do on your computer (run programs, use the network and so on);
+- for 🟡, 🟠 and 🔴, a "Why" block, a "plain words" letter and a warning.
 
 ### 4. Install
 
@@ -116,7 +117,8 @@ After the check the agent asks one question: install it into the app you are in?
 - Official skills and plugins (✔) are installed with the app's own command.
 - The agent does not offer to install a 🔴 and looks for a safer alternative instead. If you have read the reasons and still want it, say "install anyway": the skill is installed and your decision is written to the ledger.
 - If you do not want a check, say so: "install it without a check". The agent warns you, installs it and marks it ⚪ (not checked) in the list of what you installed. It never suggests this itself.
-- If the 🔴 comes only from packages without an exact version, the agent offers to pin the version in the checked copy; after that it is usually 🟡.
+- A 🟠 is installed when you say yes to the agent's question, after its warning.
+- If the 🟠 comes only from packages without an exact version, the agent offers to pin the version in the checked copy; after that it is usually 🟡.
 - Skills installed this way do not update on their own: this protects against a swap after the check. To update one, say "update X", and the agent checks the new version again.
 
 ### 5. What is installed
@@ -148,7 +150,8 @@ The quarantine cleans itself: a checked skill's copy (up to 100 MB) is deleted o
 | ✔ | an official source (Anthropic, OpenAI, Google's `google/skills`), no check is made |
 | 🟢 | text instructions only, nothing suspicious |
 | 🟡 | has executable code or something questionable: read the reasons. Code from an unofficial author never gets 🟢 |
-| 🔴 | a serious finding, or the check could not be done: installing is not recommended |
+| 🟠 | risky powers (it runs downloaded code, sets up an MCP server, runs commands without asking you) and no signs of malicious code; an update can change what it does: install only if you trust the author |
+| 🔴 | signs of harm, or the check could not be done: installing is not recommended |
 
 A verdict is a risk assessment, not a guarantee. Read the reasons, not just the colour.
 

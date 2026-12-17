@@ -31,7 +31,7 @@ from .install_checks import (accepted, check_ours, check_parents, check_source, 
                              hash_or_none, named_exactly, one_skill_plugin, quarantine_meta, real_dest, skill_name,
                              skills_inside, to_record, told, unsafe)
 from .ledger import (InstallError, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove, skill_root,  # noqa: F401
-                     skills_dir, valid_name)
+                     skills_dir, stored, valid_name)
 from .paths import user_home
 from .procrun import Runner, batch_safe, is_batch  # noqa: F401  (re-exported)
 from .safefs import is_link, plain_tree, remove_tree, rename, resolved, same_path, sibling
@@ -288,11 +288,11 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
         # copies of the same version stay recorded; another version's can only be gone (see _plan)
         kept = [t for t in (old.targets if old and old.tree_hash == thash else [])
                 if os.path.normcase(t["path"]) not in new_paths]
-        recorded, recorded_reason = to_record(verdict, reason, old) if kept else (verdict, reason)
+        recorded, recorded_reason = stored(*(to_record(verdict, reason, old) if kept else (verdict, reason)))
         ledger.upsert(LedgerEntry(
             name=name, kind="skill", source=meta.source, repo=meta.repo.full if meta.repo else None,
             sha=meta.sha, subpath=meta.subpath, tree_hash=thash, patches=list(meta.patches),
-            verdict=recorded.value, override_red=recorded_reason, installed_at=now,
+            verdict=recorded, override_red=recorded_reason, installed_at=now,
             targets=kept + [{"app": s.target.app, "scope": s.target.scope, "path": str(s.dest),
                              "real_path": str(s.real), "installed_at": now} for s in steps]))
     except BaseException as exc:

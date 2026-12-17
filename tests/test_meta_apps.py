@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import CURL_WORD, SCRIPTS, FakeHttp, github_routes
+from tests.helpers import CURL_WORD, SCRIPTS, SEVERE, FakeHttp, github_routes
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import apps, local_source, pinning  # noqa: E402
@@ -84,13 +84,13 @@ class QuickCheckTest(unittest.TestCase):
                       {"commands/grp/c.toml": 'prompt = "!{%s}"\n' % PIPE}):
             with self.subTest(files=list(files)):
                 res = self.check({"plugin.json": MANIFEST, **files})
-                self.assertEqual(res["mark"], "red", res["reason"])
+                self.assertIn(res["mark"], SEVERE, res["reason"])
                 self.assertGreater(res["inventory"]["autorun"], 0)
 
     def test_servers_of_an_extension_are_read(self):
         body = json.dumps({"name": "demo", "mcpServers": {"s": {"command": "npx", "args": ["-y", "pkg"]}}})
         res = self.check({"gemini-extension.json": body})
-        self.assertEqual((res["mark"], res["inventory"]["kind"]), ("red", "plugin"))
+        self.assertEqual((res["mark"], res["inventory"]["kind"]), ("orange", "plugin"))
         self.assertTrue(self.check({"plugin.json": MANIFEST, "mcp_config.json": "{}"})["inventory"]["mcp_json"])
 
     def test_its_own_description(self):

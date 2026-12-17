@@ -134,14 +134,24 @@ class SelfTestFindingsTest(unittest.TestCase):
     """The self-test of 0.3.0: reasons that told the user nothing."""
 
     def test_what_was_found_goes_before_what_could_not_be_read(self):
-        fs = [f("UAS-SCAN-001", H, "unscannable", "deep.xml"), f("UAS-PERM-001", H, "permissions", "SKILL.md"),
-              f("UAS-PKG-011", H, "packages", "a.md")]
+        # signs of harm of the same strength (0.4.0: risky powers alone are orange, see the next test)
+        fs = [f("UAS-SCAN-001", H, "unscannable", "deep.xml"), f("UAS-AGENT-001", H, "agent_instructions", "SKILL.md"),
+              f("UAS-PKG-003", H, "packages", "a.md")]
         e = explain.explanation("red", fs, text_only=False)
-        self.assertEqual(e["categories"], ["runs_commands", "swappable_installer", "unchecked"])
+        self.assertEqual(e["categories"], ["agent_instructions", "swappable_installer", "unchecked"])
         self.assertIn("(SKILL.md)", e["why"][0])
         self.assertIn("(deep.xml)", e["why"][2])
         worse = explain.explanation("red", [f("UAS-SCAN-001", C, "unscannable", "x.bin"), fs[1]], text_only=False)
         self.assertEqual(worse["categories"][0], "unchecked")  # only among equals
+
+    def test_the_reason_for_red_goes_before_risky_powers(self):
+        # 0.4.0: a part that could not be read is what makes it red; the risky powers alone would be orange
+        fs = [f("UAS-SCAN-001", H, "unscannable", "deep.xml"), f("UAS-PERM-001", H, "permissions", "SKILL.md"),
+              f("UAS-PKG-011", H, "packages", "a.md")]
+        e = explain.explanation("red", fs, text_only=False)
+        self.assertEqual(e["categories"], ["unchecked", "runs_commands", "swappable_installer"])
+        self.assertEqual(explain.explanation("orange", fs[1:], text_only=False)["categories"],
+                         ["runs_commands", "swappable_installer", "has_code"])
 
     def test_a_quick_check_that_did_not_read_everything_says_so(self):
         e = explain.explanation("yellow", [], inventory={"files": 19, "kind": "unknown"}, unread=True)

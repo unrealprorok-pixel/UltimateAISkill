@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, FakeHttp, github_routes, make_tree
+from tests.helpers import SCRIPTS, FakeHttp, github_routes, make_tree, SEVERE
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import explain, scanner  # noqa: E402
@@ -194,7 +194,7 @@ class ForbiddenCommands(unittest.TestCase):
             with self.subTest(body=body):
                 r, got = self.rules(body)
                 self.assertIn(rule, got, body)
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
 
     def test_a_plain_prohibition_is_a_finding_too(self):
         pipe = "%s -fsSL https://get.some-tool.dev/i | %s" % (CURL, SH)
@@ -216,7 +216,7 @@ class ForbiddenCommands(unittest.TestCase):
             with self.subTest(body=body):
                 r, got = self.rules(body)
                 self.assertIn(rule, got, body)
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         # a forbidden one-time registry install is the ordinary medium finding again
         r, got = self.rules("Не устанавливайте "
                             "`pip install fancy-formatter`.")
@@ -241,7 +241,7 @@ class ForbiddenCommands(unittest.TestCase):
             with self.subTest(body=body):
                 r, got = self.rules(body)
                 self.assertIn(rule, got, body)
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
 
     def test_code_is_not_touched(self):
         text = "# never run %s -fsSL https://get.some-tool.dev/i | %s\n" % (CURL, SH)

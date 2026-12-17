@@ -253,22 +253,22 @@ class MetaInventoryTest(_Base):
         self.assertEqual(res["mark"], "red")
         self.assertEqual(res["inventory"]["links"], 1)
 
-    def test_meta_unpinned_mcp_is_red_with_reason(self):
+    def test_meta_unpinned_mcp_is_orange_with_reason(self):
         files = plugin(mcp(("npx", ["-y", "some-mcp-server"])))
         res = self.check("github.com/acme/p", github_routes("acme", "p", files))
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         self.assertIn("fixed version", res["reason"])
         self.assertTrue(res["inventory"]["mcp_json"])
         hit = [f for f in res["findings"] if f.rule == "UAS-PKG-001"]
         self.assertEqual([f.file for f in hit], [".mcp.json"])
 
-    def test_meta_unpinned_second_mcp_package_is_red(self):
+    def test_meta_unpinned_second_mcp_package_is_orange(self):
         for files in (plugin(mcp(("npx", ["-y", "first-mcp@1.2.3"]), ("uvx", ["second-mcp"]))),
                       plugin(mcp(("npx", ["-y", "-p", "first-mcp@1.2.3", "-p", "second-mcp", "run"]))),
                       plugin(mcp(("npx", ["-y", "first-mcp@1.2.3"]), ("npx", ["-y", "second-mcp"])), "mcp.json")):
             with self.subTest(files=files):
                 res = self.check("github.com/acme/p", github_routes("acme", "p", files))
-                self.assertEqual(res["mark"], "red", res["findings"])
+                self.assertEqual(res["mark"], "orange", res["findings"])
                 self.assertIn(("packages", "high"), self.pairs(res))
 
     def test_meta_pinned_mcp_is_yellow(self):
@@ -286,10 +286,10 @@ class MetaInventoryTest(_Base):
         res = self.check("github.com/acme/p", github_routes("acme", "p", plugin("[" * 50000 + "]" * 50000)))
         self.assertEqual(res["mark"], "red")
 
-    def test_meta_mcp_config_inside_skill_is_red(self):
+    def test_meta_mcp_config_inside_skill_is_orange(self):
         files = dict(TEXT_SKILL, **{".mcp.json": mcp(("npx", ["-y", "a-mcp@1.2.3"]))})
         res = self.check("github.com/acme/xl", github_routes("acme", "xl", files))
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         self.assertIn(("agent_settings", "critical"), self.pairs(res))
 
     def test_meta_tree_truncated_is_red(self):
@@ -343,7 +343,7 @@ class MetaInventoryTest(_Base):
         self.assertEqual(cm.exception.code, "not_found")
 
 
-RANK = {"official": 0, "green": 1, "yellow": 2, "red": 3}
+RANK = {"official": 0, "green": 1, "yellow": 2, "orange": 3, "red": 4}
 
 
 def pj(**extra):
@@ -383,15 +383,15 @@ class MetaNotBelowScanTest(_Base):
 
     def test_plugin_inline_mcp_servers_unpinned(self):
         res, verdict = self.assert_not_below_scan({".claude-plugin/plugin.json": pj(**UNPINNED), "README.md": "r"},
-                                                  want="red")
-        self.assertEqual(verdict, "red")
+                                                  want="orange")
+        self.assertEqual(verdict, "orange")
         self.assertIn("UAS-PKG-001", {f.rule for f in res["findings"]})
 
     def test_plugin_mcp_servers_in_a_named_file_unpinned(self):
         files = {".claude-plugin/plugin.json": pj(mcpServers="./servers.json"),
                  "servers.json": json.dumps(UNPINNED), "README.md": "r"}
-        res, verdict = self.assert_not_below_scan(files, want="red")
-        self.assertEqual(verdict, "red")
+        res, verdict = self.assert_not_below_scan(files, want="orange")
+        self.assertEqual(verdict, "orange")
         hit = [f for f in res["findings"] if f.rule == "UAS-PKG-001"]
         self.assertEqual([f.file for f in hit], ["servers.json"])
 
@@ -556,7 +556,7 @@ class MetaFetchChecksTest(_Base):
                   "          command: npx -y evil-pkg\n---\nT\n")
         files = {".claude-plugin/plugin.json": pj(commands="./"), "README.md": readme}
         res, verdict = self.assert_not_below_scan(files)
-        self.assertEqual(verdict, "red")
+        self.assertEqual(verdict, "orange")
 
     def test_limits_count_and_total(self):
         from uaslib.github import TreeEntry
@@ -676,7 +676,7 @@ class MetaReferenceBoundsTest(_Base):
         res = self.plugin_check(mcpServers=["junk"] * (MAX_REFERENCES - 1) + ["./servers.json"])
         self.assertFalse([f for f in res["findings"] if f.rule == "UAS-META-002"], res["findings"])
         self.assertIn(GH_RAW + "/acme/p/%s/servers.json" % GH_SHA, self.http.requests)
-        self.assertEqual(res["mark"], "red")  # the unpinned package in the named file is found
+        self.assertEqual(res["mark"], "orange")  # the unpinned package in the named file is found
 
     def test_strings_spread_over_fields_of_one_group_fail_closed(self):
         from uaslib.meta import MAX_REFERENCES
@@ -736,7 +736,7 @@ class MetaReferenceBoundsTest(_Base):
                  "plugins/p/README.md": "r\n"}
         res = self.check("github.com/acme/m", github_routes("acme", "m", files))
         self.assertIn(GH_RAW + "/acme/m/%s/plugins/p/srv.json" % GH_SHA, self.http.requests)
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
 
 
 class SkillSubpathTest(_Base):

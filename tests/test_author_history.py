@@ -118,7 +118,8 @@ class ScanTest(unittest.TestCase):
                 r = self.scan(files, author, origin)
                 self.assertEqual(self.rules(r).get("UAS-PKG-019"), "high")
                 self.assertNotIn("UAS-PKG-018", self.rules(r))
-                self.assertEqual(r.verdict.value, "red")
+                # 0.4.0: a risky power (orange); a new author whose skill runs code stays red
+                self.assertEqual(r.verdict.value, "red" if author is NEW else "orange")
 
     def test_someone_elses_package_is_high_for_everyone(self):
         files = {"SKILL.md": skill("Run `%s skills add x`." % NPX)}
@@ -160,7 +161,7 @@ class QuickCheckTest(unittest.TestCase):
 
     def test_installs_from_the_catalog_decide(self):
         files = {"SKILL.md": skill("Run `%s tools check`." % NPX)}
-        self.assertEqual(self.check(files, age=900, stars=40)["mark"], "red")
+        self.assertEqual(self.check(files, age=900, stars=40)["mark"], "orange")
         res = self.check(files, age=900, stars=40, installs=250_000)
         self.assertEqual((res["author"]["state"], res["mark"]), ("established", "yellow"))
         self.assertIn("A popular skill from an established author", " ".join(res["explanation"]["why"]))
@@ -211,8 +212,17 @@ class CliTest(unittest.TestCase):
         self.assertEqual(s["author"]["state"], "new")
         self.assertIn("has no history", " ".join(s["explanation"]["why"]))
 
-    def test_the_user_decides_on_red(self):
+    def test_an_orange_one_is_installed_on_the_users_yes(self):
+        """0.4.0: a risky power without signs of malicious code needs no override, only the user's yes."""
         f, s = self.fetch_scan({"SKILL.md": skill("Run `%s some-tool` now." % NPX)}, 2000, 30)
+        self.assertEqual(s["verdict"], "orange")
+        self.assertTrue(s["explanation"]["warning"].startswith("Risky powers: "))
+        code, out = self.run_cli(["install", f["quarantine_id"], "--target", "claude"], {})
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out["installed"])
+
+    def test_the_user_decides_on_red(self):
+        f, s = self.fetch_scan({"SKILL.md": skill("Run `%s some-tool` now." % NPX)}, 2, 0)  # a new author
         self.assertEqual(s["verdict"], "red")
         self.assertTrue(s["explanation"]["warning"].startswith("Not recommended: "))
         code, out = self.run_cli(["install", f["quarantine_id"], "--target", "claude"], {})
@@ -269,12 +279,12 @@ class NarrowedOwnAndAggregators(unittest.TestCase):
                  "y/SKILL.md": skill("Format the text.", "evil-third-party")}
         r = self.scan(files, ("acme", "tools", ["good-skill"]))
         self.assertEqual({f.rule for f in r.findings if f.category == "packages"}, {"UAS-PKG-011"})
-        self.assertEqual(r.verdict.value, "red")
+        self.assertEqual(r.verdict.value, "orange")
         nested = {"skills/good-skill/" + k: v for k, v in files.items()}
         res = self.quick("acme", "tools", nested, "https://github.com/acme/tools/tree/main/skills/good-skill")
         self.assertEqual(res["author"]["state"], "established")
         self.assertIn("UAS-PKG-011", {f.rule for f in res["findings"]})
-        self.assertEqual(res["mark"], "red", res["reason"])
+        self.assertEqual(res["mark"], "orange", res["reason"])
 
     def test_the_fetched_skill_is_still_its_own(self):
         for command, name, folders in ((NPX + " good-skill run", "good-skill", ["x"]), (NPX + " good-skill run", "other", ["good-skill"]),
@@ -295,12 +305,12 @@ class NarrowedOwnAndAggregators(unittest.TestCase):
                 self.assertEqual(set(got), {"UAS-PKG-019"})
                 self.assertEqual(got["UAS-PKG-019"].severity, H)
                 self.assertIn("collection of other authors' skills", got["UAS-PKG-019"].message)
-                self.assertEqual(r.verdict.value, "red")
+                self.assertEqual(r.verdict.value, "orange")
                 nested = {"skills/my-tool/" + k: v for k, v in files.items()}
                 res = self.quick(owner, repo, nested, "https://github.com/%s/%s/tree/main/skills/my-tool" % (owner, repo))
                 self.assertEqual((res["author"]["state"], res["author"].get("aggregator")), ("neither", True))
                 self.assertIn("UAS-PKG-019", {f.rule for f in res["findings"]})
-                self.assertEqual(res["mark"], "red", res["reason"])
+                self.assertEqual(res["mark"], "orange", res["reason"])
 
     # issue #13: a marketplace of one author's own skills (marked "single_author" in data/sources.json) is no collection
     SINGLE_AUTHOR = (("trailofbits", "skills"), ("obra", "superpowers-marketplace"), ("wshobson", "agents"),

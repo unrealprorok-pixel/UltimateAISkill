@@ -20,8 +20,8 @@ The red one says the decision is the user's and offers no way around it.
 import re
 
 from .models import Severity
-from .verdict import (corroborating_findings, is_rating, rating_services, ratings_make_red, red_findings,
-                      severity_of)
+from .verdict import (corroborating_findings, is_rating, orange_findings, rating_services, ratings_make_red,
+                      red_findings, severity_of)
 
 # ---- the kinds of danger a warning names (R41) -------------------------------------------------------
 # One table: the phrases of every warning come from here and from nowhere else.
@@ -46,6 +46,7 @@ REASONS = {
     "foreign_commit": "this version may come from someone else's copy of the repository",
     "not_read_yet": "the quick check did not read all of it yet",  # the quick check alone, when it saw no danger
     "agent_review": "the agent's own review raised the risk",
+    "mcp_config": "sets up an MCP server, a program that gives the agent new tools",
     "other": "other risky findings",
 }
 REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning"): the warning line in Russian
@@ -69,6 +70,7 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "foreign_commit": "эта версия может быть из чужой копии репозитория",
     "not_read_yet": "быстрая проверка прочитала ещё не всё",
     "agent_review": "ваш агент при собственной проверке повысил риск",
+    "mcp_config": "настраивает MCP-сервер — программу, которая даёт агенту новые инструменты",
     "other": "другие рискованные находки",
 }
 # The family of a finding is its ``category``; this maps each family to a kind of danger.  A family that
@@ -97,16 +99,23 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             "UAS-PERSIST-012": "agent_instructions",  # A-fix2: a crontab install named in a sentence
             # fable review F7: an order in prose to change a shell startup file or to schedule a program
             "UAS-PERSIST-013": "agent_instructions", "UAS-PERSIST-014": "agent_instructions",
-            "UAS-TYPO-006": "lookalike_name"}  # issue #14: installs under another owner's popular name
+            "UAS-TYPO-006": "lookalike_name",  # issue #14: installs under another owner's popular name
+            # 0.4.0 (code-review-graph): an MCP configuration is a risky power, not "possibly malicious lines of code"
+            "UAS-SETTINGS-003": "mcp_config"}
 _TEXT_FOR_AGENT = (".md", ".mdx", ".txt", ".rst", ".adoc")
 _TEMPLATES = {
     "yellow": "Caution: %s. Install only if you trust the author and you really need it.",
+    # 0.4.0: risky powers, no signs of malicious code; never "there is none" (no check can promise that)
+    "orange": ("Risky powers: %s. No signs of malicious code were found, but an update can change what it does. "
+               "Install only if you trust the author."),
     # R40: the decision is the user's; the text says so without inviting it
     "red": "Not recommended: %s. It can be installed only on your explicit decision.",
 }
 WARNINGS = _TEMPLATES  # the colours that carry an explanation
 _TEMPLATES_RU = {
     "yellow": "Осторожно: %s. Ставьте, только если доверяете автору и вам это действительно нужно.",
+    "orange": ("Опасные возможности: %s. Признаков вредоносного кода не нашли, но с обновлением поведение может "
+               "измениться. Ставьте, только если доверяете автору."),
     "red": "Не рекомендуем устанавливать: %s. Установить можно только по вашему прямому решению.",
 }
 NO_CHECK_WARNING = {  # installed without a check, on the user's word
@@ -337,6 +346,14 @@ PLAIN = {
                "They pose no danger, since they will not be on your computer, but the skill may not work "
                "completely."),
     },
+    "mcp_config": {
+        "ru": ("Настраивает MCP-сервер — отдельную программу, которая даёт агенту новые инструменты.",
+               "MCP-сервер — программа на вашем компьютере, которую агент запускает и через которую работает.",
+               "Она работает с вашими правами, а её код может измениться с обновлением."),
+        "en": ("It sets up an MCP server, a separate program that gives the agent new tools.",
+               "An MCP server is a program on your computer that the agent starts and works through.",
+               "It runs with your rights, and its code can change with an update."),
+    },
     "has_code": {
         "ru": ("Содержит программы, которые запускаются на вашем компьютере.",
                "Кроме текста, в скилле есть программный код. Автоматическая проверка ищет известные опасные приёмы, "
@@ -553,7 +570,10 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         return None
     findings = list(findings or ())
     why = []
-    if colour == "red":
+    if colour == "orange":
+        why += _grouped(orange_findings(findings))
+        why += _grouped([f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM])
+    elif colour == "red":
         severe = red_findings(findings)
         own = [f for f in severe if not is_rating(f)]
         why += _grouped(own)
@@ -576,7 +596,7 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
                    else "the check could not confirm that it is only text")
     why = list(dict.fromkeys(w[:_MAX_ITEM] for w in why))[:MAX_WHY]
     # the kinds of danger: what makes it red first, then the rest of medium and above, most severe first
-    severe = red_findings(findings) if colour == "red" else []
+    severe = red_findings(findings) if colour == "red" else orange_findings(findings) if colour == "orange" else []
     rest = [f for f in findings if f not in severe and _ORDER[severity_of(f)] >= 1]
     ranked = [f for group in (severe, rest)
               for f in sorted(group, key=lambda f: (-_ORDER[severity_of(f)], _says_little(f)))]

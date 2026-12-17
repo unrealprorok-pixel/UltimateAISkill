@@ -27,11 +27,12 @@ STEPS = ((300, 160, 1024, 1500, 20), (300, 120, 700, 500, 20), (200, 100, 600, 4
 HOW_TO_SHOW = (
     "The user asked to see what the catalogs offer: show this list even when a tool they already have covers the task, "
     "and never pick one or two for them. Show a numbered list, up to 5 on a page, in their language. Each one: name, "
-    "author or installs and stars, its mark as a circle (green, yellow, red; white: could not be checked) or a check "
-    "mark for an official source, its url, and 1-2 short paragraphs on what it does; under yellow and red also "
+    "author or installs and stars, its mark as a circle (green, yellow, orange, red; white: could not be checked) or a "
+    "check mark for an official source, its url, and 1-2 short paragraphs on what it does; under yellow, orange and red also "
     "explanation.plain.short (why) and explanation.plain.warning, each word for word in the user's language (ru, else "
     "en). Never one without a mark: where there is none, run meta first. A tool they have already goes in one line "
-    "after the list, never instead of it. End with closing, word for word in the user's language (a later page: "
+    "after the list, never instead of it. Then mcp_servers, if any (one whose meta says mcp_server joins them), the "
+    "same way under the heading MCP servers, and mcp_note word for word; never offer to install one. End with closing, word for word in the user's language (a later page: "
     "that of its search): it is the only "
     "question (drop its \"more\" part once no more remain); to a bare yes, ask which one they mean. The shape: "
     "references/verdict-guide.md, Lists.")
@@ -45,6 +46,11 @@ NONE_POPULAR = {"ru": "Скиллов с заметной популярност
 NONE_HERE = {"ru": "Для этого приложения подходящего не нашлось. Можно написать: ",
              "en": "Nothing found fits this app. You can say: "}
 AND = {"ru": "и", "en": "and"}
+# 0.4.0: under the MCP servers of a list (owner, 2026-12-15: in plain words, what one is and that it is not installed)
+MCP_NOTE = {"ru": "MCP-серверы — программы на вашем компьютере, которые дают агенту новые инструменты. "
+                  "Плагин может их проверить, но пока не устанавливает.",
+            "en": "MCP servers are programs on your computer that give the agent new tools. "
+                  "This plugin can check them but does not install them yet."}
 
 
 def _cut(text: str, limit: int) -> str:
@@ -217,10 +223,12 @@ def answer(result: SearchResult, for_apps) -> dict:
                "unproven": [_row(c, hidden, None) for c in result.unproven[:named]], "for_apps": for_apps,
                "hidden_other_app": result.hidden_other_app,
                "other_app": [_row(c, hidden, None) for c in result.other_app[:named]]}
+        if result.mcp_servers:
+            out.update(mcp_servers=[_row(c, rest, own) for c in result.mcp_servers], mcp_note=MCP_NOTE)
         last = closing(result)
         if last:
             out["closing"] = last
-        if result.candidates:
+        if result.candidates or result.mcp_servers:
             out["how_to_show"] = HOW_TO_SHOW
         if len(jsonout.dumps(dict(out, ok=True))) <= MAX_CHARS:
             break

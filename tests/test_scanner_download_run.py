@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, make_tree
+from tests.helpers import SCRIPTS, make_tree, SEVERE
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import scan  # noqa: E402
@@ -106,7 +106,7 @@ class TestPackageRunners(Base):
                      "`npm install -g some-tool --registry https://pkgs.some-tool.dev`"):
             with self.subTest(body=body):
                 r = self.expect(body, "high", "UAS-PKG-017")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
 
     def test_requirements_file_is_medium(self):
         self.expect("`pip install -r requirements.txt`", "medium", "UAS-PKG-013")
@@ -306,7 +306,7 @@ class TestInstallScope(Base):
                      "`python -m pip install -r %s`", "`uv pip install -r %s`", "Run pip install -r %s first."):
             with self.subTest(body=body):
                 r = self.only(body % self.FILE_URL, "high", "UAS-PKG-017")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         self.only("`pip install -r requirements.txt`", "medium", "UAS-PKG-013")
         self.only("`pip install -r requirements.txt -c constraints.txt`", "medium", "UAS-PKG-013")
 
@@ -383,7 +383,7 @@ class TestInstallScope(Base):
                      "`deno -A npm:some-tool`", "`deno run jsr:@someone/tool/cli`", "`deno run --some-option npm:some-tool`"):
             with self.subTest(body=body):
                 r = self.only(body, "high", "UAS-PKG-011")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         for body in ("`deno run -A npm:some-tool@1.2.3`", "`deno run jsr:@someone/tool@0.4.1`",
                      "`deno x npm:some-tool@2.0.0`", "`deno run jsr:@someone/tool@1.0.0/cli`"):
             with self.subTest(body=body):
@@ -439,7 +439,7 @@ class TestInstallScope(Base):
                     with self.subTest(body=body):
                         r = self.scan(body)
                         self.assertIn(rule, {f.rule for f in r.findings}, body)
-                        self.assertEqual(r.verdict.value, "red")
+                        self.assertIn(r.verdict.value, SEVERE)
             with self.subTest(prose=command):
                 r = self.scan("Open https://ok.dev/x,%s now." % command)
                 self.assertIn(rule, {f.rule for f in r.findings})
@@ -463,7 +463,7 @@ class TestInstallScope(Base):
                      "```\nC:\\Users\\x\\.deno\\bin\\deno.exe run -A npm:some-tool\n```"):
             with self.subTest(body=body):
                 r = self.only(body, "high", "UAS-PKG-011")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         for body in ("`deno run " + "-A " * 70 + "npm:some-tool`", "`deno run --v8-flags=" + "x" * 450 + " npm:some-tool`",
                      "`deno run " + "-A " * 70 + "jsr:@someone/tool`"):
             with self.subTest(body=body[:40]):
@@ -483,7 +483,7 @@ class TestInstallScope(Base):
                      "Then uv add --index %s fancy-formatter to finish."):
             with self.subTest(body=body):
                 r = self.only(body % evil, "high", "UAS-PKG-017")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         for body in ("`uv add git+https://github.com/someone/fmt`", "`uv add https://files.some-tool.dev/fmt-1.0-py3-none-any.whl`",
                      "`uv add -r https://files.some-tool.dev/requirements.txt`"):
             with self.subTest(body=body):
@@ -520,7 +520,7 @@ class TestInstallScope(Base):
                      "Then npm create some-app@latest to scaffold it."):
             with self.subTest(body=body):
                 r = self.only(body, "high", "UAS-PKG-011")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         for body in ("`npm create some-app@1.2.3`", "`yarn create some-app@4.0.1 my-dir`",
                      "`npm init @scope/some-app@2.0.0`"):
             with self.subTest(body=body):
@@ -564,7 +564,7 @@ class TestInstallScope(Base):
                      "`scoop install https://files.some-tool.dev/app.json`"):
             with self.subTest(body=body):
                 r = self.expect(body, "high", "UAS-PKG-017")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
 
     def test_an_install_from_the_systems_package_manager_is_medium(self):
         for body, word in (("`brew install some-tool`", "Homebrew"), ("`brew install --cask some-tool`", "Homebrew"),
@@ -613,7 +613,7 @@ class TestInstallScope(Base):
                      "Run pip install --index-url https://pypi.org:443@%s/simple fancy-formatter first." % evil):
             with self.subTest(body=body):
                 r = self.only(body, "high", "UAS-PKG-017")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         for body, word in (("`pip install --index-url https://pypi.org/simple fancy-formatter`", "PyPI"),
                            ("`pip install -i https://pypi.org:443/simple/ fancy-formatter`", "PyPI"),
                            ("`pip install --index-url https://PyPI.org/simple fancy-formatter`", "PyPI"),
@@ -634,7 +634,7 @@ class TestInstallScope(Base):
                      "`PIP_INDEX_URL=https://pypi.org:443@evil.some-tool.dev/simple pip install fancy-formatter`"):
             with self.subTest(body=body):
                 r = self.only(body, "high", "UAS-PKG-017")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         self.only("`PIP_INDEX_URL=https://pypi.org/simple pip install fancy-formatter`", "medium", "UAS-PKG-016")
 
     def test_conda_channels_in_every_spelling_and_mamba(self):
@@ -645,7 +645,7 @@ class TestInstallScope(Base):
                      "Then mamba install -c someone some-tool before the first use."):
             with self.subTest(body=body):
                 r = self.only(body, "high", "UAS-PKG-017")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         for body in ("`conda install conda-forge::some-tool`", "`conda install -cconda-forge some-tool`",
                      "`mamba install some-tool`", "`micromamba install -c conda-forge some-tool`",
                      "`mamba install -y defaults::some-tool`"):
@@ -673,7 +673,7 @@ class TestInstallScope(Base):
                      "`mamba create -n env someone::some-tool`", "`conda create --name env --channel=someone some-tool`"):
             with self.subTest(body=body):
                 r = self.only(body, "high", "UAS-PKG-017")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         for body in ("`mamba create -n env some-tool`", "`conda create -n env -c conda-forge some-tool=1.2`",
                      "`micromamba create -p ./env python=3.12 some-tool`"):
             with self.subTest(body=body):
@@ -720,7 +720,7 @@ class TestInstallScope(Base):
         for body in ("`scoop install someone/some-tool`", "`scoop install someone/some-tool@1.2.3`"):
             with self.subTest(body=body):
                 r = self.only(body, "high", "UAS-PKG-017")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         for body in ("```\nscoop bucket add extras\nscoop install some-tool\n```", "`scoop install extras/some-tool`",
                      "```\nscoop bucket add extras https://github.com/ScoopInstaller/Extras\nscoop install some-tool\n```"):
             with self.subTest(body=body):
@@ -761,7 +761,7 @@ class TestInstallScope(Base):
         for body in ("`brew reinstall someone/tap/some-tool`", "`brew upgrade someone/tap/some-tool`"):
             with self.subTest(body=body):
                 r = self.only(body, "high", "UAS-PKG-017")
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
         # issue #24: the tap line itself is the medium UAS-PKG-021 (A2 review, item 4)
         r = self.expect("`brew tap someone/tools`\n\nThen `brew upgrade some-tool`.", "high", "UAS-PKG-017")
         self.assertEqual({f.rule for f in r.findings if f.category == "packages"}, {"UAS-PKG-017", "UAS-PKG-021"})

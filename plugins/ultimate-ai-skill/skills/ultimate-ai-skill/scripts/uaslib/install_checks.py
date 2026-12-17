@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 
 from . import frontmatter, quarantine
-from .ledger import UNCHECKED, InstallError, is_unchecked, not_checked, valid_name
+from .ledger import UNCHECKED, InstallError, is_unchecked, not_checked, valid_name, verdict_of
 from .models import Verdict
 from .safefs import is_link, plain_tree, resolved, same_path
 from .scanner.manifests import EXTENSION, PLUGIN_MANIFESTS
@@ -202,9 +202,9 @@ def to_record(verdict: Verdict, reason, old) -> tuple:
     if is_unchecked(old.override_red):
         return verdict, reason
     if is_unchecked(reason):
-        return Verdict(old.verdict), old.override_red
+        return verdict_of(old), old.override_red
     try:
-        verdict = apply_raise(verdict, Verdict(old.verdict))
+        verdict = apply_raise(verdict, verdict_of(old))
     except ValueError:
         pass
     return verdict, old.override_red if verdict == Verdict.RED and reason is None else reason

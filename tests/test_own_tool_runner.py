@@ -109,7 +109,7 @@ class TestNotOwn(Base):
             with self.subTest(command=command):
                 r = self.one(command, origin)
                 self.assertEqual(self.rule(r), OTHER)
-                self.assertEqual(r.verdict.value, "red")
+                self.assertEqual(r.verdict.value, "orange")
 
     def test_the_owner_alone_is_not_a_package_name(self):
         self.assertEqual(self.rule(self.one(NPX + " acme run", ("acme", "tools", []))), OTHER)
@@ -148,19 +148,19 @@ class TestMetaAndScanAgree(Base):
     def test_same_answer(self):
         cases = (
             ("acme-tools", "runner", {"SKILL.md": skill("Run `%s runner check`." % NPX)}, None, "yellow", OWN),
-            ("someone", "copies", {"SKILL.md": skill("Run `%s runner check`." % NPX)}, None, "red", OTHER),
+            ("someone", "copies", {"SKILL.md": skill("Run `%s runner check`." % NPX)}, None, "orange", OTHER),
             ("acme", "tools", {"SKILL.md": skill("Run `%s @acme/cli check`." % NPX)}, None, "yellow", OWN),
-            ("acme", "tools", {"SKILL.md": skill("Run `%s @other/cli check`." % NPX)}, None, "red", OTHER),
+            ("acme", "tools", {"SKILL.md": skill("Run `%s @other/cli check`." % NPX)}, None, "orange", OTHER),
             ("acme", "tools", {"skills/lint-kit/SKILL.md": skill("Run `%s lint-kit check`." % NPX, "linter")},
              "https://github.com/acme/tools/tree/main/skills/lint-kit", "yellow", OWN),
             ("acme", "tools", {"skills/lint-kit/SKILL.md": skill("Run `%s other-kit check`." % NPX, "linter")},
-             "https://github.com/acme/tools/tree/main/skills/lint-kit", "red", OTHER),
+             "https://github.com/acme/tools/tree/main/skills/lint-kit", "orange", OTHER),
             # the front-matter name of the fetched skill, and of no other SKILL.md in the tree
             ("acme", "tools", {"skills/lint-kit/SKILL.md": skill("Run `%s linter check`." % NPX, "linter")},
              "https://github.com/acme/tools/tree/main/skills/lint-kit", "yellow", OWN),
             ("acme", "tools", {"skills/lint-kit/SKILL.md": skill("Run `%s other-kit check`." % NPX, "linter"),
                                "skills/lint-kit/vendor/other-kit/SKILL.md": skill("Format the text.", "other-kit")},
-             "https://github.com/acme/tools/tree/main/skills/lint-kit", "red", OTHER),
+             "https://github.com/acme/tools/tree/main/skills/lint-kit", "orange", OTHER),
         )
         for owner, repo, files, url, colour, rule in cases:
             with self.subTest(owner=owner, files=list(files)):
@@ -179,9 +179,9 @@ class TestCli(unittest.TestCase):
     def test_a_local_folder_named_as_the_tool(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = {"UAS_HOME": str(Path(tmp) / "home")}
-            # a local folder has no author, so nobody is established (R40): its own tool is red too, by its own rule
-            for folder, body, want, rule in (("mytool", NPX + " mytool run", "red", "UAS-PKG-019"),
-                                             ("mytool2", NPX + " skills add x", "red", OTHER)):
+            # a local folder has no author, so nobody is established (R40): its own tool is orange too, by its own rule
+            for folder, body, want, rule in (("mytool", NPX + " mytool run", "orange", "UAS-PKG-019"),
+                                             ("mytool2", NPX + " skills add x", "orange", OTHER)):
                 src = make_tree(Path(tmp) / "src" / folder, {"SKILL.md": skill("Run `%s`." % body, "x-" + folder)})
                 _, f = run_cli("fetch", str(src), env=env)
                 _, out = run_cli("scan", f["quarantine_id"], env=env)

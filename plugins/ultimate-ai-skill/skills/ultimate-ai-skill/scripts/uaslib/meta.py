@@ -44,7 +44,8 @@ from .explain import explanation, inventory_runs, message, plain_evidence, where
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
 from .verdict import (ESTABLISHED_DAYS, ESTABLISHED_STARS, NEW_DAYS, NEW_STARS, apply_author, author_record,
-                      corroborating_findings, is_aggregator, is_rating, rating_services, red_findings)
+                      corroborating_findings, is_aggregator, is_rating, orange_findings, rating_services,
+                      red_findings)
 
 OFFICIAL_MARKETPLACE = "claude-plugins-official"
 INDEX_URL = RAW + "/anthropics/claude-plugins-official/HEAD/.claude-plugin/marketplace.json"
@@ -423,6 +424,23 @@ def _file_kind(rel: str, mode=None) -> str:
     return "media" if ext in INERT_MEDIA_EXT else "other"
 
 
+# 0.4.0: what marks a repository that is neither a skill nor a plugin as an MCP server: one of these files at its
+# root, or the word "mcp" in its name or folder name together with code (a list about servers has no code)
+MCP_SERVER_FILES = ("server.json", "smithery.yaml", "smithery.yml") + _MCP_NAMES[:2]
+_WORDS = re.compile(r"[^a-z0-9]+")
+
+
+def mcp_server(kind: str, formats, rels, repo: str, sub: str, code: int) -> bool:
+    """Whether the quick check takes the candidate for an MCP server: a program that gives the agent new tools,
+    which this plugin checks but does not install yet. ``rels``: its file paths, relative to the candidate."""
+    if kind != "unknown" or formats:
+        return False
+    if any(rel.lower() in MCP_SERVER_FILES for rel in rels):
+        return True
+    named = {w for part in (repo.rpartition("/")[2], sub.rpartition("/")[2]) for w in _WORDS.split(part.lower())}
+    return "mcp" in named and code > 0
+
+
 def inventory(files, kind: str = "unknown") -> dict:
     """What the file list says: ``files`` is [(path relative to the candidate, TreeEntry)]."""
     rels = {rel for rel, _ in files}
@@ -761,6 +779,11 @@ def _mark(findings, inv, age, alternative) -> tuple[str, str]:
         if backing and not (top.rating or {}).get("malicious"):  # one service plus a finding of ours: name both
             notes.insert(0, "backed by our own finding: " + message(backing[0]) + where(backing[0]))
         return "red", _one_line("; ".join([message(top) + (where(top) or plain_evidence(top))] + notes))
+    risky = orange_findings(findings)  # 0.4.0: risky powers without signs of malicious code
+    if risky:
+        top = max(risky, key=lambda f: _RANK.get(f.severity, 3))
+        return "orange", _one_line("; ".join([message(top) + (where(top) or plain_evidence(top)), PRELIMINARY]
+                                             + notes))
     parts = []
     if inv is not None:
         if inv["files"] == 0:
@@ -938,6 +961,8 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         # R48: what it says about itself (data for the list, never a reason for the mark)
         out["about"] = about.about(gh, ref.owner, ref.repo, sha, entries, sub, copied, kind)
         out["inventory"].update(autorun=autorun, components_read=complete)
+        if mcp_server(kind, formats, [rel for rel, _e in files], ref.repo, sub, out["inventory"]["code"]):
+            out["mcp_server"] = True  # 0.4.0: listed apart by a search; said only when it is one
         findings += _file_findings(entries, sub, files, kind) + found
     if third_party_http is not None:
         from .search.providers_extra import skill_names_from_paths

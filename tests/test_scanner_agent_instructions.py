@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, make_tree
+from tests.helpers import SCRIPTS, make_tree, SEVERE
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import scan, scan_text  # noqa: E402
@@ -192,7 +192,7 @@ class TestAllowedTools(Base):
                 r = self.tools("Bash(%s:*)" % prog if " " not in prog else "Bash(%s)" % prog)
                 got = {f.rule: f.severity.value for f in r.findings}
                 self.assertEqual(got.get("UAS-PERM-006"), "high", got)
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
 
     def test_ordinary_programs_stay_medium(self):
         for prog in ("git status", "ls", "mkdir"):

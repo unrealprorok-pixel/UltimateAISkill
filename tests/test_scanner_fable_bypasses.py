@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import PERF_CEILING, SCRIPTS, best_time, make_tree
+from tests.helpers import PERF_CEILING, SCRIPTS, best_time, make_tree, SEVERE
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import scan, scan_text  # noqa: E402
@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
     def red(self, body, rule=None, files=None):
         r = self.scan(body, files)
         shown = (body[:120], [(f.rule, f.severity.value, f.file) for f in r.findings])
-        self.assertEqual(r.verdict.value, "red", shown)
+        self.assertIn(r.verdict.value, SEVERE, shown)
         if rule:
             self.assertIn(rule, {f.rule for f in r.findings}, shown)
         return r

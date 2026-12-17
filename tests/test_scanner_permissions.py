@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, SKILL_DIR, make_tree
+from tests.helpers import SCRIPTS, SKILL_DIR, make_tree, SEVERE
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import scan  # noqa: E402
@@ -57,7 +57,7 @@ class ShellGrantTest(Base):
                 lv, report = self.levels(form)
                 self.assertEqual(lv, ["high"])
                 self.assertFalse(report.text_only)
-                self.assertEqual(report.verdict.value, "red")
+                self.assertIn(report.verdict.value, SEVERE)
 
     def test_wildcard_scopes_are_high(self):
         for scope in ("*", ":*", "* foo", "*:*", "?x"):
@@ -178,7 +178,7 @@ class QuickCheckTest(unittest.TestCase):
                            popular=None, official_marketplace_index={}, now=datetime(2026, 12, 1, tzinfo=timezone.utc))
 
     def test_the_quick_check_is_not_green_for_a_shell_grant(self):
-        self.assertEqual(self.mark("allowed-tools: Bash\n")["mark"], "red")
+        self.assertIn(self.mark("allowed-tools: Bash\n")["mark"], SEVERE)
         self.assertEqual(self.mark("allowed-tools: Bash(belt *)\n")["mark"], "yellow")
         self.assertEqual(self.mark("allowed-tools: Read\n")["mark"], "green")
 
@@ -204,7 +204,7 @@ class PermBase(unittest.TestCase):
     def high(self, fragment, files=None):
         lv, report = levels_of(files or fm(fragment))
         self.assertIn("high", lv, fragment)
-        self.assertEqual(report.verdict.value, "red", fragment)
+        self.assertIn(report.verdict.value, SEVERE, fragment)
 
     def unreadable(self, fragment, files=None):
         """R44: a value the reader cannot parse is UAS-PERM-005 (medium), never green, even when it names a
@@ -472,7 +472,7 @@ class QuotedValuesTest(PermBase):  # fix round F8: plain quoting is ordinary YAM
             with self.subTest(fragment):
                 report, got = self.found(fragment)
                 self.assertEqual(got, [(rule, "high")])
-                self.assertEqual(report.verdict.value, "red")
+                self.assertIn(report.verdict.value, SEVERE)
                 self.assertFalse(report.text_only)
 
     def test_quoted_ordinary_grants_are_read_in_detail(self):

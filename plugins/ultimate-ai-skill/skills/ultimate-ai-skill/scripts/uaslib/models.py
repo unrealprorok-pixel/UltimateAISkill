@@ -16,6 +16,7 @@ class Verdict(str, Enum):
     OFFICIAL = "official"
     GREEN = "green"
     YELLOW = "yellow"
+    ORANGE = "orange"  # 0.4.0: risky powers, no signs of malicious code (verdict.ORANGE_RULES)
     RED = "red"
 
 

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, make_tree
+from tests.helpers import SCRIPTS, make_tree, SEVERE
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import explain, scanner  # noqa: E402
@@ -407,7 +407,7 @@ class NoCapForDocumentsForPeople(Base):
             with self.subTest(name=name):
                 r = self.scan({"SKILL.md": self.PLAIN, name: self.BODY})
                 self.assertEqual(self.rules(r, name), {"UAS-PKG-011": "high"})
-                self.assertEqual(r.verdict.value, "red")
+                self.assertIn(r.verdict.value, SEVERE)
 
     def test_the_payload_is_red_in_every_document(self):
         for name in ("LICENSE", "LICENCE.txt", "COPYING", "CONTRIBUTING.md", "CHANGELOG.txt", "Security.MD",

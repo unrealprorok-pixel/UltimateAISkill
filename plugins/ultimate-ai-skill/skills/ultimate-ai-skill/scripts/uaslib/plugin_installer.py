@@ -33,7 +33,7 @@ from .install_checks import (accepted, check_ours, check_source, checked_quarant
 from .installer import IncompleteUndo, InstallError, PartialUninstall, _now, _rollback, _Step, _swap_in
 from .procrun import batch_safe, is_batch
 from .ledger import (LOCAL_MARKETPLACE, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove,
-                     official_marketplace_of, plugins_dir, valid_name)
+                     official_marketplace_of, plugins_dir, stored, valid_name)
 from .paths import user_home
 from .safefs import is_link, plain_tree, remove_tree, rename, resolved, same_path, sibling
 from .scanner.manifests import plugin_formats
@@ -794,7 +794,7 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
     kept = [t for t in (old.targets if old else []) if _key(t) not in keys]  # the same version (checked)
     recorded_status = {_key(t): t["status"] for t in (old.targets if old else [])}
     before = _listed(ledger)
-    recorded, recorded_reason = to_record(verdict, reason, old) if kept else (verdict, reason)
+    recorded, recorded_reason = stored(*(to_record(verdict, reason, old) if kept else (verdict, reason)))
     now = _now()
 
     def entry(statuses: dict) -> LedgerEntry:
@@ -803,7 +803,7 @@ def install_plugin(qid: str, targets: list, *, runner, override_red: "str | None
                 "status": statuses.get(r.key, "manual_pending"), "installed_at": now} for r in routes]
         return LedgerEntry(name=name, kind="plugin", source=meta.source, repo=meta.repo.full if meta.repo else None,
                            sha=meta.sha, subpath=meta.subpath, tree_hash=thash, patches=list(meta.patches),
-                           verdict=recorded.value, override_red=recorded_reason, installed_at=now,
+                           verdict=recorded, override_red=recorded_reason, installed_at=now,
                            targets=kept + new)
 
     steps = [step] if step is not None else []

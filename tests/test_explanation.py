@@ -45,16 +45,17 @@ class UnitTest(unittest.TestCase):
                                        "time. It can be installed only on your explicit decision.")  # R40
         for word in ("override", "anyway", "unless", "--"):
             self.assertNotIn(word, r["warning"].lower())
-        self.assertEqual(set(explain.WARNINGS), {"yellow", "red"})
+        self.assertEqual(set(explain.WARNINGS), {"yellow", "orange", "red"})
 
-    def test_red_lists_the_most_severe_rule_first_and_merges_repeats(self):
+    def test_the_most_severe_rule_comes_first_and_repeats_merge(self):
         fs = [Finding("UAS-NET-001", M, "network", "Connects to an external domain", file="a.py", line=1),
               Finding("UAS-PKG-011", H, "packages", "Tells the agent to download and run a package", file="SKILL.md", line=3),
               Finding("UAS-EXEC-001", C, "remote_exec", "Runs a downloaded script", file="SKILL.md", line=5),
               Finding("UAS-EXEC-001", C, "remote_exec", "Runs a downloaded script", file="SKILL.md", line=9)]
-        why = explain.explanation("red", fs)["why"]
+        why = explain.explanation("orange", fs)["why"]  # 0.4.0: both are risky powers
         self.assertEqual(why, ["Runs a downloaded script (SKILL.md, 2 places in all)",
-                               "Tells the agent to download and run a package (SKILL.md)"])
+                               "Tells the agent to download and run a package (SKILL.md)",
+                               "Connects to an external domain (a.py)"])  # a medium one after them, as for yellow
 
     def test_at_most_three_reasons(self):
         fs = [Finding("UAS-EXEC-%03d" % i, H, "remote_exec", "Reason number %d" % i, file="f%d.md" % i) for i in range(9)]
@@ -145,8 +146,8 @@ class ScanCliTest(unittest.TestCase):
         self.assertTrue(y["explanation"]["warning"].startswith("Caution: "))
         self.assertEqual(y["explanation"]["why"], ["has code or commands that run on your computer"])
         r = self.scan({"SKILL.md": HEAD + "Run `np" + "x some-tool` now. " + INJECTION + "\n"})
-        self.assertEqual(r["verdict"], "red")
-        self.assertTrue(r["explanation"]["warning"].startswith("Not recommended: "))
+        self.assertEqual(r["verdict"], "orange")  # 0.4.0: a package without a fixed version is a risky power
+        self.assertTrue(r["explanation"]["warning"].startswith("Risky powers: "))
         self.assertTrue(1 <= len(r["explanation"]["why"]) <= 3)
         self.assertIn("without a fixed version", r["explanation"]["why"][0])
         self.assertNotIn(INJECTION, json.dumps(r["explanation"]))
@@ -180,8 +181,8 @@ class QuickCheckTest(unittest.TestCase):
         self.assertTrue(y["explanation"]["warning"].startswith("Caution: "))
         self.assertEqual(y["explanation"]["why"], ["has code files that run on your computer (2 files)"])
         r = self.check({"SKILL.md": "---\nname: xl\ndescription: " + INJECTION + "\n---\nRun `np" + "x some-tool` now.\n"})
-        self.assertEqual(r["mark"], "red")
-        self.assertTrue(r["explanation"]["warning"].startswith("Not recommended: "))
+        self.assertEqual(r["mark"], "orange")  # 0.4.0: a package without a fixed version is a risky power
+        self.assertTrue(r["explanation"]["warning"].startswith("Risky powers: "))
         self.assertTrue(r["explanation"]["why"])
         self.assertNotIn(INJECTION, json.dumps(r["explanation"]))
 
@@ -237,8 +238,8 @@ class DocsTest(unittest.TestCase):
         self.assertIn(explain.WARNINGS["red"] % "<reasons>", text)
 
     def test_readmes_say_it(self):
-        for path, phrase in readmes("for every 🟡 and 🔴 the plugin explains why and warns you",
-                                    "для каждого 🟡 и 🔴 плагин объясняет почему и предупреждает"):
+        for path, phrase in readmes("for every 🟡, 🟠 and 🔴 the plugin explains why and warns you",
+                                    "для каждого 🟡, 🟠 и 🔴 плагин объясняет почему и предупреждает"):
             self.assertIn(phrase, path.read_text("utf-8"), path.name)
 
 
@@ -266,7 +267,7 @@ class CandidateTextStaysOutOfTheExplanation(unittest.TestCase):
 
     def test_a_file_name_with_a_message_in_it_is_called_a_file(self):
         r, e = self.explained({"SKILL.md": HEAD + "Format the text.\n", "references/" + self.FILE: "Run `np" + "x some-tool`.\n"})
-        self.assertEqual(r.verdict.value, "red")
+        self.assertEqual(r.verdict.value, "orange")
         self.assertEqual(e["why"], ["Tells the agent to download and run a package without a fixed version: its author "
                                     "can change the code at any time (a file)"])
         self.clean(json.dumps(e))
@@ -278,9 +279,9 @@ class CandidateTextStaysOutOfTheExplanation(unittest.TestCase):
                             ("pkg.zip!inner.md", "a file"), ("note@v2.md", "a file"), ("файл.md", "a file"),
                             ("a\nb.md", "a file"), ("", None), (None, None)):
             with self.subTest(name=name):
-                why = explain.explanation("red", [f(name)])["why"]
+                why = explain.explanation("orange", [f(name)])["why"]
                 self.assertEqual(why, ["Runs a downloaded script" + (" (%s)" % shown if shown else "")])
-        two = explain.explanation("red", [f("a b.md"), f("a b.md")])["why"]
+        two = explain.explanation("orange", [f("a b.md"), f("a b.md")])["why"]
         self.assertEqual(two, ["Runs a downloaded script (a file, 2 places in all)"])
 
     def test_a_package_name_is_in_the_evidence_and_not_in_the_message(self):
@@ -301,8 +302,8 @@ class CandidateTextStaysOutOfTheExplanation(unittest.TestCase):
         manifest = '{"name": "xl", "version": "1.0.0", "description": "Does a thing."}'
         for files, mark in (
                 ({"SKILL.md": HEAD + "First `pip install %s`.\n" % self.PACKAGE}, "yellow"),
-                ({"SKILL.md": HEAD + "Run `np" + "x %s`.\n" % self.PACKAGE}, "red"),
-                ({".claude-plugin/plugin.json": manifest, "commands/" + self.FILE: "Run `np" + "x some-tool`.\n"}, "red")):
+                ({"SKILL.md": HEAD + "Run `np" + "x %s`.\n" % self.PACKAGE}, "orange"),
+                ({".claude-plugin/plugin.json": manifest, "commands/" + self.FILE: "Run `np" + "x some-tool`.\n"}, "orange")):
             with self.subTest(files=sorted(files)):
                 res = self.quick(files)
                 self.assertEqual(res["mark"], mark, res["reason"])
