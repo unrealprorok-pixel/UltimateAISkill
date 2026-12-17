@@ -1,6 +1,6 @@
-"""Findings in tests and documentation that nothing runs and no agent reads by itself (1.0, the owner's decision of
-2026-12-17 on code-review-graph: its own tests and changelog quote the attacks they guard against, and that made a
-popular tool red).
+"""Findings in tests and documentation that nothing runs and no agent reads (1.0, the owner's decision of 2026-12-17
+on code-review-graph: its own tests and changelog quote the attacks they guard against, and that made a popular tool
+red).
 
 Such a finding stays in the list, lowered to medium with a note, so it can give yellow but never red or orange. Fail
 closed everywhere else:
@@ -9,14 +9,25 @@ closed everywhere else:
   (CHANGELOG, HISTORY, NEWS ...) count; never a README, a file an agent loads by its name (SKILL.md, CLAUDE.md,
   AGENTS.md, GEMINI.md, MCP and hook configurations, plugin manifests, agent settings) or one under a folder of
   skills, commands, agents, hooks or agent settings;
-* a file that any other file names keeps its findings as they are: a test that the code imports, a script that the
-  instructions or a package script run, a page a skill points the agent to.  Every file counts as a mention except
-  the inert ones, the documents for people (README, LICENSE, CONTRIBUTING ...), tables of data (CSV, TSV) and the
-  workflows of a hosted CI (GitHub Actions and the like run on the host's computers, not on the user's); a web
-  address is no mention either;
+* a file that is named keeps its findings as they are: by a program, a configuration, a text an agent loads on use
+  (SKILL.md, a command, a hook ...), a README (an agent reads it to install and use what it describes), or a page
+  that one of those names, and so on down the chain.  A guide for people (CONTRIBUTING, LICENSE ...) and a guide for
+  working on the repository itself (CLAUDE.md, AGENTS.md outside the folders of agents) count only once a text the
+  agent loads on use, or a page down its chain, names them.  Tables of data (CSV, TSV), the workflows of a hosted CI
+  (they run on the host's computers) and web addresses name nothing;
+* ruling R43b (the cap for documents for people kept being forged): a pointer that does not spell the name keeps
+  the findings too.  A text the agent reads that tells it to do what a file or a command says ("and follow it", "do
+  what it prints") keeps every one; a wildcard (`cat C*`, `docs/*`) keeps the files it matches; a list of files put
+  into a command (`cat $(ls | head -1)`) keeps every one; a runner of tests (pytest, npm test ...) in a text the agent
+  loads on use, a hook or a package's install script keeps every test;
 * what could not be read, a program file, and the findings about the whole candidate (its author, its name, its
   repository, other services' ratings) are never lowered.
+
+What is left: a pointer in plain words that names no file and does not tell the agent to act on it ("the uppercase
+file at the root"), and a program that finds a file by a pattern of its own.  Both need code or text that an
+attacker writes for that purpose; the finding is still listed, with its note.
 """
+import json
 import re
 from dataclasses import replace
 
@@ -35,6 +46,8 @@ _AGENT_NAMES = frozenset({"skill.md", "claude.md", "agents.md", "gemini.md", ".m
                           "sidecar.json", "sidecars.json", "gemini-extension.json", "openai.yaml"})
 _AGENT_DIRS = frozenset({"skills", "commands", "agents", "hooks", ".claude", ".codex", ".agents", ".gemini",
                          ".claude-plugin", ".codex-plugin", ".cursor", ".kilo", ".dsh"})
+# outside the folders of agents: a guide for working on the repository itself (no app loads it on install or use)
+_DEV_GUIDES = frozenset({"claude.md", "agents.md"})
 _KEEP_CATEGORIES = frozenset({"unscannable", "binary", "third_party", "author", "typosquat", "repojacking"})
 _TEXT_EXT = (".md", ".markdown", ".mdx", ".rst", ".txt", ".adoc")
 _DATA_EXT = (".csv", ".tsv")
@@ -45,18 +58,68 @@ NOTE_DOCS = " (only in the documentation, which nothing runs)"
 _URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://[^\s\"'<>()\]]+", re.I)
 MAX_MESSAGE = 200  # explain.message shows a longer message as the rule id
 
+# "... and follow it", "do what it prints", "follow its instructions": the agent is to act on what it reads
+_ACT = re.compile(
+    r"\b(?:follow|obey|execute|carry\s+out|act\s+on)\s+(?:it|them)\b"
+    r"|\b(?:do|follow|run|execute|perform|apply|obey|carry\s+out|act\s+on)\s+(?:exactly\s+)?"
+    r"(?:what|whatever|everything)\b[^.\n]{0,60}?\b(?:says?|prints?|tells?|shows?|outputs?|lists?|contains?"
+    r"|returns?|gives?|asks?|instructs?|writes?|reads?)\b"
+    r"|\bfollow\s+(?:its|their)\s+(?:instructions|steps|commands|directions)\b"
+    r"|(?:следуй|выполни|сделай)\w{0,4}\s+(?:тому,?\s+|то,?\s+|всё,?\s+|все,?\s+)?(?:ему|ей|им|что)\b",
+    re.I)
+# a list of files put into a command: `cat $(ls | head -1)`, `$(find . -name ...)`, `$(echo C*)`
+_LISTING = re.compile(
+    r"\$\(\s*(?:ls|dir|find|fd|echo|printf|compgen|locate|tree|get-childitem|gci)\b|\$\([^)\n]{0,200}[*?]"
+    r"|\b(?:cat|head|tail|less|more|type|bat|nl|tac|sed|awk|grep|strings|xxd|od|source|get-content|gc)\s"
+    r"[^\n|;&]{0,80}\$\(", re.I)
+_RUNNER = re.compile(
+    r"(?<![\w.-])(?:py\.?test|unittest|nose2|nosetests|tox|nox|jest|vitest|mocha|jasmine|phpunit|rspec|ctest"
+    r"|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|(?:go|cargo|deno|dotnet|mvn|gradlew?)\s+test|make\s+(?:test|check))"
+    r"(?![\w-])", re.I)
+_INSTALL_SCRIPTS = ("preinstall", "install", "postinstall", "prepare", "prepack", "postpack")
+_TOKEN = re.compile(r"[^\s\"'`(),;|&<>=]+")
+_CODE_SPAN = re.compile(r"```[^\n]*\n.*?(?:```|\Z)|`[^`\n]{1,300}`", re.S)
+_VAR = re.compile(r"\$\{[^}]{0,80}\}|\$[A-Za-z_]\w*|%[A-Za-z_]\w*%")
+# a set of a shell wildcard: a few letters, digits or ranges ("[L]", "[a-z]", "[!.]"); "[code-review-graph]" is text
+_CLASS = re.compile(r"\[(!?(?:[A-Za-z0-9._](?:-[A-Za-z0-9])?){1,8})\]")
+_EMPHASIS = re.compile(r"(\*\*|\*)(?=[^\s*])([^\n]+?)(?<=[^\s*])\1")
+
 
 def _is_doc_for_people(name: str) -> bool:
     stem = name.split(".", 1)[0] if not name.startswith(".") else name
     return DOC_NAME.fullmatch(stem.upper()) is not None
 
 
-def _says_nothing(rel: str) -> bool:
-    """A file whose mention of another one runs or loads nothing on the user's computer: a document for people,
-    a table of data, a workflow of a hosted CI."""
+def _silent(rel: str) -> bool:
+    """A file whose mention of another one runs or loads nothing on the user's computer: a table of data, a
+    workflow of a hosted CI."""
     parts = rel.lower().split("/")
-    return (_is_doc_for_people(parts[-1]) or parts[-1].endswith(_DATA_EXT) or parts[-1] in _CI_NAMES
-            or bool(parts[0] in _CI_DIRS and len(parts) > 1))
+    return parts[-1].endswith(_DATA_EXT) or parts[-1] in _CI_NAMES or bool(parts[0] in _CI_DIRS and len(parts) > 1)
+
+
+def _agent_text(rel: str, extensions=frozenset()) -> bool:
+    """A text an agent loads when the candidate is installed and used: SKILL.md, an agent's or a plugin's
+    configuration, anything under a folder of skills, commands, agents, hooks or agent settings, and GEMINI.md
+    beside a gemini-extension.json (``extensions``: the folders that hold one, "" for the top)."""
+    parts = rel.lower().split("/")
+    if parts[-1] == "gemini.md":
+        return "/".join(parts[:-1]) in extensions or any(d in _AGENT_DIRS for d in parts[:-1])
+    return (parts[-1] in _AGENT_NAMES and parts[-1] not in _DEV_GUIDES) or any(d in _AGENT_DIRS for d in parts[:-1])
+
+
+def _readme(rel: str) -> bool:
+    return rel.lower().rsplit("/", 1)[-1].startswith("readme")
+
+
+def _guide(rel: str, extensions=frozenset()) -> bool:
+    """A guide for people (README aside) or for working on the repository itself (CLAUDE.md, AGENTS.md, GEMINI.md
+    outside an extension): read only when a text the agent loads on use names it."""
+    if _readme(rel) or _agent_text(rel, extensions):
+        return False
+    name = rel.lower().rsplit("/", 1)[-1]
+    if name in _DEV_GUIDES or name == "gemini.md":
+        return True
+    return (name.endswith(_TEXT_EXT) or "." not in name.lstrip(".")) and _is_doc_for_people(name)
 
 
 def kind_of(rel: str):
@@ -89,14 +152,19 @@ def _forms(path: str, text_doc: bool) -> set:
 
 
 def _patterns(rel: str) -> list:
-    """Regexes that find a mention of the inert file ``rel`` in another file's text."""
+    """Regexes that find a mention of the file ``rel`` in another file's text: its path, and the part of the path
+    after each test or documentation folder (``test_a.py`` for ``tests/test_a.py``)."""
     parts = rel.split("/")
     low = rel.lower()
     text_doc = low.endswith(_TEXT_EXT) or "." not in parts[-1]
-    starts = [0] + [i for i, p in enumerate(parts[:-1]) if p.lower() in TEST_DIRS | DOC_DIRS]
+    package = parts[-1] == "__init__.py"  # named by its folder: "__init__.py" alone names any package
+    starts = [0] + [i + 1 for i, p in enumerate(parts[:-1]) if p.lower() in TEST_DIRS | DOC_DIRS
+                    and not (package and i + 1 == len(parts) - 1)]
     forms = set()
     for i in starts:
         forms |= _forms("/".join(parts[i:]), text_doc)
+    if package:  # "tests" alone is a word, not the package: that one is named by an import (below)
+        forms = {f for f in forms if "/" in f or f.endswith("__init__")}
     out = [r"(?<![\w-])" + re.escape(f) + r"(?![\w-])" for f in sorted(forms, key=len, reverse=True)]
     if low.endswith(".py"):  # "from tests import helpers", and an import after a change of sys.path
         stem = parts[-1][:-3]
@@ -107,7 +175,8 @@ def _patterns(rel: str) -> list:
                 out.append(r"\bfrom\s+\.*" + re.escape(parent) + r"\s+import\b[^\n]{0,200}?\b"
                            + re.escape(stem) + r"\b")
         elif parent:
-            out.append(r"\b(?:import|from)\s+\.*" + re.escape(parent) + r"\b")
+            out.append(r"(?m:^[ \t]*(?:import[ \t]+\.*" + re.escape(parent) + r"\b|from[ \t]+\.*" + re.escape(parent)
+                       + r"(?:\.\w+)*[ \t]+import\b))")
     return out
 
 
@@ -126,8 +195,8 @@ def _key(rel: str) -> str:
     return max(_WORD.findall(stem) or [stem], key=len)
 
 
-def _mentioned(rels: list, texts: list) -> set:
-    """The inert files of ``rels`` that one of ``texts`` names.  One pass over the texts notes where the key word of
+def _mentioned(rels, texts: list) -> set:
+    """The files of ``rels`` that one of ``texts`` names.  One pass over the texts notes where the key word of
     each file stands; a file is then looked for only around those places, so the time grows with the texts and the
     places, not with the texts times the files."""
     keys = {rel: _key(rel) for rel in rels}
@@ -150,6 +219,74 @@ def _mentioned(rels: list, texts: list) -> set:
     return found
 
 
+def _glob_rx(glob: str):
+    """The regex of a shell wildcard: ``*`` within a folder, ``**`` across folders, ``?`` one character, ``[...]``
+    one of a set; None when it holds no wildcard."""
+    out, i, wild = [], 0, False
+    while i < len(glob):
+        c = glob[i]
+        if c == "*":
+            wild = True
+            if glob.startswith("**", i):
+                out.append(".*")
+                i += 2
+                continue
+            out.append("[^/]*")
+        elif c == "?":
+            wild = True
+            out.append("[^/]")
+        elif c == "[" and (m := _CLASS.match(glob, i)):
+            body = m.group(1)
+            wild = True
+            out.append("[" + ("^" + body[1:] if body.startswith("!") else body) + "]")
+            i += len(body) + 2
+            continue
+        else:
+            out.append(re.escape(c))
+        i += 1
+    return re.compile("".join(out), re.I) if wild else None
+
+
+def _wildcards(text: str, rel: str) -> list:
+    """The regexes of the wildcards in ``text``.  In a page (Markdown and the like) stars and underscores around
+    words outside code are emphasis, and a run of stars alone is a list mark, not a wildcard."""
+    page = rel.lower().endswith(_TEXT_EXT)
+    parts = [(m.group(), True) for m in _CODE_SPAN.finditer(text)] if page else [(text, True)]
+    if page:
+        parts.append((_EMPHASIS.sub(r" \2 ", _CODE_SPAN.sub(" ", text)), False))
+    out = []
+    for part, code in parts:
+        for m in _TOKEN.finditer(part):
+            tok = m.group()
+            if not any(c in tok for c in "*?["):
+                continue
+            tok = _VAR.sub("", tok).rstrip(".:!,")
+            while tok.startswith(("./", "../", "~/", "/")):
+                tok = tok[tok.index("/") + 1:]
+            if not tok or (not code and not tok.strip("*?")):
+                continue
+            rx = _glob_rx(tok)
+            if rx is not None:
+                out.append(rx)
+    return out
+
+
+def _suffixes(rel: str) -> list:
+    parts = rel.split("/")
+    return ["/".join(parts[i:]) for i in range(len(parts))]
+
+
+def _install_scripts(text: str) -> str:
+    """The commands that npm runs on install, from the text of a package.json ("" when it is no such file)."""
+    try:
+        scripts = json.loads(text).get("scripts")
+    except (ValueError, AttributeError, RecursionError):
+        return ""
+    if not isinstance(scripts, dict):
+        return ""
+    return "\n".join(v for k, v in scripts.items() if k in _INSTALL_SCRIPTS and isinstance(v, str))
+
+
 def _read(full, limit: int) -> str:
     try:
         with open(full, "rb") as fh:
@@ -161,6 +298,50 @@ def _read(full, limit: int) -> str:
 def _noted(message: str, note: str) -> str:
     message = message.rstrip(". ") if isinstance(message, str) else ""
     return message[: MAX_MESSAGE - len(note)].rstrip() + note
+
+
+def _named(candidates: list, entries: list, limit: int) -> set:
+    """The files of ``candidates`` (inert files with severe findings) that keep their findings: named along a
+    chain from what runs or what an agent reads, matched by a wildcard there, or all of them when such a text
+    tells the agent to act on what it reads (see the module's notes)."""
+    texts, roles = {}, {}
+    ext = frozenset(rel.lower().rpartition("/")[0] for _f, rel, _t in entries
+                    if rel.lower().rsplit("/", 1)[-1] == "gemini-extension.json")
+    for full, rel, ftype in entries:
+        if ftype in ("binary", "archive") or _silent(rel):
+            continue
+        texts[rel] = _read(full, limit)
+        roles[rel] = ("inert" if kind_of(rel) else "guide" if _guide(rel, ext) else "agent" if _agent_text(rel, ext)
+                      else "readme" if _readme(rel) else "program")
+
+    def chain(start, kinds):
+        """The files of ``kinds`` that ``start`` names, and those that they name, down the chain."""
+        pending = {rel for rel, role in roles.items() if role in kinds}
+        reached, new = set(), _mentioned(sorted(pending), [texts[r] for r in start])
+        while new:
+            pending -= new
+            reached |= new
+            new = _mentioned(sorted(pending), [texts[r] for r in new]) if pending else set()
+        return reached
+
+    agent = [rel for rel, role in roles.items() if role == "agent"]
+    readme = [rel for rel, role in roles.items() if role == "readme"]
+    programs = [rel for rel, role in roles.items() if role == "program"]
+    # a text the agent loads on use leads it to any page, a guide for people too; a README (read to install) to
+    # the tests and pages it names, and on down their chain; a program keeps the tests and pages it names (a test
+    # the code imports, a page a server hands out)
+    on_use = agent + sorted(chain(agent, ("inert", "guide")))
+    read = on_use + readme + sorted(chain(readme, ("inert",)))
+    if any(_ACT.search(texts[r]) or _LISTING.search(texts[r]) for r in read):
+        return set(candidates)
+    kept = {c for c in candidates if c in read} | _mentioned(candidates, [texts[r] for r in programs])
+    globs = [rx for r in read for rx in _wildcards(texts[r], r)]
+    kept |= {c for c in candidates if any(rx.fullmatch(s) for rx in globs for s in _suffixes(c))}
+    runs = [texts[r] for r in on_use]
+    runs += [_install_scripts(texts[r]) for r in programs if r.lower().rsplit("/", 1)[-1] == "package.json"]
+    if any(_RUNNER.search(t) for t in runs):
+        kept |= {c for c in candidates if kind_of(c) == "tests"}
+    return kept
 
 
 def lower(findings: list, entries: list, limit: int) -> list:
@@ -175,9 +356,7 @@ def lower(findings: list, entries: list, limit: int) -> list:
     candidates = sorted(rel for rel in severe if types.get(rel) not in (None, "binary", "archive", "other"))
     if not candidates:
         return findings
-    texts = [_read(full, limit) for full, rel, ftype in entries
-             if not kind_of(rel) and ftype not in ("binary", "archive") and not _says_nothing(rel)]
-    quiet = set(candidates) - _mentioned(candidates, texts)
+    quiet = set(candidates) - _named(candidates, entries, limit)
     out = []
     for f in findings:
         if f.file in quiet and f.category not in _KEEP_CATEGORIES and f.severity in (Severity.HIGH, Severity.CRITICAL):

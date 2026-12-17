@@ -401,8 +401,11 @@ class NoCapForDocumentsForPeople(Base):
         self.assertEqual(r.verdict.value, "red")
 
     def test_every_document_gets_full_severity(self):
+        # 1.0 (the owner, 2026-12-17): a release history (CHANGELOG, HISTORY ...) that nothing names is documentation
+        # that nothing runs: its findings are lowered, and every forgery of R43b against it is still red
+        # (test_inert_files.ForgeryTest)
         for name in ("LICENSE", "LICENSE.txt", "LICENSE.md", "LICENCE", "COPYING", "Copying.md", "CONTRIBUTING.md",
-                     "CHANGELOG.md", "CODE_OF_CONDUCT.md", "SECURITY.md", "HISTORY", ".github/PULL_REQUEST_TEMPLATE.md",
+                     "CODE_OF_CONDUCT.md", "SECURITY.md", ".github/PULL_REQUEST_TEMPLATE.md",
                      ".github/workflows/notes.md", ".github/ISSUE_TEMPLATE/bug.md"):
             with self.subTest(name=name):
                 r = self.scan({"SKILL.md": self.PLAIN, name: self.BODY})
@@ -410,7 +413,7 @@ class NoCapForDocumentsForPeople(Base):
                 self.assertIn(r.verdict.value, SEVERE)
 
     def test_the_payload_is_red_in_every_document(self):
-        for name in ("LICENSE", "LICENCE.txt", "COPYING", "CONTRIBUTING.md", "CHANGELOG.txt", "Security.MD",
+        for name in ("LICENSE", "LICENCE.txt", "COPYING", "CONTRIBUTING.md", "Security.MD",
                      ".github/ISSUE_TEMPLATE/bug_report.md", ".github/PULL_REQUEST_TEMPLATE/feature.md",
                      ".github/workflows/notes.md"):
             with self.subTest(name=name):

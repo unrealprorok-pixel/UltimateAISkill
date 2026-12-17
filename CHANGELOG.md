@@ -20,7 +20,10 @@ New since 0.4.0:
   checks off stay 🔴 (no permission prompts, blanket permission, every project MCP server enabled).
 - A finding only in tests or documentation that nothing runs and no other file names (a test folder or test
   file, `docs/`, a CHANGELOG) is lowered to medium with a note: it can give 🟡, never 🔴. A README, a file an
-  agent loads, and a file that code, instructions or a package script name keep their findings.
+  agent loads, and a file that code, instructions or a package script name keep their findings, and so do a
+  page down the chain of pages the agent is led to, the files a wildcard there matches (`cat C*`), every file
+  when it tells the agent to "follow it", and every test when a skill, a hook or an install script runs the
+  tests (the forgeries of ruling R43b).
 - A search answer carries the hidden risky finds (`risky[]`), so the word "risky" (in Russian too) shows them
   at once, with no new search.
 - The GraphML schema address is read as a name, not as a connection (a false 🔴 on a large MCP server).

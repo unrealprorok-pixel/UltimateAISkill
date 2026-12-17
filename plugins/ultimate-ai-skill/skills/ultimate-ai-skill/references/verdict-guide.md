@@ -298,7 +298,10 @@ A finding only in tests or documentation that nothing runs (a test folder or tes
 CHANGELOG or HISTORY) and that no other file names is lowered to medium, with the note "(only in tests,
 which nothing runs on install or use)" or "(only in the documentation, which nothing runs)": it can give
 🟡, never 🔴. A README, a file an agent loads (SKILL.md, CLAUDE.md, AGENTS.md, MCP and hook files) and a
-file that code, instructions or a package script name keep their findings as they are.
+file that code, instructions or a package script name keep their findings as they are, and so does a page
+named by a page the agent is led to. A pointer that does not spell the name keeps them too: "and follow
+it" or "do what it prints" in what the agent reads keeps every one, a wildcard (`cat C*`, `docs/*`) the
+files it matches, a runner of tests (pytest, npm test) in a skill, a hook or an install script every test.
 
 - RU:
   ```
