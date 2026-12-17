@@ -32,7 +32,8 @@ HOW_TO_SHOW = (
     "explanation.plain.short (why) and explanation.plain.warning, each word for word in the user's language (ru, else "
     "en). Never one without a mark: where there is none, run meta first. A tool they have already goes in one line "
     "after the list, never instead of it. Then mcp_servers, if any (one whose meta says mcp_server joins them), the "
-    "same way under the heading MCP servers, and mcp_note word for word; never offer to install one. On \"risky\", "
+    "same way under the heading MCP servers, and mcp_note word for word; one chosen gets the deep check, and then "
+    "mcp_install of its scan says how it is installed. On \"risky\", "
     "show risky the same way, from this answer, with no new search. End with closing, word for word in the user's language (a later page: "
     "that of its search): it is the only "
     "question (drop its \"more\" part once no more remain); to a bare yes, ask which one they mean. The shape: "
@@ -47,11 +48,12 @@ NONE_POPULAR = {"ru": "Скиллов с заметной популярност
 NONE_HERE = {"ru": "Для этого приложения подходящего не нашлось. Можно написать: ",
              "en": "Nothing found fits this app. You can say: "}
 AND = {"ru": "и", "en": "and"}
-# 0.4.0: under the MCP servers of a list (owner, 2026-12-15: in plain words, what one is and that it is not installed)
+# 0.4.0: under the MCP servers of a list (owner, 2026-12-15: in plain words, what one is); 1.0 (owner, 2026-12-17):
+# the agent installs one the way its author says, after our check and the user's yes (explain.MCP_INSTALL)
 MCP_NOTE = {"ru": "MCP-серверы — программы на вашем компьютере, которые дают агенту новые инструменты. "
-                  "Плагин может их проверить, но пока не устанавливает.",
+                  "Плагин проверяет их код, а ставит их ваш агент по инструкции автора.",
             "en": "MCP servers are programs on your computer that give the agent new tools. "
-                  "This plugin can check them but does not install them yet."}
+                  "This plugin checks their code; your agent installs one the way its author says."}
 
 
 def _cut(text: str, limit: int) -> str:

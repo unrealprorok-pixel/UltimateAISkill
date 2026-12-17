@@ -304,7 +304,7 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
    малоизвестный: мало установок и оценок». On «другие приложения» / "other apps" show `other_app[]` with
    their apps (`fits`; apps.md has the words). A bare «да» / "yes": ask which one they mean.
 9. The chosen one goes to "Deep check", then "Installing". MCP servers (`mcp_servers[]`; also an item whose `meta` says
-   `mcp_server`) come after the list, in the same shape, with `mcp_note` word for word; never an install question.
+   `mcp_server`) come after the list, in the same shape, with `mcp_note` word for word; a chosen one gets the deep check.
 
 The mark in the list is the quick check (`quick_check.mark` of a search candidate, `mark` of `meta`):
 it looks at the file list and manifests, not the code, so 🟢 there is **not** a verdict, and anything
@@ -360,7 +360,7 @@ they saw somewhere, or a folder on their computer.
      plugin, often a collection or a project template. Name its `skills[]` (`show <qid>`), let the user
      pick, and fetch that folder (`github.com/<owner>/<repo>/tree/<sha>/<folder>`). Installing the whole of it
      gives `not_installable`: that is about its form, not its safety; say so, never as "the check rejected it".
-     An MCP server (`meta`, `fetch` or `scan` says `mcp_server`): `scan` it, show the verdict, then `mcp_note`.
+     An MCP server (`mcp_server` in `meta`, `fetch`, `scan`): `scan` it, then the verdict, `mcp_note`, `mcp_install`.
    - `rejected[]`: files not copied (links, oversized files and so on); the scan counts them as findings.
 2. `uas.py scan <qid>`: `verdict` is `official`, `green`, `yellow`, `orange` or `red`. Each finding has
    `rule`, `severity`, `category`, `message`, `file`, `line`, `evidence` (and `rating`, only on another

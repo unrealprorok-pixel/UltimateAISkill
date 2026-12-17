@@ -21,7 +21,7 @@ from pathlib import Path
 
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
 from ..verdict import apply_author, compute_verdict, is_aggregator
-from . import archives, evasion, instruct, manifests, network
+from . import archives, evasion, inert, instruct, manifests, network
 from .files import BINARY_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
 
@@ -709,6 +709,8 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
     # what the explanation may call code (fix round F4): files that are not plain text, or something that starts
     # by itself; a shell grant or a package to download alone keeps the candidate from being text only, not more
     has_code = bool(caps.autorun) or not plain_files
+    # 1.0: tests and documentation that nothing runs or names give medium findings with a note, never red (inert.py)
+    findings = inert.lower(findings, entries, MAX_READ)
     # R40; always, also with no author.  A collection of other people's skills never has an established author.
     findings = apply_author(findings, text_only=text_only, author=author,
                             aggregator=bool(origin) and is_aggregator(origin[0], origin[1]))

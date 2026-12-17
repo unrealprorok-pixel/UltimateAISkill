@@ -14,6 +14,7 @@ from unittest import mock
 from tests.helpers import SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc
 
 sys.path.insert(0, str(SCRIPTS))
+from uaslib import explain  # noqa: E402
 from uaslib.github import GitHub  # noqa: E402
 from uaslib.meta import mcp_server, quick_check  # noqa: E402
 from uaslib.models import Candidate  # noqa: E402
@@ -130,12 +131,15 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(out["mcp_servers"][0]["quick_check"]["mark"], "orange")
         self.assertEqual(out["mcp_note"], {
             "ru": "MCP-серверы — программы на вашем компьютере, которые дают агенту новые инструменты. "
-                  "Плагин может их проверить, но пока не устанавливает.",
+                  "Плагин проверяет их код, а ставит их ваш агент по инструкции автора.",
             "en": "MCP servers are programs on your computer that give the agent new tools. "
-                  "This plugin can check them but does not install them yet."})
+                  "This plugin checks their code; your agent installs one the way its author says."})
         self.assertEqual(list(out)[-1], "how_to_show")
         self.assertIn("mcp_servers", out["how_to_show"])
         self.assertTrue(out["how_to_show"].isascii())
+        # 1.0 (the owner, 2026-12-17): installed on the user's request, the author's way; never refused
+        self.assertNotIn("never offer to install", out["how_to_show"])
+        self.assertIn("mcp_install", out["how_to_show"])
 
     def test_no_servers_no_note(self):
         out = listing.answer(run([cand("a/0")], {"a/0": "green"}), ["claude"])
@@ -180,6 +184,22 @@ class FetchScanTest(unittest.TestCase):
                 self.assertEqual((f["kind"], f["mcp_server"], f["mcp_note"]), ("unknown", True, listing.MCP_NOTE))
                 self.assertEqual((s["mcp_server"], s["mcp_note"]), (True, listing.MCP_NOTE))
                 self.assertEqual(list(s)[-1], "how_to_show")
+                # the scan says how it is installed: the author's way, after the user's yes; never uas.py install
+                self.assertEqual(s["mcp_install"], explain.MCP_INSTALL)
+                self.assertNotIn("before_install", s)
+                self.assertNotIn("mcp_install", f)  # before the verdict there is nothing to install yet
+                self.assertIn("mcp_install", s["how_to_show"])
+
+    def test_how_an_mcp_server_is_installed(self):
+        """The owner, 2026-12-17: the user asks after our analysis, whatever its colour, and the agent installs it the
+        way the author meant; a question of our own for green, yellow and orange only."""
+        text = explain.MCP_INSTALL
+        self.assertTrue(text.isascii())
+        for words in ("author", "uas.py show", "untrusted", "yes", "Red: no question of your own",
+                      "each command", "never in this chat", "removal", explain.WHOSE_YES, explain.NO_ANSWER):
+            with self.subTest(words=words):
+                self.assertIn(words, text)
+        self.assertNotIn("uas.py install", text)
 
     def test_a_skill_is_no_server(self):
         for out in self.fetch_scan("notes-mcp", {"SKILL.md": SKILL, "server.py": SERVER}):

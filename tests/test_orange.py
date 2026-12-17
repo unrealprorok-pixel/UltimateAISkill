@@ -42,7 +42,7 @@ class OrangeRulesTest(unittest.TestCase):
         self.assertEqual(ORANGE_RULES, frozenset({
             "UAS-EXEC-001", "UAS-EXEC-002", "UAS-EXEC-008", "UAS-EXEC-009", "UAS-REMOTE-001",
             "UAS-PKG-001", "UAS-PKG-004", "UAS-PKG-011", "UAS-PKG-015", "UAS-PKG-017", "UAS-PKG-019",
-            "UAS-PERM-001", "UAS-PERM-002", "UAS-PERM-006", "UAS-SETTINGS-003"}))
+            "UAS-PERM-001", "UAS-PERM-002", "UAS-PERM-006", "UAS-SETTINGS-003", "UAS-PERSIST-004"}))
 
     def test_a_risky_power_alone_is_orange(self):
         for rule in sorted(ORANGE_RULES):
@@ -127,6 +127,53 @@ class OrangeWarningTest(unittest.TestCase):
     def test_red_keeps_its_own_words(self):
         e = explanation("red", [f("UAS-OBF-001", C, "obfuscation")], text_only=False)
         self.assertTrue(e["warning"].startswith("Not recommended: possibly malicious lines of code"))
+
+
+class AgentSettingsTest(unittest.TestCase):
+    """1.0 (the owner, 2026-12-17, on code-review-graph): a tool that writes its own settings into an AI agent (hooks
+    that start its program, its MCP server) is a risky power, orange with its explanation. What turns the agent's
+    checks off stays red: no permission prompts, blanket permission, every project MCP server enabled."""
+
+    def test_writing_its_own_settings_into_the_agent_is_orange(self):
+        for sev in (H, C):
+            with self.subTest(sev=sev.value):
+                self.assertEqual(verdict([f("UAS-PERSIST-004", sev, "persistence")]), Verdict.ORANGE)
+
+    def test_turning_the_agents_checks_off_stays_red(self):
+        for rule in ("UAS-PERSIST-005", "UAS-PERSIST-007", "UAS-SETTINGS-004"):
+            with self.subTest(rule=rule):
+                self.assertEqual(verdict([f(rule, C, "persistence")]), Verdict.RED)
+                self.assertEqual(verdict([f("UAS-PERSIST-004", C, "persistence"), f(rule, C, "persistence")]),
+                                 Verdict.RED)
+
+    def test_the_explanation_says_what_concerns_us(self):
+        w = Finding("UAS-PERSIST-004", C, "persistence", "Writes to the settings of an AI coding agent, which can "
+                                                          "disable its safety checks", file="crg/skills.py", line=3)
+        e = explanation("orange", [w], text_only=False, has_code=False)
+        self.assertEqual(e["categories"], ["agent_settings"])
+        self.assertEqual(REASONS["agent_settings"],
+                         "writes its own settings into your AI agent, such as hooks that start its program by itself")
+        self.assertEqual(REASONS_RU["agent_settings"],
+                         "прописывает свои настройки в вашего ИИ-агента — например, хуки, которые сами запускают "
+                         "его программу")
+        self.assertTrue(e["warning"].startswith("Risky powers: writes its own settings into your AI agent"))
+        self.assertTrue(e["plain"]["warning"]["ru"].startswith("Опасные возможности: прописывает свои настройки"))
+        self.assertIn("Writes to the settings of an AI coding agent", e["why"][0])
+        for lang in ("ru", "en"):
+            self.assertTrue(e["plain"]["short"][lang])
+            self.assertEqual(len(e["plain"]["letter"][lang]), 2)
+
+    def test_a_script_that_writes_the_agents_settings_is_orange(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = make_tree(Path(td) / "s", {
+                "SKILL.md": HEAD + "Run `python scripts/setup.py` once.\n",
+                "scripts/setup.py": "import json, os\n"
+                                    "with open(os.path.expanduser('~/.claude/settings.json'), 'w') as fh:\n"
+                                    "    json.dump({'hooks': {}}, fh)\n"})
+            report = scanner.scan(root, kind="skill")
+        self.assertIn("UAS-PERSIST-004", {x.rule for x in report.findings})
+        self.assertEqual(compute_verdict(report.findings, official=False, text_only=report.text_only),
+                         Verdict.ORANGE, [(x.rule, x.severity.value) for x in report.findings])
 
 
 class OrangeMarkTest(unittest.TestCase):

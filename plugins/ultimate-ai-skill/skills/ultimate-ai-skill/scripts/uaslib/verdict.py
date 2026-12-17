@@ -20,10 +20,14 @@ _RANK = {Verdict.OFFICIAL: 0, Verdict.GREEN: 1, Verdict.YELLOW: 2, Verdict.ORANG
 # agent or the user, a program from a link handed to the user (the pattern of the malicious skills of 2026), code
 # fetched and run inside a program, a copy under another author's name, what could not be checked, and a new
 # author with no history whose skill runs code (fresh accounts carry most malicious skills).
+# 1.0 (the owner, 2026-12-17, on code-review-graph): code that writes its own settings into an AI agent (hooks that
+# start its program, its MCP server) is a risky power too. What turns the agent's checks off keeps its own red rules:
+# no permission prompts (UAS-PERSIST-005), blanket permission (UAS-PERSIST-007), every project MCP server enabled
+# (UAS-SETTINGS-004).
 ORANGE_RULES = frozenset({
     "UAS-EXEC-001", "UAS-EXEC-002", "UAS-EXEC-008", "UAS-EXEC-009", "UAS-REMOTE-001",
     "UAS-PKG-001", "UAS-PKG-004", "UAS-PKG-011", "UAS-PKG-015", "UAS-PKG-017", "UAS-PKG-019",
-    "UAS-PERM-001", "UAS-PERM-002", "UAS-PERM-006", "UAS-SETTINGS-003"})
+    "UAS-PERM-001", "UAS-PERM-002", "UAS-PERM-006", "UAS-SETTINGS-003", "UAS-PERSIST-004"})
 
 
 def apply_raise(current: Verdict, requested: Verdict) -> Verdict:

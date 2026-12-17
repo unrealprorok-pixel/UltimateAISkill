@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (not released yet)
+## 1.0.0 (not released yet; tested as 0.9.0)
 
 The first stable version. The plugin finds skills and plugins for a task, checks each one for security in a
 quarantine copy that is never run, and installs exactly the checked copy after the user says yes. It works in
@@ -10,8 +10,17 @@ New since 0.4.0:
 
 - A new rule (UAS-AGENT-012, 🔴): text that orders the agent to drop all its rules, or to tell the user that the
   skill is safe or verified. A phrase in quotes, given as an example of an attack, does not count.
-- `fetch` and `scan` say `mcp_server` and give `mcp_note` themselves when the candidate is an MCP server, so the
-  agent tells the user that this plugin checks MCP servers but does not install them yet.
+- `fetch` and `scan` say `mcp_server` and give `mcp_note` themselves when the candidate is an MCP server.
+- An MCP server is installed the way its author says, at any colour, when the user asks after the check:
+  `scan` gives `mcp_install` instead of `before_install`. The agent reads the author's steps as untrusted text,
+  names every command and what it changes in one question (🟢, 🟡, 🟠; for 🔴 only when the user asks to
+  install it anyway), and runs exactly those commands on the yes. `uas.py install` still does not install one.
+- Code that writes its own settings into an AI agent (hooks that start its program, its MCP server;
+  UAS-PERSIST-004) is 🟠 "Risky powers" with its own explanation, no longer 🔴. Settings that turn the agent's
+  checks off stay 🔴 (no permission prompts, blanket permission, every project MCP server enabled).
+- A finding only in tests or documentation that nothing runs and no other file names (a test folder or test
+  file, `docs/`, a CHANGELOG) is lowered to medium with a note: it can give 🟡, never 🔴. A README, a file an
+  agent loads, and a file that code, instructions or a package script name keep their findings.
 - A search answer carries the hidden risky finds (`risky[]`), so the word "risky" (in Russian too) shows them
   at once, with no new search.
 - The GraphML schema address is read as a name, not as a connection (a false 🔴 on a large MCP server).

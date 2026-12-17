@@ -38,7 +38,7 @@ UNCHECKED = "unchecked"  # the mark of a candidate that GitHub's limit left with
 MAX_OTHER_APP = 10  # candidates for other apps that are listed in ``other_app`` (all of them are counted)
 MAX_GONE_NAMED = 10
 MAX_UNPROVEN = 20  # R50: hidden candidates that are listed in ``unproven`` (all of them are counted)
-MAX_MCP_SERVERS = 5  # 0.4.0: MCP servers listed apart (checked, not installed yet)
+MAX_MCP_SERVERS = 5  # 0.4.0: MCP servers listed apart (checked; 1.0: the agent installs one the author's way)
 # Whose description wins when sources disagree: skill-level catalogs before repository-level text.
 DESCRIPTION_ORDER = ("aitmpl", "skillselion", "claudeskills_info", "skillsmp", "claude_plugins_dev",
                      "claudepluginhub", "skillsllm", "hol", "skills_sh", "skills_sh_sitemap", "github")

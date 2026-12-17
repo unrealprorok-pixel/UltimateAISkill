@@ -622,7 +622,10 @@ def cmd_scan(args) -> None:
             out["author"] = meta.author
     out.update(_verdict_fields(meta, report, verdict))
     out.update(_before_install(args.qid, meta))
-    out.update(_mcp_fields(args.qid, meta))
+    mcp = _mcp_fields(args.qid, meta)
+    if mcp:  # 1.0: installed by the agent, the author's way (explain.MCP_INSTALL), never by uas.py install
+        out.pop("before_install", None)
+        out.update(mcp, mcp_install=explain.MCP_INSTALL)
     out.update(_how_to_show(verdict))
     jsonout.emit(out)
 

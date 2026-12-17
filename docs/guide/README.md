@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.4.0.
+A draft guide for early users and for everyone helping to test the plugin before version 1.0. The current version is 0.9.0, the candidate for 1.0.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -87,7 +87,7 @@ What you will see:
 
 - 5 candidates, the closest in meaning first, each with one or two paragraphs: what it does and what it is good for;
 - a numbered list with a mark on each (✔, 🟢, 🟡, 🟠 or 🔴, see below; ⚪ if it could not be checked), and for 🟡, 🟠 and 🔴 a reason and a warning;
-- MCP servers (programs on your computer that give the agent new tools) in a list of their own after it: the plugin checks them but does not install them yet;
+- MCP servers (programs on your computer that give the agent new tools) in a list of their own after it: the plugin checks them, and on your request your agent installs one the way its author says;
 - on "more", the next 5, and 5 more each time you ask, while candidates remain;
 - little-known skills (fewer than 20 installs and 5 stars, and not in a curated list) are hidden: the agent says how many there are and shows them when you ask;
 - only what works in the app you are in. Skills work in every app, plugins do not (Kilo Code, for example, takes no plugins of this kind). When something was left out because it is for other apps, the agent says how many, and shows them when you ask.
@@ -150,7 +150,7 @@ The quarantine cleans itself: a checked skill's copy (up to 100 MB) is deleted o
 | ✔ | an official source (Anthropic, OpenAI, Google's `google/skills`), no check is made |
 | 🟢 | text instructions only, nothing suspicious |
 | 🟡 | has executable code or something questionable: read the reasons. Code from an unofficial author never gets 🟢 |
-| 🟠 | risky powers (it runs downloaded code, sets up an MCP server, runs commands without asking you) and no signs of malicious code; an update can change what it does: install only if you trust the author |
+| 🟠 | risky powers (it runs downloaded code, sets up an MCP server, writes its own settings or hooks into your agent, runs commands without asking you) and no signs of malicious code; an update can change what it does: install only if you trust the author |
 | 🔴 | signs of harm, or the check could not be done: installing is not recommended |
 
 A verdict is a risk assessment, not a guarantee. Read the reasons, not just the colour.
