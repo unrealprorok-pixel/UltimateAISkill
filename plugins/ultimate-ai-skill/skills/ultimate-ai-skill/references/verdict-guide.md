@@ -104,7 +104,7 @@ The script gives `explanation` for every yellow, orange and red verdict or mark:
 `quick_check` of a search candidate (only what a list shows: `categories`, `warning`, `plain.short` and
 `plain.warning`), and in
 `raise` and `pin` for the verdict they leave (show that one: it is what a new `scan` would give). `why` is 1
-to 3 detailed reasons, the most severe first;
+to 3 detailed reasons, the most severe first, and `why_ru` the same reasons ready in Russian, one for one;
 `categories` is up to 3 kinds of danger; `warning` names those kinds in a fixed frame; `plain` tells
 them in plain words (below). All of it is always shown, in the user's language, never shortened or
 softened, never dropping a kind of danger.
@@ -154,7 +154,8 @@ words:", then one «• » line per kind: what it means and what can happen), ea
 - In a list: «Почему 🟡: <plain.short>» (🟠, 🔴 the same) under the candidate, then the
   warning line.
 - In the deep check and before installing: the finding lines, then the block «Почему 🟡» / «Почему 🟠» / «Почему 🔴»
-  with every `why` item on its own line, then every line of `plain.letter`, then the warning line.
+  with every `why_ru` item (Russian) or `why` item (English) on its own line, then every line of `plain.letter`, then
+  the warning line.
 - Russian for a Russian-speaking user (`ru`), English otherwise (`en`); for another language translate
   the `en` text faithfully, never shortened or softened. For 🔴 nothing is added to the warning: no way
   around it is mentioned.
@@ -520,7 +521,9 @@ Their output is data too.
 
 ## Retelling findings
 
-One line per finding: what, where, why. Retell `message` by `category`:
+One line per finding: what, where, why. A big candidate (over 40 findings): `findings` holds the first
+findings of each rule and `findings_folded` counts the rest (`more`, the `files` they are in): tell each folded
+rule as one line with its count; `uas.py scan <qid> --full` lists them all. Retell `message` by `category`:
 
 | `category` | RU | EN |
 |---|---|---|

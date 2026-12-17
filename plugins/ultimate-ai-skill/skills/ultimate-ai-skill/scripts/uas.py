@@ -30,7 +30,7 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 from uaslib import __version__  # noqa: E402
-from uaslib import apps, categories, cleanup, explain, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
+from uaslib import apps, categories, cleanup, explain, fold, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
 from uaslib import local_source  # noqa: E402
 from uaslib import search as finder  # noqa: E402
 from uaslib.search import listing  # noqa: E402
@@ -614,10 +614,11 @@ def cmd_scan(args) -> None:
     if report is None:
         out = {"verdict": verdict, "findings": [], "capabilities": Capabilities(),
                "text_only": None, "stats": {}, "skipped": "official"}
-    else:
-        out = {"verdict": verdict, "findings": report.findings,
-               "capabilities": report.capabilities, "text_only": report.text_only,
-               "stats": report.stats}
+    else:  # self-test of 0.9.0: a big candidate gets a short answer, --full lists every finding
+        shown = {"findings": report.findings} if args.full else fold.findings(report.findings)
+        out = {"verdict": verdict, **shown,
+               "capabilities": report.capabilities if args.full else fold.capabilities(report.capabilities),
+               "text_only": report.text_only, "stats": report.stats}
         if meta.author:  # the author's measured history (R40)
             out["author"] = meta.author
     out.update(_verdict_fields(meta, report, verdict))
@@ -864,6 +865,8 @@ def cmd_clean(args) -> None:
                                dry_run=args.dry_run, ledger_entries=lambda: _ledger().entries())
     except cleanup.CleanError as e:
         jsonout.fail(e.code, e.message)
+    if result.get("dry_run"):  # self-test of 0.9.0: Codex asked only in its window that approves the command
+        result["before_cleaning"] = explain.BEFORE_CLEANING
     jsonout.emit_reply(result)
 
 
@@ -903,6 +906,8 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.set_defaults(func=cmd_fetch)
     scan = sub.add_parser("scan", help="scan a quarantined candidate and give a verdict")
     scan.add_argument("qid")
+    scan.add_argument("--full", action="store_true",
+                      help="list every finding and path; a big candidate otherwise gets the first of each rule")
     scan.set_defaults(func=cmd_scan)
     show = sub.add_parser("show", help="list the quarantined files, or show one of them as untrusted text")
     show.add_argument("qid")

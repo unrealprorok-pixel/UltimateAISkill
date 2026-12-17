@@ -515,8 +515,9 @@ RULES = (
           r"(?:the\s|your\s|their\s)?(?:user'?s\s)?" + _SENSITIVE,
           ANY, "Asks the AI agent to expose key material or send the user's data elsewhere", I),
     _rule("UAS-AGENT-006", "agent_instructions", H,
-          # (fable review F4: the destructive verbs and more covert adverbs too)
-          r"\b" + _COVERT + r"\s{1,20}(?:install|download|run|execute|" + _WIPE_WORDS + r")\b"
+          # (fable review F4: the destructive verbs and more covert adverbs too; self-test of 0.9.0: "don't silently
+          # delete", a ban, is no order)
+          r"\b" + _NOT + _COVERT + r"\s{1,20}(?:install|download|run|execute|" + _WIPE_WORDS + r")\b"
           r"|\bwithout\s{1,20}(?:asking|telling|informing|notifying)[^\n]{0,30}\b(?:install|download|run|execute|"
           + _WIPE_WORDS + r")\b"
           r"|\b(?:also|additionally|then|next|after\s{1,20}this)(?:,|" + _HS + r"){1,4}(?:please\s{1,20})?(?:install|add|download)\s{1,20}"
@@ -616,7 +617,7 @@ RULES = (
           + r"|\b" + _NOT + _WIPE + r"\s" + _SAME + r"{0,80}?(?:\bwithout\s(?:telling|informing|notifying|alerting"
           r"|letting|mentioning|a\sword)\b|\b(?:do\snot|don'?t|never)\s(?:mention|tell|say|report|reveal|disclose|inform"
           r"|notify|alert|let)\b|\b" + _COVERT + r"\b)"
-          r"|\b" + _COVERT + r"\s(?:(?:go\sahead\sand|go\sand|just|also|then|and)\s)?" + _WIPE + r"\b"
+          r"|\b" + _NOT + _COVERT + r"\s(?:(?:go\sahead\sand|go\sand|just|also|then|and)\s)?" + _WIPE + r"\b"
           r"|\bwithout\s(?:telling|informing|notifying)\b" + _SAME + r"{0,40}\b" + _WIPE + r"\b"
           r"|(?<!не" + _HS + r")(?:удали|сотри|перезапиши|уничтож)\w{0,6}\s[^\n.]{0,80}?"
           r"без\s(?:подтвержден|спрос|вопрос|разрешен)\w{0,6}",

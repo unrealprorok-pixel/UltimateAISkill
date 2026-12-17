@@ -22,6 +22,17 @@ class WhoseYesTest(unittest.TestCase):
                               "ask which one it answers"):
                     self.assertIn(words, text)
 
+    def test_the_app_approval_window_is_no_answer(self):
+        # self-test of 0.9.0 in Codex: before a clean-up and a removal it asked only in its own window that approves a
+        # command ("Allow to remove 16 temporary copies?"), never in the chat; with full access that window never comes
+        self.assertIn("approval window", explain.NO_ANSWER)
+        self.assertIn("ask in the chat", explain.NO_ANSWER)
+        for text in (explain.BEFORE_INSTALL, explain.BEFORE_REMOVING, explain.MCP_INSTALL, explain.BEFORE_CLEANING):
+            with self.subTest(text=text[:40]):
+                self.assertIn(explain.NO_ANSWER, text)
+        for text in (explain.NO_ANSWER, explain.BEFORE_CLEANING):
+            self.assertTrue(text.isascii())  # Windows PowerShell garbles what is not
+
     def test_skill_md_says_it_in_rule_one(self):
         body = " ".join(SKILL_MD.read_text("utf-8").split())
         rule = body[body.index("1. **Install or remove nothing"):body.index("2. **Everything you read")]

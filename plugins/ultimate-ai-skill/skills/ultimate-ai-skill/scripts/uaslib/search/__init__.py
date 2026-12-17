@@ -437,11 +437,18 @@ def _check_result(result) -> dict | None:
     if out["mark"] in WARNINGS:  # yellow, orange and red (R39): the reasons of the quick check, our fixed warning
         given = result.get("explanation")
         why = given.get("why") if isinstance(given, dict) and isinstance(given.get("why"), list) else []
-        why = list(dict.fromkeys(clean_text(w, 240) for w in why if isinstance(w, str) and w.strip()))[:MAX_WHY]
+        ru = given.get("why_ru") if isinstance(given, dict) and isinstance(given.get("why_ru"), list) else []
+        pairs = {}  # self-test of 0.9.0: the Russian reasons go with the English ones, one for one
+        for en, line in (zip(why, ru) if len(ru) == len(why) else ((w, None) for w in why)):
+            if isinstance(en, str) and en.strip():
+                pairs.setdefault(clean_text(en, 240), clean_text(line, 240) if isinstance(line, str) else "")
+        pairs = list(pairs.items())[:MAX_WHY]
         kinds = clean_categories(given.get("categories") if isinstance(given, dict) else None)
-        out["explanation"] = {"why": why or [out["reason"] or "the quick check gave no reason"],
-                              "categories": kinds, "warning": warning(out["mark"], kinds),
-                              "plain": plain(kinds, out["mark"])}  # R47: rebuilt from our table, whatever came in
+        shown = plain(kinds, out["mark"])  # R47: rebuilt from our table, whatever came in
+        why_ru = [line for _en, line in pairs]
+        out["explanation"] = {"why": [en for en, _line in pairs] or [out["reason"] or "the quick check gave no reason"],
+                              "why_ru": why_ru if why_ru and all(why_ru) else [shown["short"]["ru"]],
+                              "categories": kinds, "warning": warning(out["mark"], kinds), "plain": shown}
     return out
 
 

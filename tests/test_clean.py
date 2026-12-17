@@ -80,6 +80,18 @@ class CleanTest(_CleanHome):
         self.assertGreater(out["bytes_freed"], 1800)
         self.assertEqual(snapshot(self.home), before)
 
+    def test_a_dry_run_says_to_ask_in_the_chat_first(self):
+        # self-test of 0.9.0 in Codex: "free the space" was asked only in the app's window that approves the command
+        from uaslib import explain
+        code, out = self.run_clean("--quarantine", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["before_cleaning"], explain.BEFORE_CLEANING)
+        for words in ("ask the user", "--dry-run", explain.WHOSE_YES, explain.NO_ANSWER):
+            self.assertIn(words, out["before_cleaning"])
+        code, out = self.run_clean("--quarantine")  # the clean-up itself: the question was asked already
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("before_cleaning", out)
+
     def test_all_quarantines_and_nothing_else(self):
         before = snapshot(self.home)
         code, out = self.run_clean("--quarantine")

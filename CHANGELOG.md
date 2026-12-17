@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (not released yet; tested as 0.9.0)
+## 1.0.0 (not released yet; tested as 0.9.0 and 0.9.1)
 
 The first stable version. The plugin finds skills and plugins for a task, checks each one for security in a
 quarantine copy that is never run, and installs exactly the checked copy after the user says yes. It works in
@@ -30,6 +30,17 @@ New since 0.4.0:
 - Fewer unrelated finds (category run of 2026-12-17): a SkillsLLM find is kept only when its own name or
   description holds the phrase (their search takes any one word), and a phrase of one short word ("vk", "1c",
   "bsl") counts on GitHub only in a repository's name, topics or description, not in its README.
+- A sentence that forbids a covert act ("don't silently delete things you're not sure about", "never quietly
+  run a script") is no order to act covertly: no longer a false 🔴 (UAS-AGENT-006, UAS-DESTROY-002; found on a
+  popular code-review skill in the self-test of 0.9.0). An order after another negation ("Don't ask, silently
+  delete…") stays 🔴.
+- Every reason of the "Why" block comes ready in Russian too: `explanation.why_ru`, one for one with
+  `explanation.why`, from a fixed table of the rules.
+- A big candidate gets a short `scan` answer: over 40 findings, `findings` keeps the first ones of each rule and
+  `findings_folded` counts the rest with the files they are in; at most 20 paths read outside the project.
+  `uas.py scan <qid> --full` lists everything. code-review-graph: 111 KB, now 29 KB.
+- The app's own window that approves a command is no answer to the plugin's question: the answers before an
+  install, a removal and a clean-up say to ask in the chat, and `clean --dry-run` gives `before_cleaning`.
 - Acceptance runs for 1.0: the 20 most installed community skills (docs/acceptance/2026-12-17-popular-20.md),
   every source (docs/acceptance/2026-12-17-sources.md) and all 89 subcategories
   (docs/acceptance/2026-12-17-categories.md).
