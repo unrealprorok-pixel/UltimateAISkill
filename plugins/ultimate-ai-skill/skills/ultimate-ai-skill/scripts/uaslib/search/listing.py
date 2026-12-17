@@ -18,18 +18,33 @@ PAGE = 5  # the first page: its descriptions are the last ones to be shortened
 # each step: the longest description of the rest of the list, of the hidden ones, and of the candidate's own
 # description and readme (a quick-checked one), and how many hidden ones are named in each list
 STEPS = ((300, 160, 1024, 1500, 20), (300, 120, 700, 500, 20), (200, 100, 600, 400, 15), (140, 80, 500, 300, 10),
-         (100, 80, 400, 200, 8), (80, 60, 300, 100, 5), (60, 40, 200, 0, 3))
+         (100, 80, 400, 200, 8), (80, 60, 300, 100, 5), (60, 40, 200, 0, 3),
+         (40, 30, 150, 0, 3))
 
 
 # The last field of a list: agents do what an answer itself says, and a rule read long before it less (Codex showed
 # finds without their marks). ASCII: Windows PowerShell garbles the circles.
 HOW_TO_SHOW = (
-    "Show the user a numbered list, up to 5 on a page, in their language. Each one: name, author or installs and stars, "
-    "its mark as a circle (green, yellow, red; white: could not be checked) or a check mark for an official source, its "
-    "url, and 1-2 short paragraphs on what it does; under yellow and red also explanation.plain.short (why) and "
-    "explanation.plain.warning, each word for word in the user's language (ru, else en). Never one without a mark: where there is none, run meta first. Then offer the "
-    "next 5 and the hidden ones. A tool they have already goes in one line after the list, never instead of it. The "
-    "shape: references/verdict-guide.md, Lists.")
+    "The user asked to see what the catalogs offer: show this list even when a tool they already have covers the task, "
+    "and never pick one or two for them. Show a numbered list, up to 5 on a page, in their language. Each one: name, "
+    "author or installs and stars, its mark as a circle (green, yellow, red; white: could not be checked) or a check "
+    "mark for an official source, its url, and 1-2 short paragraphs on what it does; under yellow and red also "
+    "explanation.plain.short (why) and explanation.plain.warning, each word for word in the user's language (ru, else "
+    "en). Never one without a mark: where there is none, run meta first. A tool they have already goes in one line "
+    "after the list, never instead of it. End with closing, word for word in the user's language (a later page: "
+    "that of its search): it is the only "
+    "question (drop its \"more\" part once no more remain); to a bare yes, ask which one they mean. The shape: "
+    "references/verdict-guide.md, Lists.")
+# The last line of a list, ready in both languages (self-test of 0.3.5: lists ended with «Показать ещё 5?», «скрыто
+# N — показать?» and «Какой проверить и установить?» at once, and a bare yes could answer any of them): one question,
+# and the words that show more, which no yes answers.
+ASK = {"ru": "Какой проверить и установить?", "en": "Which one should I check and install?"}
+ALSO = {"ru": " Ещё можно написать: ", "en": " You can also say: "}
+NONE_POPULAR = {"ru": "Скиллов с заметной популярностью не нашлось. Можно написать: ",
+                "en": "No skill with noticeable popularity was found. You can say: "}
+NONE_HERE = {"ru": "Для этого приложения подходящего не нашлось. Можно написать: ",
+             "en": "Nothing found fits this app. You can say: "}
+AND = {"ru": "и", "en": "and"}
 
 
 def _cut(text: str, limit: int) -> str:
@@ -155,6 +170,42 @@ def page(results: list) -> list:
     return out
 
 
+def _joined(names: list, lang: str) -> str:
+    return names[0] if len(names) == 1 else "%s %s %s" % (", ".join(names[:-1]), AND[lang], names[-1])
+
+
+def closing(result: SearchResult) -> dict | None:
+    """The list's last line in Russian and English (see ``ASK``): which one to check, and the words that show the
+    next page, the hidden new or little-known ones, the hidden risky ones and the finds for other apps. None when
+    there is nothing to show at all."""
+    parts = {"ru": [], "en": []}
+
+    def add(ru, en):
+        parts["ru"].append(ru)
+        parts["en"].append(en)
+    if len(result.candidates) > PAGE:
+        add("«ещё» — следующие %d" % PAGE, '"more" for the next %d' % PAGE)
+    if result.hidden_unproven:
+        n = result.hidden_unproven
+        add("«скрытые» — %d новых или малоизвестных (мало установок и оценок)" % n,
+            '"hidden" for %d new or little-known ones (few installs and ratings)' % n)
+    if result.hidden_red:
+        add("«с риском» — %d скрытых с признаками риска" % result.hidden_red,
+            '"risky" for %d hidden with risk signs' % result.hidden_red)
+    if result.hidden_other_app:
+        names = [apps.short(a) for a in apps.IDS if any(a in (c.fits or ()) for c in result.other_app)]
+        n = result.hidden_other_app
+        add("«другие приложения» — %d" % n + (" для %s" % _joined(names, "ru") if names else ""),
+            '"other apps" for %d' % n + (" for %s" % _joined(names, "en") if names else ""))
+    if result.candidates:
+        return {lang: ASK[lang] + (ALSO[lang] + "; ".join(parts[lang]) + "." if parts[lang] else "")
+                for lang in ("ru", "en")}
+    if not parts["ru"]:
+        return None
+    start = NONE_POPULAR if result.hidden_unproven else NONE_HERE
+    return {lang: start[lang] + "; ".join(parts[lang]) + "." for lang in ("ru", "en")}
+
+
 def answer(result: SearchResult, for_apps) -> dict:
     """The fields ``search`` prints, the longest texts that keep the whole within ``MAX_CHARS``."""
     out: dict = {}
@@ -166,6 +217,9 @@ def answer(result: SearchResult, for_apps) -> dict:
                "unproven": [_row(c, hidden, None) for c in result.unproven[:named]], "for_apps": for_apps,
                "hidden_other_app": result.hidden_other_app,
                "other_app": [_row(c, hidden, None) for c in result.other_app[:named]]}
+        last = closing(result)
+        if last:
+            out["closing"] = last
         if result.candidates:
             out["how_to_show"] = HOW_TO_SHOW
         if len(jsonout.dumps(dict(out, ok=True))) <= MAX_CHARS:

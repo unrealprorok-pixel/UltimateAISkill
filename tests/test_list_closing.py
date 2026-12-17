@@ -1,0 +1,67 @@
+"""The last line of a list: one question, and the words that show more (self-test of 0.3.5).
+
+Every list ended with several questions at once («Показать ещё 5?», «скрыто N — показать?», «Какой проверить и
+установить?»), and a bare "yes" could answer any of them. Codex showed a tool the user already had instead of the
+list. The search answer now gives that line ready, in both languages, and says to end with it."""
+import sys
+import unittest
+
+from tests.helpers import SCRIPTS
+from tests.test_listing import cand
+
+sys.path.insert(0, str(SCRIPTS))
+from uaslib.search import SearchResult, listing  # noqa: E402
+
+ASK_RU = "Какой проверить и установить?"
+ASK_EN = "Which one should I check and install?"
+
+
+def answer(shown=7, red=0, unproven=0, others=()):
+    result = SearchResult([cand(i) for i in range(shown)], [], [], red, unproven, [], len(others),
+                          [cand(100 + i, fits=list(fits)) for i, fits in enumerate(others)])
+    return listing.answer(result, None)
+
+
+class ClosingTest(unittest.TestCase):
+    def test_one_question_and_the_words_for_more(self):
+        out = answer(unproven=47, others=[("claude", "codex"), ("codex",), ("claude",)])
+        self.assertEqual(out["closing"]["ru"], ASK_RU + " Ещё можно написать: «ещё» — следующие 5; «скрытые» — 47 новых "
+                         "или малоизвестных (мало установок и оценок); «другие приложения» — 3 для Claude Code и Codex.")
+        self.assertEqual(out["closing"]["en"], ASK_EN + ' You can also say: "more" for the next 5; "hidden" for 47 new '
+                         'or little-known ones (few installs and ratings); "other apps" for 3 for Claude Code and Codex.')
+        for text in out["closing"].values():
+            self.assertEqual(text.count("?"), 1)
+
+    def test_a_short_list_with_nothing_hidden_asks_only_which_one(self):
+        self.assertEqual(answer(shown=3)["closing"], {"ru": ASK_RU, "en": ASK_EN})
+
+    def test_hidden_risky_ones_of_a_category(self):
+        out = answer(shown=4, red=2)
+        self.assertEqual(out["closing"]["ru"], ASK_RU + " Ещё можно написать: «с риском» — 2 скрытых с признаками риска.")
+        self.assertEqual(out["closing"]["en"], ASK_EN + ' You can also say: "risky" for 2 hidden with risk signs.')
+
+    def test_nothing_popular_found_offers_the_hidden_ones_without_a_question_to_say_yes_to(self):
+        out = answer(shown=0, unproven=12)
+        self.assertEqual(out["closing"]["ru"], "Скиллов с заметной популярностью не нашлось. Можно написать: «скрытые» — 12 "
+                         "новых или малоизвестных (мало установок и оценок).")
+        self.assertEqual(out["closing"]["en"], 'No skill with noticeable popularity was found. You can say: "hidden" for 12 '
+                         'new or little-known ones (few installs and ratings).')
+
+    def test_three_apps_are_named_with_commas(self):
+        out = answer(shown=2, others=[("claude", "kilo", "antigravity")])
+        self.assertTrue(out["closing"]["ru"].endswith("«другие приложения» — 1 для Claude Code, Kilo Code и Antigravity."))
+        self.assertTrue(out["closing"]["en"].endswith('"other apps" for 1 for Claude Code, Kilo Code and Antigravity.'))
+
+    def test_nothing_at_all_no_closing(self):
+        self.assertNotIn("closing", answer(shown=0))
+
+    def test_the_answer_says_to_end_with_it_and_to_show_the_list(self):
+        out = answer()
+        self.assertEqual(list(out)[-2:], ["closing", "how_to_show"])
+        for words in ("closing", "word for word", "the only question", "even when a tool they already have",
+                      "never pick one or two"):
+            self.assertIn(words, out["how_to_show"])
+
+
+if __name__ == "__main__":
+    unittest.main()

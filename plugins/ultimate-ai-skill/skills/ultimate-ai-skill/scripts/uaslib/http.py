@@ -31,6 +31,14 @@ CACHE_META_MAX_BYTES = 64 * 1024  # a cache meta file: the address, a stamp, a s
 
 
 RETRY_PAUSE = 2.0  # seconds before a dropped connection is asked again
+# A host's pause is kept across processes too (agents run reviews of several candidates at once): the start of its
+# last request is stamped in the cache folder under a lock file; a lock older than PACE_LOCK_STALE seconds was left
+# by a stopped process. Waiting for the lock longer than PACE_LOCK_WAIT seconds, or a folder that cannot be
+# written, keeps the pause in this process only.
+PACE_LOCK_STALE = 30.0
+PACE_LOCK_WAIT = 15.0
+PACE_POLL = 0.05
+PACE_QUEUE = 20  # a stamp more pauses ahead than this is from a clock set back, or planted: it is ignored
 # A connection the other side dropped (the 3-PC test: "Connection reset by peer" once, then fine). A
 # certificate, name lookup, refusal or timeout is not asked again: a second try would end the same way.
 _DROPPED = (ConnectionResetError, ConnectionAbortedError, http.client.RemoteDisconnected, http.client.IncompleteRead)
@@ -298,15 +306,77 @@ class Http:
 
     def _throttle(self, host: str) -> None:
         """Keep the host's pause between requests, also when quick checks ask it from several threads at once:
-        each request takes its start time under a lock, then waits for it outside the lock."""
+        each request takes its start time under a lock, then waits for it outside the lock. A host with a pause
+        is paced across processes as well, through the cache folder (``_shared_wait``)."""
         interval = self.min_interval.get(host) or 0
         with self._pace:
+            wait = self._shared_wait(host, interval) if interval else None
             now = self._monotonic()
-            last = self._last.get(host)
-            start = now if last is None or not interval else max(now, last + interval)
+            if wait is not None:
+                start = now + wait
+            else:
+                last = self._last.get(host)
+                start = now if last is None or not interval else max(now, last + interval)
             self._last[host] = start
         if start > now:
             self._sleep(start - now)
+
+    def _shared_wait(self, host: str, interval: float) -> float | None:
+        """Seconds to wait before a request to ``host`` so that requests from all processes keep its pause; the
+        start is stamped at once (wall clock, which every process shares), so several waiting processes queue up;
+        a stamp more than PACE_QUEUE pauses ahead is ignored. None when the cache folder is missing or cannot be written, or the lock stays taken."""
+        if self.cache_dir is None:
+            return None
+        name = "".join(ch if ch.isalnum() or ch in ".-" else "_" for ch in host.lower())
+        folder = self.cache_dir / "pace"
+        stamp_path, lock = folder / name, folder / (name + ".lock")
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return None
+        denied = 0
+        for _try in range(int(PACE_LOCK_WAIT / PACE_POLL) + 1):
+            try:
+                os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                break
+            except FileExistsError:
+                try:
+                    if time.time() - os.stat(lock).st_mtime > PACE_LOCK_STALE:
+                        os.unlink(lock)  # left by a stopped process
+                        continue
+                except OSError:
+                    continue  # released meanwhile
+            except PermissionError:  # a folder this process may not write, or (Windows) a lock being removed
+                denied += 1
+                if denied > 2:
+                    return None
+            except OSError:
+                return None
+            self._sleep(PACE_POLL)
+        else:
+            return None
+        try:
+            now = self._now()
+            try:
+                with open(stamp_path, "rb") as fh:
+                    last = float(fh.read(64).decode("ascii"))
+                if not math.isfinite(last):
+                    raise ValueError
+            except (OSError, ValueError, UnicodeDecodeError):
+                last = None
+            if last is None or last - now > interval * PACE_QUEUE:
+                start = now
+            else:
+                start = max(now, last + interval)
+            _write_replace(stamp_path, repr(start).encode("ascii"))
+            return start - now
+        except OSError:
+            return None
+        finally:
+            try:
+                os.unlink(lock)
+            except OSError:
+                pass
 
     def _counted(self, url: str, host: str) -> bool:
         """Whether GitHub takes this request from the hour's limit (a search has another one, 10 a minute)."""

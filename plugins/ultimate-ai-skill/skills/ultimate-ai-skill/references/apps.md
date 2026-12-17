@@ -37,14 +37,14 @@ A skill works in all five. Plugins differ:
 | Kilo Code | none of this kind: skills only |
 
 Every candidate carries `fits`, the ids of the apps it works in. `search` leaves out the ones that do not fit
-the app you are in, counts them in `hidden_other_app` and lists the first ten in `other_app[]`. Offer them
-under the list in one line, naming the apps:
+the app you are in, counts them in `hidden_other_app` and lists the first ten in `other_app[]`. The list's last
+line, `closing`, offers them and names their apps:
 
-- RU: «Ещё N находок — для других приложений (Claude Code, Codex). Показать?»
-- EN: "N more finds are for other apps (Claude Code, Codex). Show them?"
+- RU: «… «другие приложения» — N для Claude Code и Codex.»
+- EN: "… "other apps" for N for Claude Code and Codex."
 
-On yes show them in the usual list shape, each with its mark (`meta` first), and say plainly that they will
-not work in this app.
+On «другие приложения» / "other apps" show them in the usual list shape, each with its mark (`meta` first), and
+say plainly that they will not work in this app.
 
 Plugins of DeepSeek Harness are young: most have few installs and stars and sit in `unproven[]`. When the user asks
 for a plugin there and `unproven[]` has items of `kind` `plugin`, say how many there are and offer them first.

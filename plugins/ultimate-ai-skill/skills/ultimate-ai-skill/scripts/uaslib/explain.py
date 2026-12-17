@@ -28,7 +28,7 @@ from .verdict import (corroborating_findings, is_rating, rating_services, rating
 REASONS = {
     "new_author": "the author is a new user with no history",
     "malicious_code": "possibly malicious lines of code",
-    "agent_instructions": "inappropriate instructions for your agent (IDE)",
+    "agent_instructions": "inappropriate instructions for your agent",
     "swappable_installer": "downloads and runs code that its author can swap at any time",
     "secrets": "reaches for passwords and keys",
     "data_exfiltration": "may send your data to outside addresses",
@@ -51,7 +51,7 @@ REASONS = {
 REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning"): the warning line in Russian
     "new_author": "автор — новый пользователь без истории",
     "malicious_code": "возможно, вредоносные строки кода",
-    "agent_instructions": "неподобающие инструкции для вашего агента (IDE)",
+    "agent_instructions": "неподобающие инструкции для вашего агента",
     "swappable_installer": "скачивает и запускает код, который автор может подменить в любой момент",
     "secrets": "обращается к паролям и ключам",
     "data_exfiltration": "может отправлять ваши данные на сторонние адреса",
@@ -130,6 +130,17 @@ BEFORE_INSTALL = ("Install only after the user's yes to this candidate, its vers
                   NO_ANSWER + " A red mark: no install question of your own (verdict-guide, \"Overriding 🔴\").")
 BEFORE_REMOVING = ("Before an uninstall, name each app it is removed from and ask the user, also when they asked for the "
                    "removal themselves; only their yes to that question counts. " + WHOSE_YES + " " + NO_ANSWER)
+# How a verdict is shown, the last field of scan, raise and pin (self-test of 0.3.5: Codex told a red verdict in its
+# own words, with no "why", no warning and no disclaimer). ASCII: Windows PowerShell garbles the circles.
+SHOW_VERDICT = (
+    "Show the verdict as the block of references/verdict-guide.md, Verdicts, in the user's language (ru, else en), "
+    "never in your own words: the name, its source and version (the first 7 characters of sha), the circle and its "
+    "word; one line per finding (what, file:line, why it matters); for yellow and red the block \"Why\" with each "
+    "explanation.why item, then every line of explanation.plain.letter and explanation.plain.warning, word for word; "
+    "one line of reviews; the disclaimer, word for word; then what before_install says. An official source: a check "
+    "mark, \"official source\", not checked by the project author's decision, no disclaimer.")
+DISCLAIMER = {"ru": "Это оценка риска, а не гарантия: ни один сканер не находит всё.",
+              "en": "This is a risk assessment, not a guarantee: no scanner catches everything."}
 HARNESS_HOW = ("A plugin of DeepSeek Harness: show tell_user with the verdict. uas.py does not install it into DeepSeek "
                "Harness: never offer to install it there yourself, not even anyway.")
 

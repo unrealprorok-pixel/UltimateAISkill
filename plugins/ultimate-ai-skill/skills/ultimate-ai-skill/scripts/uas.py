@@ -570,6 +570,14 @@ def _verdict_fields(meta, report, verdict) -> dict:
     return out
 
 
+def _how_to_show(verdict) -> dict:
+    """The last fields of an answer with a verdict: the ready disclaimer (none for an official source, which is not
+    checked) and how to show it all, read last."""
+    out = {} if verdict == Verdict.OFFICIAL else {"disclaimer": explain.DISCLAIMER}
+    out["how_to_show"] = explain.SHOW_VERDICT
+    return out
+
+
 def _before_install(qid, meta) -> dict:
     """What the agent does before an install: the question to ask, or, for a plugin of DeepSeek Harness (which the
     installer leaves to the user), what to tell the user instead."""
@@ -596,6 +604,7 @@ def cmd_scan(args) -> None:
             out["author"] = meta.author
     out.update(_verdict_fields(meta, report, verdict))
     out.update(_before_install(args.qid, meta))
+    out.update(_how_to_show(verdict))
     jsonout.emit(out)
 
 
@@ -653,7 +662,7 @@ def cmd_pin(args) -> None:
                                "reason": "not an args array of an MCP or LSP server: shell strings and "
                                          "other files are never edited"})
     jsonout.emit({"patches": patches, "unpinnable": unpinnable, "remaining": remaining,
-                  **_verdict_fields(meta, report, verdict)})
+                  **_verdict_fields(meta, report, verdict), **_how_to_show(verdict)})
 
 
 def _safe_target(fdir: Path, rel: str) -> Path:
@@ -749,7 +758,8 @@ def cmd_raise(args) -> None:
         report, verdict = _run_scan(args.qid, meta)
     else:  # what a scan would give now; not stored, so an install still waits for the agent's own scan
         report, verdict, _seen = _evaluate(args.qid, meta)
-    jsonout.emit({**_verdict_fields(meta, report, verdict), **_before_install(args.qid, meta)})
+    jsonout.emit({**_verdict_fields(meta, report, verdict), **_before_install(args.qid, meta),
+                  **_how_to_show(verdict)})
 
 
 def _refused(e: InstallError):

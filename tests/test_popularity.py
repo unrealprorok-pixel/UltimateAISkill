@@ -235,7 +235,7 @@ class CliShapeTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(set(out) - {"ok"}, {"candidates", "missing_sources", "warnings", "hidden_red",
                                              "hidden_unproven", "unproven", "hidden_other_app",
-                                             "other_app", "for_apps", "how_to_show"})
+                                             "other_app", "for_apps", "closing", "how_to_show"})
         self.assertEqual([c["repo"] for c in out["candidates"]], ["a/popular"])
         self.assertEqual(out["hidden_unproven"], 1)
         self.assertEqual([c["repo"] for c in out["unproven"]], ["a/new"])

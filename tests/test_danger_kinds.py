@@ -74,10 +74,12 @@ class WarningTest(unittest.TestCase):
                                         f("UAS-OBF-001", C, "obfuscation", "a.py")], text_only=False)
         self.assertEqual(e["categories"], ["malicious_code", "agent_instructions", "has_code"])
         self.assertEqual(e["warning"], "Not recommended: possibly malicious lines of code; inappropriate instructions "
-                                       "for your agent (IDE); contains code that runs on your computer. It can be "
+                                       "for your agent; contains code that runs on your computer. It can be "
                                        "installed only on your explicit decision.")
         for word in ("override", "anyway", "--"):
             self.assertNotIn(word, e["warning"].lower())
+        # "(IDE)" told users nothing (self-test of 0.3.5): the agent is the agent
+        self.assertNotIn("IDE", " ".join(e["plain"]["warning"].values()))
 
     def test_yellow_frame_and_phrases(self):
         e = explain.explanation("yellow", [], text_only=False)
@@ -194,7 +196,7 @@ class DocsTest(unittest.TestCase):
             self.assertIn("`%s`" % kind, text, kind)
             self.assertIn(phrase, text, kind)
         for ru in ("автор — новый пользователь без истории", "возможно, вредоносные строки кода",
-                   "неподобающие инструкции для вашего агента (IDE)",
+                   "неподобающие инструкции для вашего агента",
                    "⛔ Не рекомендуем устанавливать: <причины>. Установить можно только по вашему прямому решению.",
                    "⚠ Осторожно: <причины>. Ставьте, только если доверяете автору и вам это действительно нужно."):
             self.assertIn(ru, text, ru)

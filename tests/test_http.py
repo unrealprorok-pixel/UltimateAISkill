@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -306,20 +307,95 @@ class HttpTest(unittest.TestCase):
         with self.assertRaises(HttpError):
             self.http.get_text("http://127.0.0.1:1/x", use_cache=False)
 
-    def test_min_interval_per_host(self):
-        now = [100.0]
-        slept = []
+    @staticmethod
+    def clocks():
+        """A clock that the fake sleep moves on: (now, slept, the keywords of Http)."""
+        now, slept = [100.0], []
 
         def fake_sleep(s):
             slept.append(s)
             now[0] += s
+        return now, slept, dict(monotonic=lambda: now[0], now=lambda: now[0], sleep=fake_sleep)
 
-        h = self.make(min_interval={"127.0.0.1": 10.0}, monotonic=lambda: now[0], sleep=fake_sleep)
-        h.get_text(self.url("/a"))
+    def two_requests(self, first, second, now, use_cache=True):
+        first.get_text(self.url("/a"), use_cache=use_cache)
         now[0] += 3
-        h.get_text(self.url("/b"))
+        second.get_text(self.url("/b"), use_cache=use_cache)
+
+    def test_min_interval_per_host(self):
+        now, slept, clock = self.clocks()
+        h = self.make(min_interval={"127.0.0.1": 10.0}, **clock)
+        self.two_requests(h, h, now)
         self.assertEqual(len(slept), 1)
         self.assertAlmostEqual(slept[0], 7.0, places=3)
+
+    def test_the_pause_holds_across_processes(self):
+        """Self-test of 0.3.5: agents ran reviews of three candidates in three processes at once, each with a pause
+        of its own, so Habr got three requests at once (its robots.txt asks for one in 10 seconds)."""
+        now, slept, clock = self.clocks()
+        first = self.make(min_interval={"127.0.0.1": 10.0}, **clock)
+        second = self.make(min_interval={"127.0.0.1": 10.0}, **clock)  # another process: the same cache folder
+        self.two_requests(first, second, now)
+        self.assertEqual(len(slept), 1)
+        self.assertAlmostEqual(slept[0], 7.0, places=3)
+
+    def test_with_no_cache_folder_the_pause_is_kept_in_the_process(self):
+        now, slept, clock = self.clocks()
+        h = self.make(cache_dir=None, min_interval={"127.0.0.1": 10.0}, **clock)
+        self.two_requests(h, h, now, use_cache=False)
+        self.assertEqual(len(slept), 1)
+        self.assertAlmostEqual(slept[0], 7.0, places=3)
+
+    def test_a_pace_folder_that_cannot_be_made_keeps_the_pause_in_the_process(self):
+        cache = Path(self.tmp.name) / "cache"
+        cache.mkdir()
+        (cache / "pace").write_bytes(b"")  # a file where the folder should be, as a read-only sandbox refuses it
+        now, slept, clock = self.clocks()
+        h = self.make(min_interval={"127.0.0.1": 10.0}, **clock)
+        self.two_requests(h, h, now)
+        self.assertEqual(len(slept), 1)
+        self.assertAlmostEqual(slept[0], 7.0, places=3)
+
+    def test_a_lock_left_by_a_stopped_process_is_taken_over(self):
+        pace = Path(self.tmp.name) / "cache" / "pace"
+        pace.mkdir(parents=True)
+        lock = pace / "127.0.0.1.lock"
+        lock.write_bytes(b"")
+        old = time.time() - 120
+        os.utime(lock, (old, old))
+        now, slept, clock = self.clocks()
+        self.make(min_interval={"127.0.0.1": 10.0}, **clock).get_text(self.url("/a"))
+        self.assertEqual((slept, lock.exists()), ([], False))
+        self.assertTrue((pace / "127.0.0.1").exists())
+
+    def test_a_lock_held_too_long_is_left_alone_and_the_pause_kept_in_the_process(self):
+        pace = Path(self.tmp.name) / "cache" / "pace"
+        pace.mkdir(parents=True)
+        lock = pace / "127.0.0.1.lock"
+        lock.write_bytes(b"")  # a live process holds it
+        now, slept, clock = self.clocks()
+        h = self.make(min_interval={"127.0.0.1": 10.0}, **clock)
+        h.get_text(self.url("/a"))
+        self.assertAlmostEqual(sum(slept), uhttp.PACE_LOCK_WAIT, delta=0.2)
+        self.assertTrue(lock.exists())
+
+    def test_waiting_processes_queue_up(self):
+        now, slept, clock = self.clocks()
+        hosts = [self.make(min_interval={"127.0.0.1": 10.0}, **clock) for _ in range(3)]
+        waits = [h._shared_wait("127.0.0.1", 10.0) for h in hosts]  # three processes at the same moment
+        self.assertEqual(waits, [0.0, 10.0, 20.0])
+
+    def test_a_stamp_from_the_future_waits_one_pause_at_most(self):
+        pace = Path(self.tmp.name) / "cache" / "pace"
+        pace.mkdir(parents=True)
+        (pace / "127.0.0.1").write_bytes(b"99999999999")  # a clock set back, or a planted file
+        now, slept, clock = self.clocks()
+        self.make(min_interval={"127.0.0.1": 10.0}, **clock).get_text(self.url("/a"))
+        self.assertLessEqual(sum(slept), 10.0)
+
+    def test_only_hosts_with_a_pause_leave_a_stamp(self):
+        self.http.get_text(self.url("/a"))
+        self.assertFalse((Path(self.tmp.name) / "cache" / "pace").exists())
 
 
 class HttpCacheTest(unittest.TestCase):

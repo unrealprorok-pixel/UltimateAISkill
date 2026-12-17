@@ -390,6 +390,42 @@ class ShowTest(_Base):
         self.assertFalse(r.get("binary", False))
 
 
+class VerdictShowTest(_Base):
+    """Self-test of 0.3.5: Codex told a red verdict in its own words, with no «Почему 🔴», no ⛔ line and no
+    disclaimer. Agents follow what an answer says, and ready texts best."""
+
+    DISCLAIMER = {"ru": "Это оценка риска, а не гарантия: ни один сканер не находит всё.",
+                  "en": "This is a risk assessment, not a guarantee: no scanner catches everything."}
+
+    def test_the_check_says_how_to_show_its_verdict(self):
+        qid = self.fetch({"SKILL.md": HEAD + DANGER["curl_bash"]})["quarantine_id"]
+        _, s = run_cli("scan", qid, env=self.env)
+        self.assertEqual((s["verdict"], s["disclaimer"]), ("red", self.DISCLAIMER))
+        show = s["how_to_show"]
+        for words in ("never in your own words", "file:line", "explanation.why", "explanation.plain.letter",
+                      "explanation.plain.warning", "word for word", "disclaimer", "before_install",
+                      "references/verdict-guide.md"):
+            self.assertIn(words, show)
+        self.assertTrue(show.isascii())  # Windows PowerShell garbles what is not
+        self.assertEqual(list(s)[-1], "how_to_show")  # read last
+        _, r = run_cli("raise", qid, "--to", "red", "--reason", "x", env=self.env)
+        self.assertEqual((r["how_to_show"], r["disclaimer"]), (show, self.DISCLAIMER))
+
+    def test_a_green_verdict_has_the_disclaimer_too(self):
+        qid = self.fetch({"SKILL.md": HEAD + "hello"})["quarantine_id"]
+        _, s = run_cli("scan", qid, env=self.env)
+        self.assertEqual((s["verdict"], s["disclaimer"]), ("green", self.DISCLAIMER))
+        self.assertIn("how_to_show", s)
+
+    def test_an_official_source_is_not_checked_so_no_disclaimer(self):
+        qid = self.fetch({"SKILL.md": HEAD + "hello"})["quarantine_id"]
+        self.mark_official(qid)
+        _, s = run_cli("scan", qid, env=self.env)
+        self.assertEqual(s["verdict"], "official")
+        self.assertNotIn("disclaimer", s)
+        self.assertIn("how_to_show", s)
+
+
 class InstallQuestionTest(_Base):
     """DeepSeek Harness test 2026-12-14: an agent installed a skill of the same name from a stranger's repository
     without a question, one went on after its question window failed, and one offered to install a plugin of
