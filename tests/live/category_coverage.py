@@ -74,7 +74,7 @@ def report(rows: dict, order, path: Path) -> None:
     few = [r for r in ok if 0 < r["count"] < FEW]
     zero = [r for r in ok if r["count"] == 0]
     failed = [r for r in rows.values() if not r["ok"]]
-    lines += ["Summary: %d subcategories run; %d with 3 or more candidates, %d \u00ab\u043c\u0430\u043b\u043e\u00bb (1-2), "
+    lines += ["Summary: %d subcategories run; %d with 3 or more candidates, %d \"few\" (1-2), "
               "%d with 0, %d failed." % (len(rows), n3, len(few), len(zero), len(failed)), ""]
     lines += ["Column «match»: candidates (of the list) whose own name or description matched a query "
               "word, the rest matched only by keywords, topics or the README; the top three marked with `*` when they "
@@ -86,7 +86,7 @@ def report(rows: dict, order, path: Path) -> None:
             lines.append("| %s | %s | not run | | | | | |" % (gid, sid))
             continue
         note = "FAILED %s" % r["error"] if not r["ok"] else (
-            "0" if r["count"] == 0 else ("\u043c\u0430\u043b\u043e" if r["count"] < FEW else ""))
+            "0" if r["count"] == 0 else ("few" if r["count"] < FEW else ""))
         top = ["%s%s" % (n, "*" if flag else "") for n, flag in zip(r["top3"], r.get("top3_relevant", [False] * 3)) if n]
         lines.append("| %s | %s | %d | %s | %s | %s | %s | %s |" % (
             gid, sid, r["count"], r.get("relevant", "?"), "; ".join(top).replace("|", "/"),

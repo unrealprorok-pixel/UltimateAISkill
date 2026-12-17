@@ -163,7 +163,8 @@ class PopularScriptsTest(unittest.TestCase):
             text = out.read_text(encoding="utf-8")
         self.assertIn("0 with 3 or more", text)
         self.assertIn("| a | a.x | 0 |", text)
-        self.assertIn("\u043c\u0430\u043b\u043e", text)
+        self.assertIn("| a | a.y | 2 |", text)
+        self.assertIn("| few |", text)  # English: the report is published (test_self_scan)
 
 
 if __name__ == "__main__":

@@ -18,8 +18,9 @@ New since 0.4.0:
 - Fewer unrelated finds (category run of 2026-12-17): a SkillsLLM find is kept only when its own name or
   description holds the phrase (their search takes any one word), and a phrase of one short word ("vk", "1c",
   "bsl") counts on GitHub only in a repository's name, topics or description, not in its README.
-- Acceptance runs for 1.0: the 20 most installed community skills (docs/acceptance/2026-12-17-popular-20.md) and
-  every source (docs/acceptance/2026-12-17-sources.md).
+- Acceptance runs for 1.0: the 20 most installed community skills (docs/acceptance/2026-12-17-popular-20.md),
+  every source (docs/acceptance/2026-12-17-sources.md) and all 89 subcategories
+  (docs/acceptance/2026-12-17-categories.md).
 
 ## 0.4.0 (2026-12-17)
 
