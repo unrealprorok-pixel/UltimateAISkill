@@ -547,6 +547,29 @@ class MetaFetchChecksTest(_Base):
         self.assertEqual(self.fetched_verdict({"SKILL.md": SKILL % "xl", "big.md": "x" * 11_000_000}),
                          ("yellow", ["oversize"]))
 
+    def test_a_path_too_long_for_windows_is_a_limit_of_this_computer(self):
+        # run of 1.0.1 on another computer: a test file of a 1C:Element collection with a long Cyrillic path was
+        # "rejected and could not be inspected" (high) and backed one service's rating of another skill up to red;
+        # the real fetch then took the file (the quick check predicts the longest quarantine folder)
+        from unittest import mock
+        from uaslib import meta as quick, verdict
+        from uaslib.models import Finding, Severity
+        self.assertEqual(quarantine.path_problem("d" * 50 + "/f.md", budget=40), "too_long")
+        self.assertEqual(quarantine.path_problem("a\\b" + "d" * 50, budget=40), "bad_path")  # not only long
+        f = scanner.rejected_finding("tests/x.xbsl", "too_long")
+        self.assertEqual((f.rule, f.severity.value, f.category), ("UAS-SCAN-011", "medium", "unscannable"))
+        self.assertEqual(verdict.corroborating_findings([f]), [])
+        rating = Finding("UAS-EXT-002", Severity.CRITICAL, "third_party", "rates this skill as critical risk",
+                         rating={"service": "skills_sh_audit/socket", "level": "critical", "malicious": False})
+        self.assertFalse(verdict.ratings_make_red([rating, f]))
+        long_name = "tests/fixtures/" + "Параметр" * 12 + "/f.xbsl"
+        with mock.patch.object(quick, "path_budget", lambda *a: 80):
+            res = self.check("github.com/acme/p", github_routes("acme", "p", {"SKILL.md": SKILL % "xl",
+                                                                           long_name: "x"}))
+        self.assertEqual(res["mark"], "yellow", res["reason"])
+        self.assertEqual([(f.rule, f.evidence) for f in res["findings"] if f.category == "unscannable"],
+                         [("UAS-SCAN-011", "too_long")])
+
     def test_similar_but_distinct_names_stay_green(self):
         res = self.assert_like_fetch({"SKILL.md": SKILL % "xl", "README.md": "r", "readme.txt": "t"})
         self.assertEqual(res["mark"], "green", res["reason"])
@@ -813,9 +836,19 @@ class CliMetaTest(unittest.TestCase):
         # "warnings" appears only when a rating lookup failed (these routes have no rating services)
         self.assertEqual(set(out) - {"warnings"}, {"ok", "target", "official", "official_alternative", "repo",
                                                     "owner", "inventory", "findings", "mark", "reason", "author",
-                                                    "about", "proven", "formats", "fits"})  # R48, R49
+                                                    "about", "proven", "formats", "fits", "card"})  # R48, R49; 1.0.2
         self.assertEqual(out["official_alternative"], "xl@claude-plugins-official")
         self.assertEqual(out["mark"], "green")
+
+    def test_the_mark_of_one_target_is_not_remembered(self):
+        """1.0.2: meta of one link is the first step of a check and the user does not see its mark, so the full check
+        must not say "the list showed ..." (shown_marks: only the rows of a list are remembered)."""
+        from tests.helpers import temp_uas_home
+        from uaslib import shown_marks
+        with temp_uas_home():
+            code, out = self.run_meta("https://github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL))
+            self.assertEqual((code, out["mark"]), (0, "green"))
+            self.assertIsNone(shown_marks.earlier("acme/xl"))
 
     def test_cli_meta_index_failure_is_tolerated(self):
         code, out = self.run_meta("https://github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL))

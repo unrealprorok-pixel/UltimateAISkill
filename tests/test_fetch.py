@@ -85,6 +85,18 @@ class FetchGithubTest(_Base):
         self.assertEqual(meta.tree_hash, tree_hash(files_dir(qid)))
         self.assertEqual(meta.sha, GH_SHA)
 
+    def test_a_rating_of_one_skill_of_the_set_is_tied_to_its_folder(self):
+        """1.0.2: only what is found in skills/pdf backs a rating of the skill pdf (verdict.backing_findings)."""
+        from uaslib.search.providers_extra import audit_url
+        routes = github_routes("acme", "xl", skill_repo())
+        routes[audit_url("acme/xl", ["docx", "pdf"])] = {"docx": {"ath": {"risk": "safe"}},
+                                                        "pdf": {"ath": {"risk": "safe"}, "socket": {"risk": "critical"}}}
+        gh = self.gh(routes)
+        qid, meta = fetch_github(gh, RepoRef("acme", "xl"), official=False, third_party_http=self.http)
+        rated = [f for f in meta.meta_findings if (f.get("rating") if isinstance(f, dict) else f.rating)]
+        folders = [(f.get("rating") if isinstance(f, dict) else f.rating).get("folder") for f in rated]
+        self.assertEqual(folders, ["skills/pdf"])
+
     def test_fetch_official_on_default_branch_is_official(self):
         routes = github_routes("anthropics", "skills", skill_repo())
         routes[GH_API + "/repos/anthropics/skills/compare/main..." + GH_SHA] = {"status": "identical"}

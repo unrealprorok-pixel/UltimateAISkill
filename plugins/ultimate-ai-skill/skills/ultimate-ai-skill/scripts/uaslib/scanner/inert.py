@@ -2,8 +2,10 @@
 on code-review-graph: its own tests and changelog quote the attacks they guard against, and that made a popular tool
 red).
 
-Such a finding stays in the list, lowered to medium with a note, so it can give yellow but never red or orange. Fail
-closed everywhere else:
+Such a finding stays in the list, lowered to medium with a note, so it can give yellow but never red or orange.  1.0.2
+(microsoft/playwright-mcp was red in a run of 1.0.1 for the npm feed of its Azure pipeline): the pipelines of a hosted
+CI at the top of the candidate (.github/workflows, .azure-pipelines, .gitlab-ci.yml ...) run on the host's computers,
+not on the user's, and count too, with the same safeguards.  Fail closed everywhere else:
 
 * only files under a test or documentation folder, test files by their usual names, and release histories
   (CHANGELOG, HISTORY, NEWS ...) count; never a README, a file an agent loads by its name (SKILL.md, CLAUDE.md,
@@ -16,10 +18,12 @@ closed everywhere else:
   agent loads on use, or a page down its chain, names them.  Tables of data (CSV, TSV), the workflows of a hosted CI
   (they run on the host's computers) and web addresses name nothing;
 * ruling R43b (the cap for documents for people kept being forged): a pointer that does not spell the name keeps
-  the findings too.  A text the agent reads that tells it to do what a file or a command says ("and follow it", "do
+  the findings too (a wildcard with no letter of a name, `*` or `**`, only after a command that reads or runs files on
+  its line: elsewhere it is a comment of code or a value, 1.0.2).  A text the agent reads that tells it to do what a file or a command says ("and follow it", "do
   what it prints") keeps every one; a wildcard (`cat C*`, `docs/*`) keeps the files it matches; a list of files put
   into a command (`cat $(ls | head -1)`) keeps every one; a runner of tests (pytest, npm test ...) in a text the agent
-  loads on use, a hook or a package's install script keeps every test;
+  loads on use, a hook or a package's install script keeps every test, and a runner of pipelines on this computer
+  (act, gitlab-runner exec ...) there keeps every pipeline;
 * what could not be read, a program file, and the findings about the whole candidate (its author, its name, its
   repository, other services' ratings) are never lowered.
 
@@ -53,8 +57,12 @@ _TEXT_EXT = (".md", ".markdown", ".mdx", ".rst", ".txt", ".adoc")
 _DATA_EXT = (".csv", ".tsv")
 _CI_DIRS = frozenset({".github", ".gitlab", ".circleci", ".buildkite"})
 _CI_NAMES = frozenset({".gitlab-ci.yml", ".travis.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml"})
+# 1.0.2: the pipelines a hosted CI runs, only at the top of the candidate and spelled as the host reads them
+_CI_PIPELINES = (".github/workflows/", ".github/actions/", ".azure-pipelines/", ".circleci/", ".buildkite/",
+                 ".gitlab/ci/")
 NOTE_TESTS = " (only in tests, which nothing runs on install or use)"
 NOTE_DOCS = " (only in the documentation, which nothing runs)"
+NOTE_CI = " (only in the pipeline of a hosted CI, which runs on its servers, not here)"
 _URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://[^\s\"'<>()\]]+", re.I)
 MAX_MESSAGE = 200  # explain.message shows a longer message as the rule id
 
@@ -76,6 +84,17 @@ _RUNNER = re.compile(
     r"(?<![\w.-])(?:py\.?test|unittest|nose2|nosetests|tox|nox|jest|vitest|mocha|jasmine|phpunit|rspec|ctest"
     r"|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|(?:go|cargo|deno|dotnet|mvn|gradlew?)\s+test|make\s+(?:test|check))"
     r"(?![\w-])", re.I)
+# runs the pipelines of a hosted CI on this computer (1.0.2)
+_CI_RUNNER = re.compile(
+    r"(?<![\w.-])(?:gh\s+)?act\s+(?:-{1,2}[A-Za-z]|push\b|pull_request\b|workflow_dispatch\b|schedule\b|release\b)"
+    r"|\bgitlab-runner\s+exec\b|\bgitlab-ci-local\b|\bcircleci\s+(?:local\s+)?execute\b|\bbk\s+local\s+run\b", re.I)
+# 1.0.2: a wildcard with no letter of a name (`*`, `**`, `/**`) points at files only after a command that reads or
+# runs them on its line; elsewhere it is a comment of code or a value ("tools": ["*"], microsoft/playwright-mcp)
+_READS_OR_RUNS = re.compile(
+    r"(?<![\w.-])(?:cat|head|tail|less|more|type|bat|nl|tac|sed|awk|grep|rg|strings|xxd|od|source|sh|bash|zsh|fish"
+    r"|pwsh|powershell|cmd|python[0-9.]*|py|node|deno|bun|ruby|perl|php|get-content|gc|cp|copy|xargs|eval|exec"
+    r"|for\s+\S+\s+in)(?![\w-])", re.I)
+_NAME_CHAR = re.compile(r"[\w-]")
 _INSTALL_SCRIPTS = ("preinstall", "install", "postinstall", "prepare", "prepack", "postpack")
 _TOKEN = re.compile(r"[^\s\"'`(),;|&<>=]+")
 _CODE_SPAN = re.compile(r"```[^\n]*\n.*?(?:```|\Z)|`[^`\n]{1,300}`", re.S)
@@ -123,12 +142,14 @@ def _guide(rel: str, extensions=frozenset()) -> bool:
 
 
 def kind_of(rel: str):
-    """"tests", "docs" or None (not inert) for a path relative to the candidate, "/" separated."""
+    """"tests", "docs", "ci" or None (not inert) for a path relative to the candidate, "/" separated."""
     parts = rel.split("/")
     name, dirs = parts[-1], [p.lower() for p in parts[:-1]]
     low = name.lower()
     if low in _AGENT_NAMES or any(d in _AGENT_DIRS for d in dirs) or low.startswith("readme"):
         return None
+    if rel in _CI_NAMES or (rel.startswith(_CI_PIPELINES) and not low.endswith(_TEXT_EXT)):
+        return "ci"
     if any(d in TEST_DIRS for d in dirs) or _TEST_NAME.fullmatch(name):
         return "tests"
     if any(d in DOC_DIRS for d in dirs) or _HISTORY_NAME.fullmatch(name):
@@ -265,6 +286,9 @@ def _wildcards(text: str, rel: str) -> list:
                 tok = tok[tok.index("/") + 1:]
             if not tok or (not code and not tok.strip("*?")):
                 continue
+            if not _NAME_CHAR.search(tok) and not _READS_OR_RUNS.search(part, part.rfind("\n", 0, m.start()) + 1,
+                                                                         m.start()):
+                continue
             rx = _glob_rx(tok)
             if rx is not None:
                 out.append(rx)
@@ -308,9 +332,11 @@ def _named(candidates: list, entries: list, limit: int) -> set:
     ext = frozenset(rel.lower().rpartition("/")[0] for _f, rel, _t in entries
                     if rel.lower().rsplit("/", 1)[-1] == "gemini-extension.json")
     for full, rel, ftype in entries:
-        if ftype in ("binary", "archive") or _silent(rel):
+        if ftype in ("binary", "archive"):
             continue
-        texts[rel] = _read(full, limit)
+        # a silent file names nothing, but what the agent reads may name it, and a pipeline it names leads on to what
+        # that runs (1.0.2)
+        texts[rel] = "" if _silent(rel) and kind_of(rel) != "ci" else _read(full, limit)
         roles[rel] = ("inert" if kind_of(rel) else "guide" if _guide(rel, ext) else "agent" if _agent_text(rel, ext)
                       else "readme" if _readme(rel) else "program")
 
@@ -341,6 +367,8 @@ def _named(candidates: list, entries: list, limit: int) -> set:
     runs += [_install_scripts(texts[r]) for r in programs if r.lower().rsplit("/", 1)[-1] == "package.json"]
     if any(_RUNNER.search(t) for t in runs):
         kept |= {c for c in candidates if kind_of(c) == "tests"}
+    if any(_CI_RUNNER.search(t) for t in runs):
+        kept |= {c for c in candidates if kind_of(c) == "ci"}
     return kept
 
 
@@ -360,7 +388,7 @@ def lower(findings: list, entries: list, limit: int) -> list:
     out = []
     for f in findings:
         if f.file in quiet and f.category not in _KEEP_CATEGORIES and f.severity in (Severity.HIGH, Severity.CRITICAL):
-            note = NOTE_TESTS if kind_of(f.file) == "tests" else NOTE_DOCS
+            note = {"tests": NOTE_TESTS, "ci": NOTE_CI}.get(kind_of(f.file), NOTE_DOCS)
             f = replace(f, severity=Severity.MEDIUM, message=_noted(f.message, note))
         out.append(f)
     return out

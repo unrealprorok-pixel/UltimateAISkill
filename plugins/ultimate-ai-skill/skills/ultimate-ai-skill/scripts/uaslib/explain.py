@@ -21,10 +21,10 @@ The red one says the decision is the user's and offers no way around it.
 import re
 
 from .models import Severity
-from .scanner.inert import NOTE_DOCS, NOTE_TESTS
-from .verdict import (corroborating_findings, is_rating, orange_findings, rating_services, ratings_make_red,
+from .scanner.inert import NOTE_CI, NOTE_DOCS, NOTE_TESTS
+from .verdict import (backing_findings, corroborating_findings, is_rating, orange_findings, rating_services, ratings_make_red,
                       red_findings, severity_of)
-from .why_ru import NOTE_DOCS_RU, NOTE_TESTS_RU, line as _line_ru, plural
+from .why_ru import NOTE_CI_RU, NOTE_DOCS_RU, NOTE_TESTS_RU, line as _line_ru, plural
 
 # ---- the kinds of danger a warning names (R41) -------------------------------------------------------
 # One table: the phrases of every warning come from here and from nowhere else.
@@ -177,7 +177,7 @@ BEFORE_CLEANING = ("Show what this dry run lists and ask the user before you run
 SHOW_VERDICT = (
     "Show the verdict as the block of references/verdict-guide.md, Verdicts, in the user's language (ru, else en), "
     "never in your own words: the name, its source and version (the first 7 characters of sha), the circle and its "
-    "word; one line per finding (what, file:line, why it matters); for yellow, orange and red the block \"Why\" with "
+    "word; when there is mark_changed, its say line word for word right below; one line per finding (what, file:line, why it matters); for yellow, orange and red the block \"Why\" with "
     "each item of explanation.why_ru in Russian (explanation.why otherwise), then every line of explanation.plain.letter "
     "and explanation.plain.warning, word for "
     "word; one line of reviews; the disclaimer, word for word; then what before_install says, or, when there is "
@@ -492,6 +492,7 @@ _SAFE_FILE = re.compile(r"[A-Za-z0-9._/-]{1,40}\Z")
 _SAFE_TOKEN = r"[A-Za-z0-9._/@-]{1,60}"
 _SAFE_EVIDENCE = re.compile(_SAFE_TOKEN + r"(?: -> " + _SAFE_TOKEN + r")?\Z")
 _SAFE_ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,29}\Z")
+SAFE_SKILL = re.compile(r"[a-z0-9][a-z0-9._-]{0,59}\Z")  # a skill's name as a rating names it: lower case only
 _SERVICES = {"snyk": "Snyk", "socket": "Socket", "gen": "Gen", "ath": "ATH", "skillselion": "skillselion",
              "skillsllm": "SkillsLLM catalog scan", "claudepluginhub": "claudepluginhub"}
 _LEVELS = frozenset(("high", "critical"))
@@ -517,14 +518,15 @@ def message(finding) -> str:
 
 
 def message_ru(finding) -> str:
-    """The Russian line of the rule (``why_ru.RULES_RU``), with the note of a finding lowered in tests or the
-    documentation; a rule that is not in the table gives its id and its kind of danger."""
+    """The Russian line of the rule (``why_ru.RULES_RU``), with the note of a finding lowered in tests, the
+    documentation or a pipeline of a hosted CI; a rule that is not in the table gives its id and its kind of danger."""
     rule = _rule_id(finding)
     msg = finding.message if isinstance(finding.message, str) else ""
     text = _line_ru(rule, msg)
     if text is None:
         return "находка правила %s: %s" % (rule, REASONS_RU[category_of(finding)])
-    return text + (NOTE_TESTS_RU if msg.endswith(NOTE_TESTS) else NOTE_DOCS_RU if msg.endswith(NOTE_DOCS) else "")
+    notes = ((NOTE_TESTS, NOTE_TESTS_RU), (NOTE_DOCS, NOTE_DOCS_RU), (NOTE_CI, NOTE_CI_RU))
+    return text + next((ru for note, ru in notes if msg.endswith(note)), "")
 
 
 def where(finding, other=" (a file)") -> str:
@@ -565,8 +567,12 @@ def _grouped(findings) -> list:
 
 def _service(finding) -> str:
     r = finding.rating if isinstance(getattr(finding, "rating", None), dict) else {}
-    raw = r.get("service") if isinstance(r.get("service"), str) else ""
-    key = raw.rsplit("/", 1)[-1].lower()
+    return service_name(r.get("service"))
+
+
+def service_name(raw) -> str:
+    """The plain name of the service a rating comes from ("skills_sh_audit/snyk" -> "Snyk")."""
+    key = (raw if isinstance(raw, str) else "").rsplit("/", 1)[-1].lower()
     if key in _SERVICES:
         return _SERVICES[key]
     return key if _SAFE_ID.match(key) else "another service"
@@ -596,13 +602,17 @@ def _rating_lines(findings, red: bool) -> list:
                  "%d %s оценивают риск как высокий или критический (%s)"
                  % (n, plural(n, "независимый сервис", "независимых сервиса", "независимых сервисов"), said))]
     service, level = _service(top), _level(top)
+    # 1.0.2: the skill it rates, when its name is plain (run of 1.0.1: one rating of one skill of 20 read as the set's)
+    skill = top.evidence if isinstance(top.evidence, str) and SAFE_SKILL.match(top.evidence) else ""
+    of, of_ru = (" (the skill %s)" % skill, " (скилл %s)" % skill) if skill else ("", "")
     if red:
-        return [("one service (%s) rates it %s, and our own check found something that backs it" % (service, level),
-                 "один сервис (%s) оценивает риск как %s, и наша проверка нашла то, что это подтверждает"
-                 % (service, _LEVEL_RU[level]))]
-    return [("only one service (%s) rates it %s; our own check found nothing that confirms it" % (service, level),
-             "только один сервис (%s) оценивает риск как %s; наша проверка ничего подтверждающего не нашла"
-             % (service, _LEVEL_RU[level]))]
+        return [("one service (%s) rates it %s%s, and our own check found something that backs it"
+                 % (service, level, of),
+                 "один сервис (%s) оценивает риск как %s%s, и наша проверка нашла то, что это подтверждает"
+                 % (service, _LEVEL_RU[level], of_ru))]
+    return [("only one service (%s) rates it %s%s; our own check found nothing that confirms it" % (service, level, of),
+             "только один сервис (%s) оценивает риск как %s%s; наша проверка ничего подтверждающего не нашла"
+             % (service, _LEVEL_RU[level], of_ru))]
 
 
 def _inventory_lines(inventory) -> list:
@@ -650,6 +660,7 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     why = []
     if colour == "orange":
         why += _grouped(orange_findings(findings))
+        why += _rating_lines(findings, False)  # 1.0.2: another service's rating is said under orange too
         why += _grouped([f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM])
     elif colour == "red":
         severe = red_findings(findings)
@@ -658,7 +669,7 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         if ratings_make_red(findings):
             why += _rating_lines(findings, True)
             if len(rating_services(findings)) < 2:
-                backing = [f for f in corroborating_findings(findings) if f not in own]
+                backing = [f for f in backing_findings(findings) if f not in own]
                 why += _grouped(backing)
     else:
         why += _rating_lines(findings, False)

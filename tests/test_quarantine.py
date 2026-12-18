@@ -145,7 +145,7 @@ class PathProblemTests(QuarantineBase):
         for rel, want in cases.items():
             self.assertEqual(q.path_problem(rel), want, repr(rel[:40]))
         self.assertEqual(q.path_problem("x.md", full="r/" * 500 + "x.md"), "bad_path")
-        self.assertEqual(q.path_problem("d" * 50 + "/f.md", budget=40), "bad_path")
+        self.assertEqual(q.path_problem("d" * 50 + "/f.md", budget=40), "too_long")  # 1.0.2
         self.assertIsNone(q.path_problem("d/f.md", budget=40))
 
     def test_windows_budget(self):
@@ -171,7 +171,7 @@ class PathProblemTests(QuarantineBase):
         with mock.patch.object(q, "_WINDOWS", True):
             long_rel = "/".join(["d" * 50] * 4) + "/" + "f" * 30 + ".md"
             rej = safe_extract_tar(make_tar({"r/" + long_rel: b"x", "r/ok.md": b"y"}), d2)
-        self.assertEqual(rej, [{"name": "r/" + long_rel, "reason": "bad_path"}])
+        self.assertEqual(rej, [{"name": "r/" + long_rel, "reason": "too_long"}])  # 1.0.2
         self.assertEqual(sorted(p.name for p in d2.rglob("*") if p.is_file()), ["ok.md"])
 
 
@@ -206,8 +206,8 @@ class CopyLocalTests(QuarantineBase):
             rej = copy_local(src, self.dest)
         budget.assert_called_once_with(self.dest.resolve())
         self.assertEqual({(r["name"], r["reason"]) for r in rej},
-                         {("d/a-long-file-name.md", "bad_path"), ("a-long-folder-name", "bad_path"),
-                          ("x\x7f.md", "bad_path")})
+                         {("d/a-long-file-name.md", "too_long"), ("a-long-folder-name", "too_long"),
+                          ("x\x7f.md", "bad_path")})  # 1.0.2: too long for Windows here, a reason of its own
         self.assertEqual(sorted(p.relative_to(self.dest).as_posix() for p in self.dest.rglob("*")),
                          ["a.md", "d", "d/b.md"])
 

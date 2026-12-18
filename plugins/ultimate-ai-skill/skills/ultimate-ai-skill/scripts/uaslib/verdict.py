@@ -90,7 +90,9 @@ def _malicious(findings) -> bool:
 # UAS-PKG-021 (A2 review, item 4; R40): another package index named in a form that may not apply to every install
 # (one scope, a loopback host, a tap or bucket line, an example): a caution, not the second leg of a red.
 # UAS-PERSIST-012 (A-fix2): a crontab install named in a sentence, not on a command line; we cannot tell either.
-NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-PERSIST-010",
+# UAS-SCAN-011 (1.0.2): a path too long for Windows here, the same as a size limit (UAS-SCAN-010).
+NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-SCAN-011",
+                               "UAS-PERSIST-010",
                                "UAS-PERSIST-011", "UAS-EXEC-010", "UAS-PKG-021", "UAS-PERSIST-012"})
 
 
@@ -98,6 +100,39 @@ def corroborating_findings(findings) -> list:
     """Our own findings (category not ``third_party``) of severity medium or above that back up a rating."""
     return [f for f in findings
             if f.category != "third_party" and f.rule not in NON_CORROBORATING and _ORDER[severity_of(f)] >= 1]
+
+
+def _rated_folder(finding) -> str:
+    """The folder of the one skill of a set that a rating is about (``rating["folder"]``, set by our code), "" for the
+    whole candidate."""
+    r = getattr(finding, "rating", None)
+    folder = r.get("folder") if isinstance(r, dict) else None
+    folder = folder.strip("/") if isinstance(folder, str) else ""
+    return "" if folder in ("", ".") else folder
+
+
+def _in_folder(finding, folder: str) -> bool:
+    name = finding.file
+    if not folder or not isinstance(name, str) or not name:  # a finding about the whole candidate backs any rating
+        return True
+    return name == folder or name.startswith(folder + "/")
+
+
+def backing_findings(findings) -> list:
+    """The findings of ours that back the ratings (``corroborating_findings``).  1.0.2 (a run of 1.0.1: Socket rated
+    one skill of a set of 20 and a finding in another skill made the whole set red): a rating of one skill of a set
+    is backed only by what is found in that skill's folder or about the whole candidate."""
+    findings = list(findings)
+    own = corroborating_findings(findings)
+    out, seen = [], set()
+    for r in findings:
+        if is_rating(r):
+            folder = _rated_folder(r)
+            for f in own:
+                if id(f) not in seen and _in_folder(f, folder):
+                    seen.add(id(f))
+                    out.append(f)
+    return out
 
 
 # ---- author history (R40) ------------------------------------------------------------------------------
@@ -229,7 +264,7 @@ def apply_author(findings, *, text_only, author=None, aggregator=False) -> list:
 
 
 def _own_medium_or_above(findings) -> bool:
-    return bool(corroborating_findings(findings))
+    return bool(backing_findings(findings))
 
 
 def ratings_make_red(findings) -> bool:
@@ -274,7 +309,7 @@ def verdict_basis(findings, agent_raise=None, text_only=True) -> list:
     if red or ratings:
         out = [f.rule for f in (red or ratings)]
         if ratings_make_red(findings) and len(rating_services(findings)) < 2:
-            out += [f.rule for f in corroborating_findings(findings)]
+            out += [f.rule for f in backing_findings(findings)]
     out = sorted(set(out))
     if agent_raise is not None:
         base = compute_verdict(findings, official=False, text_only=text_only)

@@ -31,15 +31,15 @@ for _stream in (sys.stdout, sys.stderr):
 
 from uaslib import __version__  # noqa: E402
 from uaslib import apps, categories, cleanup, explain, fold, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
-from uaslib import local_source  # noqa: E402
+from uaslib import local_source, shown_marks  # noqa: E402
 from uaslib import search as finder  # noqa: E402
-from uaslib.search import listing  # noqa: E402
+from uaslib.search import card, listing  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib import github_login, http as uhttp  # noqa: E402
 from uaslib.http import GITHUB_RESERVE, HttpError, LimitReserved, RateLimited  # noqa: E402
 from uaslib.ledger import UNCHECKED, InstallError, Ledger, shown  # noqa: E402
-from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict  # noqa: E402
+from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict, to_jsonable  # noqa: E402
 from uaslib.scanner import evasion, manifests, typosquat  # noqa: E402
 from uaslib.targets import parse_target  # noqa: E402
 from uaslib.verdict import apply_raise, compute_verdict, orange_findings, red_findings, verdict_basis  # noqa: E402
@@ -218,6 +218,16 @@ def _autoclean():
     return cleaned, warnings
 
 
+def _ask_sign_in_first(http, not_now: bool) -> None:
+    """The question about the GitHub sign-in in place of the answer, while nobody is signed in and the user has not
+    answered it: the first search, and (1.0.2) the first link. On another computer Codex read that `search` would
+    ask, never ran it, searched the web itself and checked what it found with `meta`: nobody was asked."""
+    if not getattr(http, "github_token", None) and not not_now:
+        offer = github_login.offer()
+        if offer:
+            jsonout.fail("ask_sign_in_first", offer["how"], show_user=offer["show_user"], buttons=offer["buttons"])
+
+
 def cmd_fetch(args) -> None:
     src = Path(args.target)
     if src.is_dir():
@@ -244,6 +254,7 @@ def cmd_fetch(args) -> None:
     if args.ref:
         ref.ref = args.ref
     gh = _github()
+    _ask_sign_in_first(getattr(gh, "http", None), args.not_now)
     cleaned, warnings = _autoclean()
     qid, meta = _remote(lambda: quarantine.fetch_github(
         gh, ref, official=official.is_official_repo(ref, lst), official_list=lst,
@@ -271,6 +282,14 @@ def _official_index(gh) -> dict:
 MAX_META_TARGETS = 5  # one page of a list
 
 
+def _is_link(text: str) -> bool:
+    """A target whose check asks GitHub."""
+    try:
+        return parse_target(text).kind == "repo"
+    except Exception:  # a wrong target is told by its own check
+        return False
+
+
 def _quick_check_of(text: str, lst, state: dict) -> dict:
     """The quick check of one target; ``state`` keeps the GitHub client and the official index between targets."""
     target = parse_target(text)
@@ -278,7 +297,8 @@ def _quick_check_of(text: str, lst, state: dict) -> dict:
     if target.kind == "repo":
         if "gh" not in state:
             state["gh"] = _github()
-            state["gh"].http.github_floor = state.get("floor", 0)
+        if not state.get("floor_set"):
+            state["gh"].http.github_floor, state["floor_set"] = state.get("floor", 0), True
         gh = state["gh"]
         if not official.is_official_repo(target.repo, lst):
             if "index" not in state:
@@ -294,8 +314,13 @@ def cmd_meta(args) -> None:
     """The quick check of one target (its fields), or of up to MAX_META_TARGETS (``results[]``, each with the
     target as ``asked`` and its fields or its ``error``)."""
     lst, state = official.load_official(), {}
+    if len(args.target) <= MAX_META_TARGETS and any(_is_link(t) for t in args.target):
+        state["gh"] = _github()
+        _ask_sign_in_first(getattr(state["gh"], "http", None), args.not_now)
     if len(args.target) == 1:
-        jsonout.emit(_quick_check_of(args.target[0], lst, state))
+        one = _quick_check_of(args.target[0], lst, state)  # the first step of a check: its mark is not shown
+        shown = card.of_meta(to_jsonable({"asked": args.target[0], **one}))
+        jsonout.emit({**one, **({"card": shown} if shown else {})})
         return
     if len(args.target) > MAX_META_TARGETS:
         jsonout.fail("usage", "meta takes at most %d targets at once" % MAX_META_TARGETS)
@@ -311,6 +336,7 @@ def cmd_meta(args) -> None:
             results.append({"asked": text, "error": e.error})
             if e.error["code"] in ("github_rate_limited", "github_limit_reserved"):
                 limited = e.error
+    _remember_marks(results)  # a page of a list
     jsonout.emit({"results": listing.page(results), "how_to_show": listing.HOW_TO_SHOW})
 
 
@@ -434,10 +460,7 @@ def cmd_search(args) -> None:
         jsonout.fail("usage", "--quick-check is 0 or more")
     gh = _github()
     http = gh.http
-    if not getattr(http, "github_token", None) and not args.not_now:
-        offer = github_login.offer()
-        if offer:
-            jsonout.fail("ask_sign_in_first", offer["how"], show_user=offer["show_user"], buttons=offer["buttons"])
+    _ask_sign_in_first(http, args.not_now)
     http.github_floor = GITHUB_RESERVE  # the last requests stay for the one the user chooses
     specs = finder.load_sources()
     for_apps, asked_for, app_warnings = _for_apps(args)
@@ -492,7 +515,22 @@ def cmd_search(args) -> None:
         result.warnings.append({"code": "quick_check_capped", "message": (
             "The quick check was limited to %d candidates to stay within GitHub's request limit; sign in "
             "to GitHub (sign-in, after the user's yes) or set GITHUB_TOKEN (or GH_TOKEN) to check more" % count)})
-    jsonout.emit(listing.answer(result, for_apps))
+    out = listing.answer(result, for_apps)
+    _remember_marks(row for part in LISTED_ROWS for row in out.get(part) or ())
+    jsonout.emit(out)
+
+
+LISTED_ROWS = ("candidates", "unproven", "other_app", "risky", "mcp_servers")
+
+
+def _remember_marks(rows) -> None:
+    """1.0.2: the marks shown, so that the full check can say when it gives another colour (shown_marks)."""
+    items = []
+    for row in rows:
+        if isinstance(row, dict):
+            target = row.get("target") if isinstance(row.get("target"), dict) else row
+            items.append((target.get("repo"), target.get("subpath"), (row.get("quick_check") or row).get("mark")))
+    shown_marks.remember(items)
 
 
 def _fetch_local(src: Path, cleaned=None, warnings=()) -> None:
@@ -622,6 +660,10 @@ def cmd_scan(args) -> None:
         if meta.author:  # the author's measured history (R40)
             out["author"] = meta.author
     out.update(_verdict_fields(meta, report, verdict))
+    if meta.repo is not None:  # 1.0.2: another colour than the list showed is said before the install question
+        change = shown_marks.changed(shown_marks.earlier(meta.repo.full, meta.subpath), verdict)
+        if change:
+            out["mark_changed"] = change
     out.update(_before_install(args.qid, meta))
     mcp = _mcp_fields(args.qid, meta)
     if mcp:  # 1.0: installed by the agent, the author's way (explain.MCP_INSTALL), never by uas.py install
@@ -892,6 +934,7 @@ def build_parser() -> argparse.ArgumentParser:
     meta = sub.add_parser("meta", help="quick check of a GitHub link or plugin name, without downloading it")
     meta.add_argument("target", nargs="+", help="a link, owner/repo or name@marketplace; up to %d at once"
                       % MAX_META_TARGETS)
+    meta.add_argument("--not-now", action="store_true", help=argparse.SUPPRESS)  # github_login.NOT_NOW
     meta.set_defaults(func=cmd_meta)
     rev = sub.add_parser("reviews", help="reviews and complaints about a GitHub repository (Habr, HN, dev.to, issues)")
     rev.add_argument("target")
@@ -915,6 +958,7 @@ def build_parser() -> argparse.ArgumentParser:
     fetch = sub.add_parser("fetch", help="fetch a GitHub link or copy a local folder into quarantine")
     fetch.add_argument("target")
     fetch.add_argument("--ref", default=None, help="branch, tag or commit sha of a GitHub link")
+    fetch.add_argument("--not-now", action="store_true", help=argparse.SUPPRESS)  # github_login.NOT_NOW
     fetch.set_defaults(func=cmd_fetch)
     scan = sub.add_parser("scan", help="scan a quarantined candidate and give a verdict")
     scan.add_argument("qid")

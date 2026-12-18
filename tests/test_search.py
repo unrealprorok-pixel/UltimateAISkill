@@ -1010,12 +1010,13 @@ class CliSearchTest(unittest.TestCase):
         checked = [c for c in out["candidates"] if c.get("quick_check")]
         self.assertEqual(len(checked), 2)
         # R39: a yellow or red mark always carries an explanation (the reason, when no reasons came); R47: with
-        # the plain-language letter of its categories
+        # the plain-language letter of its categories; 1.0.2: the why and the warning go in the card
         from uaslib.explain import plain
         self.assertEqual(checked[0]["quick_check"], {"mark": "yellow", "reason": "has scripts", "explanation": {
-            "categories": ["other"],
-            "warning": "Caution: other risky findings. Install only if you trust the author and you really need it.",
-            "plain": {"short": plain(["other"])["short"], "warning": plain(["other"], "yellow")["warning"]}}})
+            "categories": ["other"]}})
+        for lang in ("ru", "en"):
+            self.assertIn(plain(["other"])["short"][lang], checked[0]["card"][lang])
+            self.assertIn("\u26a0 " + plain(["other"], "yellow")["warning"][lang], checked[0]["card"][lang])
 
     def test_quick_check_budget_without_a_token_is_capped(self):
         calls = []

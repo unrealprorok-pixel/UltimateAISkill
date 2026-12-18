@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.0.2 (2026-12-18)
+
+Fixes from an independent run of 1.0.1 in Codex in VS Code on another Windows computer, where Codex runs every
+command from a script of its own (code mode) and keeps only the fields it picks:
+
+- The question about the GitHub sign-in now comes from `meta` and `fetch` of a GitHub link too, not only from
+  `search`: in the run the agent skipped `search`, looked on the web itself and never asked.
+- Each candidate of a list carries a ready `card` in Russian and English: its mark, links (the skills.sh page,
+  the SkillsLLM page and catalog scan), why it has its colour and the warning. `meta` of one target gives its card
+  too. The agent shows the card word for word; the instructions tell an agent in code mode to read every answer
+  whole instead of picking a few fields (in the run the marks and the SkillsLLM labels were lost that way).
+- A set of skills is one item with one mark. When another service rated one skill of the set, the card and the
+  reasons name that skill, so the colour of the set is explained. Such a rating is now backed only by what our
+  check finds in that skill's folder (or about the whole set): in the run a finding in another skill of the set
+  made korolevpavel/xbsl-ai-skills red; it is now orange for its own finding, and the reasons of an orange one
+  name another service's rating too.
+- A file whose path is too long for Windows on this computer is now a limit of this computer (medium,
+  UAS-SCAN-011), not a sign of danger: it no longer backs another service's rating to make a set red.
+- The pipelines of a hosted CI at the top of a candidate (`.github/workflows`, `.azure-pipelines`,
+  `.gitlab-ci.yml` and the like) run on the host's servers: their findings are lowered like those of tests, with
+  the same safeguards. A bare `*` or `**` now points at files only after a command that reads or runs them, not in
+  a code comment or a JSON value. microsoft/playwright-mcp was red for the npm feed of its Azure pipeline; it is
+  now orange (its README installs packages without a fixed version).
+- When the full check gives another colour than a list showed, `scan` says so in `mark_changed`, and the agent
+  tells the user before the install question. The marks of a list (a search, a `meta` of a page) are kept for 30
+  days in `shown-marks.json` in the plugin's home folder; the `meta` of one link, the first step of a check, is not
+  shown to the user and is not kept.
+- The instructions say that the circles and check marks are safety marks the user relies on, not decoration, and
+  that what the agent finds itself (its app's own catalog, the web) and does not check goes after the list, apart:
+  in a run of 1.0.2 in Codex code mode the agent saw every card and still wrote its own table without circles. One
+  the agent found on the web and checked with `meta` is in the numbered list as its card: in another run the
+  search found nothing, and the sets the agent found and checked itself were shown under its own headings.
+- `doctor` runs alone and its answer is read before any other tool or web search: Codex ran it beside a web
+  search and answered without asking the sign-in question that `doctor` carried. The question itself now says not
+  to search the web or a catalog instead while the user has not answered: in the next run Codex asked and waited.
+- The last line of a list (which one to check and install, and the words that show more) comes right under the
+  list, before anything the agent adds itself: Codex put its own finds after the list and lost that line.
+
 ## 1.0.1 (2026-12-17)
 
 Fixes from the full run of 1.0.0 in Claude Code, Codex and Kilo Code on Windows:

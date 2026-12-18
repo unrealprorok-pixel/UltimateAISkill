@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-The user guide for version 1.0.1.
+The user guide for version 1.0.2.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -92,7 +92,7 @@ What you will see:
 - little-known skills (fewer than 20 installs and 5 stars, and not in a curated list) are hidden: the agent says how many there are and shows them when you ask;
 - only what works in the app you are in. Skills work in every app, plugins do not (Kilo Code, for example, takes no plugins of this kind). When something was left out because it is for other apps, the agent says how many, and shows them when you ask.
 
-A mark in the list is preliminary: the agent has looked only at the list of files, not at the code. A full check comes before installing, unless you ask to install without one.
+A mark in the list is preliminary: the agent has looked only at the list of files, not at the code. A full check comes before installing, unless you ask to install without one. When the full check gives another colour, the agent says so before asking whether to install.
 
 ### 2. Browse the categories
 

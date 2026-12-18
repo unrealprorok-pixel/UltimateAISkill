@@ -37,14 +37,14 @@ from .models import Finding, Severity
 from .official import OFFICIAL_REASON, is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
 from .safefs import scratch_dir
-from .scanner import (SIZE_REASONS, instruct, instruction_findings, manifests, name_findings, rejected_finding,
+from .scanner import (MEDIUM_REASONS, instruct, instruction_findings, manifests, name_findings, rejected_finding,
                       typosquat)
 from .scanner.evasion import reveal
 from .explain import explanation, inventory_runs, message, plain_evidence, where
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
 from .verdict import (ESTABLISHED_DAYS, ESTABLISHED_STARS, NEW_DAYS, NEW_STARS, apply_author, author_record,
-                      corroborating_findings, is_aggregator, is_rating, orange_findings, rating_services,
+                      backing_findings, corroborating_findings, is_aggregator, is_rating, orange_findings, rating_services,
                       red_findings)
 
 OFFICIAL_MARKETPLACE = "claude-plugins-official"
@@ -301,20 +301,47 @@ def fetched_name_findings(root, *, owner: str, repo: str, subpath: str, official
     return out
 
 
-def third_party_lookup(http, repo: str, names, warnings: list | None = None) -> list:
+def third_party_lookup(http, repo: str, names, warnings: list | None = None, folders=None) -> list:
     """Other services' security ratings of ``repo`` as findings (ruling R28): they can only raise the
-    mark and the verdict. Never raises: a failed lookup leaves a warning in ``warnings`` and no finding."""
+    mark and the verdict. Never raises: a failed lookup leaves a warning in ``warnings`` and no finding.
+    ``folders`` (skill_folders): a skills.sh rating of one skill of a set is tied to that skill's folder."""
     if http is None:
         return []
     try:
         from .search.providers_extra import third_party_findings
-        return third_party_findings(repo, names, http, warnings=warnings)
+        return _tied(third_party_findings(repo, names, http, warnings=warnings), folders or {})
     except Exception as e:  # a stranger's rating is a bonus: it never stops a fetch or a check
         if isinstance(warnings, list):
             warnings.append({"code": "third_party_lookup_failed", "source": "third_party",
                              "message": "the security ratings of other services could not be read (%s)"
                                         % type(e).__name__})
         return []
+
+
+def skill_folders(paths) -> dict:
+    """{skill name in lower case: its folder} of the folders below the top that hold a SKILL.md (``paths``: relative,
+    "/" separated); a name that two folders share is left out (1.0.2)."""
+    out, twice = {}, set()
+    for p in paths:
+        parts = p.split("/") if isinstance(p, str) else []
+        if len(parts) >= 2 and parts[-1] == "SKILL.md":
+            name = parts[-2].lower()
+            if name in out and out[name] != "/".join(parts[:-1]):
+                twice.add(name)
+            out[name] = "/".join(parts[:-1])
+    return {k: v for k, v in out.items() if k not in twice}
+
+
+def _tied(findings: list, folders: dict) -> list:
+    """The skills.sh ratings of one skill of a set get ``rating["folder"]``: only what is found there backs them
+    (verdict.backing_findings).  Other services rate the whole repository."""
+    for f in findings:
+        r = f.rating if isinstance(f.rating, dict) else None
+        if r and str(r.get("service", "")).startswith("skills_sh_audit/") and isinstance(f.evidence, str):
+            folder = folders.get(f.evidence.lower())
+            if folder:
+                r["folder"] = folder
+    return findings
 
 
 def local_skill_names(root, subpath: str = "", repo_name: str = "") -> list:
@@ -730,8 +757,8 @@ def _file_findings(entries, sub, files, kind) -> list:
     rejected = fetch_rejections(entries, sub)
     out += [rejected_finding(r["name"], r["reason"]) for r in rejected[:MAX_REJECT_FINDINGS]]
     rest = rejected[MAX_REJECT_FINDINGS:]
-    if rest:  # one finding for the rest: medium (R45) only when every one of them is a size or count limit
-        first = next((r for r in rest if r["reason"] not in SIZE_REASONS), rest[0])
+    if rest:  # one finding for the rest: medium (R45) only when every one of them is a size, count or path limit
+        first = next((r for r in rest if r["reason"] not in MEDIUM_REASONS), rest[0])
         out.append(replace(rejected_finding(first["name"], first["reason"]),
                            evidence="%s; %d more files will be rejected" % (first["reason"], len(rest))))
     return out
@@ -775,7 +802,7 @@ def _mark(findings, inv, age, alternative) -> tuple[str, str]:
     if severe:
         top = max(severe, key=lambda f: _RANK.get(f.severity, 3))
         # our rule messages, a short plain file name or a plain repository name: never free candidate text
-        backing = corroborating_findings(findings) if is_rating(top) and len(rating_services(findings)) < 2 else []
+        backing = backing_findings(findings) if is_rating(top) and len(rating_services(findings)) < 2 else []
         if backing and not (top.rating or {}).get("malicious"):  # one service plus a finding of ours: name both
             notes.insert(0, "backed by our own finding: " + message(backing[0]) + where(backing[0]))
         return "red", _one_line("; ".join([message(top) + (where(top) or plain_evidence(top))] + notes))
@@ -972,7 +999,7 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         paths = [e.path[len(prefix):] for e in entries or () if e.type == "blob" and e.path.startswith(prefix)]
         warnings: list = []
         names = skill_names_from_paths(paths, sub or asked, "" if sub else ref.repo)
-        findings += third_party_lookup(third_party_http, ref.full, names, warnings)
+        findings += third_party_lookup(third_party_http, ref.full, names, warnings, skill_folders(paths))
         if warnings:
             out["warnings"] = warnings
     out["target"].update(sha=sha, subpath=sub)

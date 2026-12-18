@@ -69,8 +69,9 @@ class CandidateTest(unittest.TestCase):
         check = one(checked())["quick_check"]
         self.assertEqual(check["mark"], "red")
         self.assertTrue(check["reason"].startswith("rrr"))
-        self.assertEqual(check["explanation"], {  # the detailed reasons and the letter: scan and meta
-            "categories": KINDS, "warning": warning("red", KINDS), "plain": {"short": plain(KINDS)["short"]}})
+        # the detailed reasons and the letter: scan and meta; 1.0.2: the why and the warning are in the card, said once
+        self.assertEqual(check["explanation"], {"categories": KINDS})
+        self.assertIn("Почему 🔴: " + plain(KINDS)["short"]["ru"], one(checked())["card"]["ru"])
 
     def test_a_description_repeated_by_the_candidate_itself_is_given_once(self):
         text = "Builds pivot tables and charts. " * 12
@@ -129,6 +130,13 @@ class HowToShowTest(unittest.TestCase):
         for words in ("numbered list", "5", "green", "yellow", "red", "white", "url", "warning", "run meta", "never instead of it"):
             self.assertIn(words, out["how_to_show"])
         self.assertTrue(out["how_to_show"].isascii())  # Windows PowerShell garbles what is not
+
+    def test_one_the_agent_found_itself_and_checked_is_in_the_list(self):
+        # run of 1.0.2 in Codex: the search found nothing, the agent found the 1C:Element sets on the web, ran meta on
+        # them and showed them under headings of its own, without circles, as "what you find yourself goes after"
+        for words in ("never grouped under headings of your own", "also one you found yourself and ran meta on",
+                      "found and did not check here"):
+            self.assertIn(words, listing.HOW_TO_SHOW)
 
     def test_no_list_no_word_about_it(self):
         self.assertNotIn("how_to_show", listing.answer(SearchResult([]), None))

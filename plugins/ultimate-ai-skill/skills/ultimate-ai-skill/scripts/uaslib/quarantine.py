@@ -101,7 +101,8 @@ def path_problem(rel: str, full: str = None, budget: int = None):
     before anything is written: "traversal" (``..``, a leading slash), "windows_name" (reserved
     names, ``:``, wildcards, C0 controls, a trailing dot or space), "bad_path" (a backslash, an empty
     or ``.`` segment, DEL or a C1 control, a name over 255 bytes, a repository path ``full`` over 1000
-    characters, or more than ``budget`` UTF-16 units -- see path_budget)."""
+    characters), "too_long" (more than ``budget`` UTF-16 units -- see path_budget: a limit of Windows under
+    this computer's folder, not a trick of the candidate; 1.0.2)."""
     segs = rel.split("/")
     if ".." in segs or rel.startswith(("/", "\\")):
         return "traversal"
@@ -112,9 +113,10 @@ def path_problem(rel: str, full: str = None, budget: int = None):
     if ("\\" in rel or any(s in ("", ".") for s in segs)
             or _C1_RE.search(rel)
             or any(len(s) > _MAX_NAME // 4 and len(s.encode("utf-8", "surrogatepass")) > _MAX_NAME for s in segs)
-            or len(full if full is not None else rel) > _MAX_REPO_PATH
-            or (budget is not None and 2 * len(rel) > budget and _units(rel) > budget)):
+            or len(full if full is not None else rel) > _MAX_REPO_PATH):
         return "bad_path"
+    if budget is not None and 2 * len(rel) > budget and _units(rel) > budget:
+        return "too_long"
     return None
 
 
@@ -557,7 +559,8 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
             if third_party_http is not None:
                 from .search.providers_extra import clean_skill_names
                 findings += quick.third_party_lookup(third_party_http, "%s/%s" % (owner, name),
-                                                     clean_skill_names(quick.local_skill_names(dest, sub, name)), warnings)
+                                                     clean_skill_names(quick.local_skill_names(dest, sub, name)), warnings,
+                                                     quick.skill_folders(_skill_md_paths(dest)))
         author = None
         if not official:  # R40: one account lookup (the quick check asks the same address, so it is cached)
             try:
@@ -577,3 +580,20 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
         discard(qid)
         raise
     return qid, meta
+
+
+def _skill_md_paths(dest: Path) -> list:
+    """The relative paths of the SKILL.md files of the skills that quick.local_skill_names names (skills/<name> and
+    <name> at the top), for tying a rating of one skill of a set to its folder (1.0.2)."""
+    out = []
+    for base, prefix in ((dest / "skills", "skills/"), (dest, "")):
+        try:
+            if base.is_dir():
+                for n, child in enumerate(sorted(base.iterdir())):
+                    if n >= 200:
+                        break
+                    if child.is_dir() and not child.is_symlink() and (child / "SKILL.md").is_file():
+                        out.append(prefix + child.name + "/SKILL.md")
+        except OSError:
+            pass
+    return out

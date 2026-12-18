@@ -67,6 +67,28 @@ class UnitTest(unittest.TestCase):
         why = explain.explanation("yellow", [rating("snyk")], text_only=True)["why"]
         self.assertEqual(why, ["only one service (Snyk) rates it critical; our own check found nothing that confirms it"])
 
+    def test_the_rated_skill_of_a_collection_is_named(self):
+        # run of 1.0.1 on another computer: Socket's rating of xbsl-deploy, one of 20 skills, read as the whole set's
+        rated = Finding("UAS-EXT-002", C, "third_party", "skills.sh audit (socket) rates this skill as critical risk",
+                        evidence="xbsl-deploy", rating={"service": "skills_sh_audit/socket", "level": "critical",
+                                                        "malicious": False})
+        said = explain.explanation("yellow", [rated], text_only=True)
+        self.assertEqual(said["why"], ["only one service (Socket) rates it critical (the skill xbsl-deploy); our own "
+                                       "check found nothing that confirms it"])
+        self.assertIn("(скилл xbsl-deploy)", said["why_ru"][0])
+
+    def test_an_orange_one_still_names_another_service_s_rating(self):
+        # 1.0.2: xbsl-ai-skills is orange for its own finding; Socket's rating of xbsl-deploy must not vanish from "why"
+        rated = Finding("UAS-EXT-002", C, "third_party", "skills.sh audit (socket) rates this skill as critical risk",
+                        evidence="xbsl-deploy", rating={"service": "skills_sh_audit/socket", "level": "critical",
+                                                        "malicious": False, "folder": "skills/xbsl-deploy"})
+        unpinned = Finding("UAS-PKG-011", H, "packages", "Tells the agent to download and run a package without a "
+                           "fixed version: its author can change the code at any time", file="skills/pw/a.md")
+        said = explain.explanation("orange", [rated, unpinned], text_only=True)
+        self.assertTrue(said["why"][0].startswith("Tells the agent to download"), said["why"])
+        self.assertIn("only one service (Socket) rates it critical (the skill xbsl-deploy); our own check found "
+                      "nothing that confirms it", said["why"])
+
     def test_ratings_that_make_red(self):
         two = explain.explanation("red", [rating("snyk"), rating("socket", "high")])["why"]
         self.assertIn("2 independent services", two[0])

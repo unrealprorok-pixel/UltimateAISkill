@@ -262,10 +262,26 @@ BENIGN_SKILL = {
 }
 
 
+_SPARE = []
+
+
+def spare_home() -> str:
+    """One temporary UAS_HOME for the runs of the plugin that name none (1.0.2: a search remembers the marks it
+    showed, and the tests must never write into the real home of this computer)."""
+    if not _SPARE:
+        import atexit
+        import tempfile
+        td = tempfile.TemporaryDirectory()
+        atexit.register(td.cleanup)
+        _SPARE.append(td)
+    return str(Path(_SPARE[0].name) / "home")
+
+
 def run_cli_raw(*args, env=None):
     full_env = dict(os.environ)
     if env:
         full_env.update(env)
+    full_env.setdefault("UAS_HOME", spare_home())
     proc = subprocess.run(
         [sys.executable, str(UAS), *args],
         capture_output=True,
@@ -461,7 +477,8 @@ def run_cli_inproc(cli, argv, gh=None, asked=True):
     buf = io.BytesIO()
     out = io.TextIOWrapper(buf, encoding="utf-8")
     answered = mock.patch("uaslib.github_login.offer", lambda: False) if asked else contextlib.nullcontext()
-    with mock.patch.object(cli, "_github", lambda: gh), mock.patch("sys.stdout", out), answered:
+    home = contextlib.nullcontext() if os.environ.get("UAS_HOME") else mock.patch.dict(os.environ, {"UAS_HOME": spare_home()})
+    with mock.patch.object(cli, "_github", lambda: gh), mock.patch("sys.stdout", out), answered, home:
         try:
             code = cli.main(argv)
         except SystemExit as e:

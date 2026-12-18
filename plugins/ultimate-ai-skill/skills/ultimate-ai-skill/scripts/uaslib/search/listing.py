@@ -11,7 +11,7 @@ from .. import apps, jsonout
 from ..models import Candidate, to_jsonable
 from ..why_ru import plural
 from ..targets import parse_target
-from . import RELEVANCE, TIERS, SearchResult
+from . import RELEVANCE, TIERS, SearchResult, card
 from .registry import valid_repo
 
 MAX_CHARS = 28000
@@ -20,23 +20,30 @@ PAGE = 5  # the first page: its descriptions are the last ones to be shortened
 # description and readme (a quick-checked one), and how many hidden ones are named in each list
 STEPS = ((300, 160, 1024, 1500, 20), (300, 120, 700, 500, 20), (200, 100, 600, 400, 15), (140, 80, 500, 300, 10),
          (100, 80, 400, 200, 8), (80, 60, 300, 100, 5), (60, 40, 200, 0, 3),
-         (40, 30, 150, 0, 3))
+         (40, 30, 150, 0, 3), (30, 20, 100, 0, 3))  # 1.0.2: the last one for the cards
 
 
 # The last field of a list: agents do what an answer itself says, and a rule read long before it less (Codex showed
 # finds without their marks). ASCII: Windows PowerShell garbles the circles.
 HOW_TO_SHOW = (
     "The user asked to see what the catalogs offer: show this list even when a tool they already have covers the task, "
-    "and never pick one or two for them. Show a numbered list, up to 5 on a page, in their language. Each one: name, "
-    "author or installs and stars, its mark as a circle (green, yellow, orange, red; white: could not be checked) or a "
-    "check mark for an official source, its url, and 1-2 short paragraphs on what it does; under yellow, orange and red also "
-    "explanation.plain.short (why) and explanation.plain.warning, each word for word in the user's language (ru, else "
-    "en). Never one without a mark: where there is none, run meta first. A tool they have already goes in one line "
+    "and never pick one or two for them. Show a numbered list, up to 5 on a page, in their language, never a table "
+    "and never grouped under headings of your own. Each one checked here is in that list, also one you found yourself "
+    "and ran meta on. The circles and check marks are safety marks the user relies on, not decoration: keep each one, "
+    "also where your app's style avoids emoji. What you found and did not check here (your app's own catalog, the "
+    "web) goes after the list, apart, never merged into it. Each one is its "
+    "card in the user's language (ru, else en), every line word for word, the number first, and after its first line "
+    "1-2 short paragraphs of your own on what it does (from description and about). The card holds the mark (a "
+    "circle: green, yellow, orange, red; white: could not be checked; or a check mark for an official source), the url "
+    "with the skills.sh and SkillsLLM pages, and under "
+    "yellow, orange and red explanation.plain.short (why) and explanation.plain.warning: never drop a line of it. Never "
+    "one without a mark: one without a card has none yet, so run meta first and show the card of meta, with the "
+    "SkillsLLM page of its flags. A tool they have already goes in one line "
     "after the list, never instead of it. Then mcp_servers, if any (one whose meta says mcp_server joins them), the "
     "same way under the heading MCP servers, and mcp_note word for word; one chosen gets the deep check, and then "
     "mcp_install of its scan says how it is installed. On \"risky\", "
-    "show risky the same way, from this answer, with no new search. End with closing, word for word in the user's language (a later page: "
-    "that of its search): it is the only "
+    "show risky the same way, from this answer, with no new search. Close the list with closing, right under it and before "
+    "anything of your own, word for word in the user's language (a later page: that of its search): it is the only "
     "question (drop its \"more\" part once no more remain); to a bare yes, ask which one they mean. The shape: "
     "references/verdict-guide.md, Lists.")
 # The last line of a list, ready in both languages (self-test of 0.3.5: lists ended with «Показать ещё 5?», «скрыто
@@ -100,8 +107,9 @@ def _checkable(url: str, repo: str, subpath: str) -> "tuple[str, str]":
     return (own, url) if parse_target(own).kind == "repo" else (url, "")
 
 
-def _row(c: Candidate, description: int, own: "tuple[int, int] | None") -> dict:
-    """One candidate, empty fields left out.  ``own`` None: a hidden one, without how it was found."""
+def _row(c: Candidate, description: int, own: "tuple[int, int] | None", unproven: bool = False) -> dict:
+    """One candidate, empty fields left out, with its ``card`` when it has a mark.  ``own`` None: a hidden one,
+    without how it was found; ``unproven``: one of the new or little-known ones."""
     raw = to_jsonable(c)
     about = {}
     if own is not None and isinstance(raw["about"], dict):
@@ -126,6 +134,12 @@ def _row(c: Candidate, description: int, own: "tuple[int, int] | None") -> dict:
     out = {k: v for k, v in out.items() if v is not False and v not in (None, "", [], {})}
     if raw["formats"] and set(raw["fits"]) != set(apps.IDS):  # named only when some app is left out
         out["fits"] = raw["fits"]
+    shown = card.of_row(out, unproven=unproven)
+    if shown:
+        out["card"] = shown
+        said = (out.get("quick_check") or {}).get("explanation")
+        if isinstance(said, dict):  # the why and the warning are in the card, in both languages: said once (size)
+            out["quick_check"] = dict(out["quick_check"], explanation={"categories": said.get("categories")})
     return out
 
 
@@ -156,6 +170,7 @@ def _checked(result: dict, own: "tuple[int, int]") -> dict:
     """One ``meta`` result of a page: the same names, the long lists shortened. An error stays as it is."""
     if "error" in result:
         return result
+    shown = card.of_meta(to_jsonable(result))  # before the findings are grouped: it names the skill a rating is of
     out = {k: v for k, v in to_jsonable(result).items() if k not in ("formats", "official_alternative") or v}
     out["target"] = {k: v for k, v in out["target"].items() if k in ("repo", "subpath", "sha", "plugin", "marketplace") and v}
     inventory = {k: v for k, v in (out.get("inventory") or {}).items() if v}
@@ -167,6 +182,8 @@ def _checked(result: dict, own: "tuple[int, int]") -> dict:
     out["about"] = {k: _cut(about.get(k) or "", n) for k, n in zip(("description", "readme"), own)}
     if out.get("explanation"):
         out["explanation"] = _check(out)["explanation"]
+    if shown:
+        out["card"] = shown
     return out
 
 
@@ -226,7 +243,7 @@ def answer(result: SearchResult, for_apps) -> dict:
         out = {"candidates": [_row(c, 300 if i < PAGE else rest, own) for i, c in enumerate(result.candidates)],
                "missing_sources": result.missing_sources, "warnings": result.warnings,
                "hidden_red": result.hidden_red, "hidden_unproven": result.hidden_unproven,
-               "unproven": [_row(c, hidden, None) for c in result.unproven[:named]], "for_apps": for_apps,
+               "unproven": [_row(c, hidden, None, True) for c in result.unproven[:named]], "for_apps": for_apps,
                "hidden_other_app": result.hidden_other_app,
                "other_app": [_row(c, hidden, None) for c in result.other_app[:named]]}
         if result.risky:

@@ -87,7 +87,14 @@ Codex moved `UAS_HOME` to a temporary folder, then removed a skill by hand).
   `[<launcher>, <skill folder>/scripts/uas.py, <command>]` for a read-only command, so the user can allow that
   kind of command once. Never suggest one for `install`, `uninstall`, `pin`, `clean`, `sign-in` or `sign-out`, and never
   a shorter prefix. In Windows PowerShell `codex` and `claude` may be blocked scripts ("running scripts is disabled"):
-  write `codex.cmd` and `claude.cmd`; never change the execution policy.
+  write `codex.cmd` and `claude.cmd`; never change the execution policy. When you run commands from a program of
+  your own (Codex's "code mode": JavaScript that calls the shell), print each answer of `uas.py` whole and read it
+  whole: never pick a few of its fields. The run of 1.0.1 on another computer kept only the name, repository and
+  mark of each candidate, and the list lost its `card`, warnings, SkillsLLM pages and `how_to_show`. Run the
+  commands one at a time, as the steps say, and never search the web instead of `search` to skip a question.
+  In a run of 1.0.2 Codex saw every card and still wrote its own table, grouped by topic, with the circles replaced
+  by words and merged with its own plugin catalog: the list of `uas.py` is shown as `how_to_show` says, its circles
+  are safety marks, not emoji for decoration, and your own finds come after it, apart. In another run the search found nothing, Codex found the sets on the web, ran `meta` on them and showed them under headings of its own, without circles: one you checked with `meta` is in the numbered list as its card, whoever found it; only what you did not check comes after it.
 - **DeepSeek Harness**: the sandbox has network, but writes only inside the project. `doctor`, `categories`,
   `search`, `meta`, `reviews`, `show` and `list` work in it as they are. `fetch`, `scan`, `raise`, `pin`, `install`,
   `uninstall` and `clean` write to `uas_home`: when the answer says that file access was denied, run the same

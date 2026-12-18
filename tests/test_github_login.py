@@ -178,6 +178,8 @@ class StateTest(_Base):
         self.assertEqual(offer["buttons"], {"ru": ["Да, войти", "Не сейчас"], "en": ["Yes, sign in", "Not now"]})
         for w in ("before anything else", "question window", "Only on a yes", "sign-in --later"):
             self.assertIn(w, offer["how"])
+        # run of 1.0.2 in Codex: it read the question, searched the web instead of search and never asked
+        self.assertIn("never search the web or a catalog yourself instead", offer["how"])
 
 
 class SearchOfferTest(_Base):
@@ -240,6 +242,58 @@ class SearchOfferTest(_Base):
 
     def test_a_wrong_command_is_told_first(self):
         self.assertEqual(self.search("--limit", "0")[1]["error"]["code"], "usage")
+
+
+class LinkOfferTest(_Base):
+    """Run of 1.0.1 on another computer: Codex read that `search` would ask about the sign-in, so it never ran it. It
+    searched the web itself and checked the links it found with `meta`, and the user was never asked. A GitHub link
+    now gives the same question as the first search, until the user has answered."""
+
+    def ask(self, *argv, token=None):
+        http = FakeHttp({})
+        http.github_token = token
+        self.checked = []
+        quick = lambda text, lst, state: self.checked.append(text) or {"mark": "green"}  # noqa: E731
+        with mock.patch.object(self.cli, "_quick_check_of", quick), \
+                mock.patch.object(self.cli, "_remote", lambda *a: self.cli.jsonout.fail("network", "stub")):
+            return run_cli_inproc(self.cli, list(argv), mock.Mock(http=http))
+
+    def test_meta_of_a_link_gives_the_question(self):
+        for argv in (["meta", "o/a"], ["meta", "o/a", "https://github.com/o/b"]):
+            code, out = self.ask(*argv)
+            self.assertEqual((code, out["error"]["code"], self.checked), (1, "ask_sign_in_first", []), argv)
+            self.assertEqual(out["error"]["buttons"], login.OFFER["buttons"])
+            self.assertNotIn("not-now", json.dumps(out))
+
+    def test_fetch_of_a_link_gives_the_question(self):
+        code, out = self.ask("fetch", "https://github.com/o/a/tree/main/skills/x")
+        self.assertEqual((code, out["error"]["code"]), (1, "ask_sign_in_first"))
+
+    def test_the_answer_says_to_run_the_same_command_again(self):
+        # "then the search again" sent the agent to a search the user had not asked for
+        message = self.ask("meta", "o/a")[1]["error"]["message"]
+        self.assertIn("the same command again", message)
+        self.assertNotIn("search again", message)
+
+    def test_a_folder_of_this_computer_needs_no_sign_in(self):
+        src = self.tmp / "skill"
+        src.mkdir()
+        (src / "SKILL.md").write_text("---\nname: x\ndescription: y\n---\nHello\n", encoding="utf-8")
+        code, out = self.ask("fetch", str(src))
+        self.assertEqual(code, 0, out)
+
+    def test_the_check_comes_once_the_user_has_answered(self):
+        login.later()
+        self.assertEqual(self.ask("meta", "o/a")[0], 0)
+        self.assertEqual(self.ask("fetch", "o/a")[1]["error"]["code"], "network")
+
+    def test_the_check_comes_with_a_sign_in(self):
+        self.assertEqual(self.ask("meta", "o/a", token="x")[0], 0)
+        self.assertEqual(self.ask("fetch", "o/a", token="x")[1]["error"]["code"], "network")
+
+    def test_the_check_comes_where_a_no_cannot_be_saved(self):
+        self.assertEqual(self.ask("meta", "o/a", "--not-now")[0], 0)
+        self.assertEqual(self.ask("fetch", "o/a", "--not-now")[1]["error"]["code"], "network")
 
 
 class DownloadTest(_Base):
@@ -457,7 +511,7 @@ class SignInTest(_Base):
         code, out = run_cli_inproc(self.cli, ["sign-in", "--later"])
         self.assertEqual((code, out["error"]["code"]), (1, "sign_in_not_saved"))
         self.assertIn("with permission", out["error"]["message"])
-        self.assertIn("search with --not-now", out["error"]["message"])
+        self.assertIn("the same command again with --not-now", out["error"]["message"])
 
     def test_a_sign_in_in_a_sandbox(self):
         # DeepSeek Harness: "could not be started, go on without a sign-in" was the answer, and the user's yes was lost
@@ -476,7 +530,7 @@ class SignInTest(_Base):
             code, out = run_cli_inproc(self.cli, ["sign-in", "--wait"])
         self.assertEqual((code, out["signed_in"]), (0, False))
         self.assertNotIn("a day", out["message"])
-        self.assertIn("search with --not-now", out["message"])
+        self.assertIn("the same command again with --not-now", out["message"])
 
     def test_a_no_is_remembered(self):
         code, out = run_cli_inproc(self.cli, ["sign-in", "--later"])

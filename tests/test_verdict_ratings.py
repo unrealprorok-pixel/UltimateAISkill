@@ -237,6 +237,60 @@ class ReasonTest(unittest.TestCase):  # m4
         self.assertIn("without asking", res["reason"])
 
 
+def of_skill(service, folder, skill, level="critical"):
+    f = rating(service, level)
+    f.evidence = skill
+    f.rating["folder"] = folder
+    return f
+
+
+def own_in(sev, file):
+    return Finding("UAS-X-001", Severity(sev), "exec", "own finding", file=file)
+
+
+class OneSkillOfASetTest(unittest.TestCase):
+    """1.0.2 (a run of 1.0.1): Socket rated one skill of a set of 20, a finding in ANOTHER skill of the set was taken
+    as its backing, and the whole set was red.  A rating of one skill is backed only by what is found in that skill's
+    folder, or by a finding about the whole candidate."""
+    R = staticmethod(lambda: of_skill("skills_sh_audit/socket", "skills/deploy", "deploy"))
+
+    def test_a_finding_in_another_skill_does_not_back_it(self):
+        self.assertEqual(verdict([self.R(), own_in("medium", "skills/playwright/notes.md")]), Verdict.YELLOW)
+        self.assertEqual(verdict([self.R(), own_in("medium", "skills/deploy-old/run.py")]), Verdict.YELLOW)
+
+    def test_a_finding_in_the_rated_skill_backs_it(self):
+        self.assertEqual(verdict([self.R(), own_in("medium", "skills/deploy/scripts/run.py")]), Verdict.RED)
+
+    def test_a_finding_about_the_whole_candidate_backs_it(self):
+        self.assertEqual(verdict([self.R(), own("medium")]), Verdict.RED)
+
+    def test_a_rating_of_the_whole_candidate_is_backed_anywhere(self):
+        whole = rating("skills_sh_audit/socket", "critical")
+        self.assertEqual(verdict([whole, own_in("medium", "skills/playwright/notes.md")]), Verdict.RED)
+
+    def test_the_basis_and_the_reasons_name_only_the_backing_in_the_skill(self):
+        from uaslib import explain
+        from uaslib.verdict import verdict_basis
+        findings = [self.R(), own_in("medium", "skills/playwright/notes.md")]
+        self.assertEqual(verdict_basis(findings), ["UAS-EXT-002"])
+        why = explain.explanation("yellow", findings, text_only=True)["why"]
+        self.assertIn("found nothing that confirms it", " ".join(why))
+
+    def test_the_quick_check_ties_the_rating_to_the_folder_of_the_skill(self):
+        files = {"skills/a/SKILL.md": "---\nname: a\ndescription: d\n---\n\nPlain.\n",
+                 "skills/b/SKILL.md": "---\nname: b\ndescription: d\nallowed-tools: Bash(belt *)\n---\n\nPlain.\n",
+                 "README.md": "# set\n"}
+        routes = github_routes("acme", "set", files)
+        routes[audit_url("acme/set", ["a", "b"])] = {"a": {"ath": {"risk": "safe"}, "socket": {"risk": "critical"}},
+                                                     "b": {"ath": {"risk": "safe"}}}
+        http = FakeHttp(routes)
+        res = quick_check(parse_target("https://github.com/acme/set"), GitHub(http), official_list=load_official(),
+                          popular=None, official_marketplace_index={}, now=NOW, third_party_http=http)
+        rated = [f for f in res["findings"] if f.rating]
+        self.assertEqual([f.rating.get("folder") for f in rated], ["skills/a"])
+        self.assertEqual(res["mark"], "yellow")
+
+
 class BasisTest(unittest.TestCase):  # m4, scan JSON
     def test_basis_lists_rating_and_corroborating_rule(self):
         from uaslib.verdict import verdict_basis

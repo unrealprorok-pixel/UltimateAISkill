@@ -68,6 +68,8 @@ class ClosingTest(unittest.TestCase):
     def test_the_answer_says_to_end_with_it_and_to_show_the_list(self):
         out = answer()
         self.assertEqual(list(out)[-2:], ["closing", "how_to_show"])
+        # run of 1.0.2 in Codex: its own finds came after the list, and the closing line was lost both times
+        self.assertIn("right under it and before anything of your own", out["how_to_show"])
         for words in ("closing", "word for word", "the only question", "even when a tool they already have",
                       "never pick one or two"):
             self.assertIn(words, out["how_to_show"])

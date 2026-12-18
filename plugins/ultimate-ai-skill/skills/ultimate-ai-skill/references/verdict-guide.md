@@ -38,7 +38,9 @@ after the ones shown). A numbered list, numbers running on across pages; never a
 by topic. Among equal matches official ones first, then by reputation. Every item has its mark: before you
 show the page run one `meta` with the links of all items without `quick_check` (up to 5); if it fails for one, ⚪ with the reason.
 The mark `unchecked` is ⚪ at once, without `meta`: GitHub's limit stopped the checks, and nothing is known, good or bad.
-For each candidate:
+For each candidate (1.0.2: one with a mark carries `card`, `ru` and `en`, with the lines of items 1 and 4 ready:
+show it word for word, the number first, and your paragraphs of item 2 after its first line; one without a card
+gets it from `meta`):
 
 1. One line: the number, the name, the author or reputation, and the mark; its `url` there or on a line below.
 2. 1 or 2 short paragraphs (about 600 characters in all), in the user's language and your own words,
@@ -55,6 +57,12 @@ For each candidate:
 4. The safety block: for 🟡, 🟠 and 🔴 the «Почему» line and the warning (below); for a quick 🟢
    «предварительно, код проверю перед установкой» / "preliminary, I will check the code before
    installing"; for ✔ «официальный источник» / "official source".
+
+One item, one mark (1.0.2, a run of 1.0.1 showed one set of 20 skills as 🔴, 🟡 and 🟠 at once): a set of
+skills is one item with the mark of its own card, and when another service rated one skill of it, the card
+names that skill («чужой аудит: Socket critical — скилл xbsl-deploy»). Say so in your words: the mark comes
+from that skill, the others may be fine. A single skill of the set is another item, with its own card and
+mark; never put the marks of its skills on the set's line.
 
 RU:
 
@@ -101,8 +109,8 @@ Which one should I check and install? You can also say: "hidden" for 12 new or l
 ### Why and the warning (every 🟡, 🟠 and 🔴)
 
 The script gives `explanation` for every yellow, orange and red verdict or mark: in `scan`, in `meta` and in
-`quick_check` of a search candidate (only what a list shows: `categories`, `warning`, `plain.short` and
-`plain.warning`), and in
+`quick_check` of a search candidate (only its `categories`: its `plain.short` and `plain.warning` are the
+«Почему» and warning lines of its `card`), and in
 `raise` and `pin` for the verdict they leave (show that one: it is what a new `scan` would give). `why` is 1
 to 3 detailed reasons, the most severe first, and `why_ru` the same reasons ready in Russian, one for one;
 `categories` is up to 3 kinds of danger; `warning` names those kinds in a fixed frame; `plain` tells
@@ -168,7 +176,8 @@ Lines to add under a list when they apply (each at most once):
 - Some are ⚪ (`unchecked`, or `meta` failed). RU: «⚪ — не удалось проверить (лимит запросов GitHub или сеть);
   выбранный всё равно проверю полностью.» EN: "⚪ — could not be checked (GitHub request limit or
   network); I will still check the one you choose in full."
-- The last line is always `closing` of the search answer, word for word in the user's language
+- The last line of the list is always `closing` of the search answer, right under it and before anything of your own
+  (1.0.2: Codex put its own finds after the list and lost it), word for word in the user's language
   (`ru`, else `en`; another language: translate `en` faithfully): the only question on the page, never
   a second «показать?» / "show them?" next to it. It asks which one to check and install and names
   the words that show more: «ещё» / "more" (the next 5; drop that part once no more remain),
@@ -218,6 +227,11 @@ characters of `sha`; a local folder has none), mark and word. Then the findings,
 what, where (`file:line`), why it matters. Then, for 🟡 and 🟠, what it can do. Then one line of reviews
 (`reviews`; search-guide, "Reviews in one or two lines"). Then the disclaimer and the question. The question names the app you are in; the line in brackets only the other apps that `doctor`
 found and that the candidate `fits` (none: leave it out).
+
+Another colour than the list showed (1.0.2): `scan` gives `mark_changed` (`was`, `now`, `say`) when this
+candidate had another mark in a list (a `search` or a `meta` of a page) of the last 30 days. Its `say` line goes word for word
+right below the header, before the findings («Цвет изменился: в списке был 🟡, это была предварительная
+оценка…»), so the user never sees two colours of one candidate without a word on why.
 
 ### ✔ Official
 
@@ -303,6 +317,11 @@ file that code, instructions or a package script name keep their findings as the
 named by a page the agent is led to. A pointer that does not spell the name keeps them too: "and follow
 it" or "do what it prints" in what the agent reads keeps every one, a wildcard (`cat C*`, `docs/*`) the
 files it matches, a runner of tests (pytest, npm test) in a skill, a hook or an install script every test.
+1.0.2: the same holds for the pipelines of a hosted CI at the top of the candidate (`.github/workflows`,
+`.azure-pipelines`, `.gitlab-ci.yml` and the like), which run on the host's servers, with the note "(only in
+the pipeline of a hosted CI, which runs on its servers, not here)"; a runner of pipelines here (`act`,
+`gitlab-runner exec`) keeps them. A bare `*` or `**` points at files only after a command that reads or
+runs them (`cat *`), not in a code comment or a value.
 
 - RU:
   ```
@@ -695,7 +714,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `install_failed`, `uninstall_failed` | It failed and was undone: nothing changed. Show the message. |
 | `install_incomplete`, `uninstall_incomplete` | It failed and could not be fully undone. Show every `leftovers` path with its note, exactly; no file of the user's was deleted. |
 | `uninstall_partial` | The plugin was removed from the apps but its copy or ledger entry remains. Show `manual_commands` and `leftovers`; ask the user to close sessions that use it and run `uninstall` again. |
-| `ask_sign_in_first` | Not a failure: the first search asks the user a question first. Show `show_user` (`ru` or `en`, whole) with its `buttons` in your app's question window, or as your whole reply, and wait for the answer. Yes: `sign-in`. No: `sign-in --later`, then the same search. How: search-guide, "Signing in to GitHub". Never answer it yourself, and never search some other way instead. |
+| `ask_sign_in_first` | Not a failure: the first search, or the first `meta` or `fetch` of a GitHub link, asks the user a question first. Show `show_user` (`ru` or `en`, whole) with its `buttons` in your app's question window, or as your whole reply, and wait for the answer. Yes: `sign-in`. No: `sign-in --later`, then the same command again. How: search-guide, "Signing in to GitHub". Never answer it yourself, and never search some other way instead. |
 | `sign_in_unavailable` | There is no build of GitHub's program for this computer. Say that the user can install GitHub CLI from `cli.github.com` themselves; go on without a sign-in. |
 | `sign_in_not_saved` | Not a failure of the sign-in: the app's sandbox lets nothing be written to UltimateAISkill's own folder. Run the same command once more with permission, as for `fetch` (apps.md), then go on. If the user refuses that permission, do as the message says. |
 | `sign_in_failed` | The sign-in did not start, or the download was not GitHub's own file. Show the message once and go on without a sign-in; do not try other ways to sign in. |

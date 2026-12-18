@@ -59,7 +59,7 @@ class RiskyListTest(unittest.TestCase):
         out = listing.answer(run(self.MARKS, hide_red=True), ["claude"])
         self.assertEqual([r["repo"] for r in out["risky"]], ["a/0", "a/2", "a/4"])
         self.assertEqual(out["risky"][0]["quick_check"]["mark"], "red")
-        self.assertIn("warning", out["risky"][0]["quick_check"]["explanation"]["plain"])
+        self.assertIn("⛔ Не рекомендуем устанавливать", out["risky"][0]["card"]["ru"])
         self.assertIn("risky", out["how_to_show"])
         self.assertNotIn("risky", listing.answer(run(self.MARKS), ["claude"]))
 

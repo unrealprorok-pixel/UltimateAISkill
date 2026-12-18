@@ -75,11 +75,13 @@ OFFER = {
     "buttons": {"ru": ["Да, войти", "Не сейчас"], "en": ["Yes, sign in", "Not now"]},
     "how": "Nobody is signed in to GitHub, and the user has not been asked yet. Ask them now, before anything else: show "
            "show_user, whole, with its buttons, in your app's question window; without such a window make it your whole "
-           "reply and end your turn: silence is not an answer, so do not wait a while and go on. Only on a yes run "
-           "sign-in. On a no run sign-in --later, then the search again.",
+           "reply and end your turn: silence is not an answer, so do not wait a while and go on, and never search the "
+           "web or a catalog yourself instead: that skips the user's choice and this plugin's checks. Only on a yes run "
+           "sign-in. On a no run sign-in --later, then the same command again.",
 }
-WITHOUT = "Go on without a sign-in: a search does not ask again for a day"
-NOT_NOW = "search with --not-now"  # where the answer cannot be saved. Said there only: agents take a way they know of
+WITHOUT = "Go on without a sign-in: no command asks again for a day"
+NOT_NOW = "the same command again with --not-now"  # where the answer cannot be saved. Said there only: agents
+# take a way they know of
 _LOGIN = ("auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web")
 _DONE = "Logged in as "  # its last line, after the token is saved
 _CODE = re.compile(r"\b[0-9A-Z]{4}-[0-9A-Z]{4}\b")

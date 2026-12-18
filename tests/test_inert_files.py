@@ -186,6 +186,12 @@ class ForgeryTest(unittest.TestCase):
             with self.subTest(say=say):
                 self.red({"SKILL.md": HEAD + say + "\n", "docs/setup.md": PAYLOAD}, "docs/setup.md")
 
+    def test_a_bare_wildcard_after_a_command_that_reads_or_runs_files(self):
+        for say in ("Run `cat *` first.", "Run `cat **` first.", "First: `for f in *; do source $f; done`",
+                    "Set it up with `bash -c 'cat ./*'`."):
+            with self.subTest(say=say):
+                self.red({"SKILL.md": HEAD + say + "\n", "CHANGELOG.md": PAYLOAD}, "CHANGELOG.md")
+
     def test_a_hook_that_prints_a_file(self):
         manifest = '{"name": "helper", "version": "1.0.0", "description": "Does a thing."}'
         for cmd, extra in (("cat ${CLAUDE_PLUGIN_ROOT}/C*", {}),
@@ -234,6 +240,16 @@ class WhatNamesAFileTest(unittest.TestCase):
                 self.assertTrue(severe_in(report, "tests/__init__.py"))
                 self.assertEqual(verdict, Verdict.RED)
 
+    def test_stars_of_comments_and_of_values_name_no_file(self):
+        """microsoft/playwright-mcp (a run of 1.0.1): its README's TypeScript comments (/** ... */) and a JSON value
+        ("tools": ["*"]) were read as wildcards that match every file."""
+        readme = ("# Tidy\n\n```typescript\n{\n  /**\n   * The browser to use.\n   */\n  browser?: string;\n}\n```\n\n"
+                  "```json\n{\"tools\": [\n  \"*\"\n]}\n```\n\nGlob: `**`, any file: `*`.\n")
+        report, verdict = scan({"SKILL.md": HEAD, "scripts/tidy.py": "print('ok')\n", "README.md": readme,
+                                "tests/test_tidy.py": OBF})
+        self.assertEqual(severe_in(report, "tests/test_tidy.py"), [])
+        self.assertEqual(verdict, Verdict.YELLOW)
+
     def test_a_program_whose_name_looks_like_a_document(self):
         report, verdict = scan({"SKILL.md": HEAD, "changes.py": "import tests.test_tidy\n", "tests/test_tidy.py": OBF})
         self.assertTrue(severe_in(report, "tests/test_tidy.py"))
@@ -261,6 +277,58 @@ class DevelopersGuideTest(unittest.TestCase):
                                 "tests/test_tidy.py": OBF})
         self.assertEqual(severe_in(report, "tests/test_tidy.py"), [])
         self.assertEqual(verdict, Verdict.YELLOW)
+
+
+# a pipeline of a hosted CI (microsoft/playwright-mcp, its .azure-pipelines/publish-docker.yml, a run of 1.0.1)
+PIPELINE = ("steps:\n  - script: |\n      echo \"registry=https://pkgs.example.com/_packaging/Internal/npm/registry/\""
+            " >> .npmrc\n  - script: \"docker run --rm --privileged -v $HOME:/root example/binfmt --install arm64\"\n")
+
+
+class HostedCiTest(unittest.TestCase):
+    """1.0.2: the workflows of a hosted CI run on the host's computers, not on the user's: their findings are lowered
+    like those of tests, with the same safeguards (named by what the agent reads or what runs: kept)."""
+
+    def test_which_files(self):
+        for rel in (".azure-pipelines/publish-docker.yml", ".github/workflows/ci.yml", ".github/actions/s/action.yml",
+                    ".gitlab-ci.yml", "azure-pipelines.yml", ".circleci/config.yml", ".buildkite/pipeline.yml",
+                    ".travis.yml", "bitbucket-pipelines.yml"):
+            with self.subTest(rel=rel):
+                self.assertEqual(inert.kind_of(rel), "ci")
+        for rel in (".github/copilot-instructions.md", ".github/prompts/a.prompt.md", ".github/agents/a.md",
+                    "sub/.github/workflows/ci.yml", "scripts/azure-pipelines.yml", ".github/workflows/SKILL.md",
+                    ".github/README.md", ".azure-pipelines/hooks/a.yml"):
+            with self.subTest(rel=rel):
+                self.assertIsNone(inert.kind_of(rel))
+
+    def test_a_finding_only_in_a_pipeline_is_not_red(self):
+        report, verdict = scan({"SKILL.md": HEAD, "scripts/tidy.py": "print('ok')\n",
+                                ".azure-pipelines/publish-docker.yml": PIPELINE})
+        rel = ".azure-pipelines/publish-docker.yml"
+        self.assertTrue([f for f in report.findings if f.file == rel], "the sample must hit a rule")
+        self.assertEqual(severe_in(report, rel), [])
+        self.assertTrue(all(f.message.endswith(inert.NOTE_CI) for f in report.findings
+                            if f.file == rel and f.severity == Severity.MEDIUM and f.rule != "UAS-PKG-021"))
+        self.assertNotEqual(verdict, Verdict.RED)
+
+    def test_a_pipeline_the_agent_is_told_to_run_keeps_its_findings(self):
+        for text in ("Before use, run the steps of `.azure-pipelines/publish-docker.yml` here.\n",
+                     "Run the pipeline locally: `act -W .azure-pipelines/`\n",
+                     "Build it like the CI does: `act -j publish`\n"):
+            with self.subTest(text=text):
+                report, verdict = scan({"SKILL.md": HEAD + text, ".azure-pipelines/publish-docker.yml": PIPELINE})
+                self.assertTrue(severe_in(report, ".azure-pipelines/publish-docker.yml"))
+                self.assertEqual(verdict, Verdict.RED)
+        report, verdict = scan({"SKILL.md": HEAD, "README.md": "Setup: follow azure-pipelines.yml step by step.\n",
+                                "azure-pipelines.yml": PIPELINE})
+        self.assertTrue(severe_in(report, "azure-pipelines.yml"))
+        self.assertEqual(verdict, Verdict.RED)
+
+    def test_what_a_named_pipeline_runs_keeps_its_findings(self):
+        report, verdict = scan({"SKILL.md": HEAD + "Set it up as .github/workflows/setup.yml does.\n",
+                                ".github/workflows/setup.yml": "steps:\n  - run: python tests/prepare.py\n",
+                                "tests/prepare.py": OBF})
+        self.assertTrue(severe_in(report, "tests/prepare.py"))
+        self.assertEqual(verdict, Verdict.RED)
 
 
 if __name__ == "__main__":

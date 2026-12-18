@@ -244,7 +244,8 @@ A list never takes the last 10 requests of the hour: `search` and a `meta` of se
 
 When nobody is signed in, `doctor` carries the question for the user in `offer_sign_in`: `show_user` (`ru` and `en`)
 and `buttons`. The first `search` gives the same question instead of a list, as the error `ask_sign_in_first`, and
-keeps to it until the user has answered: without a sign-in the first list would come half unchecked. `false`: there is a
+keeps to it until the user has answered; so do `meta` and `fetch` of a GitHub link (a search of your own on the web
+does not skip the question: the links it finds are checked with `meta`): without a sign-in the first list would come half unchecked. `false`: there is a
 sign-in already, or they said "not now" in the last month; then say nothing, unless the user asks for it. A sign-in is
 never required. `github_token` `unknown`: the app's sandbox does not let GitHub CLI answer; the first search, which runs
 outside it, will tell.

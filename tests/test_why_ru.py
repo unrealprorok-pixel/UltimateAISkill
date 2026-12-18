@@ -12,7 +12,7 @@ from tests.helpers import SCRIPTS, SKILL_DIR, SKILL_MD
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import explain, search as finder, why_ru  # noqa: E402
 from uaslib.models import Finding, Severity  # noqa: E402
-from uaslib.scanner.inert import NOTE_DOCS, NOTE_TESTS  # noqa: E402
+from uaslib.scanner.inert import NOTE_CI, NOTE_DOCS, NOTE_TESTS  # noqa: E402
 
 H, M, C = Severity.HIGH, Severity.MEDIUM, Severity.CRITICAL
 CYRILLIC = re.compile("[а-яё]", re.I)
@@ -74,7 +74,8 @@ class LineTest(unittest.TestCase):
                 self.assertEqual(list(e)[:2], ["why", "why_ru"])
 
     def test_a_lowered_finding_keeps_its_note_in_russian(self):
-        for note, ru in ((NOTE_TESTS, why_ru.NOTE_TESTS_RU), (NOTE_DOCS, why_ru.NOTE_DOCS_RU)):
+        for note, ru in ((NOTE_TESTS, why_ru.NOTE_TESTS_RU), (NOTE_DOCS, why_ru.NOTE_DOCS_RU),
+                         (NOTE_CI, why_ru.NOTE_CI_RU)):
             with self.subTest(note=note):
                 e = explain.explanation("yellow", [f("UAS-OBF-004", M, message="Runs a downloaded script" + note,
                                                      file="docs/a.md")], text_only=True)

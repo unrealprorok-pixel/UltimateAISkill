@@ -45,6 +45,13 @@ REJECT_MESSAGES = {
 # R45: a file rejected only for its size or for the count of files was never downloaded, so it is neither
 # checked nor installed: medium (UAS-SCAN-010), one finding per file.  Every other reason stays high.
 SIZE_REASONS = frozenset(("oversize", "total_size", "too_many_files"))
+# 1.0.2: a path longer than Windows allows under this computer's folder (run of 1.0.1 on another computer: a test file
+# of a 1C:Element collection backed one service's rating up to red). The same as a size limit: never downloaded,
+# checked or installed; medium (UAS-SCAN-011), and never the second leg of a red.
+TOO_LONG = "too_long"
+TOO_LONG_MESSAGE = ("A file whose path is too long for Windows here was not downloaded, checked or installed; the skill "
+                    "may not work completely")
+MEDIUM_REASONS = SIZE_REASONS | {TOO_LONG}
 TOO_BIG_MESSAGE = ("Too big to check in full: files over our limits were not downloaded, checked or installed; the "
                    "skill may not work completely")
 
@@ -303,12 +310,15 @@ def _path_findings(rel, kind):
 
 def rejected_finding(name, reason):
     """The finding for an entry the quarantine rejected (or, in the quick check, will reject).  A size or count
-    limit gives the medium UAS-SCAN-010 (R45: the file is not in the copy that is installed); any other reason,
-    known or not, the high UAS-SCAN-001."""
+    limit gives the medium UAS-SCAN-010 (R45: the file is not in the copy that is installed), a path too long for
+    Windows here the medium UAS-SCAN-011 (1.0.2); any other reason, known or not, the high UAS-SCAN-001."""
     name, reason = str(name), str(reason)
     if reason in SIZE_REASONS:
         return Finding("UAS-SCAN-010", Severity.MEDIUM, "unscannable", TOO_BIG_MESSAGE,
                        file=name.replace("\\", "/") or None, evidence=reason[:EVIDENCE_MAX])
+    if reason == TOO_LONG:
+        return Finding("UAS-SCAN-011", Severity.MEDIUM, "unscannable", TOO_LONG_MESSAGE,
+                       file=name.replace("\\", "/") or None, evidence=reason)
     return Finding("UAS-SCAN-001", Severity.HIGH, "unscannable",
                    REJECT_MESSAGES.get(reason, "A file was rejected during unpacking and could not be inspected"),
                    file=name.replace("\\", "/") or None, evidence=reason[:EVIDENCE_MAX])
