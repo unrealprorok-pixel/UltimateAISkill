@@ -20,6 +20,8 @@ Rules (controller ruling R25):
 - Programs (``claude``, ``codex``) are started only through ``Runner``: never through a shell, and a
   Windows .cmd/.bat launcher only with arguments cmd.exe cannot misread (ruling R26.1).
 """
+import hashlib
+import json
 import os
 import shutil
 from dataclasses import dataclass, field
@@ -424,3 +426,37 @@ def uninstall(name: str, *, runner, ledger: Ledger) -> dict:
         from .plugin_installer import uninstall_plugin
         return uninstall_plugin(name, runner=runner, ledger=ledger)
     return uninstall_skill(name, ledger=ledger)
+
+
+def uninstall_preview(name: str, *, ledger: Ledger) -> dict:
+    """What ``uninstall`` would remove, with nothing changed, and the code that lets it go ahead (self-test of 0.9.1:
+    Codex removed skills after its own window that approves a command, with no question in the chat). The code
+    belongs to this install: a later install of the same name has another one."""
+    if not valid_name(name):
+        raise InstallError("invalid_name", "A name is 1-64 characters: a-z, 0-9 and '-'")
+    entry = ledger.get(name)
+    if entry is None:
+        raise InstallError("not_installed", "%s is not in the install ledger" % name)
+    if entry.kind not in ("skill", "plugin"):
+        raise InstallError("not_implemented_kind", "Removing a %s is not supported yet" % entry.kind)
+    places = []
+    for t in entry.targets:
+        place = {"app": t["app"], "scope": t["scope"]}
+        if t.get("project_dir"):
+            place["project_dir"] = t["project_dir"]
+        if entry.kind == "skill":
+            place["path"] = t["path"]
+            if not os.path.lexists(t["path"]):
+                place["missing"] = True
+            else:  # read only: the same comparison uninstall makes before it moves anything
+                place["modified"] = hash_or_none(Path(t.get("real_path") or t["path"])) != entry.tree_hash
+        places.append(place)
+    return {"name": name, "kind": entry.kind, "dry_run": True, "would_remove": places,
+            "confirm": confirm_code(entry)}
+
+
+def confirm_code(entry: LedgerEntry) -> str:
+    """Eight hex digits of this install: its name, time, version and places."""
+    what = [entry.name, entry.kind, entry.installed_at, entry.tree_hash,
+            sorted([t["app"], t["scope"], t.get("project_dir") or "", t.get("path") or ""] for t in entry.targets)]
+    return hashlib.sha256(json.dumps(what, ensure_ascii=True).encode("ascii")).hexdigest()[:8]

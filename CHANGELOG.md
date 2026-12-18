@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (not released yet; tested as 0.9.0 and 0.9.1)
+## 1.0.0 (not released yet; tested as 0.9.0, 0.9.1 and 0.9.2)
 
 The first stable version. The plugin finds skills and plugins for a task, checks each one for security in a
 quarantine copy that is never run, and installs exactly the checked copy after the user says yes. It works in
@@ -41,6 +41,10 @@ New since 0.4.0:
   `uas.py scan <qid> --full` lists everything. code-review-graph: 111 KB, now 29 KB.
 - The app's own window that approves a command is no answer to the plugin's question: the answers before an
   install, a removal and a clean-up say to ask in the chat, and `clean --dry-run` gives `before_cleaning`.
+- A removal takes two steps: `uninstall <name>` removes nothing and lists the places it would remove (with
+  `modified` for a skill copy the user changed) and a code; only `uninstall <name> --confirm <code>` removes it.
+  So the instruction to ask in the chat comes right before the act (the self-test of 0.9.1: Codex removed
+  skills after its own approval window only). A code from another install does not work (`not_confirmed`).
 - Acceptance runs for 1.0: the 20 most installed community skills (docs/acceptance/2026-12-17-popular-20.md),
   every source (docs/acceptance/2026-12-17-sources.md) and all 89 subcategories
   (docs/acceptance/2026-12-17-categories.md).

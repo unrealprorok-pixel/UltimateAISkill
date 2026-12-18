@@ -163,6 +163,13 @@ MCP_INSTALL = ("An MCP server: uas.py does not install it; you do, the way its a
                "know it: say that its removal also goes the author's way. " + WHOSE_YES + " " + NO_ANSWER)
 BEFORE_REMOVING = ("Before an uninstall, name each app it is removed from and ask the user, also when they asked for the "
                    "removal themselves; only their yes to that question counts. " + WHOSE_YES + " " + NO_ANSWER)
+# self-test of 0.9.1: Codex removed skills after its own approval window only; uninstall without --confirm removes nothing
+BEFORE_UNINSTALL = ("Nothing was removed. Name each place of would_remove to the user and ask in the chat whether to "
+                    "remove it, also when they asked for the removal themselves; if a copy is modified, say that their "
+                    "changes to it will be lost. Only their yes to that question counts: after it, run uninstall again "
+                    "with --confirm and the confirm code of this answer. If they already said yes in the chat to "
+                    "removing it from exactly these places, run it now and do not ask again. " + WHOSE_YES + " " +
+                    NO_ANSWER)
 BEFORE_CLEANING = ("Show what this dry run lists and ask the user before you run the same command without --dry-run; "
                    "only their yes to that question counts. " + WHOSE_YES + " " + NO_ANSWER)
 # How a verdict is shown, the last field of scan, raise and pin (self-test of 0.3.5: Codex told a red verdict in its

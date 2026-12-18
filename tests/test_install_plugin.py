@@ -1473,7 +1473,11 @@ class CliTest(_Base):
         self.assertEqual([(t["app"], t["status"]) for t in out["entries"][0]["targets"]],
                          [("claude", "installed"), ("codex", "manual_pending")])
         runner = FakeRunner(found={"claude": "/usr/bin/claude"})
-        code, out = self.cli(runner, "uninstall", "xl")
+        code, out = self.cli(runner, "uninstall", "xl")  # removes nothing and runs nothing: the user is asked first
+        self.assertEqual((code, runner.calls, out["kind"]), (0, [], "plugin"), out)
+        self.assertEqual([(p["app"], "path" in p) for p in out["would_remove"]], [("claude", False), ("codex", False)])
+        self.assertTrue(self.dest.exists())
+        code, out = self.cli(runner, "uninstall", "xl", "--confirm", out["confirm"])
         self.assertEqual(code, 0, out)
         self.assertEqual(runner.calls[0], ["claude", "plugin", "uninstall", "xl@ultimateaiskill-local", "--scope", "user"])
         self.assertFalse(self.dest.exists())
@@ -1508,8 +1512,9 @@ class CliTest(_Base):
                 raise PermissionError("in use")
             return real(src, dst)
 
+        confirm = self.cli(FakeRunner(found=BOTH_CLIS), "uninstall", "xl")[1]["confirm"]
         with mock.patch.object(plugin_installer, "rename", busy):
-            code, out = self.cli(FakeRunner(found=BOTH_CLIS), "uninstall", "xl")
+            code, out = self.cli(FakeRunner(found=BOTH_CLIS), "uninstall", "xl", "--confirm", confirm)
         self.assertEqual((code, out["error"]["code"]), (1, "uninstall_partial"))
 
 

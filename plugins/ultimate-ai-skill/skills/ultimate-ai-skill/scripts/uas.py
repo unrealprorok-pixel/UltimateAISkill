@@ -835,6 +835,18 @@ def cmd_list(args) -> None:
 
 
 def cmd_uninstall(args) -> None:
+    # self-test of 0.9.1: Codex removed skills after its own window that approves a command, with no question in the
+    # chat; without the code of a preview nothing is removed, so the instruction comes right before the act
+    try:
+        preview = installer.uninstall_preview(args.name, ledger=_ledger())
+    except InstallError as e:
+        _refused(e)
+    if args.confirm is None:
+        jsonout.emit_reply({**preview, "before_removing": explain.BEFORE_UNINSTALL})
+        return
+    if args.confirm.strip().lower() != preview["confirm"]:
+        jsonout.fail("not_confirmed", "This code is not the one of %s as installed now: run uninstall %s without "
+                     "--confirm, show the user what it lists and ask again" % (args.name, args.name), 3)
     try:
         result = installer.uninstall(args.name, runner=_runner(), ledger=_ledger())
     except installer.IncompleteUndo as e:
@@ -937,6 +949,8 @@ def build_parser() -> argparse.ArgumentParser:
     lst.set_defaults(func=cmd_list)
     uninstall = sub.add_parser("uninstall", help="remove a skill or plugin UltimateAISkill installed")
     uninstall.add_argument("name")
+    uninstall.add_argument("--confirm", default=None, metavar="CODE",
+                           help="the code its answer without --confirm gave; only after the user's yes in the chat")
     uninstall.set_defaults(func=cmd_uninstall)
     sign = sub.add_parser("sign-in", help="sign in to GitHub with GitHub's own program, after the user's yes")
     how = sign.add_mutually_exclusive_group()

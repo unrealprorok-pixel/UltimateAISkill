@@ -705,7 +705,9 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         self.assertEqual((code, list(out)[-1]), (0, "reply_in"), out)
         self.assertEqual([e["name"] for e in out["entries"]], ["xl"])
         self.assertIn("Иван Петров", out["entries"][0]["targets"][0]["path"])
-        code, out = run_cli("uninstall", "xl", env=self.env)
+        code, out = run_cli("uninstall", "xl", env=self.env)  # removes nothing: the user is asked first
+        self.assertEqual((code, out["dry_run"], len(out["would_remove"])), (0, True, 2), out)
+        code, out = run_cli("uninstall", "xl", "--confirm", out["confirm"], env=self.env)
         self.assertEqual(code, 0, out)
         self.assertEqual(len(out["removed"]), 2)
         self.assertEqual(list(out)[-1], "reply_in")
