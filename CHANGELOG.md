@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.1 (2026-12-17)
+
+Fixes from the full run of 1.0.0 in Claude Code, Codex and Kilo Code on Windows:
+
+- The last line of a list uses the right Russian word form for a count that ends in 1 (one hidden find, 21
+  new ones), and its English reads "other apps" for 3 made for Codex (no double "for").
+- The plain-words line about hooks and agent settings stands on its own; it no longer starts with "For example".
+- The agent is told never to set `UAS_HOME` or another `UAS_` variable to avoid a permission window, never to
+  install, copy or remove a skill folder with its own commands, and to run `uninstall --confirm` as a command of
+  its own after the user's yes in the chat. In the run Codex moved `UAS_HOME` to a temporary folder, so the install
+  ledger lost a skill, and then tried to remove that skill by hand.
+
 ## 1.0.0 (2026-12-17)
 
 The first stable version. The plugin finds skills and plugins for a task, checks each one for security in a

@@ -62,6 +62,12 @@ class TableTest(unittest.TestCase):
                         self.assertTrue(isinstance(text, str) and text.strip() == text and len(text) > 10, text)
                         self.assertTrue(text.endswith("."), text)
 
+    def test_each_bullet_of_the_letter_stands_on_its_own(self):  # run of 1.0.0: «• Например, хуки — …»
+        for kind, texts in explain.PLAIN.items():
+            for lang, starts in (("ru", ("Например", "Так что")), ("en", ("Such as", "For example", "So "))):
+                with self.subTest(kind=kind, lang=lang):
+                    self.assertFalse(texts[lang][1].startswith(starts), texts[lang][1])
+
     def test_the_new_kinds_and_their_rules(self):
         cases = (("UAS-PERM-005", M, "permissions", "unclear_permissions"),
                  ("UAS-SCAN-010", M, "unscannable", "too_big"),

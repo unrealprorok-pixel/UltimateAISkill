@@ -28,7 +28,7 @@ class ClosingTest(unittest.TestCase):
         self.assertEqual(out["closing"]["ru"], ASK_RU + " Ещё можно написать: «ещё» — следующие 5; «скрытые» — 47 новых "
                          "или малоизвестных (мало установок и оценок); «другие приложения» — 3 для Claude Code и Codex.")
         self.assertEqual(out["closing"]["en"], ASK_EN + ' You can also say: "more" for the next 5; "hidden" for 47 new '
-                         'or little-known ones (few installs and ratings); "other apps" for 3 for Claude Code and Codex.')
+                         'or little-known ones (few installs and ratings); "other apps" for 3 made for Claude Code and Codex.')
         for text in out["closing"].values():
             self.assertEqual(text.count("?"), 1)
 
@@ -40,6 +40,16 @@ class ClosingTest(unittest.TestCase):
         self.assertEqual(out["closing"]["ru"], ASK_RU + " Ещё можно написать: «с риском» — 2 скрытых с признаками риска.")
         self.assertEqual(out["closing"]["en"], ASK_EN + ' You can also say: "risky" for 2 hidden with risk signs.')
 
+    def test_one_hidden_is_said_in_the_singular(self):  # run of 1.0.0: «с риском» — 1 скрытых
+        out = answer(shown=4, red=1, unproven=21)
+        self.assertEqual(out["closing"]["ru"], ASK_RU + " Ещё можно написать: «скрытые» — 21 новый или малоизвестный "
+                         "(мало установок и оценок); «с риском» — 1 скрытый с признаками риска.")
+        self.assertIn('"hidden" for 21 new or little-known ones', out["closing"]["en"])
+        out = answer(shown=4, red=11, unproven=1)
+        self.assertIn("«скрытые» — 1 новый или малоизвестный (", out["closing"]["ru"])
+        self.assertIn("«с риском» — 11 скрытых с признаками риска.", out["closing"]["ru"])
+        self.assertIn('"hidden" for 1 new or little-known one (', out["closing"]["en"])
+
     def test_nothing_popular_found_offers_the_hidden_ones_without_a_question_to_say_yes_to(self):
         out = answer(shown=0, unproven=12)
         self.assertEqual(out["closing"]["ru"], "Скиллов с заметной популярностью не нашлось. Можно написать: «скрытые» — 12 "
@@ -50,7 +60,7 @@ class ClosingTest(unittest.TestCase):
     def test_three_apps_are_named_with_commas(self):
         out = answer(shown=2, others=[("claude", "kilo", "antigravity")])
         self.assertTrue(out["closing"]["ru"].endswith("«другие приложения» — 1 для Claude Code, Kilo Code и Antigravity."))
-        self.assertTrue(out["closing"]["en"].endswith('"other apps" for 1 for Claude Code, Kilo Code and Antigravity.'))
+        self.assertTrue(out["closing"]["en"].endswith('"other apps" for 1 made for Claude Code, Kilo Code and Antigravity.'))
 
     def test_nothing_at_all_no_closing(self):
         self.assertNotIn("closing", answer(shown=0))

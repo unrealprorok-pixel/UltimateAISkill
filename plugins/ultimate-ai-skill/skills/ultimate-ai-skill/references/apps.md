@@ -72,7 +72,10 @@ Tell the user once per session; the security check is the same as everywhere.
 ## How each app asks for permission
 
 Say in one plain sentence why a command needs permission. A denied command stays denied: ask the user, never
-look for a way around.
+look for a way around. Never set `UAS_HOME` or another `UAS_` variable to avoid a permission window (the install
+ledger would lose track), never install, copy or remove a skill folder with your own commands, and run
+`uninstall <name> --confirm <code>` as a command of its own, only after the user's yes in the chat (run of 1.0.0:
+Codex moved `UAS_HOME` to a temporary folder, then removed a skill by hand).
 
 - **Claude Code**: the read-only commands are approved in advance in the form of "Running the scripts", until
   the user's next message; calling the Skill tool again renews that. For `install`, `uninstall`, `pin`, `clean`,

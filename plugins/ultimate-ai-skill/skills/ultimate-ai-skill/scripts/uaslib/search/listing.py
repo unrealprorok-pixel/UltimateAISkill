@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from .. import apps, jsonout
 from ..models import Candidate, to_jsonable
+from ..why_ru import plural
 from ..targets import parse_target
 from . import RELEVANCE, TIERS, SearchResult
 from .registry import valid_repo
@@ -194,18 +195,20 @@ def closing(result: SearchResult) -> dict | None:
         parts["en"].append(en)
     if len(result.candidates) > PAGE:
         add("«ещё» — следующие %d" % PAGE, '"more" for the next %d' % PAGE)
-    if result.hidden_unproven:
+    if result.hidden_unproven:  # run of 1.0.0: «1 скрытых»; 1, 21: «новый», «скрытый»
         n = result.hidden_unproven
-        add("«скрытые» — %d новых или малоизвестных (мало установок и оценок)" % n,
-            '"hidden" for %d new or little-known ones (few installs and ratings)' % n)
+        add("«скрытые» — %d %s (мало установок и оценок)" % (n, plural(n, "новый или малоизвестный",
+                                                                       "новых или малоизвестных", "новых или малоизвестных")),
+            '"hidden" for %d new or little-known %s (few installs and ratings)' % (n, "one" if n == 1 else "ones"))
     if result.hidden_red:
-        add("«с риском» — %d скрытых с признаками риска" % result.hidden_red,
-            '"risky" for %d hidden with risk signs' % result.hidden_red)
+        n = result.hidden_red
+        add("«с риском» — %d %s с признаками риска" % (n, plural(n, "скрытый", "скрытых", "скрытых")),
+            '"risky" for %d hidden with risk signs' % n)
     if result.hidden_other_app:
         names = [apps.short(a) for a in apps.IDS if any(a in (c.fits or ()) for c in result.other_app)]
         n = result.hidden_other_app
         add("«другие приложения» — %d" % n + (" для %s" % _joined(names, "ru") if names else ""),
-            '"other apps" for %d' % n + (" for %s" % _joined(names, "en") if names else ""))
+            '"other apps" for %d' % n + (" made for %s" % _joined(names, "en") if names else ""))
     if result.candidates:
         return {lang: ASK[lang] + (ALSO[lang] + "; ".join(parts[lang]) + "." if parts[lang] else "")
                 for lang in ("ru", "en")}

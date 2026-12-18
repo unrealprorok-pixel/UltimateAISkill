@@ -391,12 +391,12 @@ PLAIN = {
     },
     "agent_settings": {
         "ru": ("Прописывает свои настройки в вашего ИИ-агента.",
-               "Например, хуки — команды, которые агент сам запускает при каждой правке файла или в начале работы, "
-               "или подключение своей программы к агенту.",
+               "Скилл прописывает в вашего агента, например, хуки — команды, которые агент сам запускает при каждой "
+               "правке файла или в начале работы, — или подключает к нему свою программу.",
                "Эти команды работают с вашими правами, пока вы их не уберёте, а с обновлением могут измениться."),
         "en": ("It writes its own settings into your AI agent.",
-               "Such as hooks, commands the agent starts by itself on every file edit or at the start of a session, "
-               "or its own program connected to the agent.",
+               "The skill writes into your agent hooks, for example: commands the agent starts by itself on every "
+               "file edit or at the start of a session; or it connects its own program to the agent.",
                "These commands run with your rights until you remove them, and an update can change them."),
     },
     "has_code": {
