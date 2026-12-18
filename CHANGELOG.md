@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (not released yet; tested as 0.9.0, 0.9.1 and 0.9.2)
+## 1.0.0 (2026-12-17)
 
 The first stable version. The plugin finds skills and plugins for a task, checks each one for security in a
 quarantine copy that is never run, and installs exactly the checked copy after the user says yes. It works in
