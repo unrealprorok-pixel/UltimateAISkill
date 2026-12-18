@@ -31,6 +31,7 @@ from .why_ru import NOTE_CI_RU, NOTE_DOCS_RU, NOTE_TESTS_RU, line as _line_ru, p
 REASONS = {
     "new_author": "the author is a new user with no history",
     "malicious_code": "possibly malicious lines of code",
+    "unusual_code": "unusual spots in its files, a weak sign of risk worth a look",  # 1.0.3: a medium sign of harm
     "agent_instructions": "inappropriate instructions for your agent",
     "swappable_installer": "downloads and runs code that its author can swap at any time",
     "secrets": "reaches for passwords and keys",
@@ -56,6 +57,7 @@ REASONS = {
 REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning"): the warning line in Russian
     "new_author": "автор — новый пользователь без истории",
     "malicious_code": "возможно, вредоносные строки кода",
+    "unusual_code": "необычные места в файлах — слабый признак риска, их стоит просмотреть",
     "agent_instructions": "неподобающие инструкции для вашего агента",
     "swappable_installer": "скачивает и запускает код, который автор может подменить в любой момент",
     "secrets": "обращается к паролям и ключам",
@@ -110,6 +112,11 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             "UAS-SETTINGS-003": "mcp_config",
             # 1.0 (code-review-graph again): its own settings written into the agent, an orange rule
             "UAS-PERSIST-004": "agent_settings"}
+# Full run of 1.0.2 (playwright-mcp, xbsl-ai-skills): a weak sign of a family of harm, medium or low (a settings path
+# named in a README or a .gitignore, a test certificate, a 1C name with a Latin X), said "possibly malicious lines of
+# code", and under an orange verdict right before "No signs of malicious code were found". Such a sign is an unusual
+# spot; only a strong one (high or critical) is possibly malicious.
+_HARM_FAMILIES = frozenset(family for family, kind in _BY_CATEGORY.items() if kind == "malicious_code")
 _TEXT_FOR_AGENT = (".md", ".mdx", ".txt", ".rst", ".adoc")
 _TEMPLATES = {
     "yellow": "Caution: %s. Install only if you trust the author and you really need it.",
@@ -206,9 +213,12 @@ MAX_CATEGORIES = 3
 
 def category_of(finding) -> str:
     """The kind of danger of one finding, from its rule and family (and, for hidden text and destructive
-    commands, whether the file is one the agent reads as instructions)."""
+    commands, whether the file is one the agent reads as instructions); a weak sign of a family of harm is an
+    unusual spot (``_HARM_FAMILIES``)."""
     if finding.rule in _BY_RULE:
         return _BY_RULE[finding.rule]
+    if finding.category in _HARM_FAMILIES and _ORDER[severity_of(finding)] < _ORDER[Severity.HIGH]:
+        return "unusual_code"
     kind = _BY_CATEGORY.get(finding.category, "other")
     if finding.category in ("hidden_text", "destructive") and isinstance(finding.file, str) \
             and finding.file.lower().endswith(_TEXT_FOR_AGENT):
@@ -259,6 +269,17 @@ PLAIN = {
                "We found tricks that malicious programs typically use: hidden or encrypted code, starting together "
                "with the computer, deleting files, changing the agent's settings.",
                "Such code can run unnoticed on your computer, steal data or break the system."),
+    },
+    "unusual_code": {
+        "ru": ("В файлах есть необычные места — слабый признак риска.",
+               "Проверка нашла то, что бывает и во вредоносных программах, но здесь признак слабый: например, буквы "
+               "разных алфавитов в одном слове, закодированные данные или упоминание настроек агента.",
+               "Само по себе это ничего не доказывает. Где эти места, видно в списке находок."),
+        "en": ("Its files have unusual spots, a weak sign of risk.",
+               "The check found things that also occur in malicious programs, but here the sign is weak: for "
+               "example, letters of different alphabets in one word, encoded data or a mention of the agent's "
+               "settings.",
+               "By itself this proves nothing. The list of findings shows where they are."),
     },
     "agent_instructions": {
         "ru": ("В тексте есть инструкции, которые могут заставить вашего агента действовать против вас.",
@@ -530,13 +551,22 @@ def message_ru(finding) -> str:
 
 
 def where(finding, other=" (a file)") -> str:
-    """" (<file>)" for a short plain path, ``other`` for any other name, "" when the finding has no file."""
+    """" (<file>)" for a short plain path, " (…/<end>)" for the plain end of a longer one (its last two parts or its
+    last one), ``other`` for any other name, "" when the finding has no file."""
     name = finding.file
     if not isinstance(name, str) or not name:
         return ""
-    if not _SAFE_FILE.match(name) or ".." in name.split("/"):
+    parts = name.split("/")
+    if ".." in parts:
         return other
-    return " (%s)" % name
+    if _SAFE_FILE.match(name):
+        return " (%s)" % name
+    # full run of 1.0.2: «(файл)» stood for skills/xbsl-playwright/references/authoring.md; the end of a path obeys
+    # the same rule as a whole one, so no sentence of the candidate gets in
+    for k in (2, 1):
+        if len(parts) > k and _SAFE_FILE.match("/".join(parts[-k:])):
+            return " (…/%s)" % "/".join(parts[-k:])
+    return other
 
 
 def plain_evidence(finding) -> str:

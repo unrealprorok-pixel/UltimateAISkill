@@ -130,6 +130,50 @@ class WarningTest(unittest.TestCase):
         self.assertEqual(e["categories"], ["agent_review"])
 
 
+class WeakSignsTest(unittest.TestCase):
+    """Full run of 1.0.2 (microsoft/playwright-mcp, korolevpavel/xbsl-ai-skills): an orange warning said «возможно,
+    вредоносные строки кода» right before «Признаков вредоносного кода не нашли», and the letter told of the tricks of
+    malware. Medium findings gave that kind: a settings path in a README or a .gitignore, a test certificate, a 1C name
+    with a Latin X. A weak sign is an unusual spot; only a strong one is possibly malicious."""
+
+    def test_a_medium_finding_of_a_family_of_harm_is_an_unusual_spot(self):
+        for finding in (f("UAS-PERSIST-006", M, "persistence", "README.md"),
+                        f("UAS-OBF-010", M, "obfuscation", "tests/testserver/key.pem"),
+                        f("UAS-HIDDEN-008", M, "hidden_text", "references/p5.md"),
+                        f("UAS-HIDDEN-008", M, "hidden_text", "Module.bsl"),
+                        f("UAS-DESTROY-001", M, "destructive", "docs/setup.md"),
+                        f("UAS-EVADE-004", M, "evasion", "a.py"),
+                        f("UAS-BIN-001", Severity.LOW, "binary", "a.exe")):
+            with self.subTest(rule=finding.rule, file=finding.file):
+                self.assertEqual(explain.category_of(finding), "unusual_code")
+
+    def test_other_medium_kinds_keep_theirs(self):
+        for finding, kind in ((f("UAS-AGENT-003", M, "agent_instructions", "SKILL.md"), "agent_instructions"),
+                              (f("UAS-DESTROY-002", M, "destructive", "SKILL.md"), "agent_instructions"),
+                              (f("UAS-PERSIST-010", M, "persistence", "SKILL.md"), "agent_memory"),
+                              (f("UAS-NET-001", M, "network", "a.py"), "network")):
+            with self.subTest(rule=finding.rule):
+                self.assertEqual(explain.category_of(finding), kind)
+
+    def test_an_orange_warning_never_calls_weak_signs_malicious(self):
+        fs = [f("UAS-PKG-011", H, "packages", "AGENTS.md"), f("UAS-PERSIST-006", M, "persistence", "README.md"),
+              f("UAS-OBF-010", M, "obfuscation", "tests/testserver/cert.pem")]
+        e = explain.explanation("orange", fs, text_only=False)
+        self.assertEqual(e["categories"], ["swappable_installer", "unusual_code", "has_code"])
+        ru = e["plain"]["warning"]["ru"] + " ".join(e["plain"]["letter"]["ru"])
+        en = e["warning"] + " ".join(e["plain"]["letter"]["en"])
+        self.assertNotIn("вредоносные строки", ru)
+        self.assertNotIn("обычно используют вредоносные программы", ru)
+        self.assertNotIn("possibly malicious", en)
+        self.assertIn("необычные места в файлах — слабый признак риска, их стоит просмотреть", ru)
+        self.assertIn("unusual spots in its files, a weak sign of risk worth a look", en)
+
+    def test_a_strong_sign_is_still_possibly_malicious(self):
+        e = explain.explanation("red", [f("UAS-OBF-001", C, "obfuscation", "a.py"),
+                                        f("UAS-HIDDEN-008", M, "hidden_text", "b.md")], text_only=False)
+        self.assertEqual(e["categories"], ["malicious_code", "unusual_code", "has_code"])
+
+
 class SelfTestFindingsTest(unittest.TestCase):
     """The self-test of 0.3.0: reasons that told the user nothing."""
 
@@ -206,6 +250,7 @@ class DocsTest(unittest.TestCase):
             self.assertIn("`%s`" % kind, text, kind)
             self.assertIn(phrase, text, kind)
         for ru in ("автор — новый пользователь без истории", "возможно, вредоносные строки кода",
+                   "необычные места в файлах — слабый признак риска, их стоит просмотреть",
                    "неподобающие инструкции для вашего агента",
                    "⛔ Не рекомендуем устанавливать: <причины>. Установить можно только по вашему прямому решению.",
                    "⚠ Осторожно: <причины>. Ставьте, только если доверяете автору и вам это действительно нужно."):

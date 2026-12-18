@@ -163,6 +163,16 @@ class AnswerCardTest(unittest.TestCase):
         self.assertTrue(c["ru"].startswith("chrome-devtools-mcp — ✔ официальный источник"), c["ru"])
         self.assertNotIn("малоизвестный", c["ru"])
 
+    def test_a_meta_card_of_a_skill_inside_a_plugin_of_a_marketplace(self):
+        # run of 1.0.2: meta of skills.sh/anthropics/knowledge-work-plugins/code-review failed with a TypeError, its
+        # target names the plugin as {"folder", "marketplace"}, not as a name
+        result = {"asked": "https://www.skills.sh/anthropics/knowledge-work-plugins/code-review", "official": True,
+                  "mark": "official", "reason": "r", "proven": True,
+                  "target": {"repo": "anthropics/knowledge-work-plugins", "subpath": "engineering/skills/code-review",
+                             "plugin": {"folder": "engineering", "marketplace": "knowledge-work-plugins"}}}
+        c = card.of_meta(result)
+        self.assertTrue(c["ru"].startswith("code-review — ✔ официальный источник"), c["ru"])
+
     def test_the_instruction_says_to_show_the_card(self):
         for words in ("card", "word for word", "SkillsLLM", "meta first"):
             self.assertIn(words, listing.HOW_TO_SHOW)

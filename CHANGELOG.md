@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.0.3 (2026-12-18)
+
+Fixes from the full test run of 1.0.2 in Claude Code, Codex (code mode) and Kilo Code:
+
+- `meta` of a skill inside a plugin of a marketplace (anthropics/knowledge-work-plugins: code-review,
+  memory-management) failed with a TypeError while it built the card: the plugin of such a skill is a folder and
+  a marketplace, not a name. The official skill now gets its check mark and its card.
+- An orange warning said "possibly malicious lines of code" right before "No signs of malicious code were found",
+  and its plain words told of the tricks of malware (korolevpavel/xbsl-ai-skills, microsoft/playwright-mcp). The
+  phrase came from weak signs, medium findings of a family of harm: a settings path named in a README or a
+  `.gitignore`, a test certificate, a 1C name with a Latin letter. A weak sign is now its own kind, `unusual_code`
+  ("unusual spots in its files, a weak sign of risk worth a look"); only a high or critical finding is "possibly
+  malicious".
+- 1C names of a chart axis, a Russian word with a Latin X, Y or Z glued to its end, are quiet like other 1C names
+  when the Russian part cannot be read as Latin; they stay quiet when a file spends the budget of the readings.
+  A Russian part spelled only with Latin look-alikes, a word in capitals and a stem of two letters are still
+  reported.
+- A path in a list of files a tool leaves out (`.gitignore`, `.dockerignore`, `.npmignore` and the like) is no
+  request to change an agent's settings.
+- A reason names the plain end of a long path ("…/references/authoring.md") instead of "a file"; the end obeys
+  the same rule as a whole path, so no text of the candidate gets in.
+
 ## 1.0.2 (2026-12-18)
 
 Fixes from an independent run of 1.0.1 in Codex in VS Code on another Windows computer, where Codex runs every

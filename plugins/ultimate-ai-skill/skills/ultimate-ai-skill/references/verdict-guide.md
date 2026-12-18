@@ -133,6 +133,7 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 |---|---|---|
 | `new_author` | «автор — новый пользователь без истории» | "the author is a new user with no history" |
 | `malicious_code` | «возможно, вредоносные строки кода» | "possibly malicious lines of code" |
+| `unusual_code` | «необычные места в файлах — слабый признак риска, их стоит просмотреть» | "unusual spots in its files, a weak sign of risk worth a look" |
 | `agent_instructions` | «неподобающие инструкции для вашего агента» | "inappropriate instructions for your agent" |
 | `swappable_installer` | «скачивает и запускает код, который автор может подменить в любой момент» | "downloads and runs code that its author can swap at any time" |
 | `secrets` | «обращается к паролям и ключам» | "reaches for passwords and keys" |

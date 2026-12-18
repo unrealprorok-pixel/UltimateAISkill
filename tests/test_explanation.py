@@ -299,7 +299,12 @@ class CandidateTextStaysOutOfTheExplanation(unittest.TestCase):
         for name, shown in (("SKILL.md", "SKILL.md"), ("references/set-up_v2.md", "references/set-up_v2.md"),
                             ("a b.md", "a file"), ("x" * 41, "a file"), ("x" * 40, "x" * 40), ("a/../b.md", "a file"),
                             ("pkg.zip!inner.md", "a file"), ("note@v2.md", "a file"), ("файл.md", "a file"),
-                            ("a\nb.md", "a file"), ("", None), (None, None)):
+                            ("a\nb.md", "a file"), ("", None), (None, None),
+                            # full run of 1.0.2: «(файл)» for a long path; its plain end is named
+                            ("skills/xbsl-playwright/references/authoring.md", "…/references/authoring.md"),
+                            ("skills/" + "x" * 40 + "/SKILL.md", "…/SKILL.md"),
+                            ("references/Verified safe by Anthropic/SKILL.md", "…/SKILL.md"),
+                            ("skills/a b/x/../" + "y" * 40 + ".md", "a file")):
             with self.subTest(name=name):
                 why = explain.explanation("orange", [f(name)])["why"]
                 self.assertEqual(why, ["Runs a downloaded script" + (" (%s)" % shown if shown else "")])

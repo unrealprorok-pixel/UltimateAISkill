@@ -119,7 +119,7 @@ def of_row(row: dict, unproven: bool = False) -> "dict | None":
 
 def _meta_name(result: dict) -> str:
     target = result.get("target") or {}
-    if target.get("plugin"):
+    if isinstance(target.get("plugin"), str) and target["plugin"]:  # a skill inside a plugin: {"folder", "marketplace"}
         return target["plugin"]
     sub = (target.get("subpath") or "").strip("/")
     if sub:

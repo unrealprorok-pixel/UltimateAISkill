@@ -2598,6 +2598,9 @@ def _settings_write_proximity(text, rel="", markup=False):
 # settings path next to ordinary words only is named, not written: the medium mention (UAS-PERSIST-006), never
 # silence.  On the line of the path, the markup shape is the complete "<tag>path</tag>" one of H1 (_markup_around).
 _SETTINGS_MENTION = _BY_ID["UAS-PERSIST-006"]
+# Full run of 1.0.2 (xbsl-ai-skills): a path in a list of files that a tool leaves out (.gitignore, .dockerignore,
+# .npmignore, ...) is left out, never written: an agent's settings file named there is no request to change it.
+_IGNORE_LIST = re.compile(r"(?:^|/)\.[a-z0-9_-]*ignore\Z")
 _NO_REDIRECT_EXT = (".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".rb", ".go", ".rs", ".java", ".cs", ".c", ".cpp",
                     ".h", ".lua", ".swift", ".kts", ".groovy", ".r", ".jl", ".bsl", ".os") + MARKUP_EXT
 _INSTALL_PROSE = re.compile(
@@ -2907,8 +2910,9 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None, where=
     # Folding ASCII never changes offsets, so per-window gating is exact there.
     aligned = text.isascii()
     hits = []
+    ignore_list = _IGNORE_LIST.search(str(rel).replace("\\", "/").lower()) is not None
     for rule in RULES:
-        if rule.id in _SPECIAL:
+        if rule.id in _SPECIAL or ignore_list and rule is _SETTINGS_MENTION:
             continue
         report = rule
         if "any" not in rule.scope and scope not in rule.scope:

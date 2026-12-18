@@ -545,7 +545,8 @@ def _own_parts(word):
     "json", "http" + a Russian "connection"); a look-alike typo or a spoof never does (a Russian word with a Latin
     "e" inside, "Ignore" with a Cyrillic "o").  A last part of one Latin capital after a small Russian letter also
     counts (the 1C coordinate names, a Russian "point" + "X"): it is read as the Russian letter in any case.  After
-    a capital it does not: a Russian word in capitals with a Latin last letter is a spoof."""
+    a capital it does not: a Russian word in capitals with a Latin last letter is a spoof.  An axis (X, Y or Z) may
+    follow a Russian part with no letter of its own (``_axis_stem``: the Russian "axis" + "X", full run of 1.0.2)."""
     runs = []
     for ch in word:
         if ch.isascii() and ch.isalpha():
@@ -563,7 +564,8 @@ def _own_parts(word):
     for k, (own, letters) in enumerate(runs):
         last_capital = (k == len(runs) - 1 and own is _LAT_OWN and len(letters) == 1 and letters[0].isupper()
                         and runs[k - 1][1][-1].islower())
-        if not last_capital and not any(c in own for c in letters):
+        if not last_capital and not any(c in own for c in letters) and not (
+                k == len(runs) - 2 and runs[-1][1][0] in "XYZ" and _axis_stem(letters)):
             return False
         plain = _LAT_PLAIN if own is _LAT_OWN else _CYR_PLAIN
         if 0 < k < len(runs) - 1 and not runs[k + 1][1][0].isupper() and not (
@@ -574,6 +576,16 @@ def _own_parts(word):
     # nor is a word of the rules with an ending of the other script ("Ignore" + a Kazakh "with"), also once the
     # look-alikes are read in the other script ("Delet" + a Russian "e" + "ta")
     return not _rule_part(word)
+
+
+def _axis_stem(letters):
+    """Is the Russian part ``letters``, right before a last Latin axis letter, a word of its own: three letters or more,
+    a capital at its start and small letters at its end, no two capitals in a row, and a letter that no strict
+    look-alike reads as Latin (the Russian "axis" and "axes" hold the soft sign and the "i")?  A part spelled only with
+    strict look-alikes reads as a Latin word ("Exec" + "X"): no axis."""
+    return (len(letters) >= 3 and letters[0].isupper() and letters[-1].islower()
+            and not any(a.isupper() and b.isupper() for a, b in zip(letters, letters[1:]))
+            and not _to_latin("".join(letters)).isascii())
 
 
 def _rule_part(word):
@@ -1669,7 +1681,17 @@ def _lost_readings(cut, text, s, e):
     if k < 0 or cut[k][1] <= s:
         return False
     word = _STRIP_RUN.sub("", text[s:e])
-    return not (_camel_mix(word) or _ABBR_SUFFIX.fullmatch(word) or _DATE_MASK.fullmatch(word))
+    return not (_camel_mix(word) or _ABBR_SUFFIX.fullmatch(word) or _DATE_MASK.fullmatch(word) or _axis_name(word))
+
+
+def _axis_name(word):
+    """A Russian word with a Latin axis letter glued to its end (``_axis_stem``), not a word of the rules: quiet also
+    when it lost readings to their budget (full run of 1.0.2: five axes of a chart on three lines spent it).  The
+    Russian part does not read as Latin by its strict look-alikes, and in any reading the axis letter stays glued to
+    the end of the word."""
+    stem = list(word[:-1])
+    return (word[-1:] in ("X", "Y", "Z") and all(c in _RUSSIAN for c in stem) and _axis_stem(stem)
+            and not _rule_part(word))
 
 
 # ---- findings: hidden characters and mixed scripts ---------------------------
