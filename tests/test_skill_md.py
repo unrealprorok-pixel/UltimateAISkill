@@ -113,7 +113,8 @@ class SkillMdTest(unittest.TestCase):
         self.assertGreater(len(meta["description"]), 200)
         self.assertLessEqual(len(meta["description"]), 1024)
         for trigger in ("find", "install", "check", "skill", "plugin", "найди скилл", "проверь скилл",
-                        "категории скиллов", "что установить"):
+                        "категории скиллов", "что установить",
+                        "checks MCP servers", "найди MCP-сервер"):  # full run of 1.0.3: the description named none
             self.assertIn(trigger, meta["description"])
 
     def test_allowed_tools_exclude_mutating_commands(self):
@@ -246,6 +247,12 @@ class SkillMdTest(unittest.TestCase):
         for name, text in _docs().items():
             self.assertNotIn("Войдите, пожалуйста", text, name)
 
+    def test_the_phrases_name_a_platform_by_its_own_words(self):
+        # full run of 1.0.3 (2.10, 11.1): 1C:Element skills (xbsl-ai-skills) and MCP servers were hard to find
+        part = " ".join(_between((REF_DIR / "search-guide.md").read_text("utf-8"), "## Search phrases", "\n## ").split())
+        for words in ("`xbsl`", "`postgres mcp`"):
+            self.assertIn(words, part)
+
     def test_what_github_cli_changes_is_said_before_it_is_installed(self):
         guide = (REF_DIR / "search-guide.md").read_text("utf-8")
         part = " ".join(_between(guide, "## Signing in to GitHub", "\n## ").split())
@@ -337,7 +344,12 @@ class SkillMdTest(unittest.TestCase):
                       "on Windows too", "write no program to pick fields out of it", "`prefix_rule`",
                       "run one `meta` with the links of all its items", "at least 🟡", "before the deep check",
                       "also when they asked for the removal themselves", "name each place",
-                      "first call the Skill tool for this skill again", "quote that line"):
+                      "first call the Skill tool for this skill again", "quote that line",
+                      # self-test of 1.0.3: Claude Code answered in English after long English answers; Codex read its
+                      # own chat records and databases; Codex ran uninstall and its --confirm in one script
+                      "a subagent's report", "Never read your app's own chat records, logs or databases",
+                      "`--replace --confirm <confirm>`", "no new `uninstall <name>` first", "`too_soon`",
+                      "offer the sign-in by a code instead"):  # 6.3: a pasted token, and no word of the sign-in
             self.assertIn(words, body)
         about = " ".join(_meta()["description"].split())
         self.assertIn("even when an installed skill already covers the task", about)

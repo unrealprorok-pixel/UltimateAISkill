@@ -56,7 +56,7 @@
     {"id": "scraping", "category": "automation.browser-scraping", "en": ["scraping", "scrape", "scraper", "crawler", "crawl", "playwright", "puppeteer", "selenium"], "ru": ["парсинг", "парсер", "скрапинг"]},
     {"id": "calendar", "category": "automation.mail-calendar-messengers", "en": ["calendar", "schedule", "meeting", "meetings"], "ru": ["календарь", "расписание", "встречи"]},
     {"id": "bots", "category": "apps.bots", "en": ["telegram", "bot", "bots", "chatbot", "discord"], "ru": ["телеграм", "телеграмм", "бот", "боты", "чатбот"]},
-    {"id": "1c", "category": "ru.1c", "en": ["1c", "bsl", "onec"], "ru": ["1с", "бсл"]},
+    {"id": "1c", "category": "ru.1c", "en": ["1c", "bsl", "onec", "xbsl"], "ru": ["1с", "бсл"]},
     {"id": "bitrix", "category": "ru.bitrix", "en": ["bitrix", "bitrix24"], "ru": ["битрикс", "битрикс24"]},
     {"id": "yandex", "category": "ru.yandex", "en": ["yandex", "metrica", "metrika", "wordstat"], "ru": ["яндекс", "метрика", "вордстат"]},
     {"id": "ru-marketplaces", "category": "ru.marketplaces", "en": ["wildberries", "ozon", "avito"], "ru": ["вайлдберриз", "озон", "авито"]},

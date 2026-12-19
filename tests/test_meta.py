@@ -74,6 +74,18 @@ class MetaOfficialTest(_Base):
                          ("small-business/skills/invoice-chase", GH_SHA))
         self.assertEqual(res["target"]["plugin"], {"folder": "small-business", "marketplace": "knowledge-work-plugins"})
 
+    def test_an_official_skill_named_by_a_catalog_says_what_it_does(self):
+        # full run of 1.0.3 (8.2): the official code-review came without a description («В каталоге нет описания»)
+        files = dict(self.KWP)
+        files["small-business/skills/invoice-chase/SKILL.md"] = (
+            "---\nname: invoice-chase\ndescription: Chases unpaid invoices politely.\n---\n\nBody.\n")
+        res = self.check("https://skills.sh/anthropics/knowledge-work-plugins/invoice-chase",
+                         github_routes("anthropics", "knowledge-work-plugins", files))
+        self.assertEqual(res["about"], {"description": "Chases unpaid invoices politely.", "readme": ""})
+        self.assertEqual(res["findings"], [])  # read as data, never checked: an official source
+        from uaslib.search.listing import HOW_TO_SHOW
+        self.assertIn("an official one with neither: from its meta", HOW_TO_SHOW)  # a list's official item
+
     def test_an_official_skill_no_longer_in_its_repository_is_not_found(self):
         routes = github_routes("anthropics", "knowledge-work-plugins", self.KWP)
         with self.assertRaises(TargetError) as e:

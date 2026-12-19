@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path, PurePosixPath
 from unittest import mock
 
-from tests.helpers import (ROOT, SCRIPTS, FakeRunner, ledger_lock_code, ledger_locked_elsewhere, load_cli,
+from tests.helpers import (ROOT, SCRIPTS, FakeRunner, answered, ledger_lock_code, ledger_locked_elsewhere, load_cli,
                            make_dir_link, make_tree, remove_dir_link, run_cli_inproc)
 
 sys.path.insert(0, str(SCRIPTS))
@@ -1217,7 +1217,7 @@ class ReplaceTest(_Base):
         quarantine.save_meta(other, meta)
         e = self.refused("exists_other_source", self.install, other, [CLAUDE])
         self.assertEqual(e.extra, {"previous_source": "https://github.com/o/r/tree/%s/plugins/xl" % ("1" * 40),
-                                   "new_source": meta.source})
+                                   "new_source": meta.source, "name": "xl"})
         self.refused("exists_other_source", self.install, other, [CODEX])
         res = self.install(other, [CLAUDE], replace=True)
         self.assertEqual((res["previous_source"], res["new_source"]),
@@ -1477,6 +1477,7 @@ class CliTest(_Base):
         self.assertEqual((code, runner.calls, out["kind"]), (0, [], "plugin"), out)
         self.assertEqual([(p["app"], "path" in p) for p in out["would_remove"]], [("claude", False), ("codex", False)])
         self.assertTrue(self.dest.exists())
+        answered(self.uas)  # the user's yes in the chat
         code, out = self.cli(runner, "uninstall", "xl", "--confirm", out["confirm"])
         self.assertEqual(code, 0, out)
         self.assertEqual(runner.calls[0], ["claude", "plugin", "uninstall", "xl@ultimateaiskill-local", "--scope", "user"])
@@ -1496,9 +1497,13 @@ class CliTest(_Base):
                 raise PermissionError("injected")
             return real(src, dst)
 
+        two = self.v2()
+        given = self.cli(FakeRunner(found=BOTH_CLIS), "install", two, "--target", "claude")[1]["error"]["confirm"]
+        answered(self.uas)
         with mock.patch.object(installer, "rename", no_restore), \
                 mock.patch.object(Ledger, "upsert", side_effect=OSError("disk full")):
-            code, out = self.cli(FakeRunner(found=BOTH_CLIS), "install", self.v2(), "--target", "claude", "--replace")
+            code, out = self.cli(FakeRunner(found=BOTH_CLIS), "install", two, "--target", "claude", "--replace",
+                                 "--confirm", given)
         self.assertEqual((code, out["error"]["code"]), (1, "install_incomplete"))
         self.assertTrue(out["error"]["leftovers"])
         self.assertNotIn("undone", out["error"]["message"].lower())
@@ -1513,6 +1518,7 @@ class CliTest(_Base):
             return real(src, dst)
 
         confirm = self.cli(FakeRunner(found=BOTH_CLIS), "uninstall", "xl")[1]["confirm"]
+        answered(self.uas)
         with mock.patch.object(plugin_installer, "rename", busy):
             code, out = self.cli(FakeRunner(found=BOTH_CLIS), "uninstall", "xl", "--confirm", confirm)
         self.assertEqual((code, out["error"]["code"]), (1, "uninstall_partial"))

@@ -11,7 +11,9 @@ phrases of one to three words each:
 
 - the task in plain words (`excel report`, `video editing`);
 - synonyms (`spreadsheet` for Excel, `clip` and `cut` for video cutting);
-- the tools and file formats involved (`xlsx`, `csv`, `ffmpeg`, `pdf`, `docx`);
+- the tools and file formats involved (`xlsx`, `csv`, `ffmpeg`, `pdf`, `docx`), and a platform's own language
+  or file type, which repositories name more often than the platform (`bsl` for 1С, `xbsl` for 1С:Элемент);
+- for an MCP server, the topic with `mcp` (`postgres mcp`, `excel mcp`): GitHub and SkillsLLM list most of them;
 - for a Russian-specific topic (1С, Bitrix, Yandex services, Wildberries, Ozon, VK), 1 or 2 Russian
   phrases too (`1С`, `выгрузка 1С`): GitHub has Russian repositories, the catalogs hardly any.
 

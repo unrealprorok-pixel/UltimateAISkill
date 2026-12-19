@@ -733,7 +733,9 @@ def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: 
                     if src == "skillsllm":  # their terms: their status is "SkillsLLM catalog scan", with its date
                         scan = c.flags.get("skillsllm_scan")
                         label = "SkillsLLM catalog scan" + (" (%s)" % scan if isinstance(scan, str) and scan else "")
-                    f = _rating_finding(label, level, c.name, service=src) if src != "claudepluginhub" else None
+                    # full run of 1.0.3: an entry named as the repository is about the repository, not one skill
+                    subject = c.name if c.subpath or (c.name or "").lower() != short.lower() else ""
+                    f = _rating_finding(label, level, subject, service=src) if src != "claudepluginhub" else None
                     if f is not None:  # claudepluginhub's own high rating is the mismatch finding below
                         findings.append(f)
                 if c.flags.get("repository_mismatch") is True:

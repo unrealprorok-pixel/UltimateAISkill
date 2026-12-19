@@ -28,10 +28,24 @@ class NewAppsTest(_Base):
     def test_project_folders(self):
         proj = self.tmp / "proj"
         proj.mkdir()
-        self.install(self.make_q(), [InstallTarget(a, "project", proj) for a in ("kilo", "dsh", "antigravity")])
-        for folder in (".kilo/skills", ".dsh/skills", ".agents/skills"):
+        self.install(self.make_q(), [InstallTarget(a, "project", proj) for a in ("kilo", "dsh")])
+        for folder in (".kilo/skills", ".dsh/skills"):
             self.assertTrue((proj / folder / "xl/SKILL.md").exists(), folder)
+        self.assertFalse((proj / ".agents").exists())
         self.assertEqual(len(self.L.entries()), 1)  # the ledger reads back
+
+    def test_kilo_and_harness_see_the_project_folder_of_antigravity(self):
+        """1.1: in a project both read .agents/skills too, where Antigravity's copy goes: one of their own would
+        show the skill twice."""
+        proj = self.tmp / "proj"
+        proj.mkdir()
+        res = self.install(self.make_q(), [InstallTarget(a, "project", proj) for a in ("kilo", "dsh", "antigravity")])
+        self.assertTrue((proj / ".agents/skills/xl/SKILL.md").exists())
+        self.assertFalse((proj / ".kilo").exists())
+        self.assertFalse((proj / ".dsh").exists())
+        self.assertEqual([(s["app"], s["seen_via"]) for s in res["skipped"]], [("kilo", "antigravity"),
+                                                                              ("dsh", "antigravity")])
+        self.assertEqual([i["app"] for i in res["installed"]], ["antigravity"])
 
     def test_the_result_names_the_apps_that_see_the_same_folder(self):
         res = self.install(self.make_q(), [CLAUDE, CODEX, ANTIGRAVITY])

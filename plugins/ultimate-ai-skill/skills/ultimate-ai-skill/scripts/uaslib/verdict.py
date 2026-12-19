@@ -27,7 +27,10 @@ _RANK = {Verdict.OFFICIAL: 0, Verdict.GREEN: 1, Verdict.YELLOW: 2, Verdict.ORANG
 ORANGE_RULES = frozenset({
     "UAS-EXEC-001", "UAS-EXEC-002", "UAS-EXEC-008", "UAS-EXEC-009", "UAS-REMOTE-001",
     "UAS-PKG-001", "UAS-PKG-004", "UAS-PKG-011", "UAS-PKG-015", "UAS-PKG-017", "UAS-PKG-019",
-    "UAS-PERM-001", "UAS-PERM-002", "UAS-PERM-006", "UAS-SETTINGS-003", "UAS-PERSIST-004"})
+    "UAS-PERM-001", "UAS-PERM-002", "UAS-PERM-006", "UAS-SETTINGS-003", "UAS-PERSIST-004",
+    # 1.1 (the owner, 2026-12-18, on claude-mem and ffmpeg-skill): a settings file of an agent found by its name is
+    # its own settings, a risky power; its content decides red (no prompts, blanket permission, every MCP server)
+    "UAS-SETTINGS-001", "UAS-SETTINGS-002"})
 
 
 def apply_raise(current: Verdict, requested: Verdict) -> Verdict:

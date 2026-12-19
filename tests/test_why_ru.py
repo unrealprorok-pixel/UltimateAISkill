@@ -63,6 +63,45 @@ class LineTest(unittest.TestCase):
         e = explain.explanation("red", [f("UAS-OBF-004", file="skills/xbsl-playwright/references/authoring.md")])
         self.assertEqual(e["why_ru"], [why_ru.RULES_RU["UAS-OBF-004"] + " (…/references/authoring.md)"])
 
+    def test_a_group_names_its_first_plain_place(self):  # full run of 1.0.3: «(файл, всего 15 мест)», superpowers
+        long_name = "tests/claude-code/test-subagent-driven-development-integration.sh"
+        fs = [f("UAS-OBF-004", file=long_name), f("UAS-OBF-004", file="tests/explicit-skill-requests/run-haiku-test.sh")]
+        e = explain.explanation("red", fs)
+        self.assertEqual(e["why_ru"], [why_ru.RULES_RU["UAS-OBF-004"] + " (…/run-haiku-test.sh, всего 2 места)"])
+        self.assertEqual(explain.explanation("red", fs[:1] * 2)["why_ru"],
+                         [why_ru.RULES_RU["UAS-OBF-004"] + " (файл, всего 2 места)"])  # no plain place at all
+
+    def test_code_and_settings_come_before_texts_for_people(self):
+        # full run of 1.0.3 (code-review-graph): «Почему 🟠» named three READMEs; its hooks and uvx were cut off
+        fs = [f("UAS-SETTINGS-003", C, "agent_settings", "Contains an MCP server configuration outside the root of a "
+                "plugin", file=".mcp.json"),
+              f("UAS-EXEC-008", C, "remote_exec", "Clones a repository and then runs a script from it",
+                file="README.hi-IN.md"),
+              f("UAS-EXEC-008", C, "remote_exec", "Clones a repository and then runs a script from it", file="README.md"),
+              f("UAS-EXEC-001", C, "remote_exec", "Runs a downloaded script by piping or substituting it into a shell "
+                "or interpreter", file=".beads/README.md"),
+              f("UAS-PERSIST-004", C, "persistence", "Writes to the settings of an AI coding agent, which can disable "
+                "its safety checks", file="docs/hooks.md"),
+              f("UAS-PERSIST-004", C, "persistence", "Writes to the settings of an AI coding agent, which can disable "
+                "its safety checks", file="code_review_graph/install.py"),
+              f("UAS-PKG-001", H, "packages", "Downloads a package at start without a fixed version: its author can "
+                "change the code at any time", file=".mcp.json")]
+        e = explain.explanation("orange", fs, text_only=False)
+        self.assertEqual([w.split(" (")[0] for w in e["why"]],
+                         ["Contains an MCP server configuration outside the root of a plugin",
+                          "Writes to the settings of an AI coding agent, which can disable its safety checks",
+                          "Downloads a package at start without a fixed version: its author can change the code at "
+                          "any time"])
+        self.assertIn("(code_review_graph/install.py, 2 places in all)", e["why"][1])  # the code, not the page
+        self.assertEqual(e["categories"][:3], ["mcp_config", "agent_settings", "swappable_installer"])  # same order
+
+    def test_a_skill_md_counts_with_code(self):  # the agent reads it as instructions: no text for people
+        fs = [f("UAS-EXEC-008", C, "remote_exec", "Clones a repository and then runs a script from it",
+                file="README.md"),
+              f("UAS-EXEC-001", C, "remote_exec", "Runs a downloaded script", file="skills/x/SKILL.md")]
+        first = explain.explanation("orange", fs)["why"][0]
+        self.assertTrue(first.startswith("Runs a downloaded script (") and "SKILL.md" in first, first)
+
     def test_both_lists_go_together(self):
         fs = [f("UAS-OBF-004"), f("UAS-AGENT-001", H, "agent_instructions", "Tells the AI agent to ignore its earlier "
                                                                               "instructions"),
@@ -158,6 +197,8 @@ class DocsTest(unittest.TestCase):
     def test_the_answer_and_the_docs_say_to_show_why_ru(self):
         self.assertIn("explanation.why_ru", explain.SHOW_VERDICT)
         self.assertTrue(explain.SHOW_VERDICT.isascii())
+        # full run of 1.0.3 (Codex, 4.9): "one critical finding" said of an orange verdict
+        self.assertIn("never call a finding critical or high", explain.SHOW_VERDICT)
         self.assertIn("`explanation.why_ru`", SKILL_MD.read_text("utf-8"))
         self.assertIn("`why_ru`", (SKILL_DIR / "references" / "verdict-guide.md").read_text("utf-8"))
 

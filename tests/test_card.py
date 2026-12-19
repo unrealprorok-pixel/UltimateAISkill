@@ -108,6 +108,14 @@ class SearchCardTest(unittest.TestCase):
         self.assertIn("чужой аудит: skills_sh_audit/socket high", c["ru"])
         self.assertIn("another audit: skills_sh_audit/socket high", c["en"])
 
+    def test_only_a_rating_that_counts_is_another_audit(self):
+        """Full run of 1.0.3: «чужой аудит: aitmpl low» stood next to «Почему 🟡» that another service's high gave;
+        a low or medium rating changes no mark, so it is no line of the card."""
+        c = made("yellow", flags={"third_party_risk": ["aitmpl:low", "skillsllm:medium", "skillselion:high"]})
+        self.assertIn("чужой аудит: skillselion high", c["ru"])
+        self.assertNotIn("aitmpl", c["ru"] + c["en"])
+        self.assertNotIn("skillsllm medium", c["ru"] + c["en"])
+
     def test_a_hidden_new_one_says_so(self):
         c = made("green", unproven=True)
         self.assertIn("новый или малоизвестный: мало установок и оценок", c["ru"])

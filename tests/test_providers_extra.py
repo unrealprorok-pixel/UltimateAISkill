@@ -637,6 +637,15 @@ class FlagSourcesTest(unittest.TestCase):
         self.assertEqual(third_party_findings("genspark-ai/genoffice", [],
                                               FakeHttp({skillsllm_url("genoffice", 50): data}), specs=only), [])
 
+    def test_a_rating_of_the_whole_repository_names_no_skill(self):
+        """Full run of 1.0.3: "SkillsLLM catalog scan high — the skill claude-code-templates" named the repository a
+        skill; a catalog entry named as the repository is about the repository."""
+        routes = {skillsllm_url("xl", 50): {"skills": [{"name": "xl", "repoUrl": "https://github.com/acme/xl",
+                                                        "securityStatus": "FAILED"}]}}
+        found = third_party_findings("acme/xl", [], FakeHttp(routes), specs=enabled("skillsllm"))
+        self.assertEqual(len(found), 1)
+        self.assertFalse(found[0].evidence)
+
     def test_safe_and_trust_never_lower_a_high_from_another_source(self):
         from uaslib.search.providers_main import skillselion_url
         routes = {

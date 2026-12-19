@@ -180,7 +180,7 @@ class SelfTestFindingsTest(unittest.TestCase):
     def test_what_was_found_goes_before_what_could_not_be_read(self):
         # signs of harm of the same strength (0.4.0: risky powers alone are orange, see the next test)
         fs = [f("UAS-SCAN-001", H, "unscannable", "deep.xml"), f("UAS-AGENT-001", H, "agent_instructions", "SKILL.md"),
-              f("UAS-PKG-003", H, "packages", "a.md")]
+              f("UAS-PKG-003", H, "packages", "package.json")]  # 1.1: a text for people would come after both
         e = explain.explanation("red", fs, text_only=False)
         self.assertEqual(e["categories"], ["agent_instructions", "swappable_installer", "unchecked"])
         self.assertIn("(SKILL.md)", e["why"][0])
@@ -243,6 +243,21 @@ class SearchCandidateTest(unittest.TestCase):
         self.assertIn("other risky findings", got["explanation"]["warning"])
 
 
+class RatingWordsTest(unittest.TestCase):
+    """Full run of 1.0.3: one service's "high" was told as "other security services consider it dangerous"."""
+
+    def test_a_rating_is_told_as_a_mark_of_risk_by_another_check(self):
+        self.assertEqual(explain.REASONS["third_party_rating"], "another service's security check marked it as risky")
+        self.assertEqual(explain.REASONS_RU["third_party_rating"],
+                         "чужая проверка безопасности отметила его как рискованный")
+        plain = explain.PLAIN["third_party_rating"]
+        self.assertEqual(plain["ru"][0], "Чужая проверка безопасности отметила его как рискованный.")
+        self.assertEqual(plain["en"][0], "Another service's security check marked it as risky.")
+        for text in plain["ru"] + plain["en"]:
+            self.assertNotRegex(text, r"\bопасн")  # «безопасности» is fine, «опасным» is not
+            self.assertNotIn("dangerous", text)
+
+
 class DocsTest(unittest.TestCase):
     def test_verdict_guide_has_every_category_in_both_languages(self):
         text = (SKILL_DIR / "references" / "verdict-guide.md").read_text("utf-8")
@@ -252,6 +267,8 @@ class DocsTest(unittest.TestCase):
         for ru in ("автор — новый пользователь без истории", "возможно, вредоносные строки кода",
                    "необычные места в файлах — слабый признак риска, их стоит просмотреть",
                    "неподобающие инструкции для вашего агента",
+                   "содержит файл настроек ИИ-агента, который может изменить его разрешения",
+                   "выключает проверки вашего ИИ-агента", "`UAS-SETTINGS-001`, `-002`",
                    "⛔ Не рекомендуем устанавливать: <причины>. Установить можно только по вашему прямому решению.",
                    "⚠ Осторожно: <причины>. Ставьте, только если доверяете автору и вам это действительно нужно."):
             self.assertIn(ru, text, ru)

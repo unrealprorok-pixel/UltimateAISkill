@@ -870,6 +870,7 @@ def _result(target, **fields) -> dict:
     out = {"target": _target_info(target), "official": False, "official_alternative": None, "repo": None,
            "owner": None, "inventory": None, "findings": [], "mark": "red", "reason": "",
            "about": about.empty(), "proven": False, "formats": [], "fits": []}  # R48: official sources are not read
+    # (but the description of an official skill a catalog names: _official_folder)
     out.update(fields)
     return out
 
@@ -892,7 +893,9 @@ def _official_folder(gh, ref, sha, default_branch: str, lst) -> dict:
     """Where an official skill that a catalog names by its name alone (skills.sh: owner/repo/name) really is,
     and the official plugin it is part of (the 3-PC test: meta gave back the bare name, so neither the folder
     to fetch nor the plugin to install was known). A name that is not in the repository any more (a stale
-    catalog entry) raises not_found. Only the file list is read, never a file of the skill but its name."""
+    catalog entry) raises not_found. Only the file list is read, and of the skill's SKILL.md its name and its
+    description (full run of 1.0.3: the official code-review came without one; the description is data, as every
+    ``about``, and nothing of it is checked)."""
     sha = sha or gh.resolve_ref(ref.owner, ref.repo, ref.ref, default_branch=default_branch)
     try:
         entries = gh.tree(ref.owner, ref.repo, sha)
@@ -900,7 +903,14 @@ def _official_folder(gh, ref, sha, default_branch: str, lst) -> dict:
         return {"sha": sha}
     sub = locate_subpath(entries, ref.subpath, skill_name_reader(gh, ref.owner, ref.repo, sha, entries))
     found = {"sha": sha, "subpath": sub}
-    blobs = {e.path for e in entries if e.type == "blob"}
+    sizes = {e.path: e.size for e in entries if e.type == "blob"}
+    skill_md = sub + "/SKILL.md" if sub else "SKILL.md"
+    if skill_md in sizes and (sizes[skill_md] or 0) <= MAX_SKILL_MD:
+        try:  # the raw host, no API request; a failure only leaves the description out
+            found["description"] = about.description(skill_md=gh.raw(ref.owner, ref.repo, sha, skill_md))
+        except (HttpError, OSError, ValueError):
+            pass
+    blobs = set(sizes)
     parts = sub.split("/")
     for i in range(len(parts) - 1, 0, -1):  # the plugin's folder holds the skill's folder
         folder = "/".join(parts[:i])
@@ -953,7 +963,11 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         out["target"]["sha"] = sha
         # meta of a skill a catalog names (no branch, a name, not a folder path): where it really is
         if settle_proven and ref.ref is None and ref.subpath and "/" not in ref.subpath:
-            out["target"].update(_official_folder(gh, ref, sha, info.default_branch, lst))
+            folder = _official_folder(gh, ref, sha, info.default_branch, lst)
+            said = folder.pop("description", "")
+            out["target"].update(folder)
+            if said:
+                out["about"] = {"description": said, "readme": ""}
         out.update(official=True, mark="official", proven=True,
                    reason=OFFICIAL_REASON % info.full_name)
         return out

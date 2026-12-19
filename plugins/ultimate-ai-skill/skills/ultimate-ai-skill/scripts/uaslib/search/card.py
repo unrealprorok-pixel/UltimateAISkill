@@ -32,6 +32,7 @@ PAGES = (("skills_sh", {"ru": "страница на skills.sh: %s", "en": "skil
 ARCHIVED = {"ru": "архивирован", "en": "archived"}
 AUDIT = {"ru": "чужой аудит: %s", "en": "another audit: %s"}
 OF_SKILL = {"ru": " — скилл %s", "en": " — the skill %s"}
+COUNTED = ("high", "critical", "malicious")  # the levels of another service that can change a mark
 SKILLS_SH = ("https://skills.sh/", "https://www.skills.sh/")
 
 
@@ -87,6 +88,8 @@ def _lines(name, reputation: dict, mark: str, url: str, pages: dict, flags: dict
         for risk in flags.get("third_party_risk") or ():
             if isinstance(risk, str) and risk:
                 source, _, level = risk.rpartition(":")
+                if level not in COUNTED:  # full run of 1.0.3: «aitmpl low» next to another service's high
+                    continue
                 rows.append(AUDIT[lang] % ("%s %s" % (source, level) if source else level))
         for service, level, skill in rated:
             rows.append(AUDIT[lang] % ("%s %s" % (service, level)) + (OF_SKILL[lang] % skill if skill else ""))

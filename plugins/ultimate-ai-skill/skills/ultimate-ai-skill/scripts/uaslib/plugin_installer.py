@@ -721,13 +721,13 @@ def _check_recorded(name: str, old, routes: list, thash: str, replace: bool) -> 
                                % (name, r.app, rec["marketplace"]))
         if rec["status"] == "installed" and not replace:
             raise InstallError("exists_use_replace", "%s is installed for %s already; to reinstall it, ask "
-                               "again with replace" % (name, r.app))
+                               "again with replace" % (name, r.app), name=name)
     keys = {r.key for r in routes}
     others = ["%s (%s)" % (t["app"], t["scope"]) for k, t in recorded.items() if k not in keys]
     if old.tree_hash != thash and others:
         raise InstallError("other_version_installed", "Another version of %s is installed for: %s. Install "
                            "this one for all of them at once, with replace, or uninstall the old one first"
-                           % (name, "; ".join(others)))
+                           % (name, "; ".join(others)), name=name)
 
 
 def _plan_copy(name: str, old, thash: str, replace: bool):
@@ -754,7 +754,7 @@ def _plan_copy(name: str, old, thash: str, replace: bool):
     if not replace:
         raise InstallError("exists_use_replace", "%s holds %s; to put this version there, ask again with "
                            "replace" % (dest, "another version of the plugin" if old.tree_hash != thash
-                                        else "a copy that was changed after it was installed"))
+                                        else "a copy that was changed after it was installed"), name=name)
     step.real, step.replaced, step.modified = real, True, not intact
     return step, real
 

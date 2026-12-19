@@ -461,6 +461,16 @@ def github_routes(owner, repo, files, *, sha=GH_SHA, full_name=None, branch="mai
     return routes
 
 
+def answered(uas_home, seconds=60):
+    """As if the user took ``seconds`` to answer the question: every confirm code UltimateAISkill gave in
+    ``uas_home`` (``uninstall`` without ``--confirm``, a refused install with replace) is that much older."""
+    path = Path(uas_home) / "confirmations.json"
+    data = json.loads(path.read_bytes().decode("utf-8"))
+    for record in data.values():
+        record["at"] -= seconds
+    path.write_bytes(json.dumps(data).encode("ascii"))
+
+
 def load_cli():
     """The uas.py module, imported in-process (tests patch its ``_github`` factory)."""
     import importlib.util

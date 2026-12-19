@@ -126,6 +126,13 @@ def _agent_text(rel: str, extensions=frozenset()) -> bool:
     return (parts[-1] in _AGENT_NAMES and parts[-1] not in _DEV_GUIDES) or any(d in _AGENT_DIRS for d in parts[:-1])
 
 
+def for_people(rel: str) -> bool:
+    """A text for people (a README, a guide, a page of documentation), not code, a configuration or a text an agent
+    loads on use. Full run of 1.0.3 (code-review-graph): the reasons of a verdict named three READMEs and cut off the
+    hooks its code writes; a reason found in code or a configuration is named first."""
+    return rel.lower().endswith(_TEXT_EXT) and not _agent_text(rel)
+
+
 def _readme(rel: str) -> bool:
     return rel.lower().rsplit("/", 1)[-1].startswith("readme")
 

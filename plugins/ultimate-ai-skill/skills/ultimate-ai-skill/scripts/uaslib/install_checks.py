@@ -97,7 +97,7 @@ def check_source(name: str, old, meta, replace: bool) -> "str | None":
         raise InstallError("exists_other_source", "%s is installed already, from another source: %s. This copy "
                            "comes from %s and would take its place. Name both sources to the user; only if they "
                            "agree, ask again with replace" % (name, old.source, meta.source),
-                           previous_source=old.source, new_source=meta.source)
+                           previous_source=old.source, new_source=meta.source, name=name)
     return old.source
 
 

@@ -31,7 +31,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 from uaslib import __version__  # noqa: E402
 from uaslib import apps, categories, cleanup, explain, fold, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
-from uaslib import local_source, shown_marks  # noqa: E402
+from uaslib import confirmations, local_source, shown_marks  # noqa: E402
 from uaslib import search as finder  # noqa: E402
 from uaslib.search import card, listing  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
@@ -832,6 +832,42 @@ def _refused(e: InstallError):
     jsonout.fail(e.code, e.message, 3, **getattr(e, "extra", {}))
 
 
+# refusals that a reinstall over the installed copy (--replace) would get past: each gives a confirm code
+_REPLACEABLE = ("exists_use_replace", "exists_other_source", "other_version_installed", "shared_folder")
+
+
+def _ask_to_replace(qid: str, e: InstallError) -> None:
+    """Self-test of 1.0.3 (5.3): a reinstall over an installed copy needs the user's yes in the chat, as an uninstall
+    does, so the refusal gives the code that --replace --confirm needs, and that code works only after the answer."""
+    name = e.extra.get("name")
+    entry = _ledger().get(name) if e.code in _REPLACEABLE and isinstance(name, str) else None
+    if entry is None:
+        return
+    code = installer.confirm_code(entry)
+    try:
+        confirmations.issue(_ledger(), "replace:" + qid, code, name)
+    except InstallError as err:
+        _refused(err)
+    jsonout.fail(e.code, e.message, 3, **e.extra, confirm=code, before_replacing=explain.BEFORE_REPLACE)
+
+
+def _replace_confirmed(qid: str, code: str) -> bool:
+    """True when ``code`` was given for this quarantine, the user had time to answer, and the copy it was given
+    about is still the one installed (or is gone: then there is nothing to replace)."""
+    key = "replace:" + qid
+    try:
+        status, name = confirmations.check(_ledger(), key, code)
+        entry = _ledger().get(name) if status == confirmations.OK else None
+    except InstallError as e:
+        _refused(e)
+    if status == confirmations.TOO_SOON:
+        jsonout.fail("too_soon", explain.TOO_SOON_REPLACE, 3)
+    if status != confirmations.OK or (entry is not None and installer.confirm_code(entry) != code.strip().lower()):
+        jsonout.fail("not_confirmed", "This code was not given for this copy, or the installed one changed since: run "
+                     "the same install without --replace, tell the user what it says and ask again", 3)
+    return True
+
+
 def cmd_install(args) -> None:
     _load(args.qid)  # an invalid or unknown id is an error (exit code 1), not a refusal
     if args.project_dir is not None and args.scope != "project":
@@ -840,12 +876,15 @@ def cmd_install(args) -> None:
     if args.scope == "project":
         project = Path(args.project_dir) if args.project_dir is not None else Path.cwd()
     targets = [installer.InstallTarget(app, args.scope, project) for app in args.target]
+    # --replace alone replaces nothing: a copy in the way gives a code; --replace --confirm <code> after the user's yes
+    replace = args.confirm is not None and _replace_confirmed(args.qid, args.confirm)
     try:  # by the quarantine's kind: a skill, or a plugin (local marketplace, or official natively)
-        result = installer.install(args.qid, targets, replace=args.replace, override_red=args.override_red,
+        result = installer.install(args.qid, targets, replace=replace, override_red=args.override_red,
                                    no_check=args.no_check, runner=_runner(), ledger=_ledger())
     except installer.IncompleteUndo as e:  # never "undone" when anything was left behind
         jsonout.fail(e.code, e.message, leftovers=e.leftovers)
     except InstallError as e:
+        _ask_to_replace(args.qid, e)
         _refused(e)
     except OSError as e:
         jsonout.fail("install_failed", "The install failed and was undone: %s" % e)
@@ -854,6 +893,8 @@ def cmd_install(args) -> None:
     removed = False
     if not result.get("errors"):
         try:
+            if replace:
+                confirmations.drop(_ledger(), "replace:" + args.qid)
             removed = cleanup.drop_quarantine(args.qid, ledger_entries=lambda: _ledger().entries())
         except Exception:  # housekeeping only: the install itself is done
             removed = False
@@ -879,14 +920,25 @@ def cmd_list(args) -> None:
 def cmd_uninstall(args) -> None:
     # self-test of 0.9.1: Codex removed skills after its own window that approves a command, with no question in the
     # chat; without the code of a preview nothing is removed, so the instruction comes right before the act
+    # self-test of 1.0.3: Codex ran both steps in one script; the code works only after the user had time to answer
+    key = "uninstall:" + args.name
     try:
         preview = installer.uninstall_preview(args.name, ledger=_ledger())
+        if args.confirm is None:
+            confirmations.issue(_ledger(), key, preview["confirm"], args.name)
+            status = None
+        elif args.confirm.strip().lower() != preview["confirm"]:
+            status = confirmations.UNKNOWN
+        else:
+            status = confirmations.check(_ledger(), key, preview["confirm"])[0]
     except InstallError as e:
         _refused(e)
-    if args.confirm is None:
+    if status is None:
         jsonout.emit_reply({**preview, "before_removing": explain.BEFORE_UNINSTALL})
         return
-    if args.confirm.strip().lower() != preview["confirm"]:
+    if status == confirmations.TOO_SOON:
+        jsonout.fail("too_soon", explain.TOO_SOON_UNINSTALL % args.name, 3)
+    if status != confirmations.OK:
         jsonout.fail("not_confirmed", "This code is not the one of %s as installed now: run uninstall %s without "
                      "--confirm, show the user what it lists and ask again" % (args.name, args.name), 3)
     try:
@@ -899,6 +951,10 @@ def cmd_uninstall(args) -> None:
         _refused(e)
     except OSError as e:
         jsonout.fail("uninstall_failed", "The removal failed and was undone: %s" % e)
+    try:
+        confirmations.drop(_ledger(), key)
+    except InstallError:
+        pass  # housekeeping only: the removal itself is done, and the code is of no installed copy any more
     jsonout.emit_reply(result)
 
 
@@ -984,6 +1040,8 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--scope", default="user", choices=["user", "project"])
     install.add_argument("--project-dir", default=None, help="project folder (default: the current one)")
     install.add_argument("--replace", action="store_true", help="reinstall over a copy installed earlier")
+    install.add_argument("--confirm", default=None, metavar="CODE",
+                         help="with --replace: the code the refused install gave; only after the user's yes in the chat")
     install.add_argument("--override-red", default=None, metavar="REASON",
                          help="install despite a red verdict; the user's reason is recorded")
     install.add_argument("--no-check", default=None, metavar="WORDS",

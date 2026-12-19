@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-The user guide for version 1.0.3.
+The user guide for version 1.1.0.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -120,6 +120,7 @@ After the check the agent asks one question: install it into the app you are in?
 - A 🟠 is installed when you say yes to the agent's question, after its warning.
 - If the 🟠 comes only from packages without an exact version, the agent offers to pin the version in the checked copy; after that it is usually 🟡.
 - Skills installed this way do not update on their own: this protects against a swap after the check. To update one, say "update X", and the agent checks the new version again.
+- If a skill of the same name is installed already, the agent says so and asks whether to replace it; nothing is replaced until you answer yes in the chat. An app that already sees the skill in another app's folder (Kilo Code reads Claude Code's skills) gets no second copy.
 
 ### 5. What is installed
 
@@ -131,7 +132,7 @@ The list holds only what UltimateAISkill itself installed. Skills installed by h
 
 "remove skill X". The agent:
 
-1. names every place it will remove it from (which apps, for all projects or one project) and asks you to confirm;
+1. names every place it will remove it from (which apps, for all projects or one project) and asks you to confirm in the chat; the removal works only after your answer, never in the same step as the question;
 2. if you changed this skill's files, warns that the changes will be lost and asks again;
 3. removes the skill from everywhere it installed it. If removing a skill fails halfway, all its copies are put back.
 

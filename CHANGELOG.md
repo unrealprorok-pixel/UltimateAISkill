@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.1.0 (2026-12-18)
+
+Fixes from the full test run of 1.0.3 in Claude Code, Codex (code mode) and Kilo Code:
+
+- A removal and a reinstall wait for the user's answer. The confirm code of `uninstall <name>` works only some
+  seconds after it was given; used in the same script or step (Codex ran both steps in one script, with no
+  question in the chat), it is refused (`too_soon`) and dropped, so the places are listed again. An install over
+  an installed copy (`exists_use_replace`, `exists_other_source`, `other_version_installed`) now gives a code
+  the same way, and `install --replace` needs it: `--replace --confirm <code>`.
+- An install for several apps leaves alone an app that has this very version already, and gives no copy to an
+  app that reads another target's skills folder (Kilo Code reads Claude Code's): it is listed in `skipped[]`. Before,
+  `--target claude,kilo` was refused as a whole, and Kilo Code then got a second copy.
+- A settings file of an AI agent in a candidate is its own kind, `settings_file`, and is orange (owner decision
+  of 1.0: its own settings into the agent); only settings that turn the agent's checks off are red, kind
+  `disables_checks`. Neither is called "possibly malicious lines of code" any more. UAS-PERSIST-007 also finds a
+  bare tool name in `allow` (`"Bash"`, `"Write"`, `"Edit"`) and OpenCode's blanket `permission`.
+- The reasons of a verdict name code and configurations before READMEs and guides (code-review-graph: three
+  READMEs were named and its hooks cut off); a group of places names a plain one in code first.
+- A verdict never calls a finding "critical" or "high": that is the scanner's own weight, the user hears the colour.
+- Another service's rating below high is no longer said under "another audit", and a rating of a whole
+  repository names no skill; its words are "another service's security check marked it as risky".
+- The official skill a catalog names (code-review, memory-management) gets its description from its SKILL.md in
+  `meta`; a list says to run `meta` on an official item without one.
+- The last line of a list: under the hidden, risky or other-apps list `closing_after` leaves out the words of that
+  list, and a hidden list of which the answer names only the first ones says so ("20 of 260").
+- The skill's description names MCP servers; the guide says to search with a platform's own language (`xbsl`
+  for 1C:Element) and with `mcp` for a server; a pasted GitHub token is met with the offer of the sign-in by a
+  code; the agent never reads its app's chat records or databases, and every line it writes is in the user's
+  language, also after long English output.
+
 ## 1.0.3 (2026-12-18)
 
 Fixes from the full test run of 1.0.2 in Claude Code, Codex (code mode) and Kilo Code:

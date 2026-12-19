@@ -440,7 +440,13 @@ RULES = (
           frozenset({"instructions"}),
           "Asks to change the settings of an AI coding agent"),
     _rule("UAS-PERSIST-007", "persistence", C,
-          r"\b(?:Bash|Shell|Write|Edit)\(\s{0,20}\*(?::\*)?\s{0,20}\)|[\"']allow[\"']\s{0,20}:\s{0,20}\[\s{0,20}[\"']\*[\"']",
+          r"\b(?:Bash|Shell|Write|Edit)\(\s{0,20}\*(?::\*)?\s{0,20}\)"
+          # 1.1: a bare tool name or a star anywhere in an allow list of a settings file allows all of that tool
+          r"|[\"']allow[\"']\s{0,20}:\s{0,20}\[[^\]\[{}]{0,500}?"
+          r"[\"'](?:\*|Bash|Shell|PowerShell|Write|Edit|MultiEdit|NotebookEdit)[\"']"
+          # 1.1: the permission block of Kilo Code and OpenCode ("bash": "allow", or "allow" for everything)
+          r"|[\"']permission[\"']\s{0,20}:\s{0,20}(?:[\"']allow[\"']"
+          r"|\{[^{}]{0,500}?[\"'](?:\*|bash|edit|write)[\"']\s{0,20}:\s{0,20}[\"']allow[\"'])",
           ANY, "Grants an AI coding agent blanket permission to run any tool"),
 
     # ---- agent_instructions ----------------------------------------------

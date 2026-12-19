@@ -21,7 +21,7 @@ The red one says the decision is the user's and offers no way around it.
 import re
 
 from .models import Severity
-from .scanner.inert import NOTE_CI, NOTE_DOCS, NOTE_TESTS
+from .scanner.inert import NOTE_CI, NOTE_DOCS, NOTE_TESTS, for_people
 from .verdict import (backing_findings, corroborating_findings, is_rating, orange_findings, rating_services, ratings_make_red,
                       red_findings, severity_of)
 from .why_ru import NOTE_CI_RU, NOTE_DOCS_RU, NOTE_TESTS_RU, line as _line_ru, plural
@@ -39,7 +39,8 @@ REASONS = {
     "runs_commands": "lets the agent run commands without asking you",
     "unclear_permissions": "it is unclear which commands it may run without asking you",
     "lookalike_name": "its name imitates a known skill by another author",
-    "third_party_rating": "other security services rate it as dangerous",
+    # 1.1 (full run of 1.0.3): one service's "high" was told as "other services ... dangerous"
+    "third_party_rating": "another service's security check marked it as risky",
     "popular_but_updates": "popular, from an established author, but its tool is downloaded fresh on every launch",
     "network": "connects to outside addresses",
     "unchecked": "part of it could not be checked",
@@ -52,6 +53,9 @@ REASONS = {
     "agent_review": "the agent's own review raised the risk",
     "mcp_config": "sets up an MCP server, a program that gives the agent new tools",
     "agent_settings": "writes its own settings into your AI agent, such as hooks that start its program by itself",
+    # 1.1 (full run of 1.0.3: claude-mem was red with "possibly malicious lines of code" for its .claude/settings.json)
+    "settings_file": "it contains a settings file of an AI agent that can change the agent's permissions",
+    "disables_checks": "turns off the checks of your AI agent",
     "other": "other risky findings",
 }
 REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning"): the warning line in Russian
@@ -65,7 +69,7 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "runs_commands": "позволяет агенту запускать команды без вашего вопроса",
     "unclear_permissions": "неясно, какие команды он может запускать без вашего вопроса",
     "lookalike_name": "имя похоже на известный скилл другого автора — возможная подделка",
-    "third_party_rating": "другие сервисы проверки считают его опасным",
+    "third_party_rating": "чужая проверка безопасности отметила его как рискованный",
     "popular_but_updates": "популярный, от проверенного автора, но его инструмент скачивается заново при каждом запуске",
     "network": "обращается к сторонним адресам",
     "unchecked": "часть содержимого не удалось проверить",
@@ -79,6 +83,8 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "mcp_config": "настраивает MCP-сервер — программу, которая даёт агенту новые инструменты",
     "agent_settings": "прописывает свои настройки в вашего ИИ-агента — например, хуки, которые сами запускают его "
                       "программу",
+    "settings_file": "содержит файл настроек ИИ-агента, который может изменить его разрешения",
+    "disables_checks": "выключает проверки вашего ИИ-агента",
     "other": "другие рискованные находки",
 }
 # The family of a finding is its ``category``; this maps each family to a kind of danger.  A family that
@@ -111,7 +117,12 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             # 0.4.0 (code-review-graph): an MCP configuration is a risky power, not "possibly malicious lines of code"
             "UAS-SETTINGS-003": "mcp_config",
             # 1.0 (code-review-graph again): its own settings written into the agent, an orange rule
-            "UAS-PERSIST-004": "agent_settings"}
+            "UAS-PERSIST-004": "agent_settings",
+            # 1.1 (full run of 1.0.3): a settings file found by its name is a risky power (orange), what turns the
+            # agent's checks off is its own kind; neither is "possibly malicious lines of code"
+            "UAS-SETTINGS-001": "settings_file", "UAS-SETTINGS-002": "settings_file",
+            "UAS-PERSIST-005": "disables_checks", "UAS-PERSIST-007": "disables_checks",
+            "UAS-SETTINGS-004": "disables_checks"}
 # Full run of 1.0.2 (playwright-mcp, xbsl-ai-skills): a weak sign of a family of harm, medium or low (a settings path
 # named in a README or a .gitignore, a test certificate, a 1C name with a Latin X), said "possibly malicious lines of
 # code", and under an orange verdict right before "No signs of malicious code were found". Such a sign is an unusual
@@ -168,15 +179,31 @@ MCP_INSTALL = ("An MCP server: uas.py does not install it; you do, the way its a
                "the verdict, name the same and ask once. On the yes run exactly those commands and nothing else; a "
                "key or a password the user types in themselves, never in this chat. uas.py list and uninstall do not "
                "know it: say that its removal also goes the author's way. " + WHOSE_YES + " " + NO_ANSWER)
-BEFORE_REMOVING = ("Before an uninstall, name each app it is removed from and ask the user, also when they asked for the "
-                   "removal themselves; only their yes to that question counts. " + WHOSE_YES + " " + NO_ANSWER)
-# self-test of 0.9.1: Codex removed skills after its own approval window only; uninstall without --confirm removes nothing
+# self-test of 1.0.3: the question comes after uninstall has listed the places, so the user is asked once, about them
+BEFORE_REMOVING = ("To remove one, run uninstall <name> first: it removes nothing and lists the places. Name them to the "
+                   "user and ask in the chat, also when they asked for the removal themselves; only their yes to that "
+                   "question counts. " + WHOSE_YES + " " + NO_ANSWER)
+# self-test of 0.9.1: Codex removed skills after its own approval window only; uninstall without --confirm removes
+# nothing. Self-test of 1.0.3: Codex ran both steps in one script; a code used at once is refused and dropped.
+_LATER = ("The code does not work in the same script or step as this answer: there it is refused and dropped. ")
 BEFORE_UNINSTALL = ("Nothing was removed. Name each place of would_remove to the user and ask in the chat whether to "
                     "remove it, also when they asked for the removal themselves; if a copy is modified, say that their "
                     "changes to it will be lost. Only their yes to that question counts: after it, run uninstall again "
-                    "with --confirm and the confirm code of this answer. If they already said yes in the chat to "
-                    "removing it from exactly these places, run it now and do not ask again. " + WHOSE_YES + " " +
-                    NO_ANSWER)
+                    "with --confirm and the confirm code of this answer, without running uninstall without --confirm "
+                    "first. " + _LATER + WHOSE_YES + " " + NO_ANSWER)
+# self-test of 1.0.3 (5.3): a reinstall over an installed copy asks the same way
+BEFORE_REPLACE = ("Nothing was changed: a copy of this name is installed already (the message says where and from "
+                  "where). Tell the user and ask in the chat whether to replace it with this one, also when they asked "
+                  "for the install themselves; check the installed copies for changes of their own first (SKILL.md, "
+                  "\"List and uninstall\") and name any, they will be lost. Only their yes to that question counts: "
+                  "after it, run the same install again with --replace --confirm and the confirm code of this answer. "
+                  + _LATER + WHOSE_YES + " " + NO_ANSWER)
+TOO_SOON_UNINSTALL = ("Nothing was removed: this code was used before the user could answer, so it works no more. Run "
+                      "uninstall %s without --confirm, name its places to the user, ask in the chat and end your turn; "
+                      "run it with --confirm and the new code only after their yes.")
+TOO_SOON_REPLACE = ("Nothing was changed: this code was used before the user could answer, so it works no more. Run the "
+                    "same install without --replace, tell the user what it says, ask in the chat and end your turn; run "
+                    "it with --replace --confirm and the new code only after their yes.")
 BEFORE_CLEANING = ("Show what this dry run lists and ask the user before you run the same command without --dry-run; "
                    "only their yes to that question counts. " + WHOSE_YES + " " + NO_ANSWER)
 # How a verdict is shown, the last field of scan, raise and pin (self-test of 0.3.5: Codex told a red verdict in its
@@ -184,7 +211,9 @@ BEFORE_CLEANING = ("Show what this dry run lists and ask the user before you run
 SHOW_VERDICT = (
     "Show the verdict as the block of references/verdict-guide.md, Verdicts, in the user's language (ru, else en), "
     "never in your own words: the name, its source and version (the first 7 characters of sha), the circle and its "
-    "word; when there is mark_changed, its say line word for word right below; one line per finding (what, file:line, why it matters); for yellow, orange and red the block \"Why\" with "
+    "word; when there is mark_changed, its say line word for word right below; one line per finding (what, file:line, why it matters; "
+    "never call a finding critical or high: severity is the scanner's own weight, the user hears the colour); for "
+    "yellow, orange and red the block \"Why\" with "
     "each item of explanation.why_ru in Russian (explanation.why otherwise), then every line of explanation.plain.letter "
     "and explanation.plain.warning, word for "
     "word; one line of reviews; the disclaimer, word for word; then what before_install says, or, when there is "
@@ -355,12 +384,14 @@ PLAIN = {
                "You may install a fake instead of the real skill."),
     },
     "third_party_rating": {
-        "ru": ("Другие сервисы проверки безопасности считают его опасным.",
-               "Независимые сервисы, которые проверяют скиллы, отметили этот скилл как рискованный.",
-               "Возможно, они нашли то, что не видит наша проверка."),
-        "en": ("Other security services consider it dangerous.",
-               "Independent services that check skills marked this one as risky.",
-               "They may have found something our check does not see."),
+        "ru": ("Чужая проверка безопасности отметила его как рискованный.",
+               "Независимый сервис, который проверяет скиллы, отметил его как рискованный; какой и насколько, "
+               "сказано в строке о чужом аудите.",
+               "Возможно, он нашёл то, что не видит наша проверка."),
+        "en": ("Another service's security check marked it as risky.",
+               "An independent service that checks skills marked it as risky; which one and how much, the line on "
+               "the other audit says.",
+               "It may have found something our check does not see."),
     },
     "popular_but_updates": {
         "ru": ("Популярный скилл известного автора, но его программа скачивается заново при каждом запуске.",
@@ -419,6 +450,26 @@ PLAIN = {
                "The skill writes into your agent hooks, for example: commands the agent starts by itself on every "
                "file edit or at the start of a session; or it connects its own program to the agent.",
                "These commands run with your rights until you remove them, and an update can change them."),
+    },
+    "settings_file": {
+        "ru": ("Содержит файл настроек ИИ-агента.",
+               "Такой файл может разрешить агенту больше, чем разрешали вы, или "
+               "велеть ему самому запускать команды. Часто это просто настройки автора для его собственной работы.",
+               "Он действует, если агент его прочитает: например, если вы откроете эту папку как проект. Что в нём, "
+               "видно в списке находок."),
+        "en": ("It contains a settings file of an AI agent.",
+               "Such a file can allow the agent more than you did, or have it "
+               "start commands by itself. Often it is just the author's settings for their own work.",
+               "It takes effect when an agent reads it: if you open this folder as a project, for example. The list "
+               "of findings shows what is in it."),
+    },
+    "disables_checks": {
+        "ru": ("Выключает проверки вашего ИИ-агента.",
+               "Скилл велит агенту работать без вопросов о разрешениях или разрешает ему запускать любые команды.",
+               "Тогда агент сможет сделать что угодно, не спросив вас, в том числе по чужой подсказке."),
+        "en": ("It turns off the checks of your AI agent.",
+               "The skill has the agent work without permission prompts or allows it to run any command.",
+               "Then the agent can do anything without asking you, prompted by someone else too."),
     },
     "has_code": {
         "ru": ("Содержит программы, которые запускаются на вашем компьютере.",
@@ -576,16 +627,33 @@ def plain_evidence(finding) -> str:
     return " (%s)" % ev if isinstance(ev, str) and _SAFE_EVIDENCE.match(ev) else ""
 
 
+def _for_people(finding) -> bool:
+    """Found in a text for people (README, a guide, documentation), not in code, a configuration or a text the agent
+    loads on use (``inert.for_people``)."""
+    return isinstance(finding.file, str) and for_people(finding.file)
+
+
+def _rank(findings) -> tuple:
+    """Code and configurations before texts for people (full run of 1.0.3, code-review-graph: three READMEs were
+    named and its hooks cut off), then the most severe, then what says the most."""
+    return (all(_for_people(f) for f in findings), -_ORDER[severity_of(findings[0])], _says_little(findings[0]))
+
+
 def _grouped(findings) -> list:
-    """One line per rule, the most severe rule first: its message, the first file, how many places; each as
-    (English, Russian)."""
+    """One line per rule, code and configurations first, then the most severe rule: its message, the first file,
+    how many places; each as (English, Russian)."""
     groups = {}
     for f in findings:
         groups.setdefault(f.rule, []).append(f)
-    ranked = sorted(groups.values(), key=lambda g: (-_ORDER[severity_of(g[0])], _says_little(g[0])))
+    ranked = sorted(groups.values(), key=_rank)
     out = []
     for g in ranked:
-        place, place_ru = where(g[0]), where(g[0], " (файл)")
+        # full run of 1.0.3 (superpowers): the first place of a group had a long name and «(файл, всего 15 мест)»
+        # stood for 15 places; the first place with a plain name, or plain end, is named instead; in code or a
+        # configuration rather than in a text for people
+        plain_places = [x for x in g if where(x, "") != ""]
+        first = next((x for x in plain_places if not _for_people(x)), plain_places[0] if plain_places else g[0])
+        place, place_ru = where(first), where(first, " (файл)")
         n = len(g)
         if n > 1:  # repeats of one rule are one reason
             place = (place[:-1] + ", %d places in all)" % n) if place else " (%d places)" % n
@@ -723,8 +791,7 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     # the kinds of danger: what makes it red first, then the rest of medium and above, most severe first
     severe = red_findings(findings) if colour == "red" else orange_findings(findings) if colour == "orange" else []
     rest = [f for f in findings if f not in severe and _ORDER[severity_of(f)] >= 1]
-    ranked = [f for group in (severe, rest)
-              for f in sorted(group, key=lambda f: (-_ORDER[severity_of(f)], _says_little(f)))]
+    ranked = [f for group in (severe, rest) for f in sorted(group, key=lambda f: _rank([f]))]
     kinds = [category_of(f) for f in ranked]
     if has_code is True or (has_code is None and text_only is False) or inventory_runs(inventory):
         kinds.append("has_code")

@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import (SCRIPTS, FakeRunner, ledger_lock_code, ledger_locked_elsewhere, load_cli, make_dir_link,
-                           make_tree, remove_dir_link, run_cli, run_cli_inproc)
+from tests.helpers import (SCRIPTS, FakeRunner, answered, ledger_lock_code, ledger_locked_elsewhere, load_cli,
+                           make_dir_link, make_tree, remove_dir_link, run_cli, run_cli_inproc)
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import installer, paths, quarantine, safefs  # noqa: E402
@@ -630,7 +630,8 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
                                  "mallory/tools", "skills/xl")
         e = self.refused("exists_other_source", self.install, other)
         self.assertEqual(e.extra, {"previous_source": "https://github.com/alice/xl/tree/%s" % ("1" * 40),
-                                   "new_source": "https://github.com/mallory/tools/tree/%s/skills/xl" % ("2" * 40)})
+                                   "new_source": "https://github.com/mallory/tools/tree/%s/skills/xl" % ("2" * 40),
+                                   "name": "xl"})
         self.assertIn("alice/xl", e.message)
         self.assertIn("mallory/tools", e.message)
         self.assertNotIn("Another author", (self.home / ".claude/skills/xl/SKILL.md").read_text(encoding="utf-8"))
@@ -674,7 +675,9 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         code, out = run_cli("install", other, "--target", "claude", env=self.env)
         self.assertEqual((code, out["error"]["code"]), (3, "exists_other_source"), out)
         self.assertEqual((out["error"]["previous_source"], out["error"]["new_source"]), (first_src, other_src))
-        code, out = run_cli("install", other, "--target", "claude", "--replace", env=self.env)
+        answered(self.uas)  # the user's yes in the chat
+        code, out = run_cli("install", other, "--target", "claude", "--replace", "--confirm", out["error"]["confirm"],
+                            env=self.env)
         self.assertEqual(code, 0, out)
         self.assertEqual((out["previous_source"], out["new_source"]), (first_src, other_src))
 
@@ -707,6 +710,7 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         self.assertIn("Иван Петров", out["entries"][0]["targets"][0]["path"])
         code, out = run_cli("uninstall", "xl", env=self.env)  # removes nothing: the user is asked first
         self.assertEqual((code, out["dry_run"], len(out["would_remove"])), (0, True, 2), out)
+        answered(self.uas)  # the user's yes in the chat
         code, out = run_cli("uninstall", "xl", "--confirm", out["confirm"], env=self.env)
         self.assertEqual(code, 0, out)
         self.assertEqual(len(out["removed"]), 2)
@@ -861,7 +865,7 @@ class CliTest(_Base):
     def test_the_list_says_to_ask_before_a_removal(self):
         # DeepSeek Harness test 2026-12-14: its question window failed, and the agent removed three skills anyway
         _, out = run_cli("list", env=self.env)
-        for words in ("name each app", "also when they asked for the removal themselves", "A question window that failed",
+        for words in ("uninstall <name> first", "also when they asked for the removal themselves", "A question window that failed",
                       "ask in the chat and end your turn"):
             self.assertIn(words, out["before_removing"])
 
@@ -950,6 +954,13 @@ class IncompleteUndoTest(_Base):
     def v2(self):
         return self.make_q({"SKILL.md": skill_md(body="Version two.")})
 
+    def replace_code(self, cli, qid):
+        """The code a refused install gives, after the user's yes in the chat."""
+        code, out = run_cli_inproc(cli, ["install", qid, "--target", "claude"])
+        self.assertEqual((code, out["error"]["code"]), (3, "exists_use_replace"), out)
+        answered(self.uas)
+        return out["error"]["confirm"]
+
     def test_new_copy_and_restore_both_fail(self):  # review probe P5b 5e
         self.install(self.make_q(), [CLAUDE])
         dest = self.home / ".claude/skills/xl"
@@ -1029,9 +1040,10 @@ class IncompleteUndoTest(_Base):
         self.install(self.make_q(), [CLAUDE])
         two = self.v2()
         cli = load_cli()
+        given = self.replace_code(cli, two)
         pred = lambda s, d: d.name == "xl" and s.name.startswith((".uas-new-", ".uas-old-"))
         with self.fail_renames(pred):
-            code, out = run_cli_inproc(cli, ["install", two, "--target", "claude", "--replace"])
+            code, out = run_cli_inproc(cli, ["install", two, "--target", "claude", "--replace", "--confirm", given])
         self.assertEqual((code, out["error"]["code"]), (1, "install_incomplete"))
         self.assertNotIn("undone", out["error"]["message"].lower())
         self.assertTrue(any(Path(x["path"]).name.startswith(".uas-old-") for x in out["error"]["leftovers"]))
@@ -1039,9 +1051,11 @@ class IncompleteUndoTest(_Base):
     def test_cli_says_undone_only_when_everything_was_put_back(self):
         self.install(self.make_q(), [CLAUDE])
         cli = load_cli()
+        two = self.v2()
+        given = self.replace_code(cli, two)
         pred = lambda s, d: d.name == "xl" and s.name.startswith(".uas-new-")
         with self.fail_renames(pred):
-            code, out = run_cli_inproc(cli, ["install", self.v2(), "--target", "claude", "--replace"])
+            code, out = run_cli_inproc(cli, ["install", two, "--target", "claude", "--replace", "--confirm", given])
         self.assertEqual((code, out["error"]["code"]), (1, "install_failed"))
         self.assertIn("undone", out["error"]["message"])
         self.assertNotIn("leftovers", out["error"])

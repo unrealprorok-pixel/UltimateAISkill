@@ -32,6 +32,18 @@ class ClosingTest(unittest.TestCase):
         for text in out["closing"].values():
             self.assertEqual(text.count("?"), 1)
 
+    def test_after_a_list_of_more_its_own_words_are_gone(self):  # full run of 1.0.3: the old numbers again
+        out = answer(unproven=47, red=2, others=[("codex",)])
+        after = out["closing_after"]
+        self.assertEqual(set(after), {"hidden", "risky", "other_apps"})
+        self.assertEqual(after["hidden"]["ru"], ASK_RU + " Ещё можно написать: «ещё» — следующие 5; «с риском» — 2 "
+                         "скрытых с признаками риска; «другие приложения» — 1 для Codex.")
+        self.assertNotIn("«с риском»", after["risky"]["ru"])
+        self.assertIn("«скрытые» — 47", after["risky"]["ru"])
+        self.assertNotIn('"other apps"', after["other_apps"]["en"])
+        self.assertIn("closing_after", listing.HOW_TO_SHOW)
+        self.assertNotIn("closing_after", answer(shown=3))  # nothing more to show: no such line
+
     def test_a_short_list_with_nothing_hidden_asks_only_which_one(self):
         self.assertEqual(answer(shown=3)["closing"], {"ru": ASK_RU, "en": ASK_EN})
 
@@ -56,6 +68,18 @@ class ClosingTest(unittest.TestCase):
                          "новых или малоизвестных (мало установок и оценок).")
         self.assertEqual(out["closing"]["en"], 'No skill with noticeable popularity was found. You can say: "hidden" for 12 '
                          'new or little-known ones (few installs and ratings).')
+
+    def test_a_hidden_list_says_how_many_of_them_it_shows(self):  # full run of 1.0.3: «скрытые — 260», 20 shown
+        result = SearchResult([cand(i) for i in range(7)], [], [], 11, 260, [cand(50 + i) for i in range(20)], 30,
+                              [cand(100 + i, fits=["codex"]) for i in range(10)], [],
+                              [cand(200 + i) for i in range(11)])
+        out = listing.answer(result, None)
+        named = len(out["unproven"])
+        self.assertIn("«скрытые» — %d из 260 новых или малоизвестных (мало" % named, out["closing"]["ru"])
+        self.assertIn('"hidden" for %d of 260 new or little-known ones (' % named, out["closing"]["en"])
+        self.assertIn("«с риском» — 11 скрытых с признаками риска", out["closing"]["ru"])  # all of them are listed
+        self.assertIn("«другие приложения» — %d из 30 для Codex" % len(out["other_app"]), out["closing"]["ru"])
+        self.assertIn('"other apps" for %d of 30 made for Codex' % len(out["other_app"]), out["closing"]["en"])
 
     def test_three_apps_are_named_with_commas(self):
         out = answer(shown=2, others=[("claude", "kilo", "antigravity")])

@@ -122,15 +122,52 @@ class _Step:
     what: str = "skill"  # or "plugin": only names the folder in messages
 
 
-def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", thash: str) -> list:
-    """Every check that can be made before anything is written."""
+def _same_place(scope: str, project_a, project_b) -> bool:
+    return scope == "user" or os.path.normcase(os.path.abspath(str(project_a or ""))) == os.path.normcase(
+        os.path.abspath(str(project_b or "")))
+
+
+def _reads(t: InstallTarget, u: InstallTarget, name: str) -> bool:
+    """``t`` reads the skills folder of ``u``, another one than its own (one folder is one copy anyway)."""
+    return u.app != t.app and u.scope == t.scope and _same_place(t.scope, t.project_dir, u.project_dir) \
+        and t.app in apps.also_read_by(u.app, u.scope) \
+        and os.path.normcase(str(skill_dest(u, name))) != os.path.normcase(str(skill_dest(t, name)))
+
+
+def _seen_via(t: InstallTarget, targets: list, name: str, old: "LedgerEntry | None", thash: str) -> "dict | None":
+    """Full run of 1.0.3 (8.9): an app that reads the skills folder of another target of this install (Kilo Code
+    reads Claude Code's) sees the skill there, or in that folder's recorded copy of this very version: it gets no
+    copy of its own, which it would show twice. None when it needs one. A target that goes without a copy itself
+    covers no one: Codex and Antigravity read each other's project folder, which is one folder."""
+    for u in targets:
+        if _reads(t, u, name) and not any(_reads(u, w, name) for w in targets):
+            return {"app": t.app, "scope": t.scope, "seen_via": u.app, "path": str(skill_dest(u, name))}
+    for rec in (old.targets if old is not None and old.tree_hash == thash else []):
+        if rec["app"] != t.app and rec["scope"] == t.scope \
+                and _same_place(t.scope, t.project_dir, rec.get("project_dir")) \
+                and t.app in apps.also_read_by(rec["app"], rec["scope"]) \
+                and hash_or_none(Path(rec.get("real_path") or rec["path"])) == thash:
+            return {"app": t.app, "scope": t.scope, "seen_via": rec["app"], "path": rec["path"]}
+    return None
+
+
+def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", thash: str,
+          skipped: "list | None" = None) -> list:
+    """Every check that can be made before anything is written. ``skipped`` collects the targets that need no
+    copy: one that sees the skill in another's folder (``seen_via``), and one that has this very version, as it
+    was installed (``already_installed``), while another target gets it; with nothing to install at all the
+    install is refused as before."""
     if not targets:
         raise InstallError("bad_target", "No target app given")
     if old is not None and old.kind != "skill":
         raise InstallError("name_conflict", "The name %s is recorded for an installed %s" % (name, old.kind))
     recorded = {os.path.normcase(t["path"]): t for t in (old.targets if old else [])}
-    steps, seen, folders = [], set(), {}
+    steps, seen, folders, passed, already = [], set(), {}, [], None
     for t in targets:
+        via = _seen_via(t, targets, name, old, thash)
+        if via is not None:
+            passed.append(via)
+            continue
         dest = skill_dest(t, name)
         key = os.path.normcase(str(dest))
         if key in seen:  # the same app again, or another one that reads this folder too (also_seen_by)
@@ -160,7 +197,8 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
                 if via is not None:
                     raise InstallError("shared_folder", "%s is the same folder as %s, installed for %s: "
                                        "both apps already see this skill. To reinstall it, install "
-                                       "for %s with replace" % (dest, via["path"], via["app"], via["app"]))
+                                       "for %s with replace" % (dest, via["path"], via["app"], via["app"]),
+                                       name=name)
                 raise InstallError("name_conflict", "%s already exists and was not installed by "
                                    "UltimateAISkill; it is left as it is" % dest)
             if not named_exactly(dest):
@@ -170,8 +208,13 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
                 raise InstallError("shared_folder", "%s is installed already, for %s, and %s reads the same folder: "
                                    "it sees this skill too, there is nothing to install" % (dest, rec["app"], t.app))
             if not replace:
-                raise InstallError("exists_use_replace", "%s was installed earlier; to reinstall it, "
-                                   "ask again with replace" % dest)
+                refusal = InstallError("exists_use_replace", "%s was installed earlier; to reinstall it, "
+                                       "ask again with replace" % dest, name=name)
+                if old.tree_hash != thash or hash_or_none(dest) != thash:
+                    raise refusal  # another version, or a copy the user changed: only on their yes
+                already = already or refusal
+                passed.append({"app": t.app, "scope": t.scope, "path": str(dest), "already_installed": True})
+                continue
             step.real = check_ours(dest, rec["real_path"])
             step.replaced = True
             step.modified = hash_or_none(dest) != old.tree_hash
@@ -182,7 +225,16 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
         if others:
             raise InstallError("other_version_installed", "Another version of %s is installed in: %s. "
                                "Install this one to all of these places at once, with replace, or "
-                               "uninstall the old one first" % (name, "; ".join(others)))
+                               "uninstall the old one first" % (name, "; ".join(others)), name=name)
+    if not steps:
+        if already is not None:
+            raise already
+        if passed:
+            raise InstallError("shared_folder", "; ".join(
+                "%s reads %s, where this version is installed already: it sees the skill" % (
+                    apps.short(p["app"]), p["path"]) for p in passed) + "; there is nothing to install")
+    if skipped is not None:
+        skipped.extend(passed)
     return steps
 
 
@@ -279,7 +331,8 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
     name = skill_name(fdir)
     old = ledger.get(name)  # reads and checks the whole ledger before anything is written
     previous = check_source(name, old, meta, replace) if old is not None and old.kind == "skill" else None
-    steps = _plan(name, targets, replace, old, thash)
+    skipped: list = []
+    steps = _plan(name, targets, replace, old, thash, skipped)
     now = _now()
     try:
         for step in steps:
@@ -318,6 +371,8 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
                             for s in steps]}
     if previous is not None:  # it took the place of a copy from another source
         result.update(previous_source=previous, new_source=meta.source)
+    if skipped:
+        result["skipped"] = skipped
     if leftovers:
         result["leftovers"] = leftovers
     return result

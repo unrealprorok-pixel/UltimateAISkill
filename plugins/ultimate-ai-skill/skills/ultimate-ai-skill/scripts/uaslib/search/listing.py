@@ -33,7 +33,8 @@ HOW_TO_SHOW = (
     "also where your app's style avoids emoji. What you found and did not check here (your app's own catalog, the "
     "web) goes after the list, apart, never merged into it. Each one is its "
     "card in the user's language (ru, else en), every line word for word, the number first, and after its first line "
-    "1-2 short paragraphs of your own on what it does (from description and about). The card holds the mark (a "
+    "1-2 short paragraphs of your own on what it does (from description and about; an official one with neither: "
+    "from its meta). The card holds the mark (a "
     "circle: green, yellow, orange, red; white: could not be checked; or a check mark for an official source), the url "
     "with the skills.sh and SkillsLLM pages, and under "
     "yellow, orange and red explanation.plain.short (why) and explanation.plain.warning: never drop a line of it. Never "
@@ -42,7 +43,8 @@ HOW_TO_SHOW = (
     "after the list, never instead of it. Then mcp_servers, if any (one whose meta says mcp_server joins them), the "
     "same way under the heading MCP servers, and mcp_note word for word; one chosen gets the deep check, and then "
     "mcp_install of its scan says how it is installed. On \"risky\", "
-    "show risky the same way, from this answer, with no new search. Close the list with closing, right under it and before "
+    "show risky the same way, from this answer, with no new search. Close the list with closing (under the hidden, risky or "
+    "other apps list: its closing_after, less the words of lists shown before), right under it and before "
     "anything of your own, word for word in the user's language (a later page: that of its search): it is the only "
     "question (drop its \"more\" part once no more remain); to a bare yes, ask which one they mean. The shape: "
     "references/verdict-guide.md, Lists.")
@@ -201,10 +203,21 @@ def _joined(names: list, lang: str) -> str:
     return names[0] if len(names) == 1 else "%s %s %s" % (", ".join(names[:-1]), AND[lang], names[-1])
 
 
-def closing(result: SearchResult) -> dict | None:
+_MORE = ("hidden", "risky", "other_apps")  # the words that show a list of this answer apart from the main one
+
+
+def _of(listed: int, n: int, lang: str) -> str:
+    """"5 из 260 " when only the first ``listed`` of ``n`` hidden ones are in this answer, else "260 "."""
+    return ("%d %s %d " % (listed, "из" if lang == "ru" else "of", n)) if 0 < listed < n else "%d " % n
+
+
+def closing(result: SearchResult, shown=(), named=None) -> dict | None:
     """The list's last line in Russian and English (see ``ASK``): which one to check, and the words that show the
-    next page, the hidden new or little-known ones, the hidden risky ones and the finds for other apps. None when
-    there is nothing to show at all."""
+    next page, the hidden new or little-known ones, the hidden risky ones and the finds for other apps, but those of
+    ``shown`` (full run of 1.0.3: after «скрытые» the line offered the same «скрытые — 260» again). A hidden list of
+    which this answer names only the first ``named`` says so: «5 из 260» (the same run: «скрытые — 260», 20 shown).
+    None when there is nothing to show at all."""
+    cap = named if isinstance(named, int) else len(result.unproven) + len(result.other_app)
     parts = {"ru": [], "en": []}
 
     def add(ru, en):
@@ -212,20 +225,22 @@ def closing(result: SearchResult) -> dict | None:
         parts["en"].append(en)
     if len(result.candidates) > PAGE:
         add("«ещё» — следующие %d" % PAGE, '"more" for the next %d' % PAGE)
-    if result.hidden_unproven:  # run of 1.0.0: «1 скрытых»; 1, 21: «новый», «скрытый»
-        n = result.hidden_unproven
-        add("«скрытые» — %d %s (мало установок и оценок)" % (n, plural(n, "новый или малоизвестный",
-                                                                       "новых или малоизвестных", "новых или малоизвестных")),
-            '"hidden" for %d new or little-known %s (few installs and ratings)' % (n, "one" if n == 1 else "ones"))
-    if result.hidden_red:
+    if result.hidden_unproven and "hidden" not in shown:  # run of 1.0.0: «1 скрытых»; 1, 21: «новый», «скрытый»
+        n, listed = result.hidden_unproven, min(len(result.unproven), cap)
+        add("«скрытые» — %s%s (мало установок и оценок)" % (_of(listed, n, "ru"), "новых или малоизвестных" if 0 < listed < n
+                                                         else plural(n, "новый или малоизвестный", "новых или малоизвестных",
+                                                                     "новых или малоизвестных")),
+            '"hidden" for %snew or little-known %s (few installs and ratings)' % (_of(listed, n, "en"),
+                                                                                 "one" if n == 1 else "ones"))
+    if result.hidden_red and "risky" not in shown:
         n = result.hidden_red
         add("«с риском» — %d %s с признаками риска" % (n, plural(n, "скрытый", "скрытых", "скрытых")),
             '"risky" for %d hidden with risk signs' % n)
-    if result.hidden_other_app:
+    if result.hidden_other_app and "other_apps" not in shown:
         names = [apps.short(a) for a in apps.IDS if any(a in (c.fits or ()) for c in result.other_app)]
-        n = result.hidden_other_app
-        add("«другие приложения» — %d" % n + (" для %s" % _joined(names, "ru") if names else ""),
-            '"other apps" for %d' % n + (" made for %s" % _joined(names, "en") if names else ""))
+        n, listed = result.hidden_other_app, min(len(result.other_app), cap)
+        add("«другие приложения» — %s" % _of(listed, n, "ru").rstrip() + (" для %s" % _joined(names, "ru") if names else ""),
+            '"other apps" for %s' % _of(listed, n, "en").rstrip() + (" made for %s" % _joined(names, "en") if names else ""))
     if result.candidates:
         return {lang: ASK[lang] + (ALSO[lang] + "; ".join(parts[lang]) + "." if parts[lang] else "")
                 for lang in ("ru", "en")}
@@ -250,11 +265,21 @@ def answer(result: SearchResult, for_apps) -> dict:
             out["risky"] = [_row(c, hidden, None) for c in result.risky[:named]]
         if result.mcp_servers:
             out.update(mcp_servers=[_row(c, rest, own) for c in result.mcp_servers], mcp_note=MCP_NOTE)
-        last = closing(result)
+        last = closing(result, named=named)
         if last:
             out["closing"] = last
         if result.candidates or result.mcp_servers:
             out["how_to_show"] = HOW_TO_SHOW
         if len(jsonout.dumps(dict(out, ok=True))) <= MAX_CHARS:
             break
+    more = {key: closing(result, (key,), named) for key, n in zip(_MORE, (
+        result.hidden_unproven, result.hidden_red, result.hidden_other_app)) if n}
+    more = {key: line for key, line in more.items() if line}
+    if more:  # the line under each of those lists without its own words, where it fits (else closing is said)
+        how = out.pop("how_to_show", None)
+        out["closing_after"] = more
+        if len(jsonout.dumps(dict(out, ok=True, how_to_show=how))) > MAX_CHARS:
+            del out["closing_after"]
+        if how is not None:
+            out["how_to_show"] = how
     return out

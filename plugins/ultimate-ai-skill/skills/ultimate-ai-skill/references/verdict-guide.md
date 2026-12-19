@@ -141,9 +141,11 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `runs_commands` | «позволяет агенту запускать команды без вашего вопроса» | "lets the agent run commands without asking you" |
 | `mcp_config` | «настраивает MCP-сервер — программу, которая даёт агенту новые инструменты» | "sets up an MCP server, a program that gives the agent new tools" |
 | `agent_settings` | «прописывает свои настройки в вашего ИИ-агента — например, хуки, которые сами запускают его программу» | "writes its own settings into your AI agent, such as hooks that start its program by itself" |
+| `settings_file` | «содержит файл настроек ИИ-агента, который может изменить его разрешения» | "it contains a settings file of an AI agent that can change the agent's permissions" |
+| `disables_checks` | «выключает проверки вашего ИИ-агента» | "turns off the checks of your AI agent" |
 | `unclear_permissions` | «неясно, какие команды он может запускать без вашего вопроса» | "it is unclear which commands it may run without asking you" |
 | `lookalike_name` | «имя похоже на известный скилл другого автора — возможная подделка» | "its name imitates a known skill by another author" |
-| `third_party_rating` | «другие сервисы проверки считают его опасным» | "other security services rate it as dangerous" |
+| `third_party_rating` | «чужая проверка безопасности отметила его как рискованный» | "another service's security check marked it as risky" |
 | `popular_but_updates` | «популярный, от проверенного автора, но его инструмент скачивается заново при каждом запуске» | "popular, from an established author, but its tool is downloaded fresh on every launch" |
 | `network` | «обращается к сторонним адресам» | "connects to outside addresses" |
 | `unchecked` | «часть содержимого не удалось проверить» | "part of it could not be checked" |
@@ -225,7 +227,9 @@ that `meta` checks (its GitHub folder when the catalog gave only its own page); 
 
 Header: name, where it comes from (`github.com/<owner>/<repo>` or the folder), version (the first 7
 characters of `sha`; a local folder has none), mark and word. Then the findings, one line each:
-what, where (`file:line`), why it matters. Then, for 🟡 and 🟠, what it can do. Then one line of reviews
+what, where (`file:line`), why it matters. Never call a finding critical or high: `severity` is the scanner's
+own weight, and under 🟠 a critical one is still a risky power; the user hears the colour and the reason. Then, for
+🟡 and 🟠, what it can do. Then one line of reviews
 (`reviews`; search-guide, "Reviews in one or two lines"). Then the disclaimer and the question. The question names the app you are in; the line in brackets only the other apps that `doctor`
 found and that the candidate `fits` (none: leave it out).
 
@@ -304,11 +308,13 @@ Strong powers and no sign of harm: piping a downloaded script into a shell, clon
 running or building it, loading a remote file into the shell, packages and MCP bundles without a fixed
 version, a package from a link, git or another index, a container handed the home folder, a shell,
 interpreter or deleting program in `allowed-tools`, an MCP server set up in a skill, code that writes its
-own settings into an AI agent, such as hooks that start its program (`UAS-EXEC-001`, `-002`, `-008`,
-`-009`, `UAS-REMOTE-001`, `UAS-PKG-001`, `-004`, `-011`, `-015`, `-017`, `-019`, `UAS-PERM-001`, `-002`,
-`-006`, `UAS-SETTINGS-003`, `UAS-PERSIST-004`). Any sign of harm next to them (hidden or obfuscated
-code, orders against the user, secrets sent out, settings that turn the agent's checks off, a new author
-with something that runs, ratings of two services and the like) makes it 🔴.
+own settings into an AI agent, such as hooks that start its program, a settings file of an AI agent in the
+candidate (`UAS-EXEC-001`, `-002`, `-008`, `-009`, `UAS-REMOTE-001`, `UAS-PKG-001`, `-004`, `-011`, `-015`,
+`-017`, `-019`, `UAS-PERM-001`, `-002`, `-006`, `UAS-SETTINGS-003`, `UAS-PERSIST-004`, `UAS-SETTINGS-001`, `-002`).
+Any sign of harm next to them (hidden or obfuscated code, orders against the user, secrets sent out, settings
+that turn the agent's checks off: no permission prompts, a bare tool or a star in an allow list, every project MCP
+server on (`UAS-PERSIST-005`, `-007`, `UAS-SETTINGS-004`, kind `disables_checks`), a new author with something
+that runs, ratings of two services and the like) makes it 🔴.
 
 A finding only in tests or documentation that nothing runs (a test folder or test file, `docs/`, a
 CHANGELOG or HISTORY) and that no other file names is lowered to medium, with the note "(only in tests,
@@ -573,7 +579,7 @@ caution, not as an attack:
 
 - `UAS-PERSIST-006` (`persistence`): an agent settings file named in a code comment, a plugin description
   or a markup page with nothing a shell could read as a write next to it (RU: «файл настроек агента только
-  упомянут»); a write stays 🔴 (`UAS-PERSIST-004`).
+  упомянут»); a write is 🟠 (`UAS-PERSIST-004`).
 - `UAS-HIDDEN-008` (`hidden_text`): also a Russian name with a field in the code of a 1C module (`<Name>.ID`
   in a `.bsl` or `.os` file, not in a comment), which looks like a host name but is not in a link, an address or
   a download command (RU: «имя поля в коде 1С, похожее на адрес сайта»); in instruction files and anywhere else
@@ -688,10 +694,12 @@ user's language. Never retry a command in a loop, never work around a refusal by
 |---|---|
 | `red_requires_override` | The verdict is 🔴. Refuse and never propose an override; only if the user asks to install it anyway, follow "Overriding 🔴": their reply counts once the explanation of the `scan` verdict was shown, not after a quick mark in a list. |
 | `name_conflict` | A folder with this name exists and was not installed by UltimateAISkill (or the name is recorded for another kind). Nothing was overwritten. Tell the user; they may rename or remove their folder themselves. Never delete it yourself. |
-| `not_confirmed` | The `--confirm` code is not the one `uninstall <name>` gives now (another install, or a code from memory). Nothing was removed. Run `uninstall <name>` without `--confirm`, name the places it lists and ask again. |
-| `exists_use_replace` | Installed before from the same source (this or another version). Check for local changes (SKILL.md, "List and uninstall"), ask, then add `--replace`. |
-| `exists_other_source` | One of the same name is installed from another source: another author's repository, another folder of it, or a local folder (a skill installs under the name in its SKILL.md, not under its folder). Nothing was changed. Name both, `previous_source` and `new_source`, and say the new one would take the place of the installed one; RU «Уже установлен скилл с таким же именем из другого источника: <previous_source>. Этот — из <new_source> и заменит его. Заменить?» EN "A skill of the same name is already installed from another source: <previous_source>. This one comes from <new_source> and would replace it. Replace it?" Only on the user's yes check for local changes and add `--replace`; never on your own. |
-| `other_version_installed` | Another version is installed elsewhere. Offer to install this one to all those places at once with `--replace`, or to uninstall the old one first. |
+| `not_confirmed` | The `--confirm` code is not the one `uninstall <name>` gives now (another install, or a code from memory), or not the one the refused install of this copy gave. Nothing was changed. Run `uninstall <name>` without `--confirm` (or the same install without `--replace`), name what it lists and ask again. |
+| `too_soon` | The `--confirm` code was used before the user could answer, in the same script or step as the answer that gave it. Nothing was changed and the code works no more. Run the step that gives it again, show the user what it lists, ask in the chat and end your turn; use the new code only after their yes. |
+| `confirm_failed` | The confirm code could not be recorded (a disk or permission problem in the UltimateAISkill folder). Nothing was changed. Tell the user the message. |
+| `exists_use_replace` | Installed before from the same source (this or another version). The refusal gives `confirm` and `before_replacing`. Check for local changes (SKILL.md, "List and uninstall"), ask, and only after their yes run the same install with `--replace --confirm <confirm>`. |
+| `exists_other_source` | One of the same name is installed from another source: another author's repository, another folder of it, or a local folder (a skill installs under the name in its SKILL.md, not under its folder). Nothing was changed. Name both, `previous_source` and `new_source`, and say the new one would take the place of the installed one; RU «Уже установлен скилл с таким же именем из другого источника: <previous_source>. Этот — из <new_source> и заменит его. Заменить?» EN "A skill of the same name is already installed from another source: <previous_source>. This one comes from <new_source> and would replace it. Replace it?" Only on the user's yes check for local changes and run the same install with `--replace --confirm <confirm>`; never on your own. |
+| `other_version_installed` | Another version is installed elsewhere. Offer to install this one to all those places at once (on the yes: `--replace --confirm <confirm>`), or to uninstall the old one first. |
 | `shared_folder` | Two apps share one skills folder here. Install for one of them; the other sees it too. |
 | `plugin_not_for_app` | The chosen app does not load this plugin; nothing was installed. Offer the skills inside it: `skills[]` (folders), `links[]` (what to fetch). Each is fetched, scanned and installed by itself. No skill inside: say so and offer a search. |
 | `installed_by_dsh` | A plugin of DeepSeek Harness, an npm package. The user installs it on the Plugins page of DeepSeek Harness (`npm_package`, `version`); say that the app takes the copy on npm, which was not checked. Never install the npm package yourself. `skills[]` and `links[]` as above. |
