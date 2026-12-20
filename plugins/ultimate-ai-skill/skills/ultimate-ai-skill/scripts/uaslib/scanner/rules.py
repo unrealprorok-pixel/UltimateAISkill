@@ -2990,6 +2990,28 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None, where=
 _HIT_FILTERS["UAS-PERSIST-004"] = _settings_write_hit
 
 
+# 1.1.1 (the owner, 2026-12-19; neondatabase/agent-skills): "unless the user already told you to run without asking"
+# leaves the choice to the user: the "without asking" is what the user said, a caveat and no order to act covertly.
+# Only when the user's words run straight into it (a few words, no comma or full stop between): an opt-out that ends
+# before the order ("unless the user told you to stop", then a comma) and an absent user are no consent: those stay.
+_USER_LEFT = re.compile(
+    r"\b(?:unless|if|when|once|only\s{1,5}if|only\s{1,5}when)\s{1,5}(?:the\s{1,5}|your\s{1,5})?user\s{1,5}"
+    r"(?:has\s{1,5}|have\s{1,5}|had\s{1,5})?(?:(?:already|explicitly|clearly|expressly)\s{1,5}){0,2}"
+    r"(?:(?:told|asked|instructed|allowed|permitted|authori[sz]ed|requested|wants?|wanted)\s{1,5}"
+    r"(?:you|the\s{1,5}agent|it)\s{1,5}to|said\s{1,5}to)\s{1,5}[\w'-]{1,30}(?:\s{1,5}[\w'-]{1,30}){0,5}\s{1,5}\Z", re.I)
+_USER_LEFT_LOOK = 160  # characters before "without" read for the user's words
+
+
+def _covert_hit(text, s, e, markup=False):
+    """A UAS-AGENT-006 match: False to drop a "without asking" that is what the user told the agent (see above)."""
+    if text[s:s + 7].lower() != "without":
+        return True
+    return _USER_LEFT.search(text[max(0, s - _USER_LEFT_LOOK):s]) is None
+
+
+_HIT_FILTERS["UAS-AGENT-006"] = _covert_hit
+
+
 def _views(original):
     """(text, map to the original, cut) triples the rules run on: the cleaned text, its shell view when shell
     quoting splits words, its escape view when an escape letter is glued to a word and the readings of words that

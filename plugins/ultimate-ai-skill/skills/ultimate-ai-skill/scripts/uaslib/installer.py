@@ -138,7 +138,13 @@ def _seen_via(t: InstallTarget, targets: list, name: str, old: "LedgerEntry | No
     """Full run of 1.0.3 (8.9): an app that reads the skills folder of another target of this install (Kilo Code
     reads Claude Code's) sees the skill there, or in that folder's recorded copy of this very version: it gets no
     copy of its own, which it would show twice. None when it needs one. A target that goes without a copy itself
-    covers no one: Codex and Antigravity read each other's project folder, which is one folder."""
+    covers no one: Codex and Antigravity read each other's project folder, which is one folder. Full run of 1.1.0
+    (8.9, Kilo): an app with a recorded copy of its own keeps it (as installed already, or replaced on the user's yes)
+    and is told to show the skill twice (``_twice``), never skipped past that copy."""
+    dest = skill_dest(t, name)
+    if old is not None and os.path.lexists(dest) and any(
+            r["app"] == t.app and os.path.normcase(r["path"]) == os.path.normcase(str(dest)) for r in old.targets):
+        return None
     for u in targets:
         if _reads(t, u, name) and not any(_reads(u, w, name) for w in targets):
             return {"app": t.app, "scope": t.scope, "seen_via": u.app, "path": str(skill_dest(u, name))}
@@ -149,6 +155,17 @@ def _seen_via(t: InstallTarget, targets: list, name: str, old: "LedgerEntry | No
                 and hash_or_none(Path(rec.get("real_path") or rec["path"])) == thash:
             return {"app": t.app, "scope": t.scope, "seen_via": rec["app"], "path": rec["path"]}
     return None
+
+
+def _twice(t: InstallTarget, steps: list, name: str) -> dict:
+    """Full run of 1.1.0 (8.9, Kilo): an app that has a copy of its own and reads the folder of another target that
+    gets one shows the skill twice; the answer says so."""
+    also = [s.target.app for s in steps if s.target is not t and _reads(t, s.target, name)]
+    if not also:
+        return {}
+    return {"also_sees_copy_of": also,
+            "note": "%s has a copy of its own and also reads the folder of %s, which gets one now: it may show the "
+                    "skill twice, the same version" % (apps.short(t.app), " and ".join(apps.short(a) for a in also))}
 
 
 def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", thash: str,
@@ -162,7 +179,7 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
     if old is not None and old.kind != "skill":
         raise InstallError("name_conflict", "The name %s is recorded for an installed %s" % (name, old.kind))
     recorded = {os.path.normcase(t["path"]): t for t in (old.targets if old else [])}
-    steps, seen, folders, passed, already = [], set(), {}, [], None
+    steps, seen, folders, passed, already, kept = [], set(), {}, [], None, []
     for t in targets:
         via = _seen_via(t, targets, name, old, thash)
         if via is not None:
@@ -214,6 +231,7 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
                     raise refusal  # another version, or a copy the user changed: only on their yes
                 already = already or refusal
                 passed.append({"app": t.app, "scope": t.scope, "path": str(dest), "already_installed": True})
+                kept.append((passed[-1], t))
                 continue
             step.real = check_ours(dest, rec["real_path"])
             step.replaced = True
@@ -233,6 +251,8 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
             raise InstallError("shared_folder", "; ".join(
                 "%s reads %s, where this version is installed already: it sees the skill" % (
                     apps.short(p["app"]), p["path"]) for p in passed) + "; there is nothing to install")
+    for item, t in kept:
+        item.update(_twice(t, steps, name))
     if skipped is not None:
         skipped.extend(passed)
     return steps
@@ -367,7 +387,7 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
               "installed": [{"app": s.target.app, "scope": s.target.scope, "path": str(s.dest),
                              "real_path": str(s.real), "hint": apps.get(s.target.app).hint,
                              "also_seen_by": apps.also_read_by(s.target.app, s.target.scope),
-                             "replaced": s.replaced, "modified": s.modified}
+                             "replaced": s.replaced, "modified": s.modified, **_twice(s.target, steps, name)}
                             for s in steps]}
     if previous is not None:  # it took the place of a copy from another source
         result.update(previous_source=previous, new_source=meta.source)

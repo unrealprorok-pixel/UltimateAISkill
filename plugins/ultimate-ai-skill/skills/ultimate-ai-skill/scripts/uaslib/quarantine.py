@@ -495,7 +495,8 @@ def _fetch_archive(gh, owner: str, repo: str, sha: str, sub: str, dest: Path, li
 
 
 def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popular=None,
-                 limits: Limits = Limits(), third_party_http=None, warnings: list | None = None) -> tuple:
+                 limits: Limits = Limits(), third_party_http=None, warnings: list | None = None,
+                 catalog_pin: bool = False) -> tuple:
     """Fetch ``ref`` at one commit into a new quarantine: (quarantine id, QuarantineMeta).
 
     The commit is resolved once and that sha is used for everything: the default-branch check of an
@@ -509,8 +510,9 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
     includes.  With ``third_party_http`` (an Http) the same non-official copies also get other services'
     security ratings (``high`` and ``critical`` only, ruling R28) in ``meta_findings``: they can only
     raise the verdict, official copies are never asked, and a lookup that fails adds a warning to
-    ``warnings`` and nothing else.  The tree hash is stored for every copy, official ones too.  Any failure leaves no
-    quarantine behind."""
+    ``warnings`` and nothing else.  The tree hash is stored for every copy, official ones too.  ``catalog_pin``
+    (1.1.1): ``ref`` is the commit an official catalog pins for the folder it lists, the catalog's own word for that
+    version, so it is not asked to be on the default branch.  Any failure leaves no quarantine behind."""
     # imported here: the scanner imports this module (Limits), and meta imports the scanner
     from . import meta as quick
     from .meta import TargetError
@@ -525,7 +527,7 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
         official = False
     # resolved once; never re-resolved below
     sha = gh.resolve_ref(owner, name, ref.ref, default_branch=info.default_branch)
-    if official:
+    if official and not catalog_pin:
         bad = quick.default_branch_finding(gh, owner, name, sha, default_branch=info.default_branch)
         if bad is not None:
             findings.append(bad)

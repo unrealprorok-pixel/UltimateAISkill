@@ -96,7 +96,7 @@ Codex moved `UAS_HOME` to a temporary folder, then removed a skill by hand).
   by words and merged with its own plugin catalog: the list of `uas.py` is shown as `how_to_show` says, its circles
   are safety marks, not emoji for decoration, and your own finds come after it, apart. In another run the search found nothing, Codex found the sets on the web, ran `meta` on them and showed them under headings of its own, without circles: one you checked with `meta` is in the numbered list as its card, whoever found it; only what you did not check comes after it.
 - **DeepSeek Harness**: the sandbox has network, but writes only inside the project. `doctor`, `categories`,
-  `search`, `meta`, `reviews`, `show` and `list` work in it as they are. `fetch`, `scan`, `raise`, `pin`, `install`,
+  `search`, `meta`, `reviews`, `show` and `list` work in it as they are. `fetch`, `scan`, `pin`, `install`,
   `uninstall` and `clean` write to `uas_home`: when the answer says that file access was denied, run the same
   command once more with the `sandbox_permissions` value that message offers and your sentence in
   `justification`; the app asks the user. On Windows the shell is PowerShell: use `find_python.cmd`. The app

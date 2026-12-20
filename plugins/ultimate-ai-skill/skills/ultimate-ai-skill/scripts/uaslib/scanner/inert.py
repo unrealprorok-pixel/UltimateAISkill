@@ -37,6 +37,7 @@ from dataclasses import replace
 
 from ..models import Severity
 from .files import DOC_NAME, decode_bytes
+from .rules import _SETP_RE
 
 TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs"})
 DOC_DIRS = frozenset({"doc", "docs"})
@@ -101,6 +102,7 @@ _CODE_SPAN = re.compile(r"```[^\n]*\n.*?(?:```|\Z)|`[^`\n]{1,300}`", re.S)
 _VAR = re.compile(r"\$\{[^}]{0,80}\}|\$[A-Za-z_]\w*|%[A-Za-z_]\w*%")
 # a set of a shell wildcard: a few letters, digits or ranges ("[L]", "[a-z]", "[!.]"); "[code-review-graph]" is text
 _CLASS = re.compile(r"\[(!?(?:[A-Za-z0-9._](?:-[A-Za-z0-9])?){1,8})\]")
+_CLASS_ITEM = re.compile(r"[A-Za-z0-9._](?:-[A-Za-z0-9])?")
 _EMPHASIS = re.compile(r"(\*\*|\*)(?=[^\s*])([^\n]+?)(?<=[^\s*])\1")
 
 
@@ -249,7 +251,8 @@ def _mentioned(rels, texts: list) -> set:
 
 def _glob_rx(glob: str):
     """The regex of a shell wildcard: ``*`` within a folder, ``**`` across folders, ``?`` one character, ``[...]``
-    one of a set; None when it holds no wildcard."""
+    one of a set; None when it holds no wildcard.  A set with a backward range ("[DRY-RUN]": "Y-R", live check of
+    1.1.1) matches any one character: it keeps more files, never fewer (fail closed), and never fails the scan."""
     out, i, wild = [], 0, False
     while i < len(glob):
         c = glob[i]
@@ -266,13 +269,21 @@ def _glob_rx(glob: str):
         elif c == "[" and (m := _CLASS.match(glob, i)):
             body = m.group(1)
             wild = True
-            out.append("[" + ("^" + body[1:] if body.startswith("!") else body) + "]")
+            if any(len(it) == 3 and it[0] > it[2] for it in _CLASS_ITEM.findall(body.lstrip("!"))):
+                out.append("[^/]")
+            else:
+                out.append("[" + ("^" + body[1:] if body.startswith("!") else body) + "]")
             i += len(body) + 2
             continue
         else:
             out.append(re.escape(c))
         i += 1
-    return re.compile("".join(out), re.I) if wild else None
+    if not wild:
+        return None
+    try:
+        return re.compile("".join(out), re.I)
+    except re.error:  # never a failed scan for a word of the candidate's text: keep every file (fail closed)
+        return re.compile(r".*")
 
 
 def _wildcards(text: str, rel: str) -> list:
@@ -399,3 +410,46 @@ def lower(findings: list, entries: list, limit: int) -> list:
             f = replace(f, severity=Severity.MEDIUM, message=_noted(f.message, note))
         out.append(f)
     return out
+
+
+# 1.1.1 (the owner, 2026-12-19; xbsl-ai-skills, tests/test_repository_layout.py): a test that checks that a file names
+# an agent's settings file (an assert that the path of that file is in the text of a .gitignore) asks nothing of the
+# agent.  That
+# mention (UAS-PERSIST-006, medium: a settings path with only ordinary words in reach, such as the "->" of an
+# annotation) goes, with the same safeguards as above: only in a file under a test folder or with a test's name, only
+# on a line where a check stands before the path, and never when something runs or names the test (a runner of tests
+# in a text the agent loads on use, a hook or an install script; a program or a page that names the file).  A real
+# write keeps UAS-PERSIST-004 whatever the line says.
+_SETTINGS_MENTION = "UAS-PERSIST-006"
+_CHECK = re.compile(r"(?<![\w.])(?:self\.assert\w*\s*\(|assert\.\w+\s*\(|Assert\.\w+\s*\(|assert\w*(?:\s|\()"
+                    r"|expect\s*\(|require\.\w+\s*\(|t\.Assert\w*\s*\()|\.should\b")
+
+
+def _checks_the_path(line: str) -> bool:
+    """Does a check (assert, expect, ...) stand on ``line`` before the first agent settings path there?"""
+    path = _SETP_RE.search(line)
+    check = _CHECK.search(line)
+    return path is not None and check is not None and check.start() < path.start()
+
+
+def drop_checks(findings: list, entries: list, limit: int) -> list:
+    """``findings`` without the UAS-PERSIST-006 mentions that a check in a test makes, when nothing runs or names
+    that test (see above).  ``entries`` and ``limit`` as in ``lower``."""
+    files = sorted({f.file for f in findings if f.rule == _SETTINGS_MENTION and isinstance(f.file, str)
+                    and isinstance(f.line, int) and kind_of(f.file) == "tests"})
+    if not files:
+        return findings
+    paths = {rel: full for full, rel, ftype in entries if ftype not in ("binary", "archive", "other")}
+    lines = {rel: _read(paths[rel], limit).split("\n") for rel in files if rel in paths}
+    if not lines:
+        return findings
+
+    def check(f):
+        text = lines.get(f.file)
+        return text is not None and 0 < f.line <= len(text) and _checks_the_path(text[f.line - 1])
+
+    found = sorted({f.file for f in findings if f.rule == _SETTINGS_MENTION and f.file in lines and check(f)})
+    if not found:
+        return findings
+    quiet = set(found) - _named(found, entries, limit)
+    return [f for f in findings if not (f.rule == _SETTINGS_MENTION and f.file in quiet and check(f))]

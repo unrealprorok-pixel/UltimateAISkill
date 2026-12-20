@@ -147,6 +147,19 @@ class LineTest(unittest.TestCase):
         e = explain.explanation("yellow", [f("UAS-PKG-016", M, "packages", msg)], text_only=False)
         self.assertIn("из PyPI", e["why_ru"][0])
 
+    def test_a_registry_named_in_english_words_is_said_in_russian(self):
+        # live check of 1.1.1 (Neon): «из the npm registry» stood in a Russian line
+        from uaslib.scanner.instruct import _REGISTRY
+        for name in _REGISTRY.values():
+            msg = "Tells the agent to install a package by name from %s: its code is not covered by this scan" % name
+            with self.subTest(name=name):
+                line = explain.explanation("yellow", [f("UAS-PKG-016", M, "packages", msg)],
+                                           text_only=False)["why_ru"][0]
+                self.assertNotRegex(line, r"\bthe\b|registry|catalog|repository|buckets|channels|sources")
+        msg = "Tells the agent to install a package by name from the npm registry: its code is not covered by this scan"
+        e = explain.explanation("yellow", [f("UAS-PKG-016", M, "packages", msg)], text_only=False)
+        self.assertIn("из реестра npm", e["why_ru"][0])
+
     def test_variants_of_one_rule_get_their_own_line(self):
         a = f("UAS-SCAN-007", H, "unscannable", "Mentions agent settings files too often to check every mention for a "
                                                 "write")
@@ -170,7 +183,9 @@ class LineTest(unittest.TestCase):
                  explain.explanation("yellow", [], inventory={"code": 3, "hooks": 1, "archives": 1,
                                                                "kind": "plugin"}, unread=True),
                  explain.explanation("yellow", [], text_only=False),
-                 explain.explanation("orange", [], agent_raise="orange")]
+                 explain.explanation("yellow", [f("UAS-PKG-011", H, "packages", "Tells the agent to download and run a "
+                                                   "package without a fixed version")], text_only=False,
+                                     known={"login": "obra", "age_days": 6187, "stars": 340701})]
         for e in cases:
             with self.subTest(why=e["why"]):
                 self.assertEqual(len(e["why"]), len(e["why_ru"]))

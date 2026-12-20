@@ -76,7 +76,7 @@ RULES_RU = {
     "UAS-EXFIL-008": "Подключается к внешнему адресу без шифрования (обычный http, ftp или ws)",
     "UAS-EXFIL-009": "Использует сервис из списка частых способов вывести данные",
     "UAS-EXT-001": "Другой сервис проверки оценивает риск как высокий",
-    "UAS-EXT-002": "Другой сервис проверки оценивает риск как критический",
+    "UAS-EXT-002": "Другой сервис проверки оценивает риск как очень высокий",
     "UAS-EXT-003": "claudepluginhub сообщает, что репозиторий плагина не совпадает с его карточкой в каталоге",
     "UAS-HIDDEN-001": "Содержит невидимые символы нулевой ширины, которые могут спрятать текст от проверяющего",
     "UAS-HIDDEN-002": "Содержит символы управления направлением текста: текст выглядит не так, как читается",
@@ -182,6 +182,7 @@ RULES_RU = {
     "UAS-SCAN-006": "Проверка сбилась на полпути, и кандидат проверен не полностью",
     "UAS-SCAN-007": "Проверка сбилась на манифестах плагина, поэтому неизвестно, что запускается само",
     "UAS-SCAN-008": "Сжатые данные в закодированном блоке обрезаны; проверена та часть, что распаковалась",
+    "UAS-SCAN-009": "Файлы изменились после скачивания, поэтому это не та копия, которую проверили",
     "UAS-SCAN-010": "Слишком большой для полной проверки: файлы сверх наших пределов не скачаны, не проверены и не "
                     "будут установлены; скилл может работать не полностью",
     "UAS-SCAN-011": "Путь к файлу слишком длинный для Windows на этом компьютере: файл не скачан, не проверен и не "
@@ -240,7 +241,14 @@ _PLAIN_OWNERS = re.compile(r"[A-Za-z0-9._/-]{1,80}\Z")
 _PLAIN_REGISTRY = re.compile(r"[A-Za-z0-9 ._+-]{1,30}\Z")
 _DAYS = re.compile(r"\((?:the account is )?(\d{1,6}) days(?: old)?\)")
 _POPULAR = re.compile(r"'([^']{1,80})',? (?:a popular skill )?by ([^;(),]{1,80})")
-_REGISTRY = re.compile(r"from (.{1,30}?): its code")
+_REGISTRY = re.compile(r"from (.{1,40}?): its code")
+# the registries our scanner names in English words (scanner/instruct.py, _REGISTRY), said after «из» (live check of
+# 1.1.1: «из the npm registry»); a proper name (PyPI, crates.io, Homebrew ...) stays as it is
+_REGISTRY_RU = {"the npm registry": "реестра npm", "the winget catalog": "каталога winget",
+                "the system's package sources (apt)": "источников пакетов системы (apt)",
+                "the Chocolatey community repository": "репозитория сообщества Chocolatey",
+                "Scoop's default buckets": "стандартных bucket Scoop",
+                "the default conda channels": "стандартных каналов conda", "its registry": "его реестра"}
 # TYPO-001..005 say "Name <how> '<name>' by <owners>"; TYPO-006 "installs under the name '<name>', a popular skill by"
 _TYPO = (
     ("is a near copy of", "Имя почти копирует «%s» автора %s, а владелец другой"),
@@ -280,8 +288,10 @@ def line(rule: str, message: str):
                     "Новый автор без истории (аккаунту %s) даёт то, что запускается на вашем компьютере" % days)
     if rule == "UAS-PKG-016":
         m = _REGISTRY.search(message)
-        if m and _PLAIN_REGISTRY.match(m.group(1)):
-            return "Велит агенту поставить пакет по имени из %s: его код эта проверка не видит" % m.group(1)
+        name = m and (_REGISTRY_RU.get(m.group(1)) or (m.group(1) if _PLAIN_REGISTRY.match(m.group(1))
+                                                        and not m.group(1).lower().startswith("the ") else None))
+        if name:
+            return "Велит агенту поставить пакет по имени из %s: его код эта проверка не видит" % name
     if rule.startswith("UAS-TYPO-"):
         m = _POPULAR.search(message)
         if m and _PLAIN_NAME.match(m.group(1)) and _PLAIN_OWNERS.match(m.group(2).strip()):

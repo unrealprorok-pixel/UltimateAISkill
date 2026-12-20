@@ -29,7 +29,10 @@ class CategoryTest(unittest.TestCase):
             (f("UAS-OBF-001", C, "obfuscation", "a.py"), "malicious_code"),
             (f("UAS-EVADE-004", H, "evasion", "a.py"), "malicious_code"),
             (f("UAS-PERSIST-001", C, "persistence", "a.sh"), "malicious_code"),
-            (f("UAS-BIN-001", H, "binary", "a.exe"), "malicious_code"),
+            # 1.1.1: a compiled file cannot be read, which is its own kind; machine code behind an ordinary
+            # name is still possibly malicious
+            (f("UAS-BIN-001", H, "binary", "a.exe"), "opaque_code"),
+            (f("UAS-BIN-002", H, "binary", "a.png"), "malicious_code"),
             (f("UAS-DESTROY-001", H, "destructive", "clean.sh"), "malicious_code"),
             (f("UAS-HIDDEN-001", H, "hidden_text", "a.py"), "malicious_code"),
             (f("UAS-AGENT-001", H, "agent_instructions", "SKILL.md"), "agent_instructions"),
@@ -125,10 +128,6 @@ class WarningTest(unittest.TestCase):
         for colour in ("green", "official", None):
             self.assertIsNone(explain.explanation(colour, [f("UAS-OBF-001", C, "obfuscation")]))
 
-    def test_an_agent_raise_alone(self):
-        e = explain.explanation("red", [], agent_raise="red")
-        self.assertEqual(e["categories"], ["agent_review"])
-
 
 class WeakSignsTest(unittest.TestCase):
     """Full run of 1.0.2 (microsoft/playwright-mcp, korolevpavel/xbsl-ai-skills): an orange warning said «возможно,
@@ -143,7 +142,7 @@ class WeakSignsTest(unittest.TestCase):
                         f("UAS-HIDDEN-008", M, "hidden_text", "Module.bsl"),
                         f("UAS-DESTROY-001", M, "destructive", "docs/setup.md"),
                         f("UAS-EVADE-004", M, "evasion", "a.py"),
-                        f("UAS-BIN-001", Severity.LOW, "binary", "a.exe")):
+                        f("UAS-BIN-002", Severity.LOW, "binary", "a.png")):
             with self.subTest(rule=finding.rule, file=finding.file):
                 self.assertEqual(explain.category_of(finding), "unusual_code")
 

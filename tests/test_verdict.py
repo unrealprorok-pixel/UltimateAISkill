@@ -45,23 +45,7 @@ class VerdictTableTest(unittest.TestCase):
         self.assertEqual(compute_verdict([F("critical")], official=True, text_only=False),
                          Verdict.OFFICIAL)
 
-    def test_agent_raise_only_raises(self):
-        self.assertEqual(compute_verdict([], official=False, text_only=True, agent_raise=Verdict.YELLOW),
-                         Verdict.YELLOW)
-        self.assertEqual(compute_verdict([], official=False, text_only=True, agent_raise=Verdict.RED),
-                         Verdict.RED)
-        self.assertEqual(compute_verdict([F("high")], official=False, text_only=True,
-                                         agent_raise=Verdict.YELLOW), Verdict.RED)
-        self.assertEqual(compute_verdict([F("medium")], official=False, text_only=True,
-                                         agent_raise=Verdict.GREEN), Verdict.YELLOW)
-
-    def test_official_can_be_raised_not_lowered(self):
-        self.assertEqual(compute_verdict([], official=True, text_only=True, agent_raise=Verdict.RED),
-                         Verdict.RED)
-        self.assertEqual(compute_verdict([], official=True, text_only=True, agent_raise=Verdict.GREEN),
-                         Verdict.OFFICIAL)
-
-    def test_raise_only_up(self):
+    def test_the_stricter_of_two_verdicts(self):  # the install records of the same files; no raise of the agent
         self.assertEqual(apply_raise(Verdict.YELLOW, Verdict.RED), Verdict.RED)
         self.assertEqual(apply_raise(Verdict.YELLOW, Verdict.YELLOW), Verdict.YELLOW)
         self.assertEqual(apply_raise(Verdict.OFFICIAL, Verdict.RED), Verdict.RED)

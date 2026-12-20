@@ -20,7 +20,7 @@ from uaslib.scanner import scan  # noqa: E402
 
 REFERENCES = ("search-guide.md", "verdict-guide.md", "official-sources.md", "python-setup.md", "apps.md")
 REF_DIR = SKILL_DIR / "references"
-SAFE_COMMANDS = ("doctor", "categories", "search", "meta", "reviews", "fetch", "scan", "show", "raise", "list",
+SAFE_COMMANDS = ("doctor", "categories", "search", "meta", "reviews", "fetch", "scan", "show", "list",
                  "sign-in --")  # --wait and --later: looking, and a "no"; signing in itself asks
 MUTATING = ("install", "uninstall", "pin", "clean", "sign-out")
 LAUNCHERS = ("python", "python3", "py -3")
@@ -127,7 +127,7 @@ class SkillMdTest(unittest.TestCase):
 
     def test_body_contains_required_rules(self):
         body = SKILL_MD.read_text("utf-8")
-        for marker in ("doctor", "--override-red", "only raise", "never run", "show", "manual_commands",
+        for marker in ("doctor", "--override-red", "you never change it, up or down", "never run", "show", "manual_commands",
                        "official_alternative", "not a guarantee", "python3", "py -3", "skill-scanner", "files_dir"):
             self.assertIn(marker, body)
 
@@ -181,7 +181,7 @@ class SkillMdTest(unittest.TestCase):
         codes = emitted_codes()
         # a sample the extraction must find (it is read from the source, not from this list)
         for code in ("bad_target", "official_plugin", "empty", "bad_archive", "network", "github_rate_limited",
-                     "cannot_lower", "not_pinnable", "red_requires_override", "name_conflict",
+                     "not_pinnable", "red_requires_override", "name_conflict",
                      "install_incomplete", "uninstall_incomplete", "uninstall_partial", "not_a_skill",
                      "unsafe_launcher", "listing_unrecognised", "marketplace_conflict", "quick_check_capped",
                      "source_partial", "third_party_lookup_failed", "source_budget_exhausted", "internal",
@@ -194,13 +194,13 @@ class SkillMdTest(unittest.TestCase):
         self.assertEqual(missing, [], "codes the agent is never told how to handle")
 
     # ---- safety text that must not drift (fix round 1) ------------------------------------------
-    def test_rule_8_strips_every_quote_mark_and_wants_own_words_for_reason(self):
+    def test_rule_8_strips_every_quote_mark_and_never_pastes_candidate_text(self):
         rule = _between(SKILL_MD.read_text("utf-8"), "8. **Build commands safely.**", "\n9. **")
         for ch, point in zip(TYPOGRAPHIC_SINGLE_QUOTES, ("U+2018", "U+2019", "U+201A", "U+201B")):
             self.assertIn(ch, rule)
             self.assertIn(point, rule)
         flat = " ".join(rule.split()).lower()  # the rule is wrapped over several lines
-        for words in ("PowerShell", "double quote", "line break", "pasted command line", "--reason",
+        for words in ("PowerShell", "double quote", "line break", "pasted command line", "--override-red",
                       "own words", "never paste candidate text"):
             self.assertIn(words.lower(), flat, words)
 
@@ -393,12 +393,13 @@ class SkillMdTest(unittest.TestCase):
         guide = " ".join((REF_DIR / "verdict-guide.md").read_text("utf-8").split())
         self.assertIn("`proven: null` means not known", guide)
 
-    def test_raise_and_pin_answers_carry_the_explanation_to_show(self):
-        # review F1: after raise or pin the agent shows the explanation of their answer, never its own words
+    def test_the_pin_answer_carries_the_explanation_to_show(self):
+        # review F1: after pin the agent shows the explanation of its answer, never its own words; 1.1.1 (the owner):
+        # the agent's own concern is a remark in words, the colour stays the plugin's
         body = SKILL_MD.read_text("utf-8")
         deep = " ".join(_between(body, "## Deep check", "\n## ").split())
         pin = " ".join(_between(body, "## Pinning package versions", "\n## ").split())
-        self.assertRegex(deep, r"The `raise` answer has the new `verdict`.{0,60}`explanation`.{0,40}step 6 shows those")
+        self.assertIn("«Моё замечание: <what, file:line>»; the colour stays the plugin's", deep)
         self.assertIn("the new `verdict` with the `explanation` of this answer", pin)
 
     # ---- Task 21b: carried text fixes (Task 22 re-review N1, N2, trailing backslash) -------------

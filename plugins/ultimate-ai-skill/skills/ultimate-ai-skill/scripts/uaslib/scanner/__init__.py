@@ -721,11 +721,16 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
     has_code = bool(caps.autorun) or not plain_files
     # 1.0: tests and documentation that nothing runs or names give medium findings with a note, never red (inert.py)
     findings = inert.lower(findings, entries, MAX_READ)
+    # 1.1.1: a check in such a test that names an agent's settings file asks nothing of the agent (inert.py)
+    findings = inert.drop_checks(findings, entries, MAX_READ)
     # R40; always, also with no author.  A collection of other people's skills never has an established author.
-    findings = apply_author(findings, text_only=text_only, author=author,
-                            aggregator=bool(origin) and is_aggregator(origin[0], origin[1]))
+    aggregator = bool(origin) and is_aggregator(origin[0], origin[1])
+    findings = apply_author(findings, text_only=text_only, author=author, aggregator=aggregator)
+    # 1.1.1: a collection of other people's skills is never a well-known project, whatever record the caller gives
+    if aggregator and isinstance(author, dict):
+        author = dict(author, aggregator=True)
     return ScanReport(
-        verdict=compute_verdict(findings, official=False, text_only=text_only),
+        verdict=compute_verdict(findings, official=False, text_only=text_only, author=author),
         findings=findings,
         capabilities=Capabilities(network=sorted(hosts), runs_programs=sorted(runs),
                                   reads_outside_project=sorted(_printable_paths(outside)), autorun=caps.autorun,

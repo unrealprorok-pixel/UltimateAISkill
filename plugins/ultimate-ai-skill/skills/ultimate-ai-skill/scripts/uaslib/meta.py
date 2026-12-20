@@ -40,15 +40,20 @@ from .safefs import scratch_dir
 from .scanner import (MEDIUM_REASONS, instruct, instruction_findings, manifests, name_findings, rejected_finding,
                       typosquat)
 from .scanner.evasion import reveal
-from .explain import explanation, inventory_runs, message, plain_evidence, where
+from .explain import explanation, inventory_runs, known_line, message, plain_evidence, where
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
-from .verdict import (ESTABLISHED_DAYS, ESTABLISHED_STARS, NEW_DAYS, NEW_STARS, apply_author, author_record,
-                      backing_findings, corroborating_findings, is_aggregator, is_rating, orange_findings, rating_services,
-                      red_findings)
+from .verdict import (ESTABLISHED_DAYS, ESTABLISHED_STARS, KNOWN_DAYS, KNOWN_STARS, NEW_DAYS, NEW_STARS, apply_author,
+                      author_record, backing_findings, corroborating_findings, is_aggregator, is_known, is_rating,
+                      keeps_red, orange_findings, rating_services, red_findings)
 
 OFFICIAL_MARKETPLACE = "claude-plugins-official"
 INDEX_URL = RAW + "/anthropics/claude-plugins-official/HEAD/.claude-plugin/marketplace.json"
+OPENAI_INDEX_URL = RAW + "/openai/plugins/HEAD/.agents/plugins/marketplace.json"
+# 1.1.1 (the owner, 2026-12-19): a plugin an official catalog of an agent's maker lists is official, wherever it is
+# found: (where the catalog is, its marketplace name, whose it is)
+OFFICIAL_CATALOGS = ((INDEX_URL, OFFICIAL_MARKETPLACE, "Anthropic"), (OPENAI_INDEX_URL, "openai-curated", "OpenAI"))
+LISTED_REASON = "Listed in the official catalog of %s as %s: not checked by design"
 PRELIMINARY = "preliminary: fetch and scan before installing"
 UNREAD_CLAUSE = "not every component was read in the quick check \u2014 run fetch and scan before installing"
 YOUNG_DAYS = 30
@@ -138,28 +143,77 @@ def _source_key(src: dict) -> str | None:
     return "%s/%s" % (base, path.lower())
 
 
-def parse_marketplace_index(doc) -> dict[str, str]:
-    """{"owner/repo" or "owner/repo/path" (lower case): "<plugin>@claude-plugins-official"} for the
-    plugins of the official marketplace whose source is another GitHub repository."""
+_SHA = re.compile(r"[0-9a-f]{40}\Z", re.ASCII)
+
+
+def parse_catalog(doc, marketplace: str, catalog: str) -> dict[str, dict]:
+    """{"owner/repo" or "owner/repo/path" (lower case): {"install": "<plugin>@<marketplace>", "catalog": whose it is,
+    "sha": the commit the catalog pins or None, "ref": the branch or tag it names or None}} for the plugins of an
+    official catalog whose source is another GitHub repository."""
     plugins = doc.get("plugins") if isinstance(doc, dict) else None
-    out: dict[str, str] = {}
+    out: dict[str, dict] = {}
     for entry in plugins if isinstance(plugins, list) else ():
         if not isinstance(entry, dict) or not isinstance(entry.get("source"), dict):
             continue
         name = entry.get("name")
         if not isinstance(name, str) or not _PLUGIN_NAME.fullmatch(name):
             continue
-        key = _source_key(entry["source"])
+        src = entry["source"]
+        key = _source_key(src)
         if key and key not in out:
-            out[key] = "%s@%s" % (name, OFFICIAL_MARKETPLACE)
+            sha, ref = src.get("sha"), src.get("ref")
+            out[key] = {"install": "%s@%s" % (name, marketplace), "catalog": catalog,
+                        "sha": sha if isinstance(sha, str) and _SHA.fullmatch(sha) else None,
+                        "ref": ref if isinstance(ref, str) and _SUBDIR.fullmatch(ref) else None}
     return out
+
+
+def parse_marketplace_index(doc) -> dict[str, str]:
+    """{"owner/repo" or "owner/repo/path" (lower case): "<plugin>@claude-plugins-official"} for the
+    plugins of the official marketplace whose source is another GitHub repository."""
+    return {key: e["install"] for key, e in parse_catalog(doc, OFFICIAL_MARKETPLACE, "Anthropic").items()}
 
 
 def official_marketplace_index(http) -> dict[str, str]:
     """The index of the official Claude marketplace, read over raw.githubusercontent.com (no API
-    quota) and kept in the HTTP cache for a day.  It only suggests an official way to install an
-    external plugin; it never makes a direct link official (plan refinement 5)."""
+    quota) and kept in the HTTP cache for a day."""
     return parse_marketplace_index(http.get_json(INDEX_URL, max_bytes=MAX_INDEX))
+
+
+def official_catalog_index(http) -> dict[str, dict]:
+    """The entries (``parse_catalog``) of every official catalog (OFFICIAL_CATALOGS), each read over
+    raw.githubusercontent.com and kept in the HTTP cache for a day; a catalog that cannot be read adds nothing (then
+    its plugins are checked like any other)."""
+    out: dict[str, dict] = {}
+    for url, marketplace, catalog in OFFICIAL_CATALOGS:
+        try:
+            entries = parse_catalog(http.get_json(url, max_bytes=MAX_INDEX), marketplace, catalog)
+        except Exception:  # fail closed: not listed means checked
+            continue
+        for key, entry in entries.items():
+            out.setdefault(key, entry)
+    return out
+
+
+def official_listing(index, full: str, sub: str) -> dict | None:
+    """The entry of an official catalog that lists the folder ``sub`` of the repository ``full`` (the folder itself or
+    one it lies in; a whole repository when the catalog lists the whole repository), or None. ``index``:
+    ``official_catalog_index``; an entry given as the install name alone is one of Anthropic with no version."""
+    if not isinstance(index, dict) or not isinstance(full, str):
+        return None
+    parts = [s for s in (sub or "").lower().split("/") if s]
+    for i in range(len(parts), -1, -1):
+        entry = index.get("/".join([full.lower()] + parts[:i]))
+        if isinstance(entry, str):
+            return {"install": entry, "catalog": "Anthropic", "sha": None, "ref": None}
+        if isinstance(entry, dict) and isinstance(entry.get("install"), str):
+            return entry
+    return None
+
+
+def catalog_version(listing: dict, asked, default_branch) -> bool:
+    """Is the version asked for (a branch, tag or commit; None: not named) the one the catalog lists?"""
+    return asked is None or asked in (listing.get("ref") or default_branch, listing.get("sha"))
 
 
 # ---- findings shared with the quarantine fetch ----------------------------------------------
@@ -786,19 +840,25 @@ def author_history(http, owner: str, repo: str, skill: str, login, age_days, sta
     count (issue #15); no caller can put another catalog's count in its place."""
     from .search.providers_skills_sh import skill_installs
     could_matter = isinstance(age_days, int) and isinstance(stars, int) and (
-        age_days > ESTABLISHED_DAYS and stars <= ESTABLISHED_STARS or age_days < NEW_DAYS and stars < NEW_STARS)
+        age_days > ESTABLISHED_DAYS and stars <= ESTABLISHED_STARS or age_days < NEW_DAYS and stars < NEW_STARS
+        or age_days >= KNOWN_DAYS and stars < KNOWN_STARS)  # 1.1.1: the installs can make it a well-known project
     could_matter = could_matter or bool(for_proven) and is_aggregator(owner, repo)
     installs = skill_installs(http if could_matter else None, owner, repo, skill or repo)
     return author_record(login, age_days, stars, installs, aggregator=is_aggregator(owner, repo))
 
 
-def _mark(findings, inv, age, alternative) -> tuple[str, str]:
+def _mark(findings, inv, age, alternative, author=None) -> tuple[str, str]:
     notes = []
     if age is not None and age < YOUNG_DAYS:
         notes.append("author account is %d days old" % age)
     if alternative:
         notes.append("also in the official marketplace as %s" % alternative)
     severe = red_findings(findings)  # the one rule for red (R34): a single service's rating is not enough
+    risky = [] if severe else orange_findings(findings)
+    if (severe or risky) and is_known(author) and not keeps_red(findings):  # 1.1.1: at most yellow
+        top = max(severe or risky, key=lambda f: _RANK.get(f.severity, 3))
+        said = message(top) + (where(top) or plain_evidence(top))
+        return "yellow", _one_line("; ".join(["A" + known_line(author)[0][1:] + ": " + said, PRELIMINARY] + notes))
     if severe:
         top = max(severe, key=lambda f: _RANK.get(f.severity, 3))
         # our rule messages, a short plain file name or a plain repository name: never free candidate text
@@ -806,8 +866,7 @@ def _mark(findings, inv, age, alternative) -> tuple[str, str]:
         if backing and not (top.rating or {}).get("malicious"):  # one service plus a finding of ours: name both
             notes.insert(0, "backed by our own finding: " + message(backing[0]) + where(backing[0]))
         return "red", _one_line("; ".join([message(top) + (where(top) or plain_evidence(top))] + notes))
-    risky = orange_findings(findings)  # 0.4.0: risky powers without signs of malicious code
-    if risky:
+    if risky:  # 0.4.0: risky powers without signs of malicious code
         top = max(risky, key=lambda f: _RANK.get(f.severity, 3))
         return "orange", _one_line("; ".join([message(top) + (where(top) or plain_evidence(top)), PRELIMINARY]
                                              + notes))
@@ -1017,8 +1076,14 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         if warnings:
             out["warnings"] = warnings
     out["target"].update(sha=sha, subpath=sub)
-    index = official_marketplace_index or {}
-    alternative = (index.get("%s/%s" % (ref.full.lower(), sub.lower())) if sub else None) or index.get(ref.full.lower())
+    listing = official_listing(official_marketplace_index or {}, ref.full, sub)
+    alternative = listing["install"] if listing else None
+    if listing is not None and moved is None and catalog_version(listing, ref.ref, info.default_branch):
+        # 1.1.1 (the owner): a folder an official catalog lists is official, at the version the catalog lists
+        out["target"]["sha"] = listing["sha"] or sha
+        out.update(official=True, official_alternative=alternative, official_catalog=listing["catalog"],
+                   mark="official", proven=True, findings=[], reason=LISTED_REASON % (listing["catalog"], alternative))
+        return out
     out.update(official_alternative=alternative, findings=findings)
     inv = out["inventory"]
     author = author_history(third_party_http, ref.owner, ref.repo, skills_sh_slug(ref.subpath, sub, ref.repo),
@@ -1036,8 +1101,9 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
     findings = apply_author(findings, text_only=inv is not None and not inventory_runs(inv) and not told_to_run,
                             author=author)
     out["findings"] = findings
-    out["mark"], out["reason"] = _mark(findings, inv, age, alternative)
-    why = explanation(out["mark"], findings, inventory=inv, unread=inv is not None and not inv["components_read"])
+    out["mark"], out["reason"] = _mark(findings, inv, age, alternative, author)
+    why = explanation(out["mark"], findings, inventory=inv, unread=inv is not None and not inv["components_read"],
+                      known=author)
     if why:  # yellow and red only (R39)
         out["explanation"] = why
     return out

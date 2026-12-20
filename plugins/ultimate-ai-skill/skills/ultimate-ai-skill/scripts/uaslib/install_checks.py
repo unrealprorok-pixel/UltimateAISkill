@@ -160,21 +160,12 @@ def checked_quarantine(qid: str, kind: str = "skill", no_check: "str | None" = N
 
 
 def stored_verdict(meta) -> Verdict:
-    """The stored verdict with the agent's raise applied; a raise is never a lowering."""
+    """The stored verdict of the scan. 1.1.1: the colour is the plugin's alone; an agent's raise that an older version
+    stored is not read."""
     try:
-        verdict = Verdict(meta.scan["verdict"])
+        return Verdict(meta.scan["verdict"])
     except (ValueError, TypeError):
         raise InstallError("scan_required", "The stored scan result cannot be read; run scan again") from None
-    if meta.agent_raise:
-        try:
-            requested = Verdict(meta.agent_raise.get("to"))
-        except (ValueError, TypeError, AttributeError):
-            requested = Verdict.RED  # an unreadable raise counts as the highest one
-        try:
-            verdict = apply_raise(verdict, requested)
-        except ValueError:
-            pass  # a request below the stored verdict changes nothing
-    return verdict
 
 
 def red_override(verdict: Verdict, override_red) -> "str | None":

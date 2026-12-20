@@ -7,6 +7,10 @@ the answer that gave it, the time a user needs to read the question and answer i
 takes less. A code used sooner is dropped, so the step that gives it must run again and its answer, with the
 instruction to ask, reaches the agent once more. Every new answer starts the wait again.
 
+Full run of 1.1.0 (5.3, 5.4): the code of a reinstall the user had declined («нет, не надо») still worked two steps
+later, after a question window the agent opened itself. A code now answers one question only: it is gone after
+``KEEP`` seconds, and as soon as a new check or search starts (``forget``): the user has moved on.
+
 The records sit next to the install ledger, read and written under its lock: an agent may list several skills at
 once, in parallel. Only the time and the code are kept; a record older than ``KEEP`` seconds is dropped."""
 import json
@@ -19,7 +23,7 @@ from .ledger import InstallError, Ledger
 from .safefs import is_link
 
 WAIT = 5.0  # seconds; both steps in one script take less than two
-KEEP = 7 * 24 * 3600
+KEEP = 600  # ten minutes: the time to read a question and answer it, not to come back to it another day
 FILE = "confirmations.json"
 _MAX_BYTES = 1024 * 1024
 
@@ -89,6 +93,15 @@ def check(ledger: Ledger, key: str, code: str) -> tuple:
         del data[key]
         _write(ledger, data)
         return TOO_SOON, None
+
+
+def forget(ledger: Ledger) -> None:
+    """A new check or search started: every code given before works no more."""
+    if not _path(ledger).exists():
+        return
+    with ledger.locked():
+        if _read(ledger):
+            _write(ledger, {})
 
 
 def drop(ledger: Ledger, key: str) -> None:

@@ -268,18 +268,15 @@ def answer(result: SearchResult, for_apps) -> dict:
         last = closing(result, named=named)
         if last:
             out["closing"] = last
+        more = {key: closing(result, (key,), named) for key, n in zip(_MORE, (
+            result.hidden_unproven, result.hidden_red, result.hidden_other_app)) if n}
+        more = {key: line for key, line in more.items() if line}
+        if more:  # the line under each of those lists without its own words; full run of 1.1.0 (3.3): it was added
+            out["closing_after"] = more  # after this loop and dropped from a big list, so the descriptions go first
         if result.candidates or result.mcp_servers:
             out["how_to_show"] = HOW_TO_SHOW
         if len(jsonout.dumps(dict(out, ok=True))) <= MAX_CHARS:
             break
-    more = {key: closing(result, (key,), named) for key, n in zip(_MORE, (
-        result.hidden_unproven, result.hidden_red, result.hidden_other_app)) if n}
-    more = {key: line for key, line in more.items() if line}
-    if more:  # the line under each of those lists without its own words, where it fits (else closing is said)
-        how = out.pop("how_to_show", None)
-        out["closing_after"] = more
-        if len(jsonout.dumps(dict(out, ok=True, how_to_show=how))) > MAX_CHARS:
-            del out["closing_after"]
-        if how is not None:
-            out["how_to_show"] = how
+    else:  # even the shortest texts do not fit: closing is said under those lists too
+        out.pop("closing_after", None)
     return out

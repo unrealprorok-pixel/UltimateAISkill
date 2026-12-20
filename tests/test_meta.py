@@ -171,22 +171,36 @@ class MetaMarketplaceTest(_Base):
         self.assertEqual(res["mark"], "red")
         self.assertIn(("typosquat", "high"), self.pairs(res))
 
-    def test_meta_external_plugin_suggests_official_alternative(self):
+    def test_meta_a_plugin_an_official_catalog_lists_is_official(self):
+        """1.1.1 (the owner): what an official catalog lists is official wherever it is found (it was checked like any
+        other link before, plan refinement 5)."""
         index = {"acme/xl": "xl@claude-plugins-official"}
         res = self.check("https://github.com/Acme/XL", github_routes("Acme", "XL", TEXT_SKILL), index=index)
         self.assertEqual(res["official_alternative"], "xl@claude-plugins-official")
-        self.assertFalse(res["official"])  # a direct link is checked like any other (plan refinement 5)
+        self.assertTrue(res["official"])
+        self.assertEqual((res["mark"], res["official_catalog"], res["findings"]), ("official", "Anthropic", []))
+        self.assertIn("official catalog of Anthropic as xl@claude-plugins-official", res["reason"])
+
+    def test_meta_another_version_than_the_catalogs_is_checked(self):
+        index = {"acme/xl": {"install": "xl@claude-plugins-official", "catalog": "Anthropic", "sha": "a" * 40,
+                             "ref": "main"}}
+        res = self.check("https://github.com/acme/xl/tree/" + GH_SHA, github_routes("acme", "xl", TEXT_SKILL),
+                         index=index)  # another commit than the one the catalog pins
+        self.assertFalse(res["official"])
         self.assertNotEqual(res["mark"], "official")
-        self.assertIn("xl@claude-plugins-official", res["reason"])
+        self.assertEqual(res["official_alternative"], "xl@claude-plugins-official")  # still said as the way to install
+        res = self.check("https://github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL), index=index)
+        self.assertEqual((res["mark"], res["target"]["sha"]), ("official", "a" * 40))  # the catalog's version
 
     def test_meta_external_subdir_plugin_alternative(self):
         files = {"plugins/p/.claude-plugin/plugin.json": PLUGIN_JSON, "plugins/p/README.md": "# p\n",
                  "plugins/q/README.md": "# q\n"}
         index = {"acme/mono/plugins/p": "p@claude-plugins-official"}
         res = self.check("github.com/acme/mono/tree/main/plugins/p", github_routes("acme", "mono", files), index=index)
-        self.assertEqual(res["official_alternative"], "p@claude-plugins-official")
+        self.assertEqual((res["official_alternative"], res["mark"]), ("p@claude-plugins-official", "official"))
         res = self.check("github.com/acme/mono/tree/main/plugins/q", github_routes("acme", "mono", files), index=index)
         self.assertIsNone(res["official_alternative"])
+        self.assertNotEqual(res["mark"], "official")
 
     def test_official_marketplace_index(self):
         doc = {"name": "claude-plugins-official", "plugins": [
@@ -847,10 +861,12 @@ class CliMetaTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         # "warnings" appears only when a rating lookup failed (these routes have no rating services)
         self.assertEqual(set(out) - {"warnings"}, {"ok", "target", "official", "official_alternative", "repo",
-                                                    "owner", "inventory", "findings", "mark", "reason", "author",
-                                                    "about", "proven", "formats", "fits", "card"})  # R48, R49; 1.0.2
+                                                    "owner", "inventory", "findings", "mark", "reason",
+                                                    "official_catalog", "about", "proven", "formats", "fits",
+                                                    "card"})  # R48, R49; 1.0.2; 1.1.1: listed, so official
         self.assertEqual(out["official_alternative"], "xl@claude-plugins-official")
-        self.assertEqual(out["mark"], "green")
+        self.assertEqual(out["mark"], "official")
+        self.assertIn("в официальном каталоге Anthropic", out["card"]["ru"])
 
     def test_the_mark_of_one_target_is_not_remembered(self):
         """1.0.2: meta of one link is the first step of a check and the user does not see its mark, so the full check

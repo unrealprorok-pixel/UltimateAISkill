@@ -21,7 +21,8 @@ NOW = datetime(2026, 11, 30, tzinfo=timezone.utc)
 NPX = "np" + "x"
 OWN, OTHER = "UAS-PKG-018", "UAS-PKG-011"
 # R40: the own tool is medium only for an established author; these tests are about whose package it is
-ESTABLISHED = {"login": "x", "age_days": 2000, "stars": 4000, "installs": None}
+# established, not well known (1.1.1: a well-known project, 1,000 stars and up, is capped at yellow; test_reputation)
+ESTABLISHED = {"login": "x", "age_days": 2000, "stars": 600, "installs": None}
 
 
 def skill(body, name="helper"):
@@ -135,8 +136,8 @@ class TestNotOwn(Base):
 
 class TestMetaAndScanAgree(Base):
     def both(self, owner, repo, files, url=None):
-        routes = github_routes(owner, repo, files)  # an old account (the default) with many stars: established
-        routes["https://api.github.com/repos/%s/%s" % (owner, repo)]["stargazers_count"] = 4000
+        routes = github_routes(owner, repo, files)  # an old account (the default) with 600 stars: established
+        routes["https://api.github.com/repos/%s/%s" % (owner, repo)]["stargazers_count"] = 600
         http = FakeHttp(routes)
         res = quick_check(parse_target(url or "https://github.com/%s/%s" % (owner, repo)), GitHub(http),
                           official_list=load_official(), popular=None, official_marketplace_index={}, now=NOW)

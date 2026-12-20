@@ -87,9 +87,6 @@ class OrangeRulesTest(unittest.TestCase):
             apply_raise(Verdict.ORANGE, Verdict.YELLOW)
         with self.assertRaises(ValueError):
             apply_raise(Verdict.RED, Verdict.ORANGE)
-        self.assertEqual(compute_verdict([], official=False, text_only=True, agent_raise=Verdict.ORANGE),
-                         Verdict.ORANGE)
-        self.assertEqual(verdict_basis([], agent_raise=Verdict.ORANGE), ["agent_raise:orange"])
 
 
 class OrangeWarningTest(unittest.TestCase):
@@ -325,19 +322,6 @@ class OrangeScanTest(unittest.TestCase):
         for key in ("ifs_curl", "printf_curl", "eval_b64_shell"):
             with self.subTest(key=key):
                 self.assertEqual(self.scan("Setup:\n\n    " + DANGER[key] + "\n"), Verdict.RED)
-
-
-class OrangeRaiseTest(unittest.TestCase):
-    def test_the_agent_can_raise_to_orange(self):
-        from tests.helpers import run_cli
-        with tempfile.TemporaryDirectory() as td:
-            env = {"UAS_HOME": str(Path(td) / "home"), "UAS_USER_HOME": str(Path(td) / "user")}
-            src = make_tree(Path(td) / "s", {"SKILL.md": HEAD + "hello"})
-            code, fetched = run_cli("fetch", str(src), env=env)
-            self.assertEqual(code, 0, fetched)
-            code, r = run_cli("raise", fetched["quarantine_id"], "--to", "orange", "--reason", "x", env=env)
-            self.assertEqual((code, r["verdict"], r["verdict_basis"]), (0, "orange", ["agent_raise:orange"]), r)
-            self.assertTrue(r["explanation"]["warning"].startswith("Risky powers: "))
 
 
 if __name__ == "__main__":

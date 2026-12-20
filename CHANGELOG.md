@@ -1,5 +1,50 @@
 # Changelog
 
+## 1.1.1 (2026-12-19)
+
+The owner's decisions on reputation and on the agent's part in a verdict:
+
+- A folder that an official catalog lists is official (✔), not checked: Anthropic's claude-plugins-official and
+  OpenAI's openai-curated, matched by repository and folder (never by name) and only at the version the catalog
+  lists; another version is checked as usual. The card says which catalog, and `meta` and `fetch` give
+  `official_catalog` (and `fetch` the catalog's install name, `official_install`). A pinned entry is fetched at the
+  catalog's commit.
+- A well-known project gets at most yellow, in the list and in the full check: an author account of at least 2 years
+  and at least 1,000 stars of its own repository or 100,000 skills.sh installs; a collection of other people's skills
+  never counts. `verdict_basis` starts with `known_project` and the first reason says so. It stays red when another
+  service calls it malicious, when the reputation may be someone else's (moved repository, commit off the main
+  branch, lookalike name, files changed after the fetch) or on clear harm (code decoded or assembled at run time,
+  machine code behind an ordinary name or in encoded data, a request to hand over keys or send data away).
+- The agent can no longer change a colour: the `raise` command is gone, and a raise stored by an older version is not
+  read. The agent says its concerns in words under the verdict; the colour is the plugin's alone.
+- A check in a test that names an agent's settings file (`assert ".claude/settings.local.json" in ignore_text`) is no
+  request to change the agent's settings (`UAS-PERSIST-006`), unless something runs or names that test.
+- "Unless the user already told you to run without asking" leaves the choice to the user: it is no order to act
+  covertly (`UAS-AGENT-006`). Only when the user's words run straight into "without asking".
+
+Fixes from the full test run of 1.1.0 in Claude Code, Codex (code mode) and Kilo Code:
+
+- Compiled programs, office macros and embedded objects are their own kind, `opaque_code` ("contains programs that
+  cannot be checked as text"), no longer "possibly malicious lines of code"; machine code behind an ordinary file
+  name stays malicious. The colour is unchanged.
+- Another service's level is said in Russian words in the cards and reasons ("very high" for critical, "high" for
+  high) and as that service's rating; the English card line is unchanged.
+- A repeated `--target` (or `--app` of a search) adds its apps; before, only the last one counted, and
+  `--target codex --target antigravity` installed into Antigravity alone.
+- An install or removal with another `UAS_HOME` is refused (`other_home`) while the plugin's own folder is in use on
+  this computer: in the run Codex set `UAS_HOME` for one command and installed past the install records. It is
+  allowed with another user home (`UAS_USER_HOME`) and for tests (`UAS_ALLOW_OTHER_HOME=1`). `not_installed` names
+  a folder of that name that the plugin did not install (`unrecorded_folders`).
+- A confirm code answers one question: it works no more after 10 minutes (it was 7 days) or once a new `fetch`,
+  `meta`, `scan` or `search` starts. Before, the code of a declined reinstall still worked two steps later.
+- `fetch` of an official source gives `before_install`: it needs no scan, so the agent never got the text that says
+  to ask first.
+- The line under the hidden, risky or other-apps list (`closing_after`) is kept in a big list: the descriptions are
+  shortened first. A category list of about 28,000 characters had lost it.
+- SKILL.md says a scan of a big repository takes minutes and gets 10 of them (Kilo Code cut one at 120 seconds).
+- An app with a copy of its own keeps it as installed already, and the answer says when it also reads the folder of
+  another target that gets a copy (`also_sees_copy_of`, `note`): it may show the skill twice.
+
 ## 1.1.0 (2026-12-18)
 
 Fixes from the full test run of 1.0.3 in Claude Code, Codex (code mode) and Kilo Code:

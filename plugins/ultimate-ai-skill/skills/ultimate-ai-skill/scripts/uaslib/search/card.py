@@ -23,6 +23,9 @@ MARK = {
     "unchecked": {"ru": CIRCLE["unchecked"] + " не удалось проверить (лимит запросов GitHub или сеть)",
                   "en": CIRCLE["unchecked"] + " could not be checked (GitHub request limit or network)"},
 }
+# 1.1.1 (the owner): a plugin an official catalog lists is official wherever it was found; the card says whose
+LISTED = {"ru": "✔ есть в официальном каталоге %s", "en": "✔ in the official catalog of %s"}
+CATALOGS = ("Anthropic", "OpenAI")
 WHY = {"ru": "Почему %s: %s", "en": "Why %s: %s"}
 SIGN = {"yellow": "⚠", "orange": "⚠", "red": "⛔"}
 NEW = {"ru": "новый или малоизвестный: мало установок и оценок", "en": "new or little-known: few installs and ratings"}
@@ -30,10 +33,21 @@ PAGES = (("skills_sh", {"ru": "страница на skills.sh: %s", "en": "skil
          ("catalog", {"ru": "страница в каталоге: %s", "en": "catalog page: %s"}),
          ("skillsllm", {"ru": "страница на SkillsLLM: %s", "en": "SkillsLLM page: %s"}))
 ARCHIVED = {"ru": "архивирован", "en": "archived"}
-AUDIT = {"ru": "чужой аудит: %s", "en": "another audit: %s"}
+AUDIT = {"ru": "чужая проверка%s", "en": "another audit: %s"}
+# 1.1.1 (full run of 1.1.0): «чужой аудит: Socket critical» put the other service's English word into Russian chats,
+# and the agents repeated it in their own words: in Russian the level is said in words, as that service's rating
+LEVEL_RU = {"high": ": высокий риск", "critical": ": очень высокий риск", "malicious": ": называет вредоносным"}
 OF_SKILL = {"ru": " — скилл %s", "en": " — the skill %s"}
 COUNTED = ("high", "critical", "malicious")  # the levels of another service that can change a mark
 SKILLS_SH = ("https://skills.sh/", "https://www.skills.sh/")
+
+
+def _audit(service: str, level: str, lang: str) -> str:
+    """The line of another service's rating: «чужая проверка Socket: очень высокий риск», "another audit: Socket
+    critical"."""
+    if lang == "ru":
+        return AUDIT["ru"] % ((" " + service if service else "") + LEVEL_RU.get(level, ": " + level))
+    return AUDIT["en"] % ("%s %s" % (service, level) if service else level)
 
 
 def _short(n: int) -> str:
@@ -68,15 +82,17 @@ def _reputation(stars, installs, owner: str, flags: dict, lang: str) -> str:
     return ", ".join(parts) or owner
 
 
-def _mark(mark: str, lang: str) -> str:
+def _mark(mark: str, lang: str, catalog=None) -> str:
+    if mark == "official" and catalog in CATALOGS:
+        return LISTED[lang] % catalog
     return MARK[mark][lang] if mark in MARK else CIRCLE.get(mark, CIRCLE["unchecked"])
 
 
 def _lines(name, reputation: dict, mark: str, url: str, pages: dict, flags: dict, said, new: bool,
-           rated=()) -> dict:
+           rated=(), catalog=None) -> dict:
     out = {}
     for lang in ("ru", "en"):
-        head = " — ".join(p for p in (name, reputation[lang], _mark(mark, lang)) if p)
+        head = " — ".join(p for p in (name, reputation[lang], _mark(mark, lang, catalog)) if p)
         rows = [head]
         if url:
             rows.append(PAGES[0][1][lang] % url if url.startswith(SKILLS_SH) else url)
@@ -90,9 +106,9 @@ def _lines(name, reputation: dict, mark: str, url: str, pages: dict, flags: dict
                 source, _, level = risk.rpartition(":")
                 if level not in COUNTED:  # full run of 1.0.3: «aitmpl low» next to another service's high
                     continue
-                rows.append(AUDIT[lang] % ("%s %s" % (source, level) if source else level))
+                rows.append(_audit(source, level, lang))
         for service, level, skill in rated:
-            rows.append(AUDIT[lang] % ("%s %s" % (service, level)) + (OF_SKILL[lang] % skill if skill else ""))
+            rows.append(_audit(service, level, lang) + (OF_SKILL[lang] % skill if skill else ""))
         if new:
             rows.append(NEW[lang])
         shown = (said or {}).get("plain") if isinstance(said, dict) else None
@@ -117,7 +133,7 @@ def of_row(row: dict, unproven: bool = False) -> "dict | None":
     reputation = {lang: _reputation(row.get("stars"), row.get("installs"), owner, flags, lang) for lang in ("ru", "en")}
     pages = {"catalog": row.get("page"), "skillsllm": flags.get("skillsllm_page")}
     return _lines(row.get("name") or row.get("repo") or "", reputation, check["mark"], row.get("url") or "", pages,
-                  flags, check.get("explanation"), unproven)
+                  flags, check.get("explanation"), unproven, catalog=check.get("official_catalog"))
 
 
 def _meta_name(result: dict) -> str:
@@ -144,7 +160,7 @@ def of_meta(result: dict) -> "dict | None":
     if "://" not in url and (result.get("target") or {}).get("repo") == url:
         url = "https://github.com/" + url
     return _lines(_meta_name(result), reputation, result["mark"], url, {}, {}, result.get("explanation"),
-                  result.get("proven") is False, _rated(result.get("findings")))
+                  result.get("proven") is False, _rated(result.get("findings")), result.get("official_catalog"))
 
 
 def _rated(findings) -> list:

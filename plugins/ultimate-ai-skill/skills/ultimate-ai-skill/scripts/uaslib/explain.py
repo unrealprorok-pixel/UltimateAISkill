@@ -22,8 +22,8 @@ import re
 
 from .models import Severity
 from .scanner.inert import NOTE_CI, NOTE_DOCS, NOTE_TESTS, for_people
-from .verdict import (backing_findings, corroborating_findings, is_rating, orange_findings, rating_services, ratings_make_red,
-                      red_findings, severity_of)
+from .verdict import (KNOWN_STARS, backing_findings, corroborating_findings, is_known, is_rating, keeps_red,
+                      orange_findings, rating_services, ratings_make_red, red_findings, severity_of)
 from .why_ru import NOTE_CI_RU, NOTE_DOCS_RU, NOTE_TESTS_RU, line as _line_ru, plural
 
 # ---- the kinds of danger a warning names (R41) -------------------------------------------------------
@@ -50,12 +50,13 @@ REASONS = {
     "moved_repository": "its repository has moved, and someone else can take over the old address",
     "foreign_commit": "this version may come from someone else's copy of the repository",
     "not_read_yet": "the quick check did not read all of it yet",  # the quick check alone, when it saw no danger
-    "agent_review": "the agent's own review raised the risk",
     "mcp_config": "sets up an MCP server, a program that gives the agent new tools",
     "agent_settings": "writes its own settings into your AI agent, such as hooks that start its program by itself",
     # 1.1 (full run of 1.0.3: claude-mem was red with "possibly malicious lines of code" for its .claude/settings.json)
     "settings_file": "it contains a settings file of an AI agent that can change the agent's permissions",
     "disables_checks": "turns off the checks of your AI agent",
+    # 1.1.1 (full run of 1.1.0, 11.1: the .exe files of codex-element-plugin were "possibly malicious lines of code")
+    "opaque_code": "contains programs that cannot be checked as text: compiled files or macros",
     "other": "other risky findings",
 }
 REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning"): the warning line in Russian
@@ -79,12 +80,12 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "moved_repository": "репозиторий переехал, а старый адрес может занять кто угодно",
     "foreign_commit": "эта версия может быть из чужой копии репозитория",
     "not_read_yet": "быстрая проверка прочитала ещё не всё",
-    "agent_review": "ваш агент при собственной проверке повысил риск",
     "mcp_config": "настраивает MCP-сервер — программу, которая даёт агенту новые инструменты",
     "agent_settings": "прописывает свои настройки в вашего ИИ-агента — например, хуки, которые сами запускают его "
                       "программу",
     "settings_file": "содержит файл настроек ИИ-агента, который может изменить его разрешения",
     "disables_checks": "выключает проверки вашего ИИ-агента",
+    "opaque_code": "содержит программы, которые нельзя проверить как текст: скомпилированные файлы или макросы",
     "other": "другие рискованные находки",
 }
 # The family of a finding is its ``category``; this maps each family to a kind of danger.  A family that
@@ -122,7 +123,10 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             # agent's checks off is its own kind; neither is "possibly malicious lines of code"
             "UAS-SETTINGS-001": "settings_file", "UAS-SETTINGS-002": "settings_file",
             "UAS-PERSIST-005": "disables_checks", "UAS-PERSIST-007": "disables_checks",
-            "UAS-SETTINGS-004": "disables_checks"}
+            "UAS-SETTINGS-004": "disables_checks",
+            # 1.1.1 (full run of 1.1.0): a compiled program, office macros or an embedded object cannot be read, which
+            # is no sign that they are malicious; machine code behind an ordinary name (UAS-BIN-002/003) still is
+            "UAS-BIN-001": "opaque_code", "UAS-ARC-007": "opaque_code", "UAS-ARC-009": "opaque_code"}
 # Full run of 1.0.2 (playwright-mcp, xbsl-ai-skills): a weak sign of a family of harm, medium or low (a settings path
 # named in a README or a .gitignore, a test certificate, a 1C name with a Latin X), said "possibly malicious lines of
 # code", and under an orange verdict right before "No signs of malicious code were found". Such a sign is an unusual
@@ -185,7 +189,8 @@ BEFORE_REMOVING = ("To remove one, run uninstall <name> first: it removes nothin
                    "question counts. " + WHOSE_YES + " " + NO_ANSWER)
 # self-test of 0.9.1: Codex removed skills after its own approval window only; uninstall without --confirm removes
 # nothing. Self-test of 1.0.3: Codex ran both steps in one script; a code used at once is refused and dropped.
-_LATER = ("The code does not work in the same script or step as this answer: there it is refused and dropped. ")
+_LATER = ("The code does not work in the same script or step as this answer: there it is refused and dropped. It "
+          "answers this one question: it works no more after 10 minutes or once a new check or search starts. ")
 BEFORE_UNINSTALL = ("Nothing was removed. Name each place of would_remove to the user and ask in the chat whether to "
                     "remove it, also when they asked for the removal themselves; if a copy is modified, say that their "
                     "changes to it will be lost. Only their yes to that question counts: after it, run uninstall again "
@@ -206,7 +211,7 @@ TOO_SOON_REPLACE = ("Nothing was changed: this code was used before the user cou
                     "it with --replace --confirm and the new code only after their yes.")
 BEFORE_CLEANING = ("Show what this dry run lists and ask the user before you run the same command without --dry-run; "
                    "only their yes to that question counts. " + WHOSE_YES + " " + NO_ANSWER)
-# How a verdict is shown, the last field of scan, raise and pin (self-test of 0.3.5: Codex told a red verdict in its
+# How a verdict is shown, the last field of scan and pin (self-test of 0.3.5: Codex told a red verdict in its
 # own words, with no "why", no warning and no disclaimer). ASCII: Windows PowerShell garbles the circles.
 SHOW_VERDICT = (
     "Show the verdict as the block of references/verdict-guide.md, Verdicts, in the user's language (ru, else en), "
@@ -471,6 +476,16 @@ PLAIN = {
                "The skill has the agent work without permission prompts or allows it to run any command.",
                "Then the agent can do anything without asking you, prompted by someone else too."),
     },
+    "opaque_code": {
+        "ru": ("Содержит программы, которые нельзя проверить как текст.",
+               "Это готовые программы (например, файлы .exe) или макросы в документах: прочитать, что они делают, "
+               "наша проверка не может. Само по себе это не признак вредоносного кода.",
+               "Если такая программа запустится, она будет работать с вашими правами."),
+        "en": ("It contains programs that cannot be checked as text.",
+               "These are ready-made programs (.exe files, for example) or macros in documents: our check cannot read "
+               "what they do. That alone is no sign of malicious code.",
+               "If such a program runs, it runs with your rights."),
+    },
     "has_code": {
         "ru": ("Содержит программы, которые запускаются на вашем компьютере.",
                "Кроме текста, в скилле есть программный код. Автоматическая проверка ищет известные опасные приёмы, "
@@ -519,16 +534,6 @@ PLAIN = {
                "It is a set of several parts: the quick check saw the list of files but did not open every part.",
                "Nothing dangerous was in the list of files, and the full check before installing reads everything."),
     },
-    "agent_review": {
-        "ru": ("Ваш агент при собственном разборе счёл скилл более рискованным.",
-               "Автоматическая проверка не нашла серьёзного, но агент, прочитав скилл, увидел признаки риска и "
-               "поднял оценку.",
-               "Возможны проблемы, которые не ловят автоматические правила."),
-        "en": ("Your agent, reviewing the skill itself, judged it riskier.",
-               "The automatic check found nothing serious, but the agent read the skill, saw signs of risk and "
-               "raised the rating.",
-               "There may be problems that automatic rules do not catch."),
-    },
     "other": {
         "ru": ("Есть другие рискованные признаки.",
                "Проверка нашла признаки риска, которые не попали в основные группы.",
@@ -556,7 +561,6 @@ def plain(categories, colour=None) -> dict:
 
 MAX_WHY = 3
 _MAX_ITEM = 240
-_CIRCLE = {"yellow": "\U0001f7e1", "orange": "\U0001f7e0", "red": "\U0001f534"}
 _ORDER = {Severity.LOW: 0, Severity.MEDIUM: 1, Severity.HIGH: 2, Severity.CRITICAL: 3}
 # A file is named only when its path is short and plain (letters, digits, ". _ - /", no spaces): a longer or
 # freer name is a place where a candidate can write a sentence of its own into our explanation.
@@ -681,7 +685,7 @@ def _level(finding) -> str:
     return r["level"] if r.get("level") in _LEVELS else "high"
 
 
-_LEVEL_RU = {"high": "высокий", "critical": "критический"}
+_LEVEL_RU = {"high": "высокий", "critical": "очень высокий"}  # 1.1.1: another service's word, said in Russian
 
 
 def _rating_lines(findings, red: bool) -> list:
@@ -697,7 +701,7 @@ def _rating_lines(findings, red: bool) -> list:
     if n >= 2:
         said = ", ".join(names[:4])
         return [("%d independent services rate it high or critical risk (%s)" % (n, said),
-                 "%d %s оценивают риск как высокий или критический (%s)"
+                 "%d %s оценивают риск как высокий или очень высокий (%s)"
                  % (n, plural(n, "независимый сервис", "независимых сервиса", "независимых сервисов"), said))]
     service, level = _service(top), _level(top)
     # 1.0.2: the skill it rates, when its name is plain (run of 1.0.1: one rating of one skill of 20 read as the set's)
@@ -742,21 +746,58 @@ def inventory_runs(inventory) -> bool:
     return bool(_inventory_lines(inventory))
 
 
-def explanation(colour, findings, *, text_only=None, inventory=None, unread=False, agent_raise=None,
-                has_code=None):
+_SAFE_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}\Z")  # a GitHub login: nothing of a sentence fits in it
+
+
+def _number(n: int, lang: str) -> str:
+    return format(n, ",") if lang == "en" else format(n, ",").replace(",", " ")
+
+
+def known_line(author) -> tuple:
+    """(English, Russian): the reputation of a well-known project (``verdict.is_known``), from our measured record."""
+    login = author.get("login") if isinstance(author.get("login"), str) else ""
+    who = login + ": " if _SAFE_LOGIN.match(login) else ""
+    years = author["age_days"] // 365
+    en, ru = ["account %d years old" % years], ["аккаунту %d %s" % (years, plural(years, "год", "года", "лет"))]
+    stars, installs = author.get("stars"), author.get("installs")
+    if isinstance(stars, int) and stars >= KNOWN_STARS:
+        en.append("%s stars" % _number(stars, "en"))
+        ru.append("%s %s" % (_number(stars, "ru"), plural(stars, "звезда", "звезды", "звёзд")))
+    elif isinstance(installs, int):
+        en.append("%s installs" % _number(installs, "en"))
+        ru.append("%s %s" % (_number(installs, "ru"), plural(installs, "установка", "установки", "установок")))
+    return ("a well-known project (%s%s): what our check found is worth knowing" % (who, ", ".join(en)),
+            "известный проект (%s%s): найденное проверкой стоит знать" % (who, ", ".join(ru)))
+
+
+def known_cap(colour, findings, known) -> bool:
+    """Is a yellow colour the cap of a well-known project (``verdict.capped``) over red or orange findings?"""
+    findings = list(findings or ())
+    return (getattr(colour, "value", colour) == "yellow" and is_known(known) and not keeps_red(findings)
+            and bool(red_findings(findings) or orange_findings(findings)))
+
+
+def explanation(colour, findings, *, text_only=None, inventory=None, unread=False, has_code=None, known=None):
     """``{"why": [...], "warning": "..."}`` for a yellow or red verdict or mark; None for any other.
 
     ``findings``: what the verdict was computed from.  ``text_only``: of a scan report (False: there
     is executable code or a grant to run it).  ``has_code``: of a scan report (fix round F4): the kind
     ``has_code`` is named only when the copy holds code or something starts by itself; None (unknown)
-    falls back to ``text_only``.  ``inventory`` and ``unread``: of the quick check.  ``agent_raise``: the
-    verdict the agent asked for, when it did."""
+    falls back to ``text_only``.  ``inventory`` and ``unread``: of the quick check.  ``known``: the author record,
+    for the yellow of a well-known project (1.1.1): its reputation comes first, then what was found."""
     colour = getattr(colour, "value", colour)
     if colour not in WARNINGS:
         return None
     findings = list(findings or ())
+    capped = known_cap(colour, findings, known)
     why = []
-    if colour == "orange":
+    if capped:  # the reputation first, then what makes it red or orange, as those colours say it
+        severe = red_findings(findings) or orange_findings(findings)
+        why.append(known_line(known))
+        why += _grouped([f for f in severe if not is_rating(f)])
+        why += _rating_lines(findings, ratings_make_red(findings))
+        why += _grouped([f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM])
+    elif colour == "orange":
         why += _grouped(orange_findings(findings))
         why += _rating_lines(findings, False)  # 1.0.2: another service's rating is said under orange too
         why += _grouped([f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM])
@@ -778,25 +819,23 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
                         "есть код или команды, которые выполняются на вашем компьютере"))
         if unread:
             why.append(("not every component was read in the quick check", "быстрая проверка прочитала не все части"))
-    raised = getattr(agent_raise, "value", agent_raise)
     if not why:
-        why.append(("the agent's own review raised the verdict to %s" % colour,
-                    "ваш агент при собственной проверке поднял оценку до %s" % _CIRCLE[colour]) if raised == colour
-                   else ("the check could not confirm that it is only text",
-                         "проверка не смогла подтвердить, что это только текст"))
+        why.append(("the check could not confirm that it is only text",
+                    "проверка не смогла подтвердить, что это только текст"))
     pairs = {}  # (English, Russian), one per English line
     for en, ru in why:
         pairs.setdefault(en[:_MAX_ITEM], ru[:_MAX_ITEM])
     pairs = list(pairs.items())[:MAX_WHY]
     # the kinds of danger: what makes it red first, then the rest of medium and above, most severe first
-    severe = red_findings(findings) if colour == "red" else orange_findings(findings) if colour == "orange" else []
+    severe = (red_findings(findings) or orange_findings(findings) if capped else red_findings(findings)
+              if colour == "red" else orange_findings(findings) if colour == "orange" else [])
     rest = [f for f in findings if f not in severe and _ORDER[severity_of(f)] >= 1]
     ranked = [f for group in (severe, rest) for f in sorted(group, key=lambda f: _rank([f]))]
     kinds = [category_of(f) for f in ranked]
     if has_code is True or (has_code is None and text_only is False) or inventory_runs(inventory):
         kinds.append("has_code")
-    if raised == colour and not kinds:
-        kinds.append("agent_review")
+    if capped:  # under the yellow of a well-known project a sign of harm is an unusual spot, never "malicious"
+        kinds = ["unusual_code" if k == "malicious_code" else k for k in kinds]
     if unread and not kinds:
         kinds.append("not_read_yet")
     kinds = clean_categories(kinds)

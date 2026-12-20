@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-The user guide for version 1.1.0.
+The user guide for version 1.1.1.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -148,11 +148,13 @@ The quarantine cleans itself: a checked skill's copy (up to 100 MB) is deleted o
 
 | Mark | Meaning |
 |---|---|
-| ✔ | an official source (Anthropic, OpenAI, Google's `google/skills`), no check is made |
+| ✔ | an official source (Anthropic, OpenAI, Google's `google/skills`) or a folder their official catalog lists at that version, no check is made |
 | 🟢 | text instructions only, nothing suspicious |
 | 🟡 | has executable code or something questionable: read the reasons. Code from an unofficial author never gets 🟢 |
 | 🟠 | risky powers (it runs downloaded code, sets up an MCP server, writes its own settings or hooks into your agent, runs commands without asking you) and no signs of malicious code; an update can change what it does: install only if you trust the author |
 | 🔴 | signs of harm, or the check could not be done: installing is not recommended |
+
+A well-known project (an account of at least 2 years and 1,000 stars or 100,000 installs) gets at most 🟡, unless it shows clear harm or its reputation may be someone else's. The colour is the plugin's: the agent says its own concerns in words and never changes the colour.
 
 A verdict is a risk assessment, not a guarantee. Read the reasons, not just the colour.
 

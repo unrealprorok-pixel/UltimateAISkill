@@ -455,13 +455,6 @@ class PinCommandTest(_Base):
         self.assertEqual((out["patches"], out["unpinnable"]), ([], []))
         self.assertEqual(out["verdict"], "yellow")
 
-    def test_agent_raise_is_kept(self):
-        qid = self.fetch({".mcp.json": mcp(fb=npx("firebase-tools@latest"))})
-        run_cli("raise", qid, "--to", "red", "--reason", "x", env=self.env)
-        gh = FakeGh({NPM + "firebase-tools/latest": npm_latest("firebase-tools", "14.2.1")})
-        code, out = self.pin(qid, gh)
-        self.assertEqual((code, out["verdict"]), (0, "red"))
-
 
 class ApplyPinsTest(_Base):
     def test_failed_replacement_restores_earlier_files(self):

@@ -115,12 +115,13 @@ class InstallSkillTest(_Base):
                 self.refused("red_requires_override", self.install, qid, override_red=phrase)
         self.assertFalse((self.home / ".claude/skills/xl").exists())
 
-    def test_agent_raise_to_red_needs_override(self):
+    def test_a_raise_an_older_version_stored_is_not_read(self):  # 1.1.1: the colour is the plugin's alone
         qid = self.make_q(verdict="green")
         meta = quarantine.load_meta(qid)
         meta.agent_raise = {"to": "red", "reason": "does not match its purpose", "at": "x"}
         quarantine.save_meta(qid, meta)
-        self.refused("red_requires_override", self.install, qid)
+        self.install(qid)
+        self.assertEqual(self.L.get("xl").verdict, "green")
 
     def test_override_on_non_red_is_not_recorded(self):
         qid = self.make_q(verdict="yellow")

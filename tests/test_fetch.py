@@ -559,6 +559,50 @@ class CliFetchTest(_Base):
         code, scan = self.run_cli("scan", out["quarantine_id"])
         self.assertEqual(scan["verdict"], "official")
 
+    def _listed(self, sha, *, ref="main", path="skills/pdf", url=None):
+        from uaslib.meta import INDEX_URL, OPENAI_INDEX_URL
+        source = {"source": "git-subdir", "url": "https://github.com/acme/xl.git", "path": path}
+        source.update({"ref": ref} if ref else {}, **({"sha": sha} if sha else {}))
+        return {url or INDEX_URL: {"name": "claude-plugins-official", "plugins": [{"name": "pdf", "source": source}]},
+                OPENAI_INDEX_URL if url is None else INDEX_URL: {"plugins": []}}
+
+    def test_cli_fetch_a_folder_an_official_catalog_lists_is_official_at_its_version(self):
+        """1.1.1 (the owner): what an official catalog lists is official wherever it is found; the copy is the version
+        the catalog pins, so a later change in the repository never passes as official."""
+        pin = "c" * 40
+        routes = github_routes("acme", "xl", skill_repo(), sha=pin)
+        routes.update(self._listed(pin))
+        code, out = self.run_cli("fetch", "https://github.com/acme/xl/tree/main/skills/pdf", routes=routes)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["official"], out["sha"], out["official_catalog"], out["official_install"]),
+                         (True, pin, "Anthropic", "pdf@claude-plugins-official"))
+        self.assertIn("before_install", out)
+        self.assertEqual(self.requested(GH_API + "/repos/acme/xl/compare/"), [])  # the catalog's own pin
+        code, scan = self.run_cli("scan", out["quarantine_id"])
+        self.assertEqual(scan["verdict"], "official")
+
+    def test_cli_fetch_another_version_than_the_catalogs_is_checked(self):
+        routes = github_routes("acme", "xl", skill_repo(), sha=FORK_SHA)
+        routes.update(self._listed("c" * 40))
+        code, out = self.run_cli("fetch", "https://github.com/acme/xl/tree/%s/skills/pdf" % FORK_SHA, routes=routes)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["official"], out["sha"]), (False, FORK_SHA))
+        self.assertNotIn("official_catalog", out)
+        code, scan = self.run_cli("scan", out["quarantine_id"])
+        self.assertNotEqual(scan["verdict"], "official")
+
+    def test_cli_fetch_an_unpinned_listing_is_official_on_the_main_branch(self):
+        from uaslib.meta import OPENAI_INDEX_URL
+        routes = github_routes("acme", "xl", skill_repo())
+        routes.update(self._listed(None, ref=None, url=OPENAI_INDEX_URL))
+        routes[GH_API + "/repos/acme/xl/compare/main..." + GH_SHA] = {"status": "identical"}
+        code, out = self.run_cli("fetch", "https://github.com/acme/xl/tree/main/skills/pdf", routes=routes)
+        self.assertEqual((code, out["official"], out["official_catalog"]), (0, True, "OpenAI"), out)
+        self.assertEqual(out["official_install"], "pdf@openai-curated")
+        routes[GH_API + "/repos/acme/xl/compare/main..." + GH_SHA] = {"status": "diverged"}
+        code, out = self.run_cli("fetch", "https://github.com/acme/xl/tree/main/skills/pdf", routes=routes)
+        self.assertEqual((code, out["official"]), (0, False), out)
+
     def test_cli_typosquat_finding_is_in_scan(self):
         files = {"SKILL.md": SKILL.replace("name: pdf", "name: skill-creatr")}
         code, out = self.run_cli("fetch", "github.com/evil/skill-creatr",

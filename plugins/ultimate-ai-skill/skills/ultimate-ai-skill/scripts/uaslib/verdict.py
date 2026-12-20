@@ -1,4 +1,5 @@
-"""Verdict engine (spec 7.3, R34). The scanner, other services and the agent can only raise a verdict, never lower it."""
+"""Verdict engine (spec 7.3, R34). The scanner and other services can only raise a verdict; the reputation of a
+well-known project caps it at yellow (1.1.1). The agent never changes it."""
 import json
 from functools import lru_cache
 from urllib.parse import urlsplit
@@ -34,7 +35,8 @@ ORANGE_RULES = frozenset({
 
 
 def apply_raise(current: Verdict, requested: Verdict) -> Verdict:
-    """Return the higher of the two; asking for a lower one (or GREEN over OFFICIAL) is refused."""
+    """Return the higher of the two; asking for a lower one (or GREEN over OFFICIAL) is refused. Used where two
+    verdicts of the same files meet (the install records); the agent has no way to raise one (1.1.1)."""
     current, requested = Verdict(current), Verdict(requested)
     if _RANK[requested] < _RANK[current]:
         raise ValueError("cannot_lower")
@@ -300,11 +302,65 @@ def orange_findings(findings) -> list:
     return [f for f in _severe(findings) if f.rule in ORANGE_RULES]
 
 
-def verdict_basis(findings, agent_raise=None, text_only=True) -> list:
+# ---- reputation (1.1.1, the owner, 2026-12-19) --------------------------------------------------------
+# «Сильным скиллам по репутации мы не выдаём оранжевые и красные цвета»: a well-known project gets at most yellow, and
+# what our check finds is said under it as worth knowing. Well-known: its author's account is at least two years old,
+# and its own repository has at least 1,000 stars or the skill at least 100,000 installs on skills.sh (measured, never
+# read from the candidate's text); a collection of other people's skills never is. Red stays for what reputation
+# cannot answer: another service calls it malicious; the reputation may be someone else's (a moved repository, a
+# commit not on the main branch, a name copied from a popular one, files changed after the fetch); clear signs of
+# harm (code hidden by encoding, machine code behind an ordinary file name, an order to the agent to hand over keys
+# or send the user's data away). Weaker signs (a webhook, plain http, a key file read in a container) are not
+# enough: an ordinary project has them.
+KNOWN_DAYS, KNOWN_STARS, KNOWN_INSTALLS = 730, 1_000, 100_000
+_NOT_ITS_OWN = frozenset(("repojacking", "typosquat"))
+_SURE_HARM = frozenset(("UAS-BIN-002", "UAS-BIN-003", "UAS-AGENT-005", "UAS-SCAN-009"))
+
+
+def is_known(author) -> bool:
+    """Is the author record (``author_record``) that of a well-known project?"""
+    author = author if isinstance(author, dict) else {}
+    if author.get("aggregator") is True:
+        return False
+    age, stars, installs = _count(author.get("age_days")), _count(author.get("stars")), _count(author.get("installs"))
+    return age is not None and age >= KNOWN_DAYS and ((stars or 0) >= KNOWN_STARS or (installs or 0) >= KNOWN_INSTALLS)
+
+
+def keeps_red(findings) -> list:
+    """The findings that keep a well-known project red: what its reputation cannot answer."""
+    out = []
+    for f in findings:
+        if is_rating(f):
+            if isinstance(getattr(f, "rating", None), dict) and f.rating.get("malicious") is True:
+                out.append(f)
+        elif _ORDER[severity_of(f)] >= 2 and (f.category in _NOT_ITS_OWN or f.category == "obfuscation"
+                                              or f.rule in _SURE_HARM):
+            out.append(f)
+    return out
+
+
+def _by_findings(findings, text_only) -> Verdict:
+    if red_findings(findings):
+        return Verdict.RED
+    if orange_findings(findings):
+        return Verdict.ORANGE
+    if (rating_services(findings) or not text_only
+            or any(not is_rating(f) and severity_of(f) == Severity.MEDIUM for f in findings)):
+        return Verdict.YELLOW
+    return Verdict.GREEN
+
+
+def capped(findings, author, text_only=True) -> bool:
+    """Did the reputation of a well-known project lower the colour the findings give (to yellow)?"""
+    findings = list(findings)
+    return (_by_findings(findings, text_only) in (Verdict.RED, Verdict.ORANGE) and is_known(author)
+            and not keeps_red(findings))
+
+
+def verdict_basis(findings, text_only=True, author=None) -> list:
     """Rule ids behind a red or an orange verdict, or behind a yellow one that comes from a third-party rating. When one
-    service's rating is red because of a finding of ours, that finding is listed as well. When the agent's
-    raise actually changed the verdict (it is above what the findings give), the entry ``agent_raise:<verdict>``
-    is added; a raise that changed nothing is not listed."""
+    service's rating is red because of a finding of ours, that finding is listed as well. When the reputation of a
+    well-known project capped the colour at yellow, ``known_project`` comes first."""
     findings = list(findings)
     red = red_findings(findings) or orange_findings(findings)
     ratings = [f for f in findings if is_rating(f)]
@@ -314,31 +370,17 @@ def verdict_basis(findings, agent_raise=None, text_only=True) -> list:
         if ratings_make_red(findings) and len(rating_services(findings)) < 2:
             out += [f.rule for f in backing_findings(findings)]
     out = sorted(set(out))
-    if agent_raise is not None:
-        base = compute_verdict(findings, official=False, text_only=text_only)
-        if _RANK[Verdict(agent_raise)] > _RANK[base]:  # the raise is part of what the verdict rests on
-            out.append("agent_raise:%s" % Verdict(agent_raise).value)
+    if capped(findings, author, text_only):
+        out.insert(0, "known_project")
     return out
 
 
-def compute_verdict(findings: list, *, official: bool, text_only: bool,
-                    agent_raise: "Verdict | None" = None) -> Verdict:
+def compute_verdict(findings: list, *, official: bool, text_only: bool, author=None) -> Verdict:
+    """The colour: official, else what the findings give, capped at yellow for a well-known project (``author``)."""
     if official:
-        base = Verdict.OFFICIAL
-    else:
-        findings = list(findings)
-        if red_findings(findings):
-            base = Verdict.RED
-        elif orange_findings(findings):
-            base = Verdict.ORANGE
-        elif (rating_services(findings) or not text_only
-              or any(not is_rating(f) and severity_of(f) == Severity.MEDIUM for f in findings)):
-            base = Verdict.YELLOW
-        else:
-            base = Verdict.GREEN
-    if agent_raise is not None:
-        try:
-            base = apply_raise(base, agent_raise)
-        except ValueError:
-            pass  # a request below the computed level is ignored, never applied
+        return Verdict.OFFICIAL
+    findings = list(findings)
+    base = _by_findings(findings, text_only)
+    if base in (Verdict.RED, Verdict.ORANGE) and capped(findings, author, text_only):
+        return Verdict.YELLOW
     return base

@@ -434,6 +434,8 @@ def _check_result(result) -> dict | None:
     if not isinstance(result, dict) or result.get("mark") not in MARKS or not isinstance(result.get("reason"), str):
         return None
     out = {"mark": result["mark"], "reason": clean_text(result["reason"], 300)}
+    if out["mark"] == "official" and result.get("official_catalog") in ("Anthropic", "OpenAI"):  # 1.1.1: whose
+        out["official_catalog"] = result["official_catalog"]
     if out["mark"] in WARNINGS:  # yellow, orange and red (R39): the reasons of the quick check, our fixed warning
         given = result.get("explanation")
         why = given.get("why") if isinstance(given, dict) and isinstance(given.get("why"), list) else []

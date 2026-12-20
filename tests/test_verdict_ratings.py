@@ -34,8 +34,8 @@ def own(sev, category="exec"):
     return Finding("UAS-X-001", Severity(sev), category, "own finding")
 
 
-def verdict(findings, text_only=True, official=False, agent_raise=None):
-    return compute_verdict(findings, official=official, text_only=text_only, agent_raise=agent_raise)
+def verdict(findings, text_only=True, official=False):
+    return compute_verdict(findings, official=official, text_only=text_only)
 
 
 class ComputeVerdictTest(unittest.TestCase):
@@ -81,10 +81,6 @@ class ComputeVerdictTest(unittest.TestCase):
     def test_official_is_unaffected(self):
         self.assertEqual(verdict([], official=True), Verdict.OFFICIAL)
         self.assertEqual(verdict([rating("a"), rating("b")], official=True), Verdict.OFFICIAL)
-
-    def test_an_agent_raise_still_applies(self):
-        self.assertEqual(verdict([rating("skillselion")], agent_raise=Verdict.RED), Verdict.RED)
-        self.assertEqual(verdict([rating("skillselion")], agent_raise=Verdict.GREEN), Verdict.YELLOW)
 
     def test_a_rating_without_a_service_fails_closed(self):
         legacy = Finding("UAS-EXT-001", Severity.HIGH, "third_party", "x rates this skill as high risk")
@@ -297,13 +293,6 @@ class BasisTest(unittest.TestCase):  # m4, scan JSON
         self.assertEqual(verdict_basis([rating("a"), own("medium")]), ["UAS-EXT-001", "UAS-X-001"])
         self.assertEqual(verdict_basis([rating("a")]), ["UAS-EXT-001"])
         self.assertEqual(verdict_basis([own("low")]), [])
-
-    def test_basis_names_the_agent_raise(self):
-        from uaslib.verdict import verdict_basis
-        self.assertEqual(verdict_basis([], Verdict.RED), ["agent_raise:red"])
-        self.assertEqual(verdict_basis([own("high")], Verdict.RED), ["UAS-X-001"])  # no change: not listed
-        self.assertEqual(verdict_basis([own("high")], Verdict.YELLOW), ["UAS-X-001"])
-        self.assertEqual(verdict_basis([own("medium")], Verdict.RED), ["agent_raise:red"])
 
 
 class JsonTest(unittest.TestCase):  # m6

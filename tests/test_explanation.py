@@ -128,12 +128,6 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(why[0], "has code files that run on your computer (3 files)")
         self.assertIn("start automatically", why[1])
 
-    def test_a_raise_by_the_agent_is_said(self):
-        self.assertEqual(explain.explanation("red", [], agent_raise="red")["why"],
-                         ["the agent's own review raised the verdict to red"])
-        self.assertEqual(explain.explanation("yellow", [], text_only=True, agent_raise="yellow")["why"],
-                         ["the agent's own review raised the verdict to yellow"])
-
     def test_why_is_never_empty(self):
         for colour in ("yellow", "red"):
             e = explain.explanation(colour, [])
@@ -174,17 +168,6 @@ class ScanCliTest(unittest.TestCase):
         self.assertIn("without a fixed version", r["explanation"]["why"][0])
         self.assertNotIn(INJECTION, json.dumps(r["explanation"]))
         self.assertIn(INJECTION, json.dumps(r["findings"]))  # the evidence has it; the explanation does not
-
-    def test_a_raise_shows_in_the_explanation(self):
-        self.n += 1
-        src = make_tree(self.tmp / "raised" / "xl", {"SKILL.md": HEAD + "Format the text.\n"})
-        _, f = run_cli("fetch", str(src), env=self.env)
-        run_cli("scan", f["quarantine_id"], env=self.env)
-        run_cli("raise", f["quarantine_id"], "--to", "red", "--reason", INJECTION, env=self.env)
-        _, out = run_cli("scan", f["quarantine_id"], env=self.env)
-        self.assertEqual(out["verdict"], "red")
-        self.assertEqual(out["explanation"]["why"], ["the agent's own review raised the verdict to red"])
-        self.assertNotIn(INJECTION, json.dumps(out["explanation"]))
 
 
 class QuickCheckTest(unittest.TestCase):

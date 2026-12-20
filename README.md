@@ -92,7 +92,7 @@ Nothing is left as a bare colour: for every 🟡, 🟠 and 🔴 the plugin expla
 
 🔴 is given only on weighty grounds: a new author with no history who ships something that runs, suspicious code or instructions, code that puts permanent instructions into the agent's memory files (`CLAUDE.md`, `AGENTS.md`) by itself. When only the skill's text asks for it, that is 🟡. A popular skill from an established author that runs its own tool without a fixed version gets 🟡 with an honest warning. Even with 🔴 the decision is yours: if you have seen the reasons and say "install it anyway", it is installed, and your decision is written to the ledger.
 
-The agent can only raise the risk, never lower it: if the scanner says 🔴, no reasoning by the agent overrides it. A 🔴 can be overridden only by an explicit phrase from the user ("install anyway") after the reasons are shown again, and the override is recorded in the ledger. If a 🟠 is caused only by packages without a pinned version, the agent offers to pin the version. A 🟠 needs no such phrase: the agent may offer it with its warning, and your yes is enough.
+The colour is the plugin's alone: the agent can neither raise nor lower it, and it says its own concerns in words under the verdict. Reputation weighs heavily: a well-known project (an author account of at least 2 years and at least 1,000 stars of its own repository or 100,000 skills.sh installs; a collection of other people's skills never counts) gets at most 🟡, unless another service calls it malicious, its reputation may be someone else's (a moved repository, a lookalike name) or it shows clear harm (hidden code, a request to send your keys away). A folder that the official catalog of Anthropic or OpenAI lists, at the version listed there, is ✔. A 🔴 can be overridden only by an explicit phrase from the user ("install anyway") after the reasons are shown again, and the override is recorded in the ledger. If a 🟠 is caused only by packages without a pinned version, the agent offers to pin the version. A 🟠 needs no such phrase: the agent may offer it with its warning, and your yes is enough.
 
 **Disclaimer.** A verdict is a risk assessment, not a guarantee. No scanner catches everything, as the 2026 research shows. Static analysis cannot see bad behavior that appears only while a skill is working, so read the reasons, not just the color of the mark.
 
@@ -102,7 +102,7 @@ This is where the agent looks for skills and plugins and what it learns about th
 
 ### Official catalogs
 
-Skills and plugins from the official repositories of Anthropic, OpenAI and Google get the ✔ mark and are installed the normal way, without a scan: [anthropics/skills](https://github.com/anthropics/skills), [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official), [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins), [openai/plugins](https://github.com/openai/plugins) and [google/skills](https://github.com/google/skills). Plugins that `google/skills` only lists and that live in other repositories are scanned like any other.
+Skills and plugins from the official repositories of Anthropic, OpenAI and Google get the ✔ mark and are installed the normal way, without a scan: [anthropics/skills](https://github.com/anthropics/skills), [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official), [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins), [openai/plugins](https://github.com/openai/plugins) and [google/skills](https://github.com/google/skills). Plugins that `google/skills` only lists and that live in other repositories are scanned like any other. A plugin from another repository that Anthropic's claude-plugins-official or OpenAI's openai-curated catalog lists is ✔ in the folder and at the version the catalog names; any other folder or version of that repository is scanned.
 
 ### Catalogs and search
 
@@ -178,7 +178,7 @@ Only sites whose robots.txt and terms allow it are used. For skills.sh the robot
 - Your search queries are seen by the external catalogs and sites listed above that are switched on: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to every service enabled in `data/sources.json` that rates them, counts their installs or holds reviews of them: GitHub, skills.sh (its security audit and its skill pages with install counts), claudepluginhub, SkillsLLM, Habr, Hacker News and dev.to.
 - The GitHub token goes only to `api.github.com`, never to catalogs or file download servers.
 - `registry.npmjs.org` and `pypi.org` are asked only for the current version of a package.
-- The ledger and the quarantine are kept locally in `~/.ultimateaiskill/` (override the folder with `UAS_HOME`).
+- The ledger and the quarantine are kept locally in `~/.ultimateaiskill/` (override the folder with `UAS_HOME`; while `~/.ultimateaiskill/` is in use, an install or removal with another `UAS_HOME` is refused, so that the records stay in one place).
 
 ## Examples
 
