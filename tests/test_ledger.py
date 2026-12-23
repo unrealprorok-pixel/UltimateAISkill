@@ -341,7 +341,10 @@ class LedgerLockTest(_Base):
         with mock.patch.object(ledger_mod.Path, "mkdir", side_effect=PermissionError(13, "read-only")):
             with self.assertRaises(InstallError) as e:
                 Ledger(self.tmp / "read-only" / "installed.json").upsert(self.entry())
-        self.assertEqual(e.exception.code, "ledger_unavailable")
+        # full run of 1.1.2 (Codex, 5.9 and 5.10): a removal in its sandbox said only that the lock file cannot be opened
+        self.assertEqual(e.exception.code, "no_write_access")
+        for words in ("same command again", "permission", "UAS_HOME"):
+            self.assertIn(words, e.exception.message)
         self.assertEqual(ledger_mod._HOLDERS, {})
 
     def test_a_leftover_lock_file_does_not_block(self):

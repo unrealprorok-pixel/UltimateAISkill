@@ -90,8 +90,9 @@ class SearchCardTest(unittest.TestCase):
         self.assertIn("skills.sh page: https://www.skills.sh/owner-1/repository-1/skill-1", c["en"])
         self.assertIn("страница на SkillsLLM: " + PAGE, c["ru"])
         self.assertIn("SkillsLLM page: " + PAGE, c["en"])
-        for lang in ("ru", "en"):
-            self.assertIn("SkillsLLM catalog scan: WARNING, 2026-12-14", c[lang])
+        self.assertIn("SkillsLLM catalog scan: WARNING, 2026-12-14", c["en"])
+        self.assertIn("проверка каталога SkillsLLM (SkillsLLM catalog scan): есть предупреждение (WARNING), 2026-12-14",
+                      c["ru"])
         plain_github = made("green", url="https://github.com/o/r", flags={})
         self.assertIn("\nhttps://github.com/o/r", plain_github["ru"])
         self.assertNotIn("skills.sh", plain_github["ru"])
@@ -105,8 +106,8 @@ class SearchCardTest(unittest.TestCase):
     def test_archived_and_another_audit(self):
         c = made("yellow", flags={"archived": True, "third_party_risk": ["skills_sh_audit/socket:high"]})
         self.assertIn("архивирован", c["ru"].splitlines()[0])
-        self.assertIn("чужая проверка skills_sh_audit/socket: высокий риск", c["ru"])
-        self.assertIn("another audit: skills_sh_audit/socket high risk", c["en"])
+        self.assertIn("чужая проверка Socket: высокий риск", c["ru"])  # 1.1.3: its name, not our id of it
+        self.assertIn("another audit: Socket high risk", c["en"])
 
     def test_only_a_rating_that_counts_is_another_audit(self):
         """Full run of 1.0.3: «чужой аудит: aitmpl low» stood next to «Почему 🟡» that another service's high gave;

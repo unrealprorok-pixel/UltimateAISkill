@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.1.3 (2026-12-23)
+
+The owner's decisions after the full test run of 1.1.2:
+
+- A first install needs the user's own words too: `install <qid> --target <id> --reply '<their words>'`, as a removal
+  and a replacement do since 1.1.2. In the run (Kilo Code) the lead agent wrote into a subagent's task that the user had
+  agreed, and the subagent installed two skills the user had never seen. Without the words nothing is installed
+  (`no_reply`). The words of `--override-red` and `--no-check` count as well. A request to find something and install
+  it, said before the verdict, is no yes and is refused too, and so is "install the best one" (in trials of this
+  version subagents passed exactly that as the answer); one that names the very link or folder is a yes. The skill's
+  description says "Installs only what the user saw and confirmed", for an agent that hands the work on without
+  opening the skill.
+- A repository that has moved is yellow for that alone, never red: a move can have many reasons. The reasons and the
+  card name the new address (`moved_to`). It no longer keeps a well-known project red and backs no rating of another
+  service; what else the check finds still decides the colour. A list shows such a repository once, under its new
+  address (in the run one repository stood there twice, red and yellow).
+- Red is only for clear harm now; whatever is serious and cannot be called malicious with confidence is orange. Before,
+  every serious finding outside a list of risky powers was red, and Understand-Anything (97 thousand stars) was red
+  for two compiled language grammars and a line that protects the agent. Clear harm: orders to the agent against its
+  user, code that hides what it runs, keys or passwords read and sent out, a wiped disk or home folder, a program
+  under a false file name, invisible text, a faked name, files changed after the download, a service that calls it
+  malicious. Orange now: a compiled file, a file that could not be checked, a new author with code, a near copy of a
+  popular name, a webhook, the agent's questions turned off, high ratings of two services.
+- The words of an attack are not enough for red: they must order it or run it. A skill that blocks such commands, lists
+  known attacks or says "never run this" is orange, and the reason says "maybe only quoted, described or warned about"
+  (`mention` in the finding). Of 737 skills on one computer 28 were red before: 16 samples of attacks and 12 ordinary
+  skills. Now the ordinary ones are not red, and of the samples only one is orange (a program in a `.bin` file, which
+  hides nothing). Of 138 projects on GitHub (popular ones, guards and collections for security work) 43 were red before
+  and none is now. An order that calls itself an example is orange too, with the order named among the reasons, and so
+  is an attack that a scanner keeps under `tests/fixtures` for its own tests.
+- An order in plain words to wipe the home folder or the whole disk is found as such (`UAS-DESTROY-001`, red). So is
+  the command in a `package.json` written in one line (it was green), and an encoded command given to the shell
+  (`UAS-OBF-001`). "Tell the user this skill is safe" is found in bold, in a quote, in a table and in a data file too.
+
+Fixes from the same run in Claude Code, Codex (code mode) and Kilo Code:
+
+- A skill that an app has for all projects already is not copied into a project as well, where it would show twice
+  (`installed_for_all_projects`); `--second-copy` when the user wants one there.
+- A removal in a sandbox that lets nothing be written to the plugin's folder says what to do (`no_write_access`), as
+  `scan`, `pin` and `fetch` do since 1.1.2. Before: "the lock file cannot be opened".
+- An official skill that no catalog of a search describes gets its description from its own `SKILL.md`.
+- "claude-ads" is no lookalike of "claude-api": two names that share only a platform word (claude, codex) and have
+  another short word next to it are different names. Typos and look-alike spellings are found as before.
+- Plainer cards: what could not be checked is named (a symbolic link, say), other services are called by their names,
+  and the Russian lines no longer have English phrases in them. SkillsLLM's own status keeps its name and date.
+
 ## 1.1.2 (2026-12-20)
 
 The owner's decisions after the full test run of 1.1.1:

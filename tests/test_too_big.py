@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from tests.helpers import SCRIPTS, FakeHttp, FakeRunner, github_routes, make_tree, run_cli
+from tests.helpers import SCRIPTS, YES, FakeHttp, FakeRunner, github_routes, make_tree, run_cli
 from tests.test_install_plugin import _Base as PluginBase, plugin_files
 from tests.test_install_plugin import CLAUDE as PLUGIN_CLAUDE, BOTH_CLIS
 from tests.test_install_skill import _Base as SkillBase, skill_md
@@ -61,9 +61,9 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual([f.file for f in hits], ["a.bin", "b.bin", "c.md"])  # one finding per file
         self.assertTrue(report.text_only)  # the rejected files are not part of the copy
 
-    def test_size_and_a_bad_path_are_red(self):
+    def test_size_and_a_bad_path_are_orange(self):
         report = self.scan([{"name": "a.bin", "reason": "oversize"}, {"name": "b", "reason": "bad_path"}])
-        self.assertEqual(report.verdict.value, "red")
+        self.assertEqual(report.verdict.value, "orange")
         self.assertEqual({f.rule for f in report.findings if f.category == "unscannable"},
                          {"UAS-SCAN-010", "UAS-SCAN-001"})
 
@@ -89,7 +89,7 @@ class InstallSkillTest(SkillBase):
         code, s = run_cli("scan", f["quarantine_id"], env=self.env)
         self.assertEqual((code, s["verdict"]), (0, "yellow"), s)
         self.assertEqual([x["rule"] for x in s["findings"]], ["UAS-SCAN-010"])
-        code, out = run_cli("install", f["quarantine_id"], "--target", "claude", env=self.env)
+        code, out = run_cli("install", f["quarantine_id"], "--target", "claude", *YES, env=self.env)
         self.assertEqual(code, 0, out)
         installed = self.home / ".claude" / "skills" / "xl"
         self.assertTrue((installed / "SKILL.md").is_file())

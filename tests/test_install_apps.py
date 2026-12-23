@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest import mock
 
-from tests.helpers import FakeRunner, load_cli, run_cli_inproc
+from tests.helpers import YES, FakeRunner, load_cli, run_cli_inproc
 from tests.test_install_skill import CLAUDE, CODEX, _Base, skill_md
 
 from uaslib import apps, installer  # noqa: E402  (tests.test_install_skill put the scripts folder on the path)
@@ -149,15 +149,15 @@ class CliTest(_Base):
             return run_cli_inproc(self.cli, list(argv))
 
     def test_install_takes_a_list_of_apps(self):
-        code, out = self.run_cli("install", self.make_q(), "--target", "kilo,deepseek")
+        code, out = self.run_cli("install", self.make_q(), "--target", "kilo,deepseek", *YES)
         self.assertEqual(code, 0, out)
         self.assertEqual([i["app"] for i in out["installed"]], ["kilo", "dsh"])
 
     def test_an_experimental_app_is_named_in_the_result(self):
-        code, out = self.run_cli("install", self.make_q(), "--target", "claude,antigravity")
+        code, out = self.run_cli("install", self.make_q(), "--target", "claude,antigravity", *YES)
         self.assertEqual((code, len(out["warnings"])), (0, 1), out)
         self.assertIn("Antigravity is experimental", out["warnings"][0])
-        code, out = self.run_cli("install", self.make_q(), "--target", "kilo,dsh")
+        code, out = self.run_cli("install", self.make_q(), "--target", "kilo,dsh", *YES)
         self.assertNotIn("warnings", out)
         self.assertEqual([a for a, info in self.run_cli("doctor")[1]["apps"].items() if info.get("experimental")],
                          ["antigravity"])

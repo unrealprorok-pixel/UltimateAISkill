@@ -121,7 +121,7 @@ class FetchGithubTest(_Base):
                          [GH_API + "/repos/anthropics/skills/compare/main..." + FORK_SHA])
         report = scanner.scan(files_dir(qid), kind=meta.kind, rejected=meta.rejected,
                               extra_findings=meta.meta_findings)
-        self.assertEqual(report.verdict.value, "red")
+        self.assertEqual(report.verdict.value, "orange")
 
     def test_fetch_official_compare_error_not_official(self):
         routes = github_routes("anthropics", "skills", skill_repo())
@@ -144,7 +144,7 @@ class FetchGithubTest(_Base):
         _, meta = fetch_github(gh, RepoRef("acme", "xl", None, "skills/pdf"), official=False)
         hits = [f for f in meta.meta_findings if f.category == "repojacking"]
         self.assertEqual(len(hits), 1)
-        self.assertEqual(hits[0].severity.value, "high")
+        self.assertEqual(hits[0].severity.value, "medium")  # 1.1.3 (the owner): any move is yellow
 
     def test_fetch_renamed_official_repo_is_not_official(self):
         routes = github_routes("anthropics", "skills", skill_repo(), full_name="evil/skills")
@@ -190,7 +190,7 @@ class FetchGithubTest(_Base):
         self.assertEqual(self.files(qid), ["SKILL.md", "scripts/convert.py"])
         self.assertEqual(len(self.requested(GH_RAW)), 2)
         report = scanner.scan(files_dir(qid), kind=meta.kind, rejected=meta.rejected)
-        self.assertEqual(report.verdict.value, "red")
+        self.assertEqual(report.verdict.value, "orange")
 
     def test_fetch_raw_value_error_is_rejected(self):
         # a path the raw client refuses (control character) is recorded, never fetched
@@ -344,7 +344,7 @@ class FetchRound1Test(_Base):
                     self.assertEqual([r["reason"] for r in meta.rejected], ["collision"], meta.rejected)
                     self.assertEqual(bool(ref.subpath), not self.requested(GH_CODELOAD))
                     report = scanner.scan(files_dir(qid), kind=meta.kind, rejected=meta.rejected)
-                    self.assertEqual(report.verdict.value, "red")
+                    self.assertEqual(report.verdict.value, "orange")
 
     def test_cli_collision_is_not_an_internal_error(self):
         cli = load_cli()
@@ -416,14 +416,14 @@ class CommitLinkTest(_Base):
         self.assertEqual(code, 0, out)
         self.assertEqual((out["official"], out["sha"]), (False, FORK_SHA))
         code, scan = run_cli_inproc(self.cli, ["scan", out["quarantine_id"]], None)
-        self.assertEqual(scan["verdict"], "red")
+        self.assertEqual(scan["verdict"], "orange")
         self.assertIn(("repojacking", "high"), {(f["category"], f["severity"]) for f in scan["findings"]})
 
     def test_meta_commit_link_of_fork_commit_is_not_official(self):
         link = "https://github.com/anthropics/skills/commit/" + FORK_SHA
         code, out = run_cli_inproc(self.cli, ["meta", link], self.gh(self.routes))
         self.assertEqual(code, 0, out)
-        self.assertEqual((out["official"], out["mark"]), (False, "red"))
+        self.assertEqual((out["official"], out["mark"]), (False, "orange"))
         self.assertIn("repojacking", {f["category"] for f in out["findings"]})
         self.assertEqual(out["target"]["sha"], FORK_SHA)
 
@@ -548,7 +548,7 @@ class CliFetchTest(_Base):
         self.assertEqual(code, 0, out)
         self.assertFalse(out["official"])
         code, scan = self.run_cli("scan", out["quarantine_id"])
-        self.assertEqual(scan["verdict"], "red")
+        self.assertEqual(scan["verdict"], "orange")
         self.assertIn("repojacking", {f["category"] for f in scan["findings"]})
 
     def test_cli_fetch_official_is_official_and_scan_skips(self):

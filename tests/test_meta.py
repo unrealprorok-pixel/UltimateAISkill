@@ -86,6 +86,27 @@ class MetaOfficialTest(_Base):
         from uaslib.search.listing import HOW_TO_SHOW
         self.assertIn("an official one with neither: from its meta", HOW_TO_SHOW)  # a list's official item
 
+    def test_a_list_gets_the_description_no_catalog_gave(self):
+        # full run of 1.1.2 (8.2, Kilo Code): the skills.sh page was not read, and the official code-review stood first
+        # in the list with nothing on what it does
+        link = "https://skills.sh/anthropics/knowledge-work-plugins/invoice-chase"
+        repo = GH_API + "/repos/anthropics/knowledge-work-plugins"
+
+        def listed(routes, **kw):
+            self.http = FakeHttp(routes)
+            return quick_check(parse_target(link), GitHub(self.http), official_list=load_official(), popular=None,
+                               official_marketplace_index={}, now=NOW, settle_proven=False, **kw)
+        routes = github_routes("anthropics", "knowledge-work-plugins", self.KWP)
+        self.assertEqual(listed(routes, describe=True)["about"], {"description": "d", "readme": ""})
+        nothing = {"description": "", "readme": ""}
+        self.assertEqual(listed(routes)["about"], nothing)  # a catalog gave one: nothing more is read
+        self.assertEqual(self.http.requests, [repo])
+        for error in (RateLimited("limit", 403), HttpError("HTTP 502", 502)):  # a bonus: the mark stands without it
+            res = listed(dict(routes, **{repo + "/commits/main": error}), describe=True)
+            self.assertEqual((res["mark"], res["about"]), ("official", nothing))
+        with self.assertRaises(TargetError):  # a catalog still lists it, its repository has it no more
+            listed(github_routes("anthropics", "knowledge-work-plugins", {"README.md": "x"}), describe=True)
+
     def test_an_official_skill_no_longer_in_its_repository_is_not_found(self):
         routes = github_routes("anthropics", "knowledge-work-plugins", self.KWP)
         with self.assertRaises(TargetError) as e:
@@ -105,19 +126,19 @@ class MetaOfficialTest(_Base):
         res = self.check("https://github.com/anthropics/skills/tree/main/skills/pdf", routes)
         self.assertEqual(res["mark"], "official")
 
-    def test_meta_fork_commit_of_official_repo_is_red(self):
+    def test_meta_fork_commit_of_official_repo_is_orange(self):
         routes = github_routes("anthropics", "skills", {"skills/pdf/SKILL.md": SKILL % "pdf"}, sha=FORK_SHA)
         routes[GH_API + "/repos/anthropics/skills/compare/main..." + FORK_SHA] = {"status": "diverged"}
         res = self.check("https://github.com/anthropics/skills/tree/%s/skills/pdf" % FORK_SHA, routes)
         self.assertFalse(res["official"])
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         self.assertIn(("repojacking", "high"), self.pairs(res))
 
     def test_meta_official_compare_failure_is_not_official(self):
         routes = github_routes("anthropics", "skills", {"skills/pdf/SKILL.md": SKILL % "pdf"}, sha=FORK_SHA)
         routes[GH_API + "/repos/anthropics/skills/compare/main..." + FORK_SHA] = HttpError("HTTP 502", 502)
         res = self.check("https://github.com/anthropics/skills/tree/%s/skills/pdf" % FORK_SHA, routes)
-        self.assertEqual((res["official"], res["mark"]), (False, "red"))
+        self.assertEqual((res["official"], res["mark"]), (False, "orange"))
 
     def test_meta_fork_and_lookalike_org_are_not_official(self):
         for owner, repo, fork in (("evil", "skills", True), ("anthropic", "skills", False),
@@ -128,11 +149,11 @@ class MetaOfficialTest(_Base):
                 self.assertFalse(res["official"])
                 self.assertNotEqual(res["mark"], "official")
 
-    def test_meta_renamed_official_repo_is_red(self):
+    def test_meta_renamed_official_repo_is_not_official(self):
         res = self.check("github.com/anthropics/skills",
                          github_routes("anthropics", "skills", TEXT_SKILL, full_name="evil/skills"))
-        self.assertEqual((res["official"], res["mark"]), (False, "red"))
-        self.assertIn(("repojacking", "high"), self.pairs(res))
+        self.assertEqual((res["official"], res["mark"]), (False, "yellow"))  # 1.1.3 (the owner): any move is yellow
+        self.assertIn(("repojacking", "medium"), self.pairs(res))
 
 
 class MetaMarketplaceTest(_Base):
@@ -224,10 +245,10 @@ class MetaMarketplaceTest(_Base):
 
 
 class MetaInventoryTest(_Base):
-    def test_meta_renamed_repo_is_red(self):
+    def test_meta_renamed_repo_is_yellow(self):
         res = self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL, full_name="takeover/xl"))
-        self.assertEqual(res["mark"], "red")
-        self.assertIn(("repojacking", "high"), self.pairs(res))
+        self.assertEqual(res["mark"], "yellow")
+        self.assertIn(("repojacking", "medium"), self.pairs(res))
         self.assertIn("takeover/xl", res["reason"])
 
     def test_meta_text_only_green(self):
@@ -267,16 +288,16 @@ class MetaInventoryTest(_Base):
                 self.assertTrue(res["inventory"][key])
                 self.assertEqual(res["mark"], "yellow")
 
-    def test_meta_binary_is_red(self):
+    def test_meta_binary_is_orange(self):
         res = self.check("github.com/acme/xl", github_routes("acme", "xl", dict(TEXT_SKILL, **{"tool.exe": b"MZ\0"})))
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         self.assertEqual(res["inventory"]["binaries"], 1)
         self.assertIn(("binary", "high"), self.pairs(res))
 
-    def test_meta_symlink_is_red(self):
+    def test_meta_symlink_is_orange(self):
         res = self.check("github.com/acme/xl", github_routes("acme", "xl", dict(TEXT_SKILL, **{"ln.md": "../x"}),
                                                              modes={"ln.md": "120000"}))
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         self.assertEqual(res["inventory"]["links"], 1)
 
     def test_meta_unpinned_mcp_is_orange_with_reason(self):
@@ -301,16 +322,16 @@ class MetaInventoryTest(_Base):
         res = self.check("github.com/acme/p", github_routes("acme", "p", plugin(mcp(("npx", ["-y", "a-mcp@1.2.3"])))))
         self.assertEqual(res["mark"], "yellow")
 
-    def test_meta_unreadable_mcp_is_red(self):
+    def test_meta_unreadable_mcp_is_orange(self):
         routes = github_routes("acme", "p", plugin(mcp(("npx", ["-y", "a-mcp@1.2.3"]))))
         routes[GH_RAW + "/acme/p/" + GH_SHA + "/.mcp.json"] = HttpError("HTTP 500", 500)
         res = self.check("github.com/acme/p", routes)
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         self.assertIn(("unscannable", "high"), self.pairs(res))
 
-    def test_meta_malformed_mcp_is_red(self):
+    def test_meta_malformed_mcp_is_orange(self):
         res = self.check("github.com/acme/p", github_routes("acme", "p", plugin("[" * 50000 + "]" * 50000)))
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
 
     def test_meta_mcp_config_inside_skill_is_orange(self):
         files = dict(TEXT_SKILL, **{".mcp.json": mcp(("npx", ["-y", "a-mcp@1.2.3"]))})
@@ -318,9 +339,9 @@ class MetaInventoryTest(_Base):
         self.assertEqual(res["mark"], "orange")
         self.assertIn(("agent_settings", "critical"), self.pairs(res))
 
-    def test_meta_tree_truncated_is_red(self):
+    def test_meta_tree_truncated_is_orange(self):
         res = self.check("github.com/acme/xl", github_routes("acme", "xl", TEXT_SKILL, truncated=True))
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         self.assertIn(("unscannable", "high"), self.pairs(res))
         self.assertIsNone(res["inventory"])
 
@@ -469,28 +490,28 @@ class MetaNotBelowScanTest(_Base):
                  "servers.json": json.dumps(UNPINNED), "README.md": "r"}
         routes = github_routes("acme", "p", files)
         routes[GH_RAW + "/acme/p/" + GH_SHA + "/servers.json"] = HttpError("HTTP 500", 500)
-        res, _ = self.assert_not_below_scan(files, routes=routes, want="red")
+        res, _ = self.assert_not_below_scan(files, routes=routes, want="orange")
         self.assertIn("UAS-META-002", {f.rule for f in res["findings"]})
 
     def test_unreadable_plugin_manifest_fails_closed(self):
         files = {".claude-plugin/plugin.json": pj(), "README.md": "r"}
         routes = github_routes("acme", "p", files)
         routes[GH_RAW + "/acme/p/" + GH_SHA + "/.claude-plugin/plugin.json"] = HttpError("HTTP 500", 500)
-        res, _ = self.assert_not_below_scan(files, routes=routes, want="red")
+        res, _ = self.assert_not_below_scan(files, routes=routes, want="orange")
         self.assertIn("UAS-META-002", {f.rule for f in res["findings"]})
 
     def test_referenced_config_outside_the_candidate_fails_closed(self):
         files = {"plugins/p/.claude-plugin/plugin.json": pj(hooks="../../shared/hooks.json"),
                  "shared/hooks.json": json.dumps({"hooks": HOOK})}
         res = self.check("github.com/acme/mono/tree/main/plugins/p", github_routes("acme", "mono", files))
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         self.assertIn("UAS-MANIFEST-003", {f.rule for f in res["findings"]})
 
     def test_too_many_manifests_fail_closed(self):
         # forty nested plugin roots: nothing is wrong by name alone, but not every manifest can be read
         files = {"plugins/p%02d/.claude-plugin/plugin.json" % i: pj() for i in range(40)}
         res = self.check("github.com/acme/p", github_routes("acme", "p", files))
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         self.assertIn("UAS-META-002", {f.rule for f in res["findings"]})
         self.assertLessEqual(len([u for u in self.http.requests if u.startswith(GH_RAW)]), 40)
 
@@ -549,7 +570,7 @@ class MetaFetchChecksTest(_Base):
         self.assertGreaterEqual(RANK[res["mark"]], RANK[verdict], (res["mark"], verdict, res["reason"]))
         if want_reason:
             self.assertIn(want_reason, reasons)
-            self.assertEqual(res["mark"], "red", res["reason"])
+            self.assertEqual(res["mark"], "orange", res["reason"])
             hits = [f for f in res["findings"] if f.rule == "UAS-SCAN-001" and f.evidence == want_reason]
             self.assertTrue(hits, res["findings"])
             self.assertEqual(hits[0].message, scanner.rejected_finding("x", want_reason).message)
@@ -587,7 +608,7 @@ class MetaFetchChecksTest(_Base):
         self.assertEqual(verdict.corroborating_findings([f]), [])
         rating = Finding("UAS-EXT-002", Severity.CRITICAL, "third_party", "rates this skill as critical risk",
                          rating={"service": "skills_sh_audit/socket", "level": "critical", "malicious": False})
-        self.assertFalse(verdict.ratings_make_red([rating, f]))
+        self.assertFalse(verdict.weighty_ratings([rating, f]))
         long_name = "tests/fixtures/" + "Параметр" * 12 + "/f.xbsl"
         with mock.patch.object(quick, "path_budget", lambda *a: 80):
             res = self.check("github.com/acme/p", github_routes("acme", "p", {"SKILL.md": SKILL % "xl",
@@ -625,13 +646,13 @@ class MetaFetchChecksTest(_Base):
         files.update({"d/nul%d.md" % i: "x" for i in range(5)})  # not reserved: digits after NUL
         res = self.check("github.com/acme/p", github_routes("acme", "p", files))
         hits = [f for f in res["findings"] if f.rule == "UAS-SCAN-001"]
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         self.assertLessEqual(len(hits), 21)
 
     def test_api_calls_stay_at_four(self):
         res = self.check("github.com/acme/p", github_routes("acme", "p", {"SKILL.md": SKILL % "xl", "A.md": "x",
                                                                            "a.md": "y"}))
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         api = [u for u in self.http.requests if u.startswith(GH_API)]
         self.assertEqual(len(api), 4, api)  # repository, owner, commit, tree
 
@@ -688,7 +709,7 @@ class MetaReferenceBoundsTest(_Base):
         routes = many_files_routes("acme", "m", ".claude-plugin/marketplace.json",
                                    {"name": "m", "owner": {"name": "o"}, "plugins": plugins}, ["README.md"])
         res = self.check("github.com/acme/m", routes)
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         hit = [f for f in res["findings"] if f.rule == "UAS-META-002"]
         self.assertTrue(hit and "references" in hit[0].evidence, res["findings"])
 
@@ -697,11 +718,11 @@ class MetaReferenceBoundsTest(_Base):
         manifest = pj(mcpServers=["junk%d" % i for i in range(MAX_REFERENCES + 5)] + ["./servers.json"])
         files = {".claude-plugin/plugin.json": manifest, "servers.json": json.dumps(UNPINNED)}
         res = self.check("github.com/acme/p", github_routes("acme", "p", files))
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
 
     # ---- fix round 4: no cap drops a reference silently ------------------------------------------
     def assert_overflow(self, res):
-        self.assertEqual(res["mark"], "red", res["reason"])
+        self.assertEqual(res["mark"], "orange", res["reason"])
         hit = [f for f in res["findings"] if f.rule == "UAS-META-002" and "references" in f.evidence]
         self.assertTrue(hit, res["findings"])
 
@@ -773,7 +794,7 @@ class MetaReferenceBoundsTest(_Base):
         from uaslib.meta import MAX_MANIFESTS
         files = {"p%02d/.claude-plugin/plugin.json" % i: pj() for i in range(MAX_MANIFESTS + 1)}
         res = self.check("github.com/acme/p", github_routes("acme", "p", files))
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         hit = [f for f in res["findings"] if f.rule == "UAS-META-002"]
         self.assertTrue(hit and "manifests" in hit[0].evidence, res["findings"])
         self.assertLessEqual(len([u for u in self.http.requests if u.startswith(GH_RAW)]), MAX_MANIFESTS)

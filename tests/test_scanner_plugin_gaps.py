@@ -51,7 +51,7 @@ class TestSettingsAgent(Base):
 
     def test_a_settings_file_that_cannot_be_read_is_reported(self):
         r = self.plugin(files={"settings.json": '{"agent": '})
-        self.assertEqual(r.verdict.value, "red", r.findings)
+        self.assertEqual(r.verdict.value, "orange", r.findings)
 
     def test_a_settings_file_of_a_skill_is_not_a_plugin_setting(self):
         self.n += 1
@@ -68,7 +68,7 @@ class TestPathsOutside(Base):
             with self.subTest(field=field, value=value):
                 r = self.plugin({field: value})
                 self.assertEqual(self.rules(r).get("UAS-MANIFEST-003"), "high", r.findings)
-                self.assertEqual(r.verdict.value, "red")
+                self.assertEqual(r.verdict.value, "orange")
 
     def test_paths_inside_the_plugin_stay_quiet(self):
         for field, value in (("skills", "./skills"), ("skills", ["./skills", "extra/"]), ("skills", "skills/fmt"),
@@ -80,7 +80,7 @@ class TestPathsOutside(Base):
 
     def test_a_skills_field_of_another_shape_is_reported(self):
         r = self.plugin({"skills": {"path": "../.."}})
-        self.assertEqual(r.verdict.value, "red", r.findings)
+        self.assertEqual(r.verdict.value, "orange", r.findings)
 
 
 class TestDependencies(Base):
@@ -90,7 +90,7 @@ class TestDependencies(Base):
             with self.subTest(value=value):
                 r = self.plugin({"dependencies": value})
                 self.assertEqual(self.rules(r).get("UAS-MANIFEST-007"), "high", r.findings)
-                self.assertEqual(r.verdict.value, "red")
+                self.assertEqual(r.verdict.value, "orange")
                 f = next(f for f in r.findings if f.rule == "UAS-MANIFEST-007")
                 self.assertIn("install them separately through UltimateAISkill", f.message)
                 self.assertIn("helper", f.evidence)

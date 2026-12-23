@@ -22,7 +22,7 @@ from pathlib import Path
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
 from ..verdict import apply_author, compute_verdict, is_aggregator
 from . import archives, evasion, inert, instruct, manifests, network
-from .files import BINARY_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
+from .files import BINARY_EXT, PROGRAM_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
 
 __all__ = ["scan", "scan_text", "classify", "RULES", "name_findings", "rejected_finding", "instruction_findings"]
@@ -33,7 +33,8 @@ MAX_READ = 10_000_000
 DECODE_DEPTH = 3
 
 REJECT_MESSAGES = {
-    "link": "A link was rejected and could not be inspected",
+    "link": "A symbolic link inside it leads to another file or folder: it was not followed, so what it leads to was "
+            "not checked or installed",
     "windows_name": "A file with a reserved or unsafe Windows name was rejected and could not be inspected",
     "special": "A special file was rejected and could not be inspected",
     "traversal": "A path escaping the package folder was rejected and could not be inspected",
@@ -445,7 +446,7 @@ def _origin(entries, given):
 
 def _binary_finding(rel):
     ext = ("." + rel.rsplit(".", 1)[-1].lower()) if "." in rel.rsplit("/", 1)[-1] else ""
-    by_ext = ext in BINARY_EXT
+    by_ext = ext in BINARY_EXT or ext in PROGRAM_EXT or not ext  # 1.1.3: a program of Linux or macOS has no extension: it hides nothing
     return Finding(
         "UAS-BIN-001" if by_ext else "UAS-BIN-002", Severity.HIGH, "binary",
         "Contains compiled Python bytecode that cannot be reviewed and may differ from the source"
@@ -723,6 +724,8 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
     findings = inert.lower(findings, entries, MAX_READ)
     # 1.1.1: a check in such a test that names an agent's settings file asks nothing of the agent (inert.py)
     findings = inert.drop_checks(findings, entries, MAX_READ)
+    # 1.1.3: the attacks that a scanner keeps as samples for its own tests order nothing (inert.py)
+    findings = inert.samples(findings, inert.readers(entries, MAX_READ))
     # R40; always, also with no author.  A collection of other people's skills never has an established author.
     aggregator = bool(origin) and is_aggregator(origin[0], origin[1])
     findings = apply_author(findings, text_only=text_only, author=author, aggregator=aggregator)
@@ -742,7 +745,7 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
 
 
 def scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=None):
-    """Scan a candidate folder. Fails closed: any error becomes a high finding and a red verdict.
+    """Scan a candidate folder. Fails closed: any error becomes a high finding, orange by itself (1.1.3).
 
     ``origin``: (owner, repository, folder names of the skill) from the caller's own verified context
     (the quarantine record), or None for a folder of unknown origin.  It only decides whether a package
@@ -756,9 +759,10 @@ def scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=None
         finding = Finding("UAS-SCAN-006", Severity.HIGH, "unscannable",
                           "The scan failed part-way, so the candidate was not fully inspected",
                           evidence=type(exc).__name__)
+        findings = [finding, *(extra_findings or ())]
         return ScanReport(
-            verdict=Verdict.RED,
-            findings=[finding, *(extra_findings or ())],
+            verdict=compute_verdict(findings, official=False, text_only=False),
+            findings=findings,
             capabilities=Capabilities(autorun=[{"type": "unknown", "name": "(not inspected)",
                                                 "command": ""}]),
             text_only=False,

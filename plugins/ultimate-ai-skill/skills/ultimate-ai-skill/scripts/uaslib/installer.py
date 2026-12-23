@@ -30,7 +30,8 @@ from pathlib import Path
 
 from . import apps, quarantine
 from .install_checks import (accepted, check_ours, check_parents, check_source, checked_quarantine, harness_package,
-                             hash_or_none, named_exactly, one_skill_plugin, quarantine_meta, real_dest, skill_name,
+                             hash_or_none, named_exactly, need_answer, one_skill_plugin, quarantine_meta, real_dest,
+                             skill_name,
                              skills_inside, to_record, told, unsafe)
 from .ledger import (InstallError, Ledger, LedgerEntry, holding_lock, holding_lock_to_remove, skill_root,  # noqa: F401
                      skills_dir, stored, valid_name)
@@ -157,6 +158,24 @@ def _seen_via(t: InstallTarget, targets: list, name: str, old: "LedgerEntry | No
     return None
 
 
+def _everywhere(t: InstallTarget, name: str, old: "LedgerEntry | None", thash: str) -> "dict | None":
+    """Full run of 1.1.2 (Codex, 8.9): a project copy of a skill the app has for all projects already (its own, or in a
+    folder it reads), of this very version and unchanged, would show twice. None when there is none, or when the
+    project has a recorded copy of its own (then the usual rules of a reinstall hold)."""
+    if t.scope != "project" or old is None or old.tree_hash != thash:
+        return None
+    dest = os.path.normcase(str(skill_dest(t, name)))
+    if os.path.lexists(dest) and any(os.path.normcase(r["path"]) == dest for r in old.targets):
+        return None
+    for rec in old.targets:
+        if rec["scope"] == "user" and (rec["app"] == t.app or t.app in apps.also_read_by(rec["app"], "user")) \
+                and hash_or_none(Path(rec.get("real_path") or rec["path"])) == thash:
+            via = {} if rec["app"] == t.app else {"seen_via": rec["app"]}
+            return {"app": t.app, "scope": t.scope, "path": rec["path"], "already_installed": True,
+                    "for_all_projects": True, **via}
+    return None
+
+
 def _twice(t: InstallTarget, steps: list, name: str) -> dict:
     """Full run of 1.1.0 (8.9, Kilo): an app that has a copy of its own and reads the folder of another target that
     gets one shows the skill twice; the answer says so."""
@@ -168,12 +187,22 @@ def _twice(t: InstallTarget, steps: list, name: str) -> dict:
                     "skill twice, the same version" % (apps.short(t.app), " and ".join(apps.short(a) for a in also))}
 
 
+def _in_project_too(t: InstallTarget, name: str, old: "LedgerEntry | None", thash: str) -> dict:
+    """What the answer says of a project copy the user wanted next to the one for all projects."""
+    if t.scope != "project" or old is None or old.tree_hash != thash or not any(
+            r["scope"] == "user" and (r["app"] == t.app or t.app in apps.also_read_by(r["app"], "user"))
+            and os.path.lexists(r["path"]) for r in old.targets):
+        return {}
+    return {"note": "%s has this skill for all projects too: in this project it may show it twice" % apps.short(t.app)}
+
+
 def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", thash: str,
-          skipped: "list | None" = None) -> list:
+          skipped: "list | None" = None, second_copy: bool = False) -> list:
     """Every check that can be made before anything is written. ``skipped`` collects the targets that need no
     copy: one that sees the skill in another's folder (``seen_via``), and one that has this very version, as it
     was installed (``already_installed``), while another target gets it; with nothing to install at all the
-    install is refused as before."""
+    install is refused as before. ``second_copy``: the user wants a copy in the project of what the app has for all
+    projects (``_everywhere``)."""
     if not targets:
         raise InstallError("bad_target", "No target app given")
     if old is not None and old.kind != "skill":
@@ -181,7 +210,7 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
     recorded = {os.path.normcase(t["path"]): t for t in (old.targets if old else [])}
     steps, seen, folders, passed, already, kept = [], set(), {}, [], None, []
     for t in targets:
-        via = _seen_via(t, targets, name, old, thash)
+        via = _seen_via(t, targets, name, old, thash) or (None if second_copy else _everywhere(t, name, old, thash))
         if via is not None:
             passed.append(via)
             continue
@@ -247,6 +276,12 @@ def _plan(name: str, targets: list, replace: bool, old: "LedgerEntry | None", th
     if not steps:
         if already is not None:
             raise already
+        everywhere = [p for p in passed if p.get("for_all_projects")]
+        if everywhere:
+            raise InstallError("installed_for_all_projects", "; ".join(
+                "%s has this version already, for all projects: %s" % (apps.short(p["app"]), p["path"])
+                for p in everywhere) + ". A copy in the project would show it twice, so nothing was installed. Tell the "
+                "user; only when they want a copy inside the project itself, add --second-copy", name=name)
         if passed:
             raise InstallError("shared_folder", "; ".join(
                 "%s reads %s, where this version is installed already: it sees the skill" % (
@@ -344,15 +379,18 @@ def _left_behind(step: _Step, trash) -> list:
 
 @holding_lock  # issue #21: parallel runs never interleave between reading and writing the ledger
 def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str | None",
-                  ledger: Ledger, kind: str = "skill", no_check: "str | None" = None) -> dict:
-    """``kind``: what the quarantine holds; "plugin" only for one that is a skill (``one_skill_plugin``)."""
+                  ledger: Ledger, kind: str = "skill", no_check: "str | None" = None, asked: bool = True,
+                  second_copy: bool = False) -> dict:
+    """``kind``: what the quarantine holds; "plugin" only for one that is a skill (``one_skill_plugin``). ``asked``:
+    the user's own words came with the command (``need_answer``). ``second_copy``: see ``_plan``."""
     meta, fdir, thash = checked_quarantine(qid, kind, no_check)
     verdict, reason = accepted(meta, override_red)
     name = skill_name(fdir)
     old = ledger.get(name)  # reads and checks the whole ledger before anything is written
     previous = check_source(name, old, meta, replace) if old is not None and old.kind == "skill" else None
     skipped: list = []
-    steps = _plan(name, targets, replace, old, thash, skipped)
+    steps = _plan(name, targets, replace, old, thash, skipped, second_copy)
+    need_answer(asked)
     now = _now()
     try:
         for step in steps:
@@ -387,7 +425,8 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
               "installed": [{"app": s.target.app, "scope": s.target.scope, "path": str(s.dest),
                              "real_path": str(s.real), "hint": apps.get(s.target.app).hint,
                              "also_seen_by": apps.also_read_by(s.target.app, s.target.scope),
-                             "replaced": s.replaced, "modified": s.modified, **_twice(s.target, steps, name)}
+                             "replaced": s.replaced, "modified": s.modified, **_twice(s.target, steps, name),
+                             **_in_project_too(s.target, name, old, thash)}
                             for s in steps]}
     if previous is not None:  # it took the place of a copy from another source
         result.update(previous_source=previous, new_source=meta.source)
@@ -455,27 +494,29 @@ def uninstall_skill(name: str, *, ledger: Ledger) -> dict:
 
 # ---- the CLI's dispatchers -----------------------------------------------------------------------
 def install(qid: str, targets: list, *, replace: bool, override_red: "str | None", runner, ledger: Ledger,
-            no_check: "str | None" = None) -> dict:
+            no_check: "str | None" = None, asked: bool = True, second_copy: bool = False) -> dict:
     """``install``: a skill is copied into the apps' skills folders; a plugin goes through the local
     marketplace, or natively from its official marketplace when meta.official says the source is
-    official (plugin_installer decides per app); a marketplace is a list to pick a plugin from."""
+    official (plugin_installer decides per app); a marketplace is a list to pick a plugin from. ``asked`` False
+    (the command came without the user's own words): every check is made and nothing is installed. ``second_copy``: a
+    skill's copy in the project next to the one for all projects (``_plan``)."""
     result = _install(qid, targets, runner=runner, replace=replace, override_red=override_red, no_check=no_check,
-                      ledger=ledger)
+                      ledger=ledger, asked=asked, second_copy=second_copy)
     notes = apps.experimental(t.app for t in targets)
     if notes:
         result["warnings"] = result.get("warnings", []) + notes
     return result
 
 
-def _install(qid, targets, *, runner, **how) -> dict:
+def _install(qid, targets, *, runner, second_copy, **how) -> dict:
     meta = quarantine_meta(qid)
     kind, fdir = meta.kind, quarantine.files_dir(qid)
     harness = harness_package(fdir) if kind == "unknown" or kind == "plugin" and any(
         t.app == "dsh" for t in targets) else None
     if kind == "skill":
-        return install_skill(qid, targets, **how)
+        return install_skill(qid, targets, second_copy=second_copy, **how)
     if kind == "plugin" and one_skill_plugin(fdir):  # a skill with a plugin manifest
-        result = install_skill(qid, targets, kind="plugin", **how)
+        result = install_skill(qid, targets, kind="plugin", second_copy=second_copy, **how)
         result["installed_as_skill"] = True
         return result
     if harness is not None:

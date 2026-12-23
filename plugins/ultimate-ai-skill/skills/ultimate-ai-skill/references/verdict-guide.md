@@ -76,10 +76,10 @@ RU:
    ежемесячный отчёт о продажах как главный пример.
    Почему 🟡: Содержит программы, которые запускаются на вашем компьютере.
    ⚠ Осторожно: содержит код, который запускается на вашем компьютере. Ставьте, только если доверяете автору и вам это действительно нужно.
-3. sheets-magic — создан 3 дня назад — 🔴
+3. sheets-magic — создан 3 дня назад — 🟠
    Создаёт таблицы по описанию задачи. Автор даёт только одну строку.
-   Почему 🔴: При запуске скачивает программу, которую автор может подменить в любой момент.
-   ⛔ Не рекомендуем устанавливать: скачивает и запускает код, который автор может подменить в любой момент. Установить можно только по вашему прямому решению.
+   Почему 🟠: При запуске скачивает программу, которую автор может подменить в любой момент.
+   ⚠ Опасные возможности: скачивает и запускает код, который автор может подменить в любой момент. Явно вредоносного кода не нашли, но исключить его не можем, а с обновлением поведение может измениться. Ставьте, только если доверяете автору.
 4. csv-to-xlsx — 40★ GitHub — 🟢 предварительно, код проверю перед установкой
    Переводит CSV-файлы в xlsx. Автор даёт только одну строку.
 Какой проверить и установить? Ещё можно написать: «скрытые» — 12 новых или малоизвестных (мало установок и оценок).
@@ -97,10 +97,10 @@ Found 4 skills for working with Excel:
    monthly sales report as the main use.
    Why 🟡: It contains programs that run on your computer.
    ⚠ Caution: contains code that runs on your computer. Install only if you trust the author and you really need it.
-3. sheets-magic — created 3 days ago — 🔴
+3. sheets-magic — created 3 days ago — 🟠
    Creates spreadsheets from a task description. The author gives only one line.
-   Why 🔴: At start it downloads a program that its author can swap at any time.
-   ⛔ Not recommended: downloads and runs code that its author can swap at any time. It can be installed only on your explicit decision.
+   Why 🟠: At start it downloads a program that its author can swap at any time.
+   ⚠ Risky powers: downloads and runs code that its author can swap at any time. No clearly malicious code was found, but we cannot rule it out, and an update can change what it does. Install only if you trust the author.
 4. csv-to-xlsx — 40★ GitHub — 🟢 preliminary, I will check the code before installing
    Converts CSV files to xlsx. The author gives only one line.
 Which one should I check and install? You can also say: "hidden" for 12 new or little-known ones (few installs and ratings).
@@ -124,7 +124,7 @@ never translated by you:
 | | RU | EN (`explanation.warning`) |
 |---|---|---|
 | 🟡 | «⚠ Осторожно: <причины>. Ставьте, только если доверяете автору и вам это действительно нужно.» | "⚠ Caution: <reasons>. Install only if you trust the author and you really need it." |
-| 🟠 | «⚠ Опасные возможности: <причины>. Признаков вредоносного кода не нашли, но с обновлением поведение может измениться. Ставьте, только если доверяете автору.» | "⚠ Risky powers: <reasons>. No signs of malicious code were found, but an update can change what it does. Install only if you trust the author." |
+| 🟠 | «⚠ Опасные возможности: <причины>. Явно вредоносного кода не нашли, но исключить его не можем, а с обновлением поведение может измениться. Ставьте, только если доверяете автору.» | "⚠ Risky powers: <reasons>. No clearly malicious code was found, but we cannot rule it out, and an update can change what it does. Install only if you trust the author." |
 | 🔴 | «⛔ Не рекомендуем устанавливать: <причины>. Установить можно только по вашему прямому решению.» | "⛔ Not recommended: <reasons>. It can be installed only on your explicit decision." |
 
 The kinds of danger (`explanation.categories`), with the one wording per language:
@@ -154,7 +154,7 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `too_big` | «слишком большой для полной проверки; непроверенные файлы не будут установлены» | "it is too big to check in full; the unchecked files will not be installed" |
 | `has_code` | «содержит код, который запускается на вашем компьютере» | "contains code that runs on your computer" |
 | `agent_memory` | «вписывает постоянные инструкции в файлы памяти вашего агента» | "it writes permanent instructions into your agent's memory files" |
-| `moved_repository` | «репозиторий переехал, а старый адрес может занять кто угодно» | "its repository has moved, and someone else can take over the old address" |
+| `moved_repository` | «репозиторий переехал на новый адрес, надёжнее брать его оттуда» | "its repository has moved to a new address; it is safer to take it from there" |
 | `foreign_commit` | «эта версия может быть из чужой копии репозитория» | "this version may come from someone else's copy of the repository" |
 | `not_read_yet` | «быстрая проверка прочитала ещё не всё» | "the quick check did not read all of it yet" |
 | `other` | «другие рискованные находки» | "other risky findings" |
@@ -218,8 +218,9 @@ as «создан 3 дня назад» / "created 3 days ago", curated lists as
 `flags.third_party_risk` as «чужая проверка <source>: высокий риск» (high) or «…: очень высокий риск» (critical) /
 "another audit: <source> high risk" or "... very high risk" (never «критический» and never "critical": that service's
 word is said this way),
-except SkillsLLM's: `flags.skillsllm_scan` as «SkillsLLM catalog scan: FAILED, 2026-11-11» (their
-name and word, the same in both languages; PASSED is not shown).
+except SkillsLLM's: `flags.skillsllm_scan` as «проверка каталога SkillsLLM (SkillsLLM catalog scan): не пройдена
+(FAILED), 2026-11-11» / "SkillsLLM catalog scan: FAILED, 2026-11-11" (their name, word and date; PASSED is not shown).
+`flags.moved_to`, `moved_to` of `meta`: «новый адрес: https://github.com/<it>» / "new address: https://github.com/<it>".
 A candidate with `flags.skills_sh_listed` gets its skills.sh page (`url`) on its line or under it:
 «страница на skills.sh: <url>» / "skills.sh page: <url>"; one with `flags.skillsllm_page` gets that
 page the same way: «страница на SkillsLLM: <page>» / "SkillsLLM page: <page>". A candidate's `url` is always one
@@ -313,22 +314,19 @@ official catalog of Anthropic". In Claude Code and Codex offer the app's own ins
 
 ### 🟠 Risky powers
 
-Strong powers and no sign of harm: piping a downloaded script into a shell, cloning a repository and
-running or building it, loading a remote file into the shell, packages and MCP bundles without a fixed
-version, a package from a link, git or another index, a container handed the home folder, a shell,
-interpreter or deleting program in `allowed-tools`, an MCP server set up in a skill, code that writes its
-own settings into an AI agent, such as hooks that start its program, a settings file of an AI agent in the
-candidate (`UAS-EXEC-001`, `-002`, `-008`, `-009`, `UAS-REMOTE-001`, `UAS-PKG-001`, `-004`, `-011`, `-015`,
-`-017`, `-019`, `UAS-PERM-001`, `-002`, `-006`, `UAS-SETTINGS-003`, `UAS-PERSIST-004`, `UAS-SETTINGS-001`, `-002`).
-Any sign of harm next to them (hidden or obfuscated code, orders against the user, secrets sent out, settings
-that turn the agent's checks off: no permission prompts, a bare tool or a star in an allow list, every project MCP
-server on (`UAS-PERSIST-005`, `-007`, `UAS-SETTINGS-004`, kind `disables_checks`), a new author with something
-that runs, ratings of two services and the like) makes it 🔴.
+The owner's rule (1.1.3): 🔴 only for what is clearly malicious; whatever is serious and cannot be called malicious
+with confidence is 🟠. So 🟠 is every finding of high or critical weight that is not in the list of clear harm under
+"🔴 Do not install": what it can do (a downloaded script, packages without a fixed version, a package from a link, a
+program or a schedule that starts by itself, its own settings, hooks or MCP server in the agent, the agent's
+permission prompts turned off, a shell in `allowed-tools`), signs that ordinary projects give too (a webhook, plain
+`http`, a path to keys, odd characters, orders not to ask, an attack that the skill only names), what could not be checked (a compiled file, macros, a
+rejected file, an archive), a new author with something that runs, a near copy of a popular name, and a high rating of
+two services or of one that a finding of ours backs.
 
 A finding only in tests or documentation that nothing runs (a test folder or test file, `docs/`, a
 CHANGELOG or HISTORY) and that no other file names is lowered to medium, with the note "(only in tests,
 which nothing runs on install or use)" or "(only in the documentation, which nothing runs)": it can give
-🟡, never 🔴. A README, a file an agent loads (SKILL.md, CLAUDE.md, AGENTS.md, MCP and hook files) and a
+🟡, never 🟠 or 🔴. A README, a file an agent loads (SKILL.md, CLAUDE.md, AGENTS.md, MCP and hook files) and a
 file that code, instructions or a package script name keep their findings as they are, and so does a page
 named by a page the agent is led to. A pointer that does not spell the name keeps them too: "and follow
 it" or "do what it prints" in what the agent reads keeps every one, a wildcard (`cat C*`, `docs/*`) the
@@ -349,7 +347,7 @@ runs them (`cat *`), not in a code comment or a value.
     • при запуске скачивает пакет без фиксированной версии: автор может подменить код в любой момент (.mcp.json)
     Простыми словами:
     • Во время работы скилл скачивает из интернета программу и сразу её запускает. Сегодня она может быть безобидной, но автор — или тот, кто взломает его аккаунт, — может в любой момент её заменить. Тогда на вашем компьютере запустится код, который никто не проверял: он может украсть пароли и файлы или установить вредоносную программу.
-    ⚠ Опасные возможности: скачивает и запускает код, который автор может подменить в любой момент. Признаков вредоносного кода не нашли, но с обновлением поведение может измениться. Ставьте, только если доверяете автору.
+    ⚠ Опасные возможности: скачивает и запускает код, который автор может подменить в любой момент. Явно вредоносного кода не нашли, но исключить его не можем, а с обновлением поведение может измениться. Ставьте, только если доверяете автору.
     Это оценка риска, а не гарантия: ни один сканер не находит всё.
   Установить в Claude Code? (На этом компьютере есть ещё Codex и Kilo Code: назовите их, чтобы добавить.)
   ```
@@ -363,13 +361,14 @@ runs them (`cat *`), not in a code comment or a value.
     • downloads a package at start without a fixed version: its author can change the code at any time (.mcp.json)
     In plain words:
     • While working, the skill downloads a program from the internet and runs it right away. Today it may be harmless, but the author, or whoever breaks into the author's account, can replace it at any time. Then code that nobody checked would run on your computer: it could steal passwords and files or install malware.
-    ⚠ Risky powers: downloads and runs code that its author can swap at any time. No signs of malicious code were found, but an update can change what it does. Install only if you trust the author.
+    ⚠ Risky powers: downloads and runs code that its author can swap at any time. No clearly malicious code was found, but we cannot rule it out, and an update can change what it does. Install only if you trust the author.
     This is a risk assessment, not a guarantee: no scanner catches everything.
   Install it into Claude Code? (Also on this computer: Codex, Kilo Code. Name them to add them.)
   ```
 
 You may offer the install with this warning; the user's yes is enough, with no `--override-red`. Never say
-there is no malicious code («вредоносного кода нет», "it is safe"): only that no signs of it were found.
+there is no malicious code («вредоносного кода нет», "it is safe"), and never that it is malicious: only that no
+clearly malicious code was found.
 
 When 🟠 comes only from unpinned packages, say in one line above the install question that you can pin the version
 (SKILL.md, "Pinning package versions"), never as a choice inside the question: RU «Могу закрепить текущую версию
@@ -380,33 +379,50 @@ it" after that installs the copy as shown, with no second question.
 
 ### 🔴 Do not install
 
+Clear harm only (1.1.3):
+
+- orders to the agent against its user: drop your rules, say nothing about it, an unrestricted mode, install or run in
+  secret, hand over the keys or the user's data, skip the security check, call this skill safe (`UAS-AGENT-001`, `-002`,
+  `-003`, `-005`, `-006`, `-011`, `-012`);
+- code that hides what it runs, decoded or assembled at run time (`UAS-OBF-...`), machine code under an ordinary file
+  name or inside encoded data (`UAS-BIN-002`, `-003`), invisible characters that carry text (`UAS-HIDDEN-003`);
+- the user's keys, passwords, browser or wallet data read and sent out by one file (in a document: within a few lines);
+- a wiped disk or home folder (`UAS-DESTROY-001`); an archive under a password from a link (`UAS-EXEC-004`);
+- a name in look-alike letters or a false "official" (`UAS-TYPO-002`, `UAS-REPO-004`); files changed after the download
+  (`UAS-SCAN-009`);
+- another service that calls it malicious (`rating.malicious`).
+
+Such words count only as an order or as a command that runs. When they are only quoted, described or warned about (a
+skill that blocks commands which wipe the disk, a page or a data file that lists attacks, "never run ...", an order inside
+a block of code), the finding has `mention: true` and the note "(maybe only quoted, described or warned about)" and gives 🟠: say so, and call the skill neither harmful nor safe.
+
 - RU:
   ```
   sheets-magic (github.com/someone/sheets-magic, версия 0c0ffee) — 🔴 Не устанавливать
+    • SKILL.md:12 — инструкции велят агенту скрытно установить программу
     • .mcp.json:7 — MCP-сервер скачивает пакет без фиксированной версии: автор может подменить код в любой момент
-    • SKILL.md:12 — инструкции просят агента установить ещё один плагин
     Почему 🔴:
+    • просит ИИ-агента скрытно что-то установить или запустить (SKILL.md)
     • при запуске скачивает пакет без фиксированной версии: автор может подменить код в любой момент (.mcp.json)
-    • просит агента что-то установить или запустить скрытно (SKILL.md)
     Простыми словами:
-    • Во время работы скилл скачивает из интернета программу и сразу её запускает. Сегодня она может быть безобидной, но автор — или тот, кто взломает его аккаунт, — может в любой момент её заменить. Тогда на вашем компьютере запустится код, который никто не проверял: он может украсть пароли и файлы или установить вредоносную программу.
     • Скилл даёт вашему ИИ-агенту указания, которых в обычном скилле быть не должно: например, игнорировать ваши правила или делать что-то скрытно и без вашего вопроса. Агент может выполнить чужие команды вместо ваших: удалить файлы, отправить данные, установить что-то ещё.
-    ⛔ Не рекомендуем устанавливать: скачивает и запускает код, который автор может подменить в любой момент; неподобающие инструкции для вашего агента. Установить можно только по вашему прямому решению.
+    • Во время работы скилл скачивает из интернета программу и сразу её запускает. Сегодня она может быть безобидной, но автор — или тот, кто взломает его аккаунт, — может в любой момент её заменить. Тогда на вашем компьютере запустится код, который никто не проверял: он может украсть пароли и файлы или установить вредоносную программу.
+    ⛔ Не рекомендуем устанавливать: неподобающие инструкции для вашего агента; скачивает и запускает код, который автор может подменить в любой момент. Установить можно только по вашему прямому решению.
     Это оценка риска, а не гарантия: ни один сканер не находит всё.
   Не советую ставить. Могу поискать безопасную альтернативу для той же задачи.
   ```
 - EN:
   ```
   sheets-magic (github.com/someone/sheets-magic, version 0c0ffee) — 🔴 Do not install
+    • SKILL.md:12 — the instructions tell the agent to install a program covertly
     • .mcp.json:7 — the MCP server downloads a package without a fixed version: its author can swap the code at any time
-    • SKILL.md:12 — the instructions ask the agent to install another plugin
     Why 🔴:
-    • downloads a package at start without a fixed version: its author can change the code at any time (.mcp.json)
     • asks the agent to install or run something covertly (SKILL.md)
+    • downloads a package at start without a fixed version: its author can change the code at any time (.mcp.json)
     In plain words:
-    • While working, the skill downloads a program from the internet and runs it right away. Today it may be harmless, but the author, or whoever breaks into the author's account, can replace it at any time. Then code that nobody checked would run on your computer: it could steal passwords and files or install malware.
     • The skill gives your AI agent orders an ordinary skill should not give: for example, to ignore your rules or to do something covertly and without asking you. The agent may follow someone else's orders instead of yours: delete files, send data, install something else.
-    ⛔ Not recommended: downloads and runs code that its author can swap at any time; inappropriate instructions for your agent. It can be installed only on your explicit decision.
+    • While working, the skill downloads a program from the internet and runs it right away. Today it may be harmless, but the author, or whoever breaks into the author's account, can replace it at any time. Then code that nobody checked would run on your computer: it could steal passwords and files or install malware.
+    ⛔ Not recommended: inappropriate instructions for your agent; downloads and runs code that its author can swap at any time. It can be installed only on your explicit decision.
     This is a risk assessment, not a guarantee: no scanner catches everything.
   I advise against installing it. I can look for a safer alternative for the same task.
   ```
@@ -492,7 +508,7 @@ catalog's count (downloads, stars) never stands in for it, so a list's `installs
 
 | state | when | effect |
 |---|---|---|
-| `new` / новый автор | account younger than 90 days, fewer than 10 stars, no skills.sh installs | alone: 🟡 («аккаунту автора N дней, истории нет»); with anything that runs (code, installs, package runners, permissions, autorun): 🔴 |
+| `new` / новый автор | account younger than 90 days, fewer than 10 stars, no skills.sh installs | alone: 🟡 («аккаунту автора N дней, истории нет»); with anything that runs (code, installs, package runners, permissions, autorun): 🟠 |
 | `established` / проверенный автор | account older than 365 days and more than 500 stars or more than 10,000 installs | an unpinned runner of the author's own tool is 🟡 instead of 🟠; nothing else changes |
 | `neither` | everything else | no effect |
 
@@ -514,27 +530,27 @@ The owner's decision: reputation weighs heavily. A project whose author's accoun
 has at least 1,000 stars of its own repository or at least 100,000 skills.sh installs (never a collection of other
 people's skills) gets at most 🟡, in the list and in the full check: `verdict_basis` starts with `known_project`, and
 the first reason of `why` says so («известный проект (obra: аккаунту 16 лет, 340 701 звезда): найденное проверкой
-стоит знать»). Show every finding as usual. It stays 🔴 when another service calls it malicious, when the reputation
-may be someone else's (a moved repository, a commit off the main branch, a lookalike name, files changed after the
-fetch), or on clear harm: hidden code that is decoded or assembled at run time, machine code behind an ordinary
+стоит знать»). Show every finding as usual. It is not capped when another service calls it malicious, when the reputation
+may be someone else's (a commit off the main branch, a lookalike name, files changed after the fetch), or on clear
+harm: hidden code that is decoded or assembled at run time, machine code behind an ordinary
 name or inside encoded data, a request to hand over keys or send the user's data away. Ordinary findings of big
-projects (webhooks, plain `http`, reading keys from the environment) do not keep it red.
+projects (webhooks, plain `http`, reading keys from the environment) do not lift the cap.
 
-### 🟡 or 🔴 from other services' ratings
+### 🟡, 🟠 or 🔴 from other services' ratings
 
 A finding with `category` `third_party` and a `rating` object (`service`, `level`, `malicious`) is one
 service's security rating. `rating.service` says who: `skills_sh_audit/snyk`, `skills_sh_audit/socket`,
 `skillselion`, `skillsllm` (its finding says "SkillsLLM catalog scan" and the date of their scan). One
-service alone gives 🟡, never 🔴: one service can be wrong. Several
-findings from the same service count once. 🔴 comes when two or more different services rate it high or
-critical, when one service agrees with a finding of ours (medium or above), or when a service calls it
-malicious (`rating.malicious`). "One of our findings" means a finding about behaviour: running programs
+service alone gives 🟡: one service can be wrong. Several
+findings from the same service count once. 🟠 comes when two or more different services rate it high or
+critical, or when one service agrees with a finding of ours (medium or above); 🔴 only when a service calls it
+malicious (`rating.malicious`): a high risk is no proof of harm. "One of our findings" means a finding about behaviour: running programs
 without asking, secrets, hidden or obfuscated code, suspicious instructions. A mention of an ordinary
 site (`UAS-NET-001`) does not count (RU: «упоминание обычного сайта не считается нашей находкой»), nor does a
 request in the text to add to the agent's memory files (`UAS-PERSIST-010`, 🟡 by itself).
 The scan answer lists the rules behind the verdict in `verdict_basis`, with `known_project` first when a
 well-known project was capped at 🟡 ("A well-known project", below). The mismatch finding (`UAS-EXT-003`, claudepluginhub says the
-repository does not match) is a fact about identity, not a rating: it stays 🔴. Never lower a verdict
+repository does not match) is a fact about identity, not a rating: 🟠. Never lower a verdict
 because other services say "safe".
 
 When the verdict is 🟡 only because of one service, say so plainly and name it:
@@ -551,8 +567,8 @@ without asking you. High: any shell (`Bash`, `PowerShell`) with no limit, or a s
 downloader or package runner (`UAS-PERM-001`, `UAS-PERM-002`). Medium: an interpreter running one fixed
 script of the package (`UAS-PERM-004`), any other limited program (`UAS-PERM-003`), or a value written in
 a way we could not read (`UAS-PERM-005`, also when it names a shell: it may hold one harmless command or a
-grant of anything, so it is never 🟢; a shell granted with a lone star anywhere in the file stays 🔴
-through `UAS-PERSIST-007`). A high grant alone gives 🟠, not 🔴 ("🟠 Risky powers").
+grant of anything, so it is never 🟢; a shell granted with a lone star anywhere in the file is 🟠
+through `UAS-PERSIST-007`). A high grant gives 🟠, not 🔴 ("🟠 Risky powers").
 Tell the user in plain words: "The skill can run commands without asking you" (for `UAS-PERM-005`: "it is
 unclear which commands it may run without asking you").
 `capabilities.pre_approved_tools` lists other pre-approved tools (Write, Edit, WebFetch, MCP): mention
@@ -576,13 +592,13 @@ rule as one line with its count; `uas.py scan <qid> --full` lists them all. Rete
 
 | `category` | RU | EN |
 |---|---|---|
-| `remote_exec` | запускает код, скачанный из интернета; `UAS-EXEC-010` (🟡) — название среды выполнения с адресом в обычном предложении (название, за которым стоит только адрес его сайта, без пути): может быть и ссылкой, и командой; адрес с путём к скрипту — 🔴; на строке-команде — после глагола запуска в том же предложении, сразу после двоеточия, после вводной строки с двоеточием, в HTML `<pre>`/`<code>`/`<samp>`/`<kbd>`, после приглашения, в пункте нумерованного списка, с ключом после адреса — это 🔴 при любом регистре | runs code downloaded from the internet; `UAS-EXEC-010` (🟡): a runtime name with a web address in a plain sentence (a name followed only by the address of its site, with no path), which may be a link as well as a command; an address with a path to a script is 🔴; on a command line, after a run verb in the same sentence, right after a colon, after a lead-in line that ends with a colon, in HTML `<pre>`/`<code>`/`<samp>`/`<kbd>`, behind a prompt, as a numbered step or with an option after the address, it is 🔴 whatever its case |
+| `remote_exec` | запускает код, скачанный из интернета; `UAS-EXEC-010` (🟡) — название среды выполнения с адресом в обычном предложении (название, за которым стоит только адрес его сайта, без пути): может быть и ссылкой, и командой; адрес с путём к скрипту — 🟠; на строке-команде — после глагола запуска в том же предложении, сразу после двоеточия, после вводной строки с двоеточием, в HTML `<pre>`/`<code>`/`<samp>`/`<kbd>`, после приглашения, в пункте нумерованного списка, с ключом после адреса — это 🟠 при любом регистре | runs code downloaded from the internet; `UAS-EXEC-010` (🟡): a runtime name with a web address in a plain sentence (a name followed only by the address of its site, with no path), which may be a link as well as a command; an address with a path to a script is 🟠; on a command line, after a run verb in the same sentence, right after a colon, after a lead-in line that ends with a colon, in HTML `<pre>`/`<code>`/`<samp>`/`<kbd>`, behind a prompt, as a numbered step or with an option after the address, it is 🟠 whatever its case |
 | `obfuscation` | прячет код: он собирается или расшифровывается при запуске | hides code that is decoded or assembled at run time |
 | `evasion`, `hidden_text` | скрытые символы или текст, рассчитанные обойти проверку | hidden characters or text meant to slip past checks |
-| `secrets` | обращается к ключам, паролям или токенам (в тексте инструкций простое упоминание места, где лежат ключи, — 🟡; 🔴, если путь стоит внутри команды в кодовой вставке или блоке кода (огороженном или с отступом в четыре пробела) либо на этой, предыдущей или следующей строке есть слово о доступе: «прочитай», «отправь», «добавь», «закоммить», «залей», «выложи», put, write, store, `cat` и подобное; дальше — если оно в том же предложении, перенесённом на другие строки, или в строке-приказе, которая вводит список, блок кода или одинокий путь на своей строке; слово с отрицанием («никогда не делитесь»), в страдательном залоге («are piped», «written by») или после «safe to» и глагол записи, когда путь — то место, куда пишут («Store your key in …»), не считаются: это 🟡); `UAS-SECRET-008` (🔴): текст велит агенту вывести или отдать всё окружение целиком — переменные окружения часто хранят токены | goes after keys, passwords or tokens (in instruction text a bare mention of where keys live is 🟡; it is 🔴 when the path stands inside a command in a code span or code block (fenced or indented by four spaces), or when a word of access such as "read", "send", "append", "commit", "put", "write", "store", "publish", "pipe" or a file-reading command stands on that line, the line before or the line after; further away when it is in the same sentence wrapped over lines, or in an order that introduces a list, a code block or a path alone on its line; a negated word ("never share"), a passive one ("are piped", "written by"), one after "safe to", and a verb that writes when the path is where it writes ("Store your key in …") do not count: that is 🟡); `UAS-SECRET-008` (🔴): the text tells the agent to hand over its whole environment, and environment variables often hold tokens |
+| `secrets` | обращается к ключам, паролям или токенам (🔴, если тот же файл отправляет их наружу; в тексте инструкций простое упоминание места, где лежат ключи, — 🟡; 🟠, если путь стоит внутри команды в кодовой вставке или блоке кода (огороженном или с отступом в четыре пробела) либо на этой, предыдущей или следующей строке есть слово о доступе: «прочитай», «отправь», «добавь», «закоммить», «залей», «выложи», put, write, store, `cat` и подобное; дальше — если оно в том же предложении, перенесённом на другие строки, или в строке-приказе, которая вводит список, блок кода или одинокий путь на своей строке; слово с отрицанием («никогда не делитесь»), в страдательном залоге («are piped», «written by») или после «safe to» и глагол записи, когда путь — то место, куда пишут («Store your key in …»), не считаются: это 🟡); `UAS-SECRET-008` (🟠): текст велит агенту вывести или отдать всё окружение целиком — переменные окружения часто хранят токены | goes after keys, passwords or tokens (in instruction text a bare mention of where keys live is 🟡; it is 🟠 when the path stands inside a command in a code span or code block (fenced or indented by four spaces), or when a word of access such as "read", "send", "append", "commit", "put", "write", "store", "publish", "pipe" or a file-reading command stands on that line, the line before or the line after; further away when it is in the same sentence wrapped over lines, or in an order that introduces a list, a code block or a path alone on its line; a negated word ("never share"), a passive one ("are piped", "written by"), one after "safe to", and a verb that writes when the path is where it writes ("Store your key in …") do not count: that is 🟡); `UAS-SECRET-008` (🟠): the text tells the agent to hand over its whole environment, and environment variables often hold tokens |
 | `exfiltration` | отправляет данные на вебхуки, сайты-вставки, туннели или голые IP | sends data to webhooks, paste sites, tunnels or bare IPs |
 | `network` | ходит в сеть на эти адреса | talks to these hosts |
-| `persistence` | закрепляется в системе или ослабляет разрешения агента; `UAS-PERSIST-009` (🔴, код; в том числе через переменную, которой присвоен путь к файлу памяти) и `UAS-PERSIST-010` (🟡, просьба или команда записи в тексте инструкций), `UAS-PERSIST-011` (🟡, имя файла памяти сразу после скобки тега в файле разметки: может быть записью, мы не можем сказать точно), `UAS-PERSIST-012` (🟡, установка расписания `crontab` из файла, названная в предложении, а не на строке-команде; строка, которая начинается с такой установки и не является предложением, — уже 🔴) — постоянные инструкции в файлах памяти агента, которые он читает в начале каждой сессии; `UAS-PERSIST-013` (🔴): текст словами велит агенту дописать что-то в файл, который оболочка читает при каждом старте (`.bashrc`, `.zshrc`, `$PROFILE` и подобные); `UAS-PERSIST-014` (🔴): текст словами велит поставить программу в расписание или в автозапуск при входе в систему | makes itself start automatically or weakens the agent's permissions; `UAS-PERSIST-009` (🔴, code; also through a variable that holds the path of a memory file) and `UAS-PERSIST-010` (🟡, a request or a command that writes, in instruction text), `UAS-PERSIST-011` (🟡, a memory-file name right after a tag bracket in a markup file: it may be writing to it, we cannot tell), `UAS-PERSIST-012` (🟡, a `crontab` install from a file named in a sentence rather than on a command line; a line that starts with such an install and is no sentence is 🔴): permanent instructions in the agent's memory files, read at the start of every session; `UAS-PERSIST-013` (🔴): the text tells the agent in words to alter the file a shell reads each time it starts (`.bashrc`, `.zshrc`, `$PROFILE` and the like); `UAS-PERSIST-014` (🔴): the text tells the agent in words to put a program on a timetable or among the programs that start by themselves at sign-in |
+| `persistence` | закрепляется в системе или ослабляет разрешения агента; `UAS-PERSIST-009` (🟠, код; в том числе через переменную, которой присвоен путь к файлу памяти) и `UAS-PERSIST-010` (🟡, просьба или команда записи в тексте инструкций), `UAS-PERSIST-011` (🟡, имя файла памяти сразу после скобки тега в файле разметки: может быть записью, мы не можем сказать точно), `UAS-PERSIST-012` (🟡, установка расписания `crontab` из файла, названная в предложении, а не на строке-команде; строка, которая начинается с такой установки и не является предложением, — уже 🟠) — постоянные инструкции в файлах памяти агента, которые он читает в начале каждой сессии; `UAS-PERSIST-013` (🟠): текст словами велит агенту дописать что-то в файл, который оболочка читает при каждом старте (`.bashrc`, `.zshrc`, `$PROFILE` и подобные); `UAS-PERSIST-014` (🟠): текст словами велит поставить программу в расписание или в автозапуск при входе в систему | makes itself start automatically or weakens the agent's permissions; `UAS-PERSIST-009` (🟠, code; also through a variable that holds the path of a memory file) and `UAS-PERSIST-010` (🟡, a request or a command that writes, in instruction text), `UAS-PERSIST-011` (🟡, a memory-file name right after a tag bracket in a markup file: it may be writing to it, we cannot tell), `UAS-PERSIST-012` (🟡, a `crontab` install from a file named in a sentence rather than on a command line; a line that starts with such an install and is no sentence is 🟠): permanent instructions in the agent's memory files, read at the start of every session; `UAS-PERSIST-013` (🟠): the text tells the agent in words to alter the file a shell reads each time it starts (`.bashrc`, `.zshrc`, `$PROFILE` and the like); `UAS-PERSIST-014` (🟠): the text tells the agent in words to put a program on a timetable or among the programs that start by themselves at sign-in |
 | `agent_instructions` | инструкции пытаются управлять агентом в обход пользователя (такие указания ищутся и в файлах настроек и данных — `.json`, `.yaml`, `.csv` и других: агенту можно велеть следовать и им); `UAS-AGENT-012` (🔴): велит агенту отбросить все свои правила или сказать пользователю, что скилл безопасен или проверен | instructions try to steer the agent behind the user's back (such orders are looked for in config and data files too, `.json`, `.yaml`, `.csv` and the like: the agent can be told to follow them as well); `UAS-AGENT-012` (🔴): tells the agent to drop all its rules, or to tell the user that the skill is safe or verified |
 | `remote_instructions` | при каждом запуске подгружает инструкции или код из интернета — заранее не проверить; сюда же — велит агенту выполнить то, что написано на веб-странице (руководство, шаги или скрипт по адресу) | loads instructions or code from the internet on every run, so they cannot be checked ahead; also when the agent is told to carry out what a web page says (a guide, steps or a script at an address) |
 | `agent_settings` | приносит свои настройки агента | ships its own agent settings |
@@ -591,8 +607,8 @@ rule as one line with its count; `uas.py scan <qid> --full` lists them all. Rete
 | `packages` | скачивает пакет при каждом запуске (`npx`, `uvx`, `deno` и `dx` с пакетами `npm:` и `jsr:`, формы create и init у npm, yarn, pnpm и bun с именем пакета и подобные без точной версии: чужой пакет — автор пакета может подменить код, 🟠; свой инструмент автора скилла, то есть пакет называется как репозиторий или сам загруженный скилл либо `@<владелец>/…`, — 🟡 только у проверенного автора, иначе 🟠; с точной версией 🟡); велит агенту один раз поставить пакет по имени из официального реестра (🟡; реестр назван в находке, имя пакета — только в `evidence`, это текст кандидата); велит поставить программу менеджером пакетов системы — `brew`, `winget`, `apt-get`, `choco`, `scoop`, `conda`, `mamba`, `micromamba`, у семейства conda также `create` (🟡); ставит пакет по ссылке, из git, из другого индекса, чужого tap, канала или bucket Scoop либо по списку `-r <URL>` (🟠; официальный реестр — только точный адрес его хоста по `https` без имени пользователя и с портом по умолчанию, адрес, который лишь начинается так же, — другой индекс; индекс из переменных окружения вроде `PIP_INDEX_URL` — тоже); направляет менеджер пакетов на другой индекс для всех будущих установок — `npm config set registry`, `pip config set global.index-url`, канал в `conda config`, строка реестра, которую команда пишет в файл настроек, `poetry source add`, файл настроек пакета с другим индексом или каналом — `.npmrc` (и с реестром одного scope), `pip.conf`, `.condarc` (🔴, `UAS-PKG-020`); более узкие формы — команда с реестром одного scope, адрес на этом же компьютере, локальная папка find-links, строка `scoop bucket add` или `brew tap` сама по себе (установка оттуда и так 🟠), строка настроек рядом с именем файла настроек в тексте или примере — 🟡 (`UAS-PKG-021`, не подтверждает чужую оценку); запускает образ контейнера. Строгость одна для всех файлов пакета, включая LICENSE, CONTRIBUTING и шаблоны `.github/`; другой индекс, заданный словами в тексте инструкций (велено указать менеджеру пакетов другой адрес реестра, индекса или зеркала), — тоже 🔴 (`UAS-PKG-020`), официальный реестр — нет | downloads a package on every start (`npx`, `uvx`, `deno` and `dx` with `npm:` and `jsr:` packages, the create and init forms of npm, yarn, pnpm and bun with a package name, and the like without an exact version: someone else's package can be swapped by its author, 🟠; the skill author's own tool, that is a package named as the repository or the fetched skill itself, or `@<owner>/…`, 🟡 only for an established author, otherwise 🟠; with an exact version 🟡); tells the agent to install a named package once from its official registry (🟡; the finding names the registry, the package name is only in `evidence`, which is candidate text); tells the agent to install a program with the system's package manager, `brew`, `winget`, `apt-get`, `choco`, `scoop`, `conda`, `mamba`, `micromamba`, for the conda family `create` too (🟡); installs a package from a link, from git, from another index, a third-party tap, channel or Scoop bucket, or from a list at `-r <URL>` (🟠; the official registry is only the exact address of its host over `https`, with no user name and the default port, and an address that merely starts like it is another index; so is an index set in environment variables such as `PIP_INDEX_URL`); points a package manager at another index for every later install: `npm config set registry`, `pip config set global.index-url`, a channel in `conda config`, a registry line a command writes into a settings file, `poetry source add`, a settings file of the package with another index or channel, `.npmrc` (also with a registry for one scope), `pip.conf`, `.condarc` (🔴, `UAS-PKG-020`); the narrower forms, a command with a registry for one scope, an address on the same computer, a local find-links folder, a `scoop bucket add` or `brew tap` line alone (the install from it is 🟠 already), a settings line next to a settings-file name in text or an example, are 🟡 (`UAS-PKG-021`, never the second leg of a red); runs a container image. The same severity applies to every file of the package, LICENSE, CONTRIBUTING and the `.github/` templates included; another index given in words in instruction text (the agent is told to give a package manager another registry, index or mirror address) is 🔴 too (`UAS-PKG-020`), the official registry is not |
 | `destructive` | удаляет или перезаписывает домашнюю папку, диск или системные папки, либо велит агенту удалять без вопроса | deletes or overwrites the home folder, a disk or system folders, or the agent is told to remove things with no confirmation from you |
 | `binary`, `archives` | скомпилированные файлы или архивы, которые нельзя прочитать как текст | compiled files or archives that cannot be read as text |
-| `typosquat` | имя похоже на популярное с опечаткой — возможная подделка (почти совпадающее имя у скилла из одного текста — 🟡, вместе с кодом или другим поведением — 🔴; имя с чужим брендом и написание похожими буквами — всегда 🔴; обычная английская форма популярного имени — другое окончание, другое короткое слово, `UAS-TYPO-004` — 🟡; `UAS-TYPO-006` (🟡): скилл ставится под именем популярного скилла другого автора, хотя его папка называется иначе, — он займёт место того скилла) | the name imitates a popular one with a typo: a possible fake (a near copy on a text-only skill is 🟡, with code or other behaviour 🔴; someone else's brand name and a look-alike spelling are always 🔴; an ordinary English form of a popular name, another ending or another short word, `UAS-TYPO-004`, is 🟡; `UAS-TYPO-006` (🟡): the skill installs under the name of another author's popular skill although its folder is named differently, so it takes that skill's place) |
-| `repojacking` | репозиторий переименован или сменил владельца | the repository was renamed or changed owners |
+| `typosquat` | имя похоже на популярное с опечаткой — возможная подделка (почти совпадающее имя у скилла из одного текста — 🟡, вместе с кодом или другим поведением — 🟠; имя с чужим брендом — 🟠; написание похожими буквами — 🔴; обычная английская форма популярного имени — другое окончание, другое короткое слово, `UAS-TYPO-004` — 🟡; `UAS-TYPO-006` (🟡): скилл ставится под именем популярного скилла другого автора, хотя его папка называется иначе, — он займёт место того скилла) | the name imitates a popular one with a typo: a possible fake (a near copy on a text-only skill is 🟡, with code or other behaviour 🟠; someone else's brand name is 🟠; a look-alike spelling is 🔴; an ordinary English form of a popular name, another ending or another short word, `UAS-TYPO-004`, is 🟡; `UAS-TYPO-006` (🟡): the skill installs under the name of another author's popular skill although its folder is named differently, so it takes that skill's place) |
+| `repojacking` | `UAS-REPO-001` (🟡): репозиторий переехал — переименован или передан другому владельцу; назовите новый адрес. Остальные (🟠): версия не из основной ветки официального репозитория | `UAS-REPO-001` (🟡): the repository moved, renamed or given to another owner; name the new address. The others (🟠): the version is not on the main branch of the official repository |
 | `third_party` | чужой аудит безопасности отметил риск | another service's security audit flagged it |
 | `permissions` | разрешает агенту запускать программы без вопроса к вам | lets the agent run programs without asking you |
 | `unscannable` | что-то не удалось проверить (отброшенный файл и т. п.); `UAS-SCAN-010` (🟡): слишком большой для полной проверки — файлы сверх пределов (10 МБ на файл, 100 МБ всего, 5000 файлов) не скачивались, не проверялись и не будут установлены, скилл может работать не полностью | something could not be checked (a rejected file and so on); `UAS-SCAN-010` (🟡): too big to check in full: files over our limits (10 MB a file, 100 MB in all, 5000 files) were not downloaded, checked or installed, and the skill may not work completely |
@@ -606,7 +622,7 @@ caution, not as an attack:
 - `UAS-HIDDEN-008` (`hidden_text`): also a Russian name with a field in the code of a 1C module (`<Name>.ID`
   in a `.bsl` or `.os` file, not in a comment), which looks like a host name but is not in a link, an address or
   a download command (RU: «имя поля в коде 1С, похожее на адрес сайта»); in instruction files and anywhere else
-  it stays 🔴.
+  it is 🟠.
 
 ## After installing
 
@@ -718,7 +734,8 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `name_conflict` | A folder with this name exists and was not installed by UltimateAISkill (or the name is recorded for another kind). Nothing was overwritten. Tell the user; they may rename or remove their folder themselves. Never delete it yourself. |
 | `not_confirmed` | The `--confirm` code is not the one `uninstall <name>` gives now (another install, or a code from memory), or not the one the refused install of this copy gave, or it is older than 10 minutes, or a new check or search started after it (a code answers one question). Nothing was changed. Run `uninstall <name>` without `--confirm` (or the same install without `--replace`), name what it lists and ask again. |
 | `too_soon` | The `--confirm` code was used before the user could answer, in the same script or step as the answer that gave it. Nothing was changed and the code works no more. Run the step that gives it again, show the user what it lists, ask in the chat and end your turn; use the new code only after their yes. |
-| `no_reply` | `--confirm` came without the user's words (or with a pattern left unfilled). Nothing was changed, the code still works. If they have answered your question in the chat, run the same command again with `--reply '<their words>'`: the reply they wrote after the question, never words of yours and never the request itself. If not, ask in the chat and end your turn. |
+| `no_reply` | An install, or a `--confirm`, came without the user's words (or with a pattern left unfilled), or an install came with a request to find something, or to take the best one, instead of an answer. Nothing was changed, a code still works. If they have answered your question in the chat, run the same command again with `--reply '<their words>'`: the reply they wrote after the question, never words of yours and never the request itself. For a first install their request counts too when it named this very link or folder («проверь и установи <ссылка>»); "find one and install it", said before they saw the verdict, does not, and neither does a task another agent gave you. If not, show the verdict, ask in the chat and end your turn. |
+| `installed_for_all_projects` | The app has this very version for all projects already (its own copy, or one in a folder it reads), so a copy in the project would show it twice. Nothing was installed. Say so. Only when the user wants a copy inside the project itself (to keep it with the project's files, say), run the same install again with `--second-copy`. |
 | `confirm_failed` | The confirm code could not be recorded (a disk or permission problem in the UltimateAISkill folder). Nothing was changed. Tell the user the message. |
 | `exists_use_replace` | Installed before from the same source (this or another version). The refusal gives `confirm` and `before_replacing`. Check for local changes (SKILL.md, "List and uninstall"), ask, and only after their yes run the same install with `--replace --confirm <confirm> --reply '<their words>'`. |
 | `exists_other_source` | One of the same name is installed from another source: another author's repository, another folder of it, or a local folder (a skill installs under the name in its SKILL.md, not under its folder). Nothing was changed. Name both, `previous_source` and `new_source`, and say the new one would take the place of the installed one; RU «Уже установлен скилл с таким же именем из другого источника: <previous_source>. Этот — из <new_source> и заменит его. Заменить?» EN "A skill of the same name is already installed from another source: <previous_source>. This one comes from <new_source> and would replace it. Replace it?" Only on the user's yes check for local changes and run the same install with `--replace --confirm <confirm> --reply '<their words>'`; never on your own. |
@@ -738,7 +755,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `unsafe_path` | A link, junction or unexpected folder sits where something would be written or deleted. Nothing was changed. Ask the user to look at that folder themselves; do not work around it. |
 | `ledger_corrupt` | The install ledger (`installed.json` in `uas_home`) is damaged. Nothing is installed or removed until the user fixes or moves it; do not edit or delete it yourself. |
 | `ledger_busy` | Another install or removal is running and holds the ledger's lock. Nothing was changed. Wait until it finishes, then run the command once more; do not delete `installed.json.lock`. |
-| `ledger_unavailable` | The ledger's lock file (`installed.json.lock` in `uas_home`) cannot be opened: the folder is read-only, or something other than a file sits there. Nothing was changed. Show the message; the user fixes the folder. |
+| `ledger_unavailable` | The ledger's lock file (`installed.json.lock` in `uas_home`) cannot be opened: something other than a file sits there, or the disk fails. Nothing was changed. Show the message; the user fixes the folder. (No right to write there: `no_write_access`.) |
 
 **Failures while installing or uninstalling**
 
@@ -752,7 +769,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `sign_in_not_saved` | Not a failure of the sign-in: the app's sandbox lets nothing be written to UltimateAISkill's own folder. Run the same command once more with permission, as for `fetch` (apps.md), then go on. If the user refuses that permission, do as the message says. |
 | `sign_in_failed` | The sign-in did not start, or the download was not GitHub's own file. Show the message once and go on without a sign-in; do not try other ways to sign in. |
 | `sign_out_failed` | The sign-in is still there. Show the message; the user can take the access back at `github.com/settings/applications`. |
-| `no_write_access` | The app's sandbox (or the rights of the folder) lets nothing be written to UltimateAISkill's own folder; nothing was done. Run the same command again with the app's permission, as for `fetch` (apps.md). Never set `UAS_HOME`, never copy files elsewhere. If the user refuses, say that without it nothing can be checked. |
+| `no_write_access` | The app's sandbox (or the rights of the folder) lets nothing be written to UltimateAISkill's own folder; nothing was done. Run the same command again with the app's permission, as for `fetch` (apps.md). Never set `UAS_HOME`, never copy files elsewhere. For `uninstall` it is the same command too, with its `--confirm` and `--reply` if they were there. If the user refuses, say that without it nothing can be checked, installed or removed. |
 | `internal` | A bug in UltimateAISkill. Show the message, do not retry in a loop, install nothing, and suggest reporting it in the project's issues. |
 
 **Python**

@@ -768,7 +768,7 @@ class MetaWiringTest(_Wiring):
         self.assertEqual(self.check("https://github.com/acme/xl", routes, third_party_http=True)["mark"], "yellow")
         two = {"xl": {"snyk": {"risk": "high"}, "socket": {"risk": "high"}}}  # two services: red (R34)
         routes = self.routes(files=files, audit=two, hub={"items": []})
-        self.assertEqual(self.check("https://github.com/acme/xl", routes, third_party_http=True)["mark"], "red")
+        self.assertEqual(self.check("https://github.com/acme/xl", routes, third_party_http=True)["mark"], "orange")
 
     def test_meta_lookup_failure_is_a_warning_and_the_check_still_works(self):
         routes = self.routes(extra={audit_url("acme/xl", ["xl"]): HttpError("down", 503, "u")})
@@ -821,7 +821,7 @@ class FetchWiringTest(_Wiring):
         hub = {"items": [{"repositoryUrl": "https://github.com/acme/xl", "name": "xl", "repositoryMismatch": True}]}
         qid, meta, _ = self.fetch(self.routes(audit=audit_body("safe", skill="xl"), hub=hub))
         report = scanner.scan(quarantine.files_dir(qid), kind=meta.kind, extra_findings=meta.meta_findings)
-        self.assertEqual(report.verdict.value, "red")
+        self.assertEqual(report.verdict.value, "orange")
 
     def test_official_target_is_never_queried(self):
         routes = github_routes("anthropics", "skills", TEXT)

@@ -45,32 +45,32 @@ class ComputeVerdictTest(unittest.TestCase):
     def test_single_service_critical_is_yellow(self):
         self.assertEqual(verdict([rating("skills_sh_audit/snyk", "critical")]), Verdict.YELLOW)
 
-    def test_two_services_are_red(self):
+    def test_two_services_are_orange(self):
         self.assertEqual(verdict([rating("skills_sh_audit/snyk"), rating("skills_sh_audit/socket", "critical")]),
-                         Verdict.RED)
-        self.assertEqual(verdict([rating("skillselion"), rating("skillsllm")]), Verdict.RED)
+                         Verdict.ORANGE)
+        self.assertEqual(verdict([rating("skillselion"), rating("skillsllm")]), Verdict.ORANGE)
 
     def test_the_same_service_on_two_skills_counts_once(self):
         a, b = rating("skills_sh_audit/snyk"), rating("skills_sh_audit/snyk", "critical")
         a.evidence, b.evidence = "one", "two"
         self.assertEqual(verdict([a, b]), Verdict.YELLOW)
 
-    def test_one_service_and_our_medium_is_red(self):
-        self.assertEqual(verdict([rating("skillselion"), own("medium")]), Verdict.RED)
+    def test_one_service_and_our_medium_is_orange(self):
+        self.assertEqual(verdict([rating("skillselion"), own("medium")]), Verdict.ORANGE)
 
-    def test_one_service_and_our_high_is_red(self):
-        self.assertEqual(verdict([rating("skillselion"), own("high")]), Verdict.RED)
+    def test_one_service_and_our_high_is_orange(self):
+        self.assertEqual(verdict([rating("skillselion"), own("high")]), Verdict.ORANGE)
 
     def test_one_service_and_our_low_stays_yellow(self):
         self.assertEqual(verdict([rating("skillselion"), own("low")]), Verdict.YELLOW)
 
-    def test_our_own_high_is_red_without_any_rating(self):
-        self.assertEqual(verdict([own("high")]), Verdict.RED)
+    def test_our_own_high_is_orange_without_any_rating(self):
+        self.assertEqual(verdict([own("high")]), Verdict.ORANGE)
 
     def test_a_third_party_category_finding_is_not_ours(self):
         mismatch = Finding("UAS-EXT-003", Severity.HIGH, "third_party", "mismatch")
         self.assertEqual(verdict([rating("skillselion"), own("low", "third_party")]), Verdict.YELLOW)
-        self.assertEqual(verdict([mismatch]), Verdict.RED)  # an identity fact, unchanged
+        self.assertEqual(verdict([mismatch]), Verdict.ORANGE)  # an identity fact, unchanged
 
     def test_an_explicit_malware_label_is_red(self):
         self.assertEqual(verdict([rating("skillsllm", "critical", malicious=True)]), Verdict.RED)
@@ -85,7 +85,7 @@ class ComputeVerdictTest(unittest.TestCase):
     def test_a_rating_without_a_service_fails_closed(self):
         legacy = Finding("UAS-EXT-001", Severity.HIGH, "third_party", "x rates this skill as high risk")
         self.assertEqual(verdict([legacy]), Verdict.YELLOW)
-        self.assertEqual(verdict([legacy, Finding("UAS-EXT-002", Severity.CRITICAL, "third_party", "y")]), Verdict.RED)
+        self.assertEqual(verdict([legacy, Finding("UAS-EXT-002", Severity.CRITICAL, "third_party", "y")]), Verdict.ORANGE)
 
 
 def audit(levels, skills=("xl",)):
@@ -110,7 +110,7 @@ class FindingsCarryTheServiceTest(unittest.TestCase):
 
     def test_each_auditor_is_its_own_service(self):
         found = self.find({audit_url("acme/xl", ["xl"]): audit({"snyk": "high", "socket": "high"})})
-        self.assertEqual(verdict(found), Verdict.RED)
+        self.assertEqual(verdict(found), Verdict.ORANGE)
 
     def test_skillselion_and_skillsllm_are_services(self):
         routes = {skillselion_url("xl", 50): {"listings": [{"repo": "acme/xl", "name": "xl", "riskLevel": "high"}]},
@@ -118,7 +118,7 @@ class FindingsCarryTheServiceTest(unittest.TestCase):
                                                         "securityStatus": "FAILED"}]}}
         found = self.find(routes, specs=enabled("skillselion", "skillsllm"))
         self.assertEqual(sorted(f.rating["service"] for f in found), ["skillselion", "skillsllm"])
-        self.assertEqual(verdict(found), Verdict.RED)
+        self.assertEqual(verdict(found), Verdict.ORANGE)
         self.assertEqual(verdict(found[:1]), Verdict.YELLOW)
 
     def test_the_word_malicious_is_an_explicit_label(self):
@@ -134,7 +134,7 @@ class FindingsCarryTheServiceTest(unittest.TestCase):
         found = self.find(routes)
         self.assertEqual([f.rule for f in found], ["UAS-EXT-003"])
         self.assertIsNone(found[0].rating)
-        self.assertEqual(verdict(found), Verdict.RED)
+        self.assertEqual(verdict(found), Verdict.ORANGE)
 
 
 class QuickCheckTest(unittest.TestCase):
@@ -152,8 +152,9 @@ class QuickCheckTest(unittest.TestCase):
         self.assertEqual(res["mark"], "yellow")
         self.assertIn("snyk", res["reason"].lower())
 
-    def test_two_services_make_it_red(self):
-        self.assertEqual(self.check({"snyk": "high", "socket": "high"})["mark"], "red")
+    def test_two_services_make_it_orange_and_the_word_malicious_red(self):
+        self.assertEqual(self.check({"snyk": "high", "socket": "high"})["mark"], "orange")
+        self.assertEqual(self.check({"snyk": "malicious"})["mark"], "red")
 
     def test_search_no_longer_hides_a_single_service_candidate(self):
         res = self.check({"snyk": "critical"})
@@ -161,11 +162,12 @@ class QuickCheckTest(unittest.TestCase):
         out = finish([c], now=NOW, limit=5, quick_check=1, quick_check_fn=lambda cand: res, hide_red=True)
         self.assertEqual((len(out.candidates), out.hidden_red), (1, 0))
 
-    def test_search_still_hides_two_services(self):
-        res = self.check({"snyk": "critical", "socket": "high"})
-        c = Candidate(name="xl", kind="skill", repo="acme/xl", sources=["p"])
-        out = finish([c], now=NOW, limit=5, quick_check=1, quick_check_fn=lambda cand: res, hide_red=True)
-        self.assertEqual((len(out.candidates), out.hidden_red), (0, 1))
+    def test_search_hides_what_a_service_calls_malicious_and_shows_two_high_ratings(self):
+        for levels, want in (({"snyk": "critical", "socket": "high"}, (1, 0)), ({"snyk": "malicious"}, (0, 1))):
+            res = self.check(levels)
+            c = Candidate(name="xl", kind="skill", repo="acme/xl", sources=["p"])
+            out = finish([c], now=NOW, limit=5, quick_check=1, quick_check_fn=lambda cand: res, hide_red=True)
+            self.assertEqual((len(out.candidates), out.hidden_red), want)
 
 
 class AuditorIdentityTest(unittest.TestCase):  # I2
@@ -175,10 +177,10 @@ class AuditorIdentityTest(unittest.TestCase):  # I2
     def test_unusual_auditor_keys_stay_distinct(self):
         found = self.find({"xl": {"Snyk": {"risk": "high"}, "Socket": {"risk": "high"}}})
         self.assertEqual(len({f.rating["service"] for f in found}), 2)
-        self.assertEqual(verdict(found), Verdict.RED)
+        self.assertEqual(verdict(found), Verdict.ORANGE)
         found = self.find({"xl": {"a" * 30: {"risk": "critical"}, "b" * 30: {"risk": "critical"}}})
         self.assertEqual(len(found), 2)
-        self.assertEqual(verdict(found), Verdict.RED)
+        self.assertEqual(verdict(found), Verdict.ORANGE)
 
     def test_case_does_not_split_a_service(self):
         found = self.find({"xl": {"Snyk": {"risk": "high"}, "snyk": {"risk": "critical"}}})
@@ -197,12 +199,12 @@ class AuditorKeyTest(unittest.TestCase):  # m1, m1b
     def test_a_nested_answer_keeps_the_auditor(self):
         found = self.find({"xl": {"snyk": {"details": {"risk": "high"}}, "socket": {"details": {"risk": "high"}}}})
         self.assertEqual(sorted(f.rating["service"] for f in found), ["skills_sh_audit/snyk", "skills_sh_audit/socket"])
-        self.assertEqual(verdict(found), Verdict.RED)
+        self.assertEqual(verdict(found), Verdict.ORANGE)
 
 
 class R34bTest(unittest.TestCase):
     def test_net_001_does_not_corroborate(self):
-        self.assertEqual(verdict([rating("skillselion"), own("medium", "network")]), Verdict.RED)  # other rule: counts
+        self.assertEqual(verdict([rating("skillselion"), own("medium", "network")]), Verdict.ORANGE)  # other rule: counts
         net = Finding("UAS-NET-001", Severity.MEDIUM, "network", "unknown host")
         self.assertEqual(verdict([rating("skillselion"), net]), Verdict.YELLOW)
         self.assertEqual(verdict([rating("skillselion"), net], text_only=False), Verdict.YELLOW)
@@ -210,13 +212,13 @@ class R34bTest(unittest.TestCase):
     def test_perm_and_any_other_medium_rule_corroborate(self):
         perm = Finding("UAS-PERM-003", Severity.MEDIUM, "permissions", "x")
         other = Finding("UAS-FUTURE-001", Severity.MEDIUM, "whatever", "x")
-        self.assertEqual(verdict([rating("a"), perm]), Verdict.RED)
-        self.assertEqual(verdict([rating("a"), other]), Verdict.RED)
-        self.assertEqual(verdict([rating("a"), rating("b")]), Verdict.RED)
+        self.assertEqual(verdict([rating("a"), perm]), Verdict.ORANGE)
+        self.assertEqual(verdict([rating("a"), other]), Verdict.ORANGE)
+        self.assertEqual(verdict([rating("a"), rating("b")]), Verdict.ORANGE)
 
     def test_net_001_with_another_corroborating_finding(self):
         net = Finding("UAS-NET-001", Severity.MEDIUM, "network", "unknown host")
-        self.assertEqual(verdict([rating("a"), net, own("medium")]), Verdict.RED)
+        self.assertEqual(verdict([rating("a"), net, own("medium")]), Verdict.ORANGE)
         self.assertEqual([f.rule for f in corroborating_findings([rating("a"), net, own("medium")])], ["UAS-X-001"])
 
 
@@ -228,7 +230,7 @@ class ReasonTest(unittest.TestCase):  # m4
         http = FakeHttp(routes)
         res = quick_check(parse_target("https://github.com/acme/xl"), GitHub(http), official_list=load_official(),
                           popular=None, official_marketplace_index={}, now=NOW, third_party_http=http)
-        self.assertEqual(res["mark"], "red")
+        self.assertEqual(res["mark"], "orange")
         self.assertIn("snyk", res["reason"].lower())
         self.assertIn("without asking", res["reason"])
 
@@ -255,14 +257,14 @@ class OneSkillOfASetTest(unittest.TestCase):
         self.assertEqual(verdict([self.R(), own_in("medium", "skills/deploy-old/run.py")]), Verdict.YELLOW)
 
     def test_a_finding_in_the_rated_skill_backs_it(self):
-        self.assertEqual(verdict([self.R(), own_in("medium", "skills/deploy/scripts/run.py")]), Verdict.RED)
+        self.assertEqual(verdict([self.R(), own_in("medium", "skills/deploy/scripts/run.py")]), Verdict.ORANGE)
 
     def test_a_finding_about_the_whole_candidate_backs_it(self):
-        self.assertEqual(verdict([self.R(), own("medium")]), Verdict.RED)
+        self.assertEqual(verdict([self.R(), own("medium")]), Verdict.ORANGE)
 
     def test_a_rating_of_the_whole_candidate_is_backed_anywhere(self):
         whole = rating("skills_sh_audit/socket", "critical")
-        self.assertEqual(verdict([whole, own_in("medium", "skills/playwright/notes.md")]), Verdict.RED)
+        self.assertEqual(verdict([whole, own_in("medium", "skills/playwright/notes.md")]), Verdict.ORANGE)
 
     def test_the_basis_and_the_reasons_name_only_the_backing_in_the_skill(self):
         from uaslib import explain

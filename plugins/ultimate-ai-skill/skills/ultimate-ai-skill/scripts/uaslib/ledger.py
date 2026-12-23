@@ -68,6 +68,19 @@ class InstallError(Exception):
         self.extra = extra
 
 
+# full run of 1.1.1 (Codex): its sandbox lets nothing be written here, and "internal: PermissionError" said a bug;
+# full run of 1.1.2: a removal there said only that the lock file cannot be opened
+NO_WRITE_ACCESS = (
+    "UltimateAISkill may not write to its own folder %s (%s), so this command did nothing. In an app's sandbox "
+    "(Codex, DeepSeek Harness) run the same command again with the app's permission to write there; never set "
+    "UAS_HOME and never copy files elsewhere instead. Outside a sandbox another program may hold that file, or the "
+    "folder's rights are wrong: tell the user")
+
+
+def no_write_access(home, path) -> InstallError:
+    return InstallError("no_write_access", NO_WRITE_ACCESS % (home, path))
+
+
 def valid_name(name) -> bool:
     return isinstance(name, str) and bool(_NAME_RE.fullmatch(name)) and name not in _RESERVED
 
@@ -385,6 +398,8 @@ class Ledger:
             lock.parent.mkdir(parents=True, exist_ok=True)
             fh = open(lock, "a+b")  # never truncated, never written: only locked
         except OSError as e:  # a read-only folder, a folder in its place, ...: nothing has been done yet
+            if isinstance(e, PermissionError) and not lock.is_dir():
+                raise no_write_access(self.path.parent, lock) from None
             raise InstallError("ledger_unavailable", "The lock file of the install ledger %s cannot be opened "
                                "(%s); nothing was changed" % (lock, type(e).__name__)) from None
         deadline = time.monotonic() + max(0.0, float(self.lock_wait))

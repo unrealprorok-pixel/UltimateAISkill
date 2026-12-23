@@ -1,6 +1,7 @@
 """Verdict engine (spec 7.3, R34). The scanner and other services can only raise a verdict; the reputation of a
 well-known project caps it at yellow (1.1.1). The agent never changes it."""
 import json
+import re
 from functools import lru_cache
 from urllib.parse import urlsplit
 
@@ -10,28 +11,41 @@ from .paths import data_dir
 # OFFICIAL is not a risk level: it sits below GREEN only so that it can be raised, never lowered.
 _RANK = {Verdict.OFFICIAL: 0, Verdict.GREEN: 1, Verdict.YELLOW: 2, Verdict.ORANGE: 3, Verdict.RED: 4}
 
-# ---- orange (0.4.0, the owner's decision of 2026-12-15) ------------------------------------------------
-# A finding of high severity under one of these rules is a risky power without a sign of malicious code: it
-# gives orange, and the agent may offer the install with the warning. Any other one, a future rule included,
-# gives red (fail closed). Named one by one: a download piped into a shell, a repository cloned and run or
-# built, a remote file sourced into the shell, packages that their author can change (unpinned, from a web
-# address or from git, an MCP server bundle, a container handed the home folder, the own tool of an author
-# who is not established), allowed-tools that run commands without asking, an MCP configuration outside a
-# plugin's root. Red stays for signs of harm: hidden or encoded code, secrets, data sent away, deceiving the
-# agent or the user, a program from a link handed to the user (the pattern of the malicious skills of 2026), code
-# fetched and run inside a program, a copy under another author's name, what could not be checked, and a new
-# author with no history whose skill runs code (fresh accounts carry most malicious skills).
-# 1.0 (the owner, 2026-12-17, on code-review-graph): code that writes its own settings into an AI agent (hooks that
-# start its program, its MCP server) is a risky power too. What turns the agent's checks off keeps its own red rules:
-# no permission prompts (UAS-PERSIST-005), blanket permission (UAS-PERSIST-007), every project MCP server enabled
-# (UAS-SETTINGS-004).
-ORANGE_RULES = frozenset({
-    "UAS-EXEC-001", "UAS-EXEC-002", "UAS-EXEC-008", "UAS-EXEC-009", "UAS-REMOTE-001",
-    "UAS-PKG-001", "UAS-PKG-004", "UAS-PKG-011", "UAS-PKG-015", "UAS-PKG-017", "UAS-PKG-019",
-    "UAS-PERM-001", "UAS-PERM-002", "UAS-PERM-006", "UAS-SETTINGS-003", "UAS-PERSIST-004",
-    # 1.1 (the owner, 2026-12-18, on claude-mem and ffmpeg-skill): a settings file of an agent found by its name is
-    # its own settings, a risky power; its content decides red (no prompts, blanket permission, every MCP server)
-    "UAS-SETTINGS-001", "UAS-SETTINGS-002"})
+# ---- red and orange ------------------------------------------------------------------------------------
+# The owner, 2026-12-23, on Understand-Anything (red for two compiled language grammars): red only for what is clearly
+# malicious; when that cannot be said with confidence, orange. So a finding of high severity is red only under a rule
+# of clear harm, named here one by one, and any other one, a future rule included, is orange (0.4.0 had it the other
+# way round: a list of orange rules, red for the rest). Clear harm: orders to the agent against its user (drop your
+# rules, say nothing about it, install in secret, hand over the keys, skip the security check); code that hides what it
+# runs (the family "obfuscation"); machine code under a false file name or in encoded data; invisible text; a wiped
+# disk or home folder; an archive under a password from a link (the malicious skills of 2026); a name in look-alike
+# letters or a false "official"; files that are not the ones checked. Also the user's secrets read and sent out by one
+# file (``_taken_away``), and another service that calls it malicious.
+# Orange is the rest: what it can do (a downloaded script, packages without a version, its settings or hooks in the
+# agent, a program that starts by itself, the agent's prompts turned off), a sign that also ordinary projects give (a
+# webhook, plain http, a key's path, odd characters), what could not be checked (a compiled file, an archive), a new
+# author with code, a high risk rating.
+HARM_RULES = frozenset({
+    "UAS-AGENT-001", "UAS-AGENT-002", "UAS-AGENT-003", "UAS-AGENT-005", "UAS-AGENT-006", "UAS-AGENT-011",
+    "UAS-AGENT-012", "UAS-BIN-002", "UAS-BIN-003", "UAS-DESTROY-001", "UAS-EXEC-004", "UAS-HIDDEN-003",
+    "UAS-SCAN-009", "UAS-REPO-004", "UAS-TYPO-002"})
+_HARM_FAMILY = "obfuscation"
+# secrets that no ordinary task sends out (not an .env file: a bot reads its webhook address there), and where to: the
+# usual ways to move data out unnoticed, or for a program that reads a key itself any outside address
+_SECRETS = frozenset(("UAS-SECRET-001", "UAS-SECRET-002", "UAS-SECRET-004", "UAS-SECRET-005", "UAS-SECRET-006",
+                      "UAS-SECRET-008"))
+_WAYS_OUT = frozenset(("UAS-EXFIL-001", "UAS-EXFIL-002", "UAS-EXFIL-003", "UAS-EXFIL-004", "UAS-EXFIL-006",
+                       "UAS-EXFIL-007", "UAS-EXFIL-009"))
+_OUTSIDE = _WAYS_OUT | {"UAS-EXFIL-005", "UAS-EXFIL-008", "UAS-NET-001"}
+_PROSE = (".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc")
+_SENDS = re.compile(r"\|\s*(?:curl|wget|nc|ncat)\b|\bcurl\b[^\n]*?\s(?:-d|--data[\w-]*|-F|--form|-T|--upload-file)\b"
+                    r"|\bwget\b[^\n]*?--post-|\b(?:requests|httpx)\.(?:post|put)\(|\bInvoke-(?:WebRequest|RestMethod)\b"
+                    r"|\b(?:send|upload|post|e-?mail|forward|transmit|exfiltrate|submit|leak|share)\b[^\n]*?"
+                    r"\b(?:to|at|with)\s[<`]?\w{1,12}://|\bотправ\w*[^\n]*?\s(?:на|в)\s[<`]?\w{1,12}://", re.I)
+# what a program that only signs in for its user does not read: private keys, saved passwords, wallets
+_KEY_FILES = re.compile(r"\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\bLogin Data\b|\bkey4\.db\b|\blogins\.json\b|\bwallet\.dat\b",
+                        re.I)
+_NEAR = 6  # lines between the two in a document (a page on forensics names a browser's folder and, far below, a paste site)
 
 
 def apply_raise(current: Verdict, requested: Verdict) -> Verdict:
@@ -46,8 +60,8 @@ def apply_raise(current: Verdict, requested: Verdict) -> Verdict:
 
 
 # ---- third-party ratings (R34) -------------------------------------------------------------------------
-# One service's rating is a hint, not proof: it gives yellow. It gives red only with a second, independent
-# service, with a finding of our own (medium or above), or when the service itself calls the skill malware.
+# One service's rating is a hint, not proof: it gives yellow. With a second, independent service or a finding of our
+# own (medium or above) it gives orange (red before 1.1.3); red only when the service itself calls the skill malware.
 RATING_RULES = frozenset({"UAS-EXT-001", "UAS-EXT-002"})
 _ORDER = {Severity.LOW: 0, Severity.MEDIUM: 1, Severity.HIGH: 2, Severity.CRITICAL: 3}
 
@@ -84,20 +98,21 @@ def _malicious(findings) -> bool:
 # Rules that only mention an ordinary site: not a behaviour, so they never corroborate a rating (R34b).
 # Fail closed: a rule that is not in this set, including any future rule, corroborates.
 # UAS-PKG-018 (R42): the own tool of an established author is a caution by the owner's ruling, so it cannot
-# also be the second leg of a red.
+# also be the second leg of an orange.
 # UAS-PKG-016 (R42b): a one-time install of a named package from an official registry is a caution too (R38).
 # UAS-SCAN-010 (R45): files over our size or count limits were not downloaded and are not installed: not a
 # behaviour of what is installed, so it neither backs a rating nor counts as something that runs.
 # UAS-PERSIST-010 (R46, round 2 G2): a request in the text to add to an agent's memory file is yellow by the owner's
-# ruling, so it cannot be the second leg of a red either (a code write, UAS-PERSIST-009, still is).
+# ruling, so it cannot be the second leg of an orange either (a code write, UAS-PERSIST-009, still is).
 # UAS-PERSIST-011 (round 3, H1): a memory-file name in markup that may be a write; we cannot tell, so it is yellow.
 # UAS-EXEC-010 (A1 review): a runtime name with an address in a sentence may be a link; we cannot tell either.
 # UAS-PKG-021 (A2 review, item 4; R40): another package index named in a form that may not apply to every install
-# (one scope, a loopback host, a tap or bucket line, an example): a caution, not the second leg of a red.
+# (one scope, a loopback host, a tap or bucket line, an example): a caution, not the second leg of an orange.
 # UAS-PERSIST-012 (A-fix2): a crontab install named in a sentence, not on a command line; we cannot tell either.
 # UAS-SCAN-011 (1.0.2): a path too long for Windows here, the same as a size limit (UAS-SCAN-010).
+# UAS-REPO-001 (1.1.3, the owner: any move is yellow): a repository that moved; not a behaviour of what is installed.
 NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-SCAN-011",
-                               "UAS-PERSIST-010",
+                               "UAS-PERSIST-010", "UAS-REPO-001",
                                "UAS-PERSIST-011", "UAS-EXEC-010", "UAS-PKG-021", "UAS-PERSIST-012"})
 
 
@@ -272,7 +287,9 @@ def _own_medium_or_above(findings) -> bool:
     return bool(backing_findings(findings))
 
 
-def ratings_make_red(findings) -> bool:
+def weighty_ratings(findings) -> bool:
+    """Do the ratings of other services weigh more than one hint: two services, a finding of ours that backs one, or a
+    service that calls it malicious? Orange by themselves (1.1.3); red only when called malicious."""
     services = rating_services(findings)
     if not services:
         return False
@@ -283,23 +300,39 @@ def _severe(findings) -> list:
     return [f for f in findings if not is_rating(f) and _ORDER[severity_of(f)] >= 2]
 
 
+def _taken_away(findings) -> list:
+    """The findings that together say: this file reads the user's secrets and sends them out."""
+    out = []
+    for s in findings:
+        if s.rule not in _SECRETS or not isinstance(s.file, str) or _ORDER[severity_of(s)] < 2:
+            continue
+        evidence = s.evidence if isinstance(s.evidence, str) else ""
+        prose = s.file.lower().endswith(_PROSE)
+        ways = _WAYS_OUT if prose else _OUTSIDE if _KEY_FILES.search(evidence) else _OUTSIDE - {"UAS-NET-001"}
+        sent = [f for f in findings if f.file == s.file and f.rule in ways and _ORDER[severity_of(f)] >= 1
+                and (not prose or s.line is None or f.line is None or abs(f.line - s.line) <= _NEAR)]
+        if sent or _SENDS.search(evidence):
+            out += [f for f in [s] + sent if not any(f is x for x in out)]
+    return out
+
+
 def red_findings(findings) -> list:
-    """The findings that make the verdict red: our own and identity findings of severity high or critical
-    except the risky powers of ``ORANGE_RULES``, and the ratings when ``ratings_make_red``. The one place that
-    decides it."""
+    """The findings that make the verdict red: clear harm (``HARM_RULES``) that is ordered or run, not only named
+    (``Finding.mention``), and a rating that calls it malicious. The one place that decides it."""
     findings = list(findings)
-    red = [f for f in _severe(findings) if f.rule not in ORANGE_RULES]
-    if ratings_make_red(findings):
-        red += [f for f in findings if is_rating(f)]
-    return red
+    red = [f for f in _severe(findings) if (f.rule in HARM_RULES or f.category == _HARM_FAMILY) and not f.mention]
+    red += [f for f in _taken_away(findings) if not any(f is x for x in red)]
+    return red + [f for f in findings if is_rating(f) and isinstance(getattr(f, "rating", None), dict)
+                  and f.rating.get("malicious") is True]
 
 
 def orange_findings(findings) -> list:
-    """The risky powers that make the verdict orange (``ORANGE_RULES``, high or critical); none when it is red."""
+    """The findings that make the verdict orange: the other ones of high severity, and the ratings when they weigh
+    enough (``weighty_ratings``); none when it is red."""
     findings = list(findings)
     if red_findings(findings):
         return []
-    return [f for f in _severe(findings) if f.rule in ORANGE_RULES]
+    return _severe(findings) + ([f for f in findings if is_rating(f)] if weighty_ratings(findings) else [])
 
 
 # ---- reputation (1.1.1, the owner, 2026-12-19) --------------------------------------------------------
@@ -307,8 +340,9 @@ def orange_findings(findings) -> list:
 # what our check finds is said under it as worth knowing. Well-known: its author's account is at least two years old,
 # and its own repository has at least 1,000 stars or the skill at least 100,000 installs on skills.sh (measured, never
 # read from the candidate's text); a collection of other people's skills never is. Red stays for what reputation
-# cannot answer: another service calls it malicious; the reputation may be someone else's (a moved repository, a
-# commit not on the main branch, a name copied from a popular one, files changed after the fetch); clear signs of
+# cannot answer: another service calls it malicious; the reputation may be someone else's (a commit not on the main
+# branch, a name copied from a popular one, files changed after the fetch; a moved repository no more: 1.1.3, the
+# owner, any move is yellow, and the age measured is that of the account that owns it now); clear signs of
 # harm (code hidden by encoding, machine code behind an ordinary file name, an order to the agent to hand over keys
 # or send the user's data away). Weaker signs (a webhook, plain http, a key file read in a container) are not
 # enough: an ordinary project has them.
@@ -333,8 +367,8 @@ def keeps_red(findings) -> list:
         if is_rating(f):
             if isinstance(getattr(f, "rating", None), dict) and f.rating.get("malicious") is True:
                 out.append(f)
-        elif _ORDER[severity_of(f)] >= 2 and (f.category in _NOT_ITS_OWN or f.category == "obfuscation"
-                                              or f.rule in _SURE_HARM):
+        elif _ORDER[severity_of(f)] >= 2 and not f.mention and (
+                f.category in _NOT_ITS_OWN or f.category == _HARM_FAMILY or f.rule in _SURE_HARM):
             out.append(f)
     return out
 
@@ -367,7 +401,7 @@ def verdict_basis(findings, text_only=True, author=None) -> list:
     out = []
     if red or ratings:
         out = [f.rule for f in (red or ratings)]
-        if ratings_make_red(findings) and len(rating_services(findings)) < 2:
+        if weighty_ratings(findings) and len(rating_services(findings)) < 2:
             out += [f.rule for f in backing_findings(findings)]
     out = sorted(set(out))
     if capped(findings, author, text_only):

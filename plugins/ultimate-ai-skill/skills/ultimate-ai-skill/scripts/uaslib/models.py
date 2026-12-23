@@ -16,7 +16,7 @@ class Verdict(str, Enum):
     OFFICIAL = "official"
     GREEN = "green"
     YELLOW = "yellow"
-    ORANGE = "orange"  # 0.4.0: risky powers, no signs of malicious code (verdict.ORANGE_RULES)
+    ORANGE = "orange"  # 0.4.0: risky powers; 1.1.3: every serious finding that is no clear harm (verdict.HARM_RULES)
     RED = "red"
 
 
@@ -32,6 +32,9 @@ class Finding:
     # Only for a third-party security rating (UAS-EXT-001/002), set by our code and never read back from the
     # message: {"service": "skills_sh_audit/snyk", "level": "critical", "malicious": False} (R34)
     rating: dict | None = None
+    # 1.1.3: the words of a rule of clear harm that order and run nothing here (a quotation, an example, a warning, a
+    # description; scanner/order.py): never red by itself
+    mention: bool = False
 
 
 @dataclass
@@ -111,9 +114,10 @@ def to_jsonable(obj: Any) -> Any:
     if isinstance(obj, Enum):
         return obj.value
     if is_dataclass(obj) and not isinstance(obj, type):
-        # a Finding shows ``rating`` only when it is a third-party rating
+        # a Finding shows ``rating`` only when it is a third-party rating, ``mention`` only when it is one
         return {f.name: to_jsonable(getattr(obj, f.name)) for f in fields(obj)
-                if not (isinstance(obj, Finding) and f.name == "rating" and obj.rating is None)}
+                if not (isinstance(obj, Finding) and (f.name == "rating" and obj.rating is None
+                                                      or f.name == "mention" and not obj.mention))}
     if isinstance(obj, Path):
         return str(obj)
     if isinstance(obj, dict):

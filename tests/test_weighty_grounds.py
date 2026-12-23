@@ -44,7 +44,7 @@ class OwnToolDoesNotBackARating(unittest.TestCase):
 
     def test_a_behaviour_finding_still_backs_it(self):
         fs = [RATING, Finding("UAS-PERM-003", M, "permissions", "x", file="SKILL.md")]
-        self.assertEqual(compute_verdict(fs, official=False, text_only=False).value, "red")
+        self.assertEqual(compute_verdict(fs, official=False, text_only=False).value, "orange")
 
 
 class SecretsInInstructions(unittest.TestCase):
@@ -349,7 +349,7 @@ class NearCopyNames(Base):
 
     def test_with_anything_that_runs_it_is_high(self):
         r = self.scan({"SKILL.md": HEAD + "Plan the writing.\n", "run.py": "print(1)\n"}, extra_findings=[self.NEAR])
-        self.assertEqual(r.verdict.value, "red")
+        self.assertEqual(r.verdict.value, "orange")
         self.assertIn("UAS-TYPO-001", {f.rule for f in r.findings})
         behaviour = Finding("UAS-PERM-003", M, "permissions", "x", file="SKILL.md")
         self.assertEqual(apply_author([self.NEAR, behaviour], text_only=True)[0].rule, "UAS-TYPO-001")
@@ -376,7 +376,7 @@ class NearCopyNames(Base):
         exact = typosquat.check("clawhub-tools", "someone", names, brands)
         self.assertEqual((exact.rule, exact.severity), ("UAS-TYPO-003", H))
         r = self.scan({"SKILL.md": HEAD + "Plan the writing.\n"}, extra_findings=[exact])
-        self.assertEqual(r.verdict.value, "red")
+        self.assertEqual(r.verdict.value, "orange")
 
 
 class NoCapForDocumentsForPeople(Base):

@@ -125,11 +125,14 @@ def _short_word_swap(a: str, b: str) -> bool:
 
 
 _ENDING = "a common ending added or dropped"
+_OTHER_NAME = "another name"
 
 
-def _english_form(text: str, pop: str, generic_brand: bool):
+def _english_form(text: str, pop: str, generic_brand: bool, generic_words=frozenset()):
     """Why ``text``, a near copy of ``pop``, is an ordinary English form of it and so a similar name (issue #9),
-    or None (a typo).  It only ever turns a near copy into a similar name: it finds no new names."""
+    or None (a typo).  It only ever turns a near copy into a similar name: it finds no new names.  ``_OTHER_NAME``
+    (full run of 1.1.2: "claude-ads" was told as a possible fake of "claude-api"): one short word is replaced and all
+    the two names share is a platform word everybody uses (``generic_words``: claude, codex, ...)."""
     if generic_brand and text in _BRAND_WORDS.get(pop, ()):
         return "an English word made of its letters"
     pops = _ascii_lookalikes(pop)
@@ -138,7 +141,8 @@ def _english_form(text: str, pop: str, generic_brand: bool):
     if _same_word(text, pop):
         return "another form of the same word"
     if _short_word_swap(text, pop):
-        return "one short word differs"
+        shared = set(_WORD_PARTS.split(text)) & set(_WORD_PARTS.split(pop))
+        return _OTHER_NAME if shared and shared <= generic_words else "one short word differs"
     return None
 
 
@@ -202,6 +206,7 @@ def check(name: str, owner: str, popular: Optional[dict] = None,
     for pop, info in brands.items():
         exact = bool(info.get("exact"))
         cands[_fold(pop)] = (_owners(info.get("owner")), exact, not exact)
+    generic_words = {pop for pop, (_own, _exact, generic) in cands.items() if generic}
     me = (owner or "").strip().lower()
     folded = _fold(name)
     parts = [p for p in _PARTS.split(folded) if p]
@@ -232,9 +237,11 @@ def check(name: str, owner: str, popular: Optional[dict] = None,
                         if not plain:
                             return _finding("UAS-TYPO-002", name, pop, owners, "is a look-alike spelling of")
                         # issue #9: a near copy that is an ordinary English form of the name is a similar name
-                        why = _english_form(text, pop, generic)
+                        why = _english_form(text, pop, generic, generic_words)
                         if why is None:
                             return _finding("UAS-TYPO-001", name, pop, owners, "is a near copy of")
+                        if why == _OTHER_NAME:
+                            why = None
                         break
                 if why is None:
                     continue

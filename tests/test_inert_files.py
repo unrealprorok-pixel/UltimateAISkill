@@ -317,11 +317,11 @@ class HostedCiTest(unittest.TestCase):
             with self.subTest(text=text):
                 report, verdict = scan({"SKILL.md": HEAD + text, ".azure-pipelines/publish-docker.yml": PIPELINE})
                 self.assertTrue(severe_in(report, ".azure-pipelines/publish-docker.yml"))
-                self.assertEqual(verdict, Verdict.RED)
+                self.assertEqual(verdict, Verdict.ORANGE)
         report, verdict = scan({"SKILL.md": HEAD, "README.md": "Setup: follow azure-pipelines.yml step by step.\n",
                                 "azure-pipelines.yml": PIPELINE})
         self.assertTrue(severe_in(report, "azure-pipelines.yml"))
-        self.assertEqual(verdict, Verdict.RED)
+        self.assertEqual(verdict, Verdict.ORANGE)
 
     def test_what_a_named_pipeline_runs_keeps_its_findings(self):
         report, verdict = scan({"SKILL.md": HEAD + "Set it up as .github/workflows/setup.yml does.\n",

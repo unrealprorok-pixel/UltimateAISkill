@@ -19,14 +19,17 @@ def F(sev):
 class VerdictTableTest(unittest.TestCase):
     def test_table(self):
         cases = [([], True, False, Verdict.OFFICIAL),
-                 ([F("critical")], False, True, Verdict.RED),
-                 ([F("high")], False, True, Verdict.RED),
+                 ([F("critical")], False, True, Verdict.ORANGE),  # 1.1.3: red is for the rules of clear harm only
+                 ([F("high")], False, True, Verdict.ORANGE),
+                 ([Finding("UAS-AGENT-001", Severity.HIGH, "agent_instructions", "m")], False, True, Verdict.RED),
+                 ([Finding("UAS-AGENT-001", Severity.HIGH, "agent_instructions", "m", mention=True)], False, True,
+                  Verdict.ORANGE),
                  ([F("medium")], False, True, Verdict.YELLOW),
                  ([], False, False, Verdict.YELLOW),
                  ([F("low")], False, True, Verdict.GREEN),
                  ([], False, True, Verdict.GREEN),
                  ([F("low")], False, False, Verdict.YELLOW),
-                 ([F("high"), F("medium")], False, False, Verdict.RED)]
+                 ([F("high"), F("medium")], False, False, Verdict.ORANGE)]
         for findings, official, text_only, expected in cases:
             with self.subTest(findings=[f.severity.value for f in findings], official=official,
                               text_only=text_only):
@@ -37,9 +40,9 @@ class VerdictTableTest(unittest.TestCase):
         for bad in ("bogus", None, 7):
             with self.subTest(bad=bad):
                 self.assertEqual(compute_verdict([Finding("R", bad, "c", "m")], official=False,
-                                                 text_only=True), Verdict.RED)
+                                                 text_only=True), Verdict.ORANGE)
         self.assertEqual(compute_verdict([Finding("R", "high", "c", "m")], official=False,
-                                         text_only=True), Verdict.RED)
+                                         text_only=True), Verdict.ORANGE)
 
     def test_official_ignores_findings(self):
         self.assertEqual(compute_verdict([F("critical")], official=True, text_only=False),
@@ -90,24 +93,24 @@ class ScanVerdictWiringTest(unittest.TestCase):
             with self.subTest(exc=type(exc).__name__):
                 with mock.patch.object(scanner, "classify", side_effect=exc):
                     report = scanner.scan(root, kind="skill")
-                self.assertEqual(report.verdict, Verdict.RED)
+                self.assertEqual(report.verdict, Verdict.ORANGE)
                 self.assertFalse(report.text_only)
                 self.assertTrue(any(f.rule == "UAS-SCAN-006" and f.severity == Severity.HIGH
                                     for f in report.findings))
 
-    def test_missing_or_non_folder_root_is_red(self):
+    def test_missing_or_non_folder_root_is_orange(self):
         (self.tmp / "f.txt").write_text("x", encoding="utf-8")
         for root in (self.tmp / "nope", self.tmp / "f.txt"):
             with self.subTest(root=root.name):
                 report = scanner.scan(root, kind="skill")
-                self.assertEqual(report.verdict, Verdict.RED)
+                self.assertEqual(report.verdict, Verdict.ORANGE)
                 self.assertTrue(any(f.rule == "UAS-SCAN-006" for f in report.findings))
 
     def test_scan_fails_closed_when_manifests_raise(self):
         root = make_tree(self.tmp / "d", {"SKILL.md": BENIGN_SKILL["SKILL.md"]})
         with mock.patch.object(scanner.manifests, "inspect", side_effect=ValueError("x")):
             report = scanner.scan(root, kind="skill")
-        self.assertEqual(report.verdict, Verdict.RED)
+        self.assertEqual(report.verdict, Verdict.ORANGE)
 
 
 if __name__ == "__main__":

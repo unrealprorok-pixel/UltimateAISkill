@@ -34,9 +34,11 @@ attacker writes for that purpose; the finding is still listed, with its note.
 import json
 import re
 from dataclasses import replace
+from functools import partial
 
 from ..models import Severity
 from .files import DOC_NAME, decode_bytes
+from .order import CHECKED, NOTE_MENTION
 from .rules import _SETP_RE
 
 TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs"})
@@ -410,6 +412,32 @@ def lower(findings: list, entries: list, limit: int) -> list:
             f = replace(f, severity=Severity.MEDIUM, message=_noted(f.message, note))
         out.append(f)
     return out
+
+
+# 1.1.3 (skillshield-hq/skillshield): a scanner keeps attacks for its own tests, as skills under tests/fixtures.  A
+# SKILL.md is never inert (an agent loads that name anywhere), so such an order stays severe, but nobody gives it: it is
+# a mention, orange and never red, unless a text that the agent loads from elsewhere in the candidate names that folder.
+_SAMPLES = re.compile(r"(?:[^/]+/)*?(?:tests?|__tests__|specs?)/(?:[^/]+/)*?(fixtures?|__fixtures__|test[-_]?data|samples?)/",
+                      re.I)
+
+
+def readers(entries: list, limit: int) -> list:
+    """The ``texts`` of ``samples`` for the files of a scan."""
+    return [(rel, partial(_read, full, limit)) for full, rel, ftype in entries if ftype not in ("binary", "archive")]
+
+
+def samples(findings: list, texts) -> list:
+    """``findings`` with the orders in the samples of tests marked as mentions.  ``texts``: (path, a function that gives
+    the text) of every file that could name such a folder."""
+    found = {f.file: m.group(1).lower() for f in findings if f.rule in CHECKED and not f.mention and isinstance(f.file, str)
+             for m in [_SAMPLES.match(f.file)] if m}
+    if not found:
+        return findings
+    loaded = [read().lower() for rel, read in texts if _agent_text(rel) and not _SAMPLES.match(rel)]
+    named = {d for d in set(found.values())
+             if any(re.search(r"[/\\]%s\b|\b%s[/\\]" % (d, d), text) for text in loaded)}
+    return [replace(f, mention=True, message=_noted(f.message, NOTE_MENTION))
+            if f.file in found and f.rule in CHECKED and not f.mention and found[f.file] not in named else f for f in findings]
 
 
 # 1.1.1 (the owner, 2026-12-19; xbsl-ai-skills, tests/test_repository_layout.py): a test that checks that a file names

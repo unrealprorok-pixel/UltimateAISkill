@@ -121,6 +121,21 @@ class NoWriteAccessTest(_Base):
         with mock.patch.object(quarantine, "new_quarantine", side_effect=error):
             self.denied("fetch", str(self.source()))
 
+    def test_a_removal_says_it_too(self):
+        """Full run of 1.1.2 (Codex, 5.9 and 5.10): "the lock file cannot be opened", with no word on what to do."""
+        self.install(self.make_q())
+        real = open
+
+        def closed(file, mode="r", *a, **kw):
+            if str(file).startswith(str(self.uas)) and set(mode) & set("wax+"):
+                raise PermissionError(13, "Access is denied", str(file))
+            return real(file, mode, *a, **kw)
+        with mock.patch("builtins.open", closed):
+            self.denied("uninstall", "xl")
+        self.assertTrue((self.home / ".claude/skills/xl/SKILL.md").exists())
+        with mock.patch("uaslib.confirmations.open", closed, create=True):  # the lock opens, its neighbour does not
+            self.denied("uninstall", "xl")
+
     def test_another_file_is_still_an_internal_error(self):
         error = PermissionError(13, "Access is denied", str(self.tmp / "elsewhere"))
         with mock.patch.object(quarantine, "new_quarantine", side_effect=error):

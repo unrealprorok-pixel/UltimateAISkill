@@ -329,7 +329,7 @@ class CandidateTextStaysOutOfTheExplanation(unittest.TestCase):
         mark, reason = _mark([hostile], None, None, None)
         self.assertEqual(mark, "red")
         self.clean(reason)
-        renamed = Finding("UAS-REPO-001", H, "repojacking", "The repository was renamed", evidence="acme/xl -> takeover/xl")
+        renamed = Finding("UAS-REPO-001", M, "repojacking", "The repository was renamed", evidence="acme/xl -> takeover/xl")
         self.assertIn("takeover/xl", _mark([renamed], None, None, None)[1])  # a plain repository name is still shown
 
 

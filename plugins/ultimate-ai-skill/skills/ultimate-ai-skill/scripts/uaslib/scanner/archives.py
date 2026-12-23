@@ -34,7 +34,7 @@ from ..models import Finding, Severity
 from ..quarantine import Limits
 from .evasion import (as_text, decompress_stream, looks_like_text, media_matches, noisy_lines,
                       stream_length)
-from .files import archive_type, classify_name, decode_bytes, kind_by_name
+from .files import PROGRAM_EXT, archive_type, classify_name, decode_bytes, kind_by_name
 
 C, H = Severity.CRITICAL, Severity.HIGH
 SCAN_LIMITS = Limits()
@@ -419,7 +419,7 @@ def _member(mrel, name, raw, depth, run):
         return
     kind = classify_name(name, head)
     if kind == "binary":
-        run.add("UAS-BIN-001" if ext in _BINARY_EXT else "UAS-BIN-002", mrel)
+        run.add("UAS-BIN-001" if ext in _BINARY_EXT or ext in PROGRAM_EXT or not ext else "UAS-BIN-002", mrel)
         return
     if kind == "archive" or has_zip_tail(raw):
         if archive_type(head) == "ole" and embedded:

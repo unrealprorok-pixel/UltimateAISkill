@@ -110,7 +110,7 @@ class CliScanTest(_Base):
         meta.meta_findings = [Finding("UAS-META-001", Severity.HIGH, "typosquat", "look-alike name")]
         quarantine.save_meta(qid, meta)
         _, s = run_cli("scan", qid, env=self.env)
-        self.assertEqual(s["verdict"], "red")
+        self.assertEqual(s["verdict"], "orange")
         self.assertTrue(any(f["rule"] == "UAS-META-001" for f in s["findings"]))
 
     def test_changed_files_after_fetch_are_red(self):

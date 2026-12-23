@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-The user guide for version 1.1.2.
+The user guide for version 1.1.3.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -120,7 +120,7 @@ After the check the agent asks one question: install it into the app you are in?
 - A 🟠 is installed when you say yes to the agent's question, after its warning.
 - If the 🟠 comes only from packages without an exact version, the agent offers to pin the version in the checked copy; after that it is usually 🟡.
 - Skills installed this way do not update on their own: this protects against a swap after the check. To update one, say "update X", and the agent checks the new version again.
-- If a skill of the same name is installed already, the agent says so and asks whether to replace it; nothing is replaced until you answer yes in the chat. An app that already sees the skill in another app's folder (Kilo Code reads Claude Code's skills) gets no second copy.
+- If a skill of the same name is installed already, the agent says so and asks whether to replace it; nothing is replaced until you answer yes in the chat. An app that already sees the skill in another app's folder (Kilo Code reads Claude Code's skills) gets no second copy, and neither does a project when the app has the skill for all projects; say so if you want a copy inside the project too.
 
 ### 5. What is installed
 
@@ -151,14 +151,14 @@ The quarantine cleans itself: a checked skill's copy (up to 100 MB) is deleted o
 | ✔ | an official source (Anthropic, OpenAI, Google's `google/skills`) or a folder their official catalog lists at that version, no check is made |
 | 🟢 | text instructions only, nothing suspicious |
 | 🟡 | has executable code or something questionable: read the reasons. Code from an unofficial author never gets 🟢 |
-| 🟠 | risky powers (it runs downloaded code, sets up an MCP server, writes its own settings or hooks into your agent, runs commands without asking you) and no signs of malicious code; an update can change what it does: install only if you trust the author |
-| 🔴 | signs of harm, or the check could not be done: installing is not recommended |
+| 🟠 | something serious that we cannot call malicious with confidence (it runs downloaded code, starts by itself, writes its own settings or hooks into your agent, runs commands without asking you, contains a program that cannot be read, comes from a new author): install only if you trust the author |
+| 🔴 | clearly malicious (orders to your agent against you, hidden code, your keys read and sent out, a faked name): installing is not recommended |
 
-A well-known project (an account of at least 2 years and 1,000 stars or 100,000 installs) gets at most 🟡, unless it shows clear harm or its reputation may be someone else's. The colour is the plugin's: the agent says its own concerns in words and never changes the colour.
+A well-known project (an account of at least 2 years and 1,000 stars or 100,000 installs) gets at most 🟡, unless it shows clear harm or its reputation may be someone else's. A repository that has moved to a new address is 🟡 for that alone, and the card names the address. The colour is the plugin's: the agent says its own concerns in words and never changes the colour.
 
 A verdict is a risk assessment, not a guarantee. Read the reasons, not just the colour.
 
-The scanner would rather raise a false alarm than miss something dangerous. So a safe skill sometimes gets 🔴, for example when it gives advice on editing `~/.ssh/config` or package manager settings. We want to hear about such cases, see "What to write down".
+The scanner would rather raise a false alarm than miss something dangerous. So a safe skill sometimes gets 🟠, for example when it gives advice on editing `~/.ssh/config` or package manager settings. We want to hear about such cases, see "What to write down".
 
 ## If something goes wrong
 
@@ -197,7 +197,7 @@ What to watch for especially:
 - whether the skills found fit the task and whether there are enough of them;
 - whether the descriptions, reasons and warnings make sense to someone outside IT;
 - whether the agent installed anything without your yes, or skipped a check you did not refuse;
-- a safe-looking skill with 🔴: send the link and the text of the reason;
+- a safe-looking skill with 🟠 or 🔴: send the link and the text of the reason;
 - whether installing, the list of installed items and removing work in every app you use;
 - whether the agent offered something that does not work in your app;
 - how long you waited for an answer.

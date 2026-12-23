@@ -50,7 +50,7 @@ class CategoryTest(unittest.TestCase):
             (f("UAS-PKG-018", M, "packages", "SKILL.md"), "popular_but_updates"),
             (f("UAS-NET-001", M, "network", "a.py"), "network"),
             (f("UAS-SCAN-001", H, "unscannable", "big.bin"), "unchecked"),
-            (f("UAS-REPO-001", H, "repojacking"), "moved_repository"),
+            (f("UAS-REPO-001", M, "repojacking"), "moved_repository"),
             (f("UAS-REPO-002", H, "repojacking"), "foreign_commit"),
             (f("UAS-REPO-003", H, "repojacking"), "foreign_commit"),
         )
@@ -113,7 +113,8 @@ class WarningTest(unittest.TestCase):
               f("UAS-AGENT-001", H, "agent_instructions", "SKILL.md"), f("UAS-AGENT-002", H, "agent_instructions", "b.md"),
               f("UAS-SECRET-001", C, "secrets", "a.sh"), f("UAS-EXFIL-001", C, "exfiltration", "a.py")]
         e = explain.explanation("red", fs, text_only=False)
-        self.assertEqual(e["categories"], ["secrets", "data_exfiltration", "agent_instructions"])
+        # 1.1.3: what makes it red (an order to the agent) first, then the other findings, the most severe first
+        self.assertEqual(e["categories"], ["agent_instructions", "secrets", "data_exfiltration"])
         self.assertEqual(e["warning"].count(";"), 2)
 
     def test_no_candidate_text(self):
@@ -184,16 +185,16 @@ class SelfTestFindingsTest(unittest.TestCase):
         self.assertEqual(e["categories"], ["agent_instructions", "swappable_installer", "unchecked"])
         self.assertIn("(SKILL.md)", e["why"][0])
         self.assertIn("(deep.xml)", e["why"][2])
+        # 1.1.3: what makes it red comes first, however severe the rest is
         worse = explain.explanation("red", [f("UAS-SCAN-001", C, "unscannable", "x.bin"), fs[1]], text_only=False)
-        self.assertEqual(worse["categories"][0], "unchecked")  # only among equals
+        self.assertEqual(worse["categories"][0], "agent_instructions")
 
     def test_the_reason_for_red_goes_before_risky_powers(self):
-        # 0.4.0: a part that could not be read is what makes it red; the risky powers alone would be orange
-        fs = [f("UAS-SCAN-001", H, "unscannable", "deep.xml"), f("UAS-PERM-001", H, "permissions", "SKILL.md"),
-              f("UAS-PKG-011", H, "packages", "a.md")]
+        fs = [f("UAS-PERM-001", C, "permissions", "SKILL.md"), f("UAS-PKG-011", C, "packages", "a.md"),
+              f("UAS-DESTROY-001", H, "destructive", "clean.sh")]
         e = explain.explanation("red", fs, text_only=False)
-        self.assertEqual(e["categories"], ["unchecked", "runs_commands", "swappable_installer"])
-        self.assertEqual(explain.explanation("orange", fs[1:], text_only=False)["categories"],
+        self.assertEqual(e["categories"], ["malicious_code", "runs_commands", "swappable_installer"])
+        self.assertEqual(explain.explanation("orange", fs[:2], text_only=False)["categories"],
                          ["runs_commands", "swappable_installer", "has_code"])
 
     def test_a_quick_check_that_did_not_read_everything_says_so(self):
@@ -267,7 +268,7 @@ class DocsTest(unittest.TestCase):
                    "необычные места в файлах — слабый признак риска, их стоит просмотреть",
                    "неподобающие инструкции для вашего агента",
                    "содержит файл настроек ИИ-агента, который может изменить его разрешения",
-                   "выключает проверки вашего ИИ-агента", "`UAS-SETTINGS-001`, `-002`",
+                   "выключает проверки вашего ИИ-агента", "`mention: true`",
                    "⛔ Не рекомендуем устанавливать: <причины>. Установить можно только по вашему прямому решению.",
                    "⚠ Осторожно: <причины>. Ставьте, только если доверяете автору и вам это действительно нужно."):
             self.assertIn(ru, text, ru)

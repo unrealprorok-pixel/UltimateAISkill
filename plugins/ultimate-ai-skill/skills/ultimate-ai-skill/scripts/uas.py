@@ -38,8 +38,8 @@ from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib import github_login, http as uhttp  # noqa: E402
 from uaslib.http import GITHUB_RESERVE, HttpError, LimitReserved, RateLimited  # noqa: E402
-from uaslib.install_checks import reply_words  # noqa: E402
-from uaslib.ledger import UNCHECKED, InstallError, Ledger, shown  # noqa: E402
+from uaslib.install_checks import answer_words, reply_words  # noqa: E402
+from uaslib.ledger import NO_WRITE_ACCESS, UNCHECKED, InstallError, Ledger, shown  # noqa: E402
 from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict, to_jsonable  # noqa: E402
 from uaslib.scanner import evasion, manifests, typosquat  # noqa: E402
 from uaslib.targets import parse_target  # noqa: E402
@@ -550,7 +550,8 @@ def cmd_search(args) -> None:
         # merged count of the list (the largest of any catalog) never stands in for them
         return quick.quick_check(target, gh, official_list=lst, popular=popular,
                                  official_marketplace_index=index, third_party_http=rated,
-                                 settle_proven=False)  # the list's own counts decide its floor
+                                 settle_proven=False,  # the list's own counts decide its floor
+                                 describe=not c.description)
 
     # Main sources and the eight community marketplaces are asked together (one answer, ranked together).
     # The six curated READMEs only add a flag. Marketplace files and READMEs come from the raw host through
@@ -869,7 +870,7 @@ def cmd_show(args) -> None:
 
 
 def _refused(e: InstallError):
-    jsonout.fail(e.code, e.message, 3, **getattr(e, "extra", {}))
+    jsonout.fail(e.code, e.message, 1 if e.code == "no_write_access" else 3, **getattr(e, "extra", {}))
 
 
 def _own_records() -> None:
@@ -959,9 +960,12 @@ def cmd_install(args) -> None:
     # --replace alone replaces nothing: a copy in the way gives a code; --replace --confirm <code> --reply '<their
     # words>' after the user's yes
     replace = args.confirm is not None and _replace_confirmed(args.qid, args.confirm, args.reply)
+    # 1.1.3: a first install takes the user's words too; those of an override or of an install without a check are such
+    asked = answer_words(args.reply) or reply_words(args.override_red) or reply_words(args.no_check)
     try:  # by the quarantine's kind: a skill, or a plugin (local marketplace, or official natively)
         result = installer.install(args.qid, targets, replace=replace, override_red=args.override_red,
-                                   no_check=args.no_check, runner=_runner(), ledger=_ledger())
+                                   no_check=args.no_check, asked=bool(asked), second_copy=args.second_copy,
+                                   runner=_runner(), ledger=_ledger())
     except installer.IncompleteUndo as e:  # never "undone" when anything was left behind
         jsonout.fail(e.code, e.message, leftovers=e.leftovers)
     except InstallError as e:
@@ -1128,11 +1132,13 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--confirm", default=None, metavar="CODE",
                          help="with --replace: the code the refused install gave; only after the user's yes in the chat")
     install.add_argument("--reply", default=None, metavar="WORDS",
-                         help="with --confirm: the user's own words, their answer to your question in the chat")
+                         help="the user's own words: their yes in the chat to this one; nothing is installed without them")
     install.add_argument("--override-red", default=None, metavar="REASON",
                          help="install despite a red verdict; the user's reason is recorded")
     install.add_argument("--no-check", default=None, metavar="WORDS",
                          help="install a copy that was not scanned, when the user asked for that; their words are recorded")
+    install.add_argument("--second-copy", action="store_true",
+                         help="with --scope project: copy it there although the app has it for all projects already")
     install.set_defaults(func=cmd_install)
     lst = sub.add_parser("list", help="what UltimateAISkill installed")
     lst.set_defaults(func=cmd_list)
@@ -1160,14 +1166,6 @@ def build_parser() -> argparse.ArgumentParser:
     clean.add_argument("--dry-run", action="store_true", help="list what would be removed, remove nothing")
     clean.set_defaults(func=cmd_clean)
     return parser
-
-
-# full run of 1.1.1 (Codex): its sandbox lets nothing be written here, and "internal: PermissionError" said a bug
-NO_WRITE_ACCESS = (
-    "UltimateAISkill may not write to its own folder %s (%s), so this command did nothing. In an app's sandbox "
-    "(Codex, DeepSeek Harness) run the same command again with the app's permission to write there; never set "
-    "UAS_HOME and never copy files elsewhere instead. Outside a sandbox another program may hold that file, or the "
-    "folder's rights are wrong: tell the user")
 
 
 def _in_uas_home(filename) -> bool:

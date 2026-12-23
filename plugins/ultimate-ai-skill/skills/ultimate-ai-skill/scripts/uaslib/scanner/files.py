@@ -17,6 +17,8 @@ INERT_MEDIA_EXT = {
     ".woff", ".woff2", ".ttf", ".otf", ".eot",
 }
 CONFIG_EXT = {".json", ".toml", ".yaml", ".yml", ".ini", ".cfg", ".env", ".csv", ".tsv"}
+# 1.1.3: other names a compiled program has openly; the name promises no picture or text, so it hides nothing
+PROGRAM_EXT = frozenset({".bin", ".o", ".a", ".lib", ".obj", ".elf", ".out", ".run", ".appimage", ".ko", ".com"})
 BINARY_EXT = {
     ".exe", ".dll", ".so", ".dylib", ".pyc", ".class", ".wasm",
     ".pyo", ".pyd", ".node", ".scr", ".msi",

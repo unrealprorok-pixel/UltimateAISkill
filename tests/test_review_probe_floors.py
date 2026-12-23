@@ -17,7 +17,7 @@ from tests.helpers import SCRIPTS
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import scan  # noqa: E402
 
-# 0.4.0: a red floor is a finding of high severity, which gives orange for a risky power (verdict.ORANGE_RULES)
+# 0.4.0: a red floor is a finding of high severity, which gives red only for clear harm (verdict.HARM_RULES)
 RANK = {"green": 0, "yellow": 1, "orange": 2, "red": 2}
 
 

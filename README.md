@@ -74,7 +74,7 @@ If you prefer the least access, put a read-only [fine-grained token](https://git
 2. **Quick check.** For each candidate, without downloading all of its code: what is inside (scripts, hooks, MCP servers), whose repository it is, whether it imitates a well-known name. This is a preliminary mark.
 3. **Quarantine.** The candidate you pick is downloaded into a separate folder. Its code is never run or imported. The download is removed once it is installed, or after a day if you do not install it.
 4. **Scan.** A built-in static scanner looks for dangerous commands, data theft, autorun, hidden and encoded text, downloading and running someone else's code, and instructions addressed to the agent. It is plain code with no language model inside, so text cannot talk it round.
-5. **Install.** Only after your explicit confirmation, and only the checked copy from quarantine: the file hash matches the one that was scanned. The decision is yours: ask for an install without a check, and the agent warns you, does it and marks it ⚪ (not checked); it never suggests that itself. Every install is written to the ledger `~/.ultimateaiskill/installed.json`.
+5. **Install.** Only after your explicit confirmation (the script installs, replaces and removes nothing without your own words from the chat), and only the checked copy from quarantine: the file hash matches the one that was scanned. The decision is yours: ask for an install without a check, and the agent warns you, does it and marks it ⚪ (not checked); it never suggests that itself. Every install is written to the ledger `~/.ultimateaiskill/installed.json`.
 
 Verdicts:
 
@@ -83,16 +83,18 @@ Verdicts:
 | ✔ | official source, no scan |
 | 🟢 | text instructions only, no findings above low |
 | 🟡 | has executable code or medium findings, read the reasons. Executable code from an unofficial author never gets 🟢. A "dangerous" rating from one other service (for example Snyk) also gives 🟡 |
-| 🟠 | risky powers and no signs of malicious code: it runs a downloaded script or a package without a fixed version, sets up an MCP server, writes its own settings or hooks into your agent, or lets the agent run a shell without asking you. No signs of malicious code were found, but an update can change what it does: install only if you trust the author |
-| 🔴 | signs of harm (hidden or obfuscated code, instructions against you, secrets sent out, a new author with something that runs), or something could not be checked: do not install. A skill that is only too big (files over 10 MB, over 100 MB in all, or more than 5,000 files) gets 🟡: the extra files are not checked and not installed, but the skill may not work completely. Other services' ratings give 🔴 when two services agree, or one service and a finding of ours about behaviour do (a mention of an ordinary site does not count), or a service plainly calls the skill malicious |
+| 🟠 | something serious that we cannot call malicious with confidence: it runs a downloaded script or a package without a fixed version, starts by itself, writes its own settings or hooks into your agent, turns the agent's questions off, talks to a webhook, contains a compiled program that cannot be read, comes from a new author with no history, or other services rate its risk as high. No clearly malicious code was found, but we cannot rule it out: install only if you trust the author |
+| 🔴 | clearly malicious: orders to your agent against you (drop its rules, hide something from you, hand over your keys), code that hides what it runs, a file that reads your keys or passwords and sends them out, a wiped disk or home folder, a name faked with look-alike letters, or another service that plainly calls it malicious: do not install |
+
+A skill that is only too big (files over 10 MB, over 100 MB in all, or more than 5,000 files) gets 🟡: the extra files are not checked and not installed, but the skill may not work completely. Other services' ratings give 🟠 when two services agree, or when one service and a finding of ours about behaviour do (a mention of an ordinary site does not count).
 
 A skill that lets the agent run commands without asking you (`allowed-tools`) never gets 🟢. An unrestricted grant, or one for a shell, an interpreter, a downloader or a package runner (`curl`, `npx`, `sh`, `python -c`), gives 🟠. A list of permissions written in an unusual way that we could not read reliably gives 🟡: it is unclear which commands it may run without asking you.
 
 Nothing is left as a bare colour: for every 🟡, 🟠 and 🔴 the plugin explains why and warns you, in fixed words that the agent may not shorten or soften. Before installing, the agent also shows a short letter in plain words: what each reason means and what can happen.
 
-🔴 is given only on weighty grounds: a new author with no history who ships something that runs, suspicious code or instructions, code that puts permanent instructions into the agent's memory files (`CLAUDE.md`, `AGENTS.md`) by itself. When only the skill's text asks for it, that is 🟡. A popular skill from an established author that runs its own tool without a fixed version gets 🟡 with an honest warning. Even with 🔴 the decision is yours: if you have seen the reasons and say "install it anyway", it is installed, and your decision is written to the ledger.
+🔴 is given only for clear harm; whatever is serious but may also be innocent is 🟠, with the reasons named. A skill that only quotes an attack or warns of a dangerous command is not 🔴 for it. Code that puts permanent instructions into the agent's memory files (`CLAUDE.md`, `AGENTS.md`) by itself is 🟠; when only the skill's text asks for it, that is 🟡. A popular skill from an established author that runs its own tool without a fixed version gets 🟡 with an honest warning. Even with 🔴 the decision is yours: if you have seen the reasons and say "install it anyway", it is installed, and your decision is written to the ledger.
 
-The colour is the plugin's alone: the agent can neither raise nor lower it, and it says its own concerns in words under the verdict. Reputation weighs heavily: a well-known project (an author account of at least 2 years and at least 1,000 stars of its own repository or 100,000 skills.sh installs; a collection of other people's skills never counts) gets at most 🟡, unless another service calls it malicious, its reputation may be someone else's (a moved repository, a lookalike name) or it shows clear harm (hidden code, a request to send your keys away). A folder that the official catalog of Anthropic or OpenAI lists, at the version listed there, is ✔. A 🔴 can be overridden only by an explicit phrase from the user ("install anyway") after the reasons are shown again, and the override is recorded in the ledger. If a 🟠 is caused only by packages without a pinned version, the agent says that it can pin the version; a plain "install it" installs the copy as shown. A 🟠 needs no such phrase: the agent may offer it with its warning, and your yes is enough.
+The colour is the plugin's alone: the agent can neither raise nor lower it, and it says its own concerns in words under the verdict. Reputation weighs heavily: a well-known project (an author account of at least 2 years and at least 1,000 stars of its own repository or 100,000 skills.sh installs; a collection of other people's skills never counts) gets at most 🟡, unless another service calls it malicious, its reputation may be someone else's (a lookalike name, a commit from someone's fork) or it shows clear harm (hidden code, a request to send your keys away). A repository that has moved is 🟡 for that alone, and the card names its new address. A folder that the official catalog of Anthropic or OpenAI lists, at the version listed there, is ✔. A 🔴 can be overridden only by an explicit phrase from the user ("install anyway") after the reasons are shown again, and the override is recorded in the ledger. If a 🟠 is caused only by packages without a pinned version, the agent says that it can pin the version; a plain "install it" installs the copy as shown. A 🟠 needs no such phrase: the agent may offer it with its warning, and your yes is enough.
 
 **Disclaimer.** A verdict is a risk assessment, not a guarantee. No scanner catches everything, as the 2026 research shows. Static analysis cannot see bad behavior that appears only while a skill is working, so read the reasons, not just the color of the mark.
 
@@ -193,8 +195,8 @@ Agent: Found 3 skills for working with Excel:
           Builds pivot tables from CSV files and imports data from 1C.
           Reviews: a Habr article (praises the 1C import)
           Why 🟡: It contains programs that run on your computer.
-       3. sheets-magic — created 3 days ago — 🔴
-          Why 🔴: At start it downloads a program that its author can swap at any time.
+       3. sheets-magic — created 3 days ago — 🟠
+          Why 🟠: At start it downloads a program that its author can swap at any time.
        Which one should I check and install?
 You:   the second one
 Agent: excel-pro (version a1b2c3d) — 🟡 Caution
@@ -208,8 +210,8 @@ Agent: excel-pro (version a1b2c3d) — 🟡 Caution
 ```
 You:   check github.com/someone/cool-skill, I saw it in a reel
 Agent: Downloaded it to quarantine and scanned it; nothing was run.
-       🔴 Do not install: the README's "Prerequisites" section tells you to download a
-       program from an unrelated site and run it at once. This is the typical data-theft pattern.
+       🔴 Do not install: the README's "Prerequisites" section tells you to download an
+       archive under a password from an unrelated site and run what is in it. This is the typical data-theft pattern.
        I can suggest a safe alternative from the search.
 ```
 

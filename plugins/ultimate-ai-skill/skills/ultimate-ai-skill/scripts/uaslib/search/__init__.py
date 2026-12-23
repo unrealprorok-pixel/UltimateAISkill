@@ -507,6 +507,8 @@ def _check_one(c, fn, warnings, gone: set | None = None) -> bool:
     _other_services(c)
     if result.get("mcp_server") is True:
         c.flags["mcp_server"] = True
+    if valid_repo(result.get("moved_to")):  # 1.1.3: where its repository is now
+        c.flags["moved_to"] = result["moved_to"]
     c.about = about.clean(result.get("about"))  # R48: the candidate's own words, cleaned again
     seen = result.get("formats")
     if isinstance(seen, (list, tuple)) and any(isinstance(f, str) and f in apps.FORMATS for f in seen):
@@ -517,6 +519,31 @@ def _check_one(c, fn, warnings, gone: set | None = None) -> bool:
     if c.stars is None and stars is not None:  # R49: the stars of its own repository, read by the quick check
         c.stars = stars
     return True
+
+
+def _new_address(c, ranked) -> "Candidate | None":
+    """The candidate of ``ranked`` that is ``c`` under the address its repository moved to (full run of 1.1.2: one
+    repository stood in a list twice, under its old and its new address, with two marks)."""
+    new = c.flags.get("moved_to") if isinstance(c.flags, dict) else None
+    if not new:
+        return None
+    key = (new.lower(), _key(c)[1])
+    return next((t for t in ranked if t is not c and _key(t) == key), None)
+
+
+def _once(ranked, tried) -> list:
+    """``ranked`` with each repository that moved listed once: under its new address, at the better of the two
+    places; under the old one when only that one was checked."""
+    out = list(ranked)
+    for c in ranked:
+        new = _new_address(c, out)
+        if new is None or not any(x is c for x in out):
+            continue
+        keep, drop = (new, c) if id(new) in tried else (c, new)
+        place = min(next(i for i, x in enumerate(out) if x is y) for y in (c, new))
+        out = [x for x in out if x is not c and x is not new]
+        out.insert(place, keep)
+    return out
 
 
 STOP_WARNINGS = ("github_rate_limited", "github_limit_reserved")
@@ -658,7 +685,7 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
 
         def stays(c):  # in the list after the app, the floor, hiding red ones and taking out MCP servers
             return (_fits_apps(c, for_apps) and (not floor or popularity.of_candidate(c) is True)
-                    and not (hide_red and _red(c)) and not _mcp(c))
+                    and not (hide_red and _red(c)) and not _mcp(c) and _new_address(c, eligible) is None)
         tried, stopped = _quick_checks(eligible, quick_check, quick_check_fn, warnings, budget=quick_check_budget,
                                        shown=stays, gone=gone, workers=quick_check_workers)
     if gone:
@@ -666,6 +693,8 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
         warnings.append(_warning("candidates_gone", "Left out, a catalog lists them but their repositories no longer "
                                  "have them: %s" % ", ".join(lost[:MAX_GONE_NAMED])))
         ranked = [c for c in ranked if id(c) not in gone]
+    if tried:
+        ranked = _once(ranked, tried)
     # only a quick check says so, so each one has its mark; one below the floor stays with the hidden ones
     servers = [c for c in ranked if _mcp(c) and (not floor or popularity.of_candidate(c) is True)]
     ranked = [c for c in ranked if not any(c is s for s in servers)]

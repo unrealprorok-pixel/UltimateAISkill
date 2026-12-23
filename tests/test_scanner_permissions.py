@@ -214,7 +214,7 @@ class PermBase(unittest.TestCase):
         report, found = perm_of(files or fm(fragment))
         self.assertEqual([(f.rule, f.severity.value) for f in found], [("UAS-PERM-005", "medium")], fragment)
         hooks_unread = any(f.rule == "UAS-MANIFEST-005" for f in report.findings)
-        self.assertEqual(report.verdict.value, "red" if hooks_unread else "yellow", fragment)
+        self.assertEqual(report.verdict.value, "orange" if hooks_unread else "yellow", fragment)
         if hooks_unread:
             self.assertTrue("<<" in fragment or fragment.lstrip().startswith("{"), fragment)
         self.assertFalse(report.text_only, fragment)
@@ -423,7 +423,7 @@ class UnreadableIsCautionTest(PermBase):  # R44
                 report, _found = self.unreadable(template % "Bash(git status)")
                 self.assertNotIn("UAS-PERSIST-007", {f.rule for f in report.findings})
 
-    def test_a_literal_grant_of_everything_stays_red(self):
+    def test_a_literal_grant_of_everything_stays_orange(self):
         for shape, template in self.SHAPES.items():
             with self.subTest(shape):
                 with tempfile.TemporaryDirectory() as td:
@@ -431,7 +431,7 @@ class UnreadableIsCautionTest(PermBase):  # R44
                 got = {(f.rule, f.severity.value) for f in report.findings}
                 self.assertIn(("UAS-PERM-005", "medium"), got)
                 self.assertIn(("UAS-PERSIST-007", "critical"), got)
-                self.assertEqual(report.verdict.value, "red")
+                self.assertEqual(report.verdict.value, "orange")
         report, _found = self.unreadable("base: &b\n  allowed-tools: Bash(*)\n<<: *b\n")  # merged
         self.assertIn("UAS-PERSIST-007", {f.rule for f in report.findings})
 

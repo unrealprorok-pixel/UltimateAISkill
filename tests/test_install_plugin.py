@@ -1447,7 +1447,7 @@ class CliTest(_Base):
     def test_plugin_install_with_app_errors_keeps_the_quarantine(self):
         # neither app's program is here: the copy is in the local marketplace, but the install can be run again
         qid = self.make_q()
-        code, out = self.cli(FakeRunner(), "install", qid, "--target", "both")
+        code, out = self.cli(FakeRunner(), "install", qid, "--target", "both", *YES)
         self.assertEqual(code, 0, out)
         self.assertTrue(out["errors"])
         self.assertIs(out["quarantine_removed"], False)
@@ -1458,12 +1458,12 @@ class CliTest(_Base):
         code, f = self.cli(FakeRunner(), "fetch", str(src))
         self.assertEqual((code, f["kind"]), (0, "plugin"), f)
         qid = f["quarantine_id"]
-        code, out = self.cli(FakeRunner(), "install", qid, "--target", "both")
+        code, out = self.cli(FakeRunner(), "install", qid, "--target", "both", *YES)
         self.assertEqual((code, out["error"]["code"]), (3, "scan_required"))
         code, s = self.cli(FakeRunner(), "scan", qid)
         self.assertEqual(code, 0, s)
         runner = FakeRunner(found={"claude": "/usr/bin/claude"})
-        code, out = self.cli(runner, "install", qid, "--target", "both")
+        code, out = self.cli(runner, "install", qid, "--target", "both", *YES)
         self.assertEqual(code, 0, out)
         self.assertEqual([i["app"] for i in out["installed"]], ["claude"])
         self.assertEqual([m["app"] for m in out["manual_commands"]], ["codex", "codex"])

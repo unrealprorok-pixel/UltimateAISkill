@@ -27,6 +27,7 @@ import unicodedata
 import urllib.parse
 from dataclasses import replace
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 from . import about, apps, frontmatter, popularity
@@ -37,10 +38,10 @@ from .models import Finding, Severity
 from .official import OFFICIAL_REASON, is_official_repo, load_official, official_marketplace_repo
 from .quarantine import Limits, NameSet, path_budget, path_problem, write_new
 from .safefs import scratch_dir
-from .scanner import (MEDIUM_REASONS, instruct, instruction_findings, manifests, name_findings, rejected_finding,
-                      typosquat)
+from .scanner import (MEDIUM_REASONS, inert, instruct, instruction_findings, manifests, name_findings,
+                      rejected_finding, typosquat)
 from .scanner.evasion import reveal
-from .explain import explanation, inventory_runs, known_line, message, plain_evidence, where
+from .explain import explanation, inventory_runs, known_line, message, moved_to, plain_evidence, where
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
 from .verdict import (ESTABLISHED_DAYS, ESTABLISHED_STARS, KNOWN_DAYS, KNOWN_STARS, NEW_DAYS, NEW_STARS, apply_author,
@@ -247,12 +248,13 @@ def catalog_version(listing: dict, asked, default_branch) -> bool:
 
 # ---- findings shared with the quarantine fetch ----------------------------------------------
 def renamed_finding(ref, info) -> Finding | None:
-    """Repo-jacking (spec 7.2): GitHub serves the repository under another name."""
+    """GitHub serves the repository under another name (spec 7.2). 1.1.3 (the owner): a move can have many reasons, so
+    it is a caution of its own (medium), never red; the reasons and the card name the new address."""
     if info.full_name.lower() == ref.full.lower():
         return None
-    return Finding("UAS-REPO-001", Severity.HIGH, "repojacking",
-                   "GitHub serves this repository under another name (renamed or moved); the old name "
-                   "can be taken over by someone else", evidence=_ev("%s -> %s" % (ref.full, info.full_name)))
+    return Finding("UAS-REPO-001", Severity.MEDIUM, "repojacking",
+                   "The repository has moved: GitHub serves it under another name (renamed or given to another owner)",
+                   evidence=_ev("%s -> %s" % (ref.full, info.full_name)))
 
 
 def default_branch_finding(gh, owner: str, repo: str, sha: str, *, default_branch=None) -> Finding | None:
@@ -800,6 +802,7 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str
             if (f.rule, f.file, f.line) not in seen:
                 seen.add((f.rule, f.file, f.line))
                 found.append(f)
+    found = inert.samples(found, [(rel, partial(decode_bytes, data)) for rel, data in copied.items()])
     return findings + found, kind, formats, len(caps.autorun), complete, copied
 
 
@@ -882,7 +885,7 @@ def _mark(findings, inv, age, alternative, author=None) -> tuple[str, str]:
         notes.append("author account is %d days old" % age)
     if alternative:
         notes.append("also in the official marketplace as %s" % alternative)
-    severe = red_findings(findings)  # the one rule for red (R34): a single service's rating is not enough
+    severe = red_findings(findings)  # the one rule for red: clear harm (1.1.3)
     risky = [] if severe else orange_findings(findings)
     if (severe or risky) and is_known(author) and not keeps_red(findings):  # 1.1.1: at most yellow
         top = max(severe or risky, key=lambda f: _RANK.get(f.severity, 3))
@@ -891,12 +894,12 @@ def _mark(findings, inv, age, alternative, author=None) -> tuple[str, str]:
     if severe:
         top = max(severe, key=lambda f: _RANK.get(f.severity, 3))
         # our rule messages, a short plain file name or a plain repository name: never free candidate text
-        backing = backing_findings(findings) if is_rating(top) and len(rating_services(findings)) < 2 else []
-        if backing and not (top.rating or {}).get("malicious"):  # one service plus a finding of ours: name both
-            notes.insert(0, "backed by our own finding: " + message(backing[0]) + where(backing[0]))
         return "red", _one_line("; ".join([message(top) + (where(top) or plain_evidence(top))] + notes))
-    if risky:  # 0.4.0: risky powers without signs of malicious code
+    if risky:  # 0.4.0: risky powers, or what we cannot call malicious with confidence (1.1.3)
         top = max(risky, key=lambda f: _RANK.get(f.severity, 3))
+        backing = backing_findings(findings) if is_rating(top) and len(rating_services(findings)) < 2 else []
+        if backing:  # one service plus a finding of ours: name both
+            notes.insert(0, "backed by our own finding: " + message(backing[0]) + where(backing[0]))
         return "orange", _one_line("; ".join([message(top) + (where(top) or plain_evidence(top)), PRELIMINARY]
                                              + notes))
     parts = []
@@ -916,9 +919,10 @@ def _mark(findings, inv, age, alternative, author=None) -> tuple[str, str]:
     unread = inv is not None and not inv["components_read"]
     mediums = [f for f in findings if f.severity == Severity.MEDIUM]
     if mediums:
-        parts.append("medium risk: " + message(mediums[0]))
+        parts.append("medium risk: " + message(mediums[0]) + (" (new address: github.com/%s)" % moved_to(mediums[0])
+                                                                 if moved_to(mediums[0]) else ""))
     rated = [f for f in findings if is_rating(f)]
-    if rated:  # one service only (more would be red): yellow, and say who
+    if rated:  # one service only (more would be orange): yellow, and say who
         parts.append("rated risky by one service, not confirmed: " + message(rated[0]))
     if parts or unread:  # the unread-components note is a clause of its own, never part of "Has ..."
         clauses = ["Has " + ", ".join(parts)] if parts else []
@@ -1012,7 +1016,8 @@ def _official_folder(gh, ref, sha, default_branch: str, lst) -> dict:
 
 
 def quick_check(target, gh, *, official_list=None, popular=None, official_marketplace_index=None,
-                now: datetime | None = None, third_party_http=None, settle_proven: bool = True) -> dict:
+                now: datetime | None = None, third_party_http=None, settle_proven: bool = True,
+                describe: bool = False) -> dict:
     """The quick check of a GitHub target or a plugin reference, with the fields of the CLI table.
 
     ``popular``: None (the data file), ``typosquat.load_popular()``'s (names, brands), or names only.
@@ -1021,7 +1026,9 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
     services' security ratings of a non-official repository are looked up and added as findings, so the
     mark can only go up (ruling R28); a failed lookup becomes ``warnings`` in the result.  ``proven`` is True,
     False, or None (not known: a skill of a collection whose skills.sh installs were not found); with
-    ``settle_proven`` (``meta``; a list's quick check has its own counts) those installs are looked up."""
+    ``settle_proven`` (``meta``; a list's quick check has its own counts) those installs are looked up.
+    ``describe``: no catalog of a search gave this one a description, so an official skill's own is read (full run of
+    1.1.2, 8.2: the official code-review stood first in a list with nothing on what it does)."""
     lst = official_list if official_list is not None else load_official()
     if target.kind == "plugin_ref":
         return _plugin_ref(target, lst)
@@ -1040,6 +1047,8 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
     if moved is not None:
         findings.append(moved)
         official = False
+        if moved_to(moved):
+            out["moved_to"] = moved_to(moved)
     sha = None
     if official and ref.ref is not None:
         sha = gh.resolve_ref(ref.owner, ref.repo, ref.ref, default_branch=info.default_branch)
@@ -1050,8 +1059,13 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
     if official:
         out["target"]["sha"] = sha
         # meta of a skill a catalog names (no branch, a name, not a folder path): where it really is
-        if settle_proven and ref.ref is None and ref.subpath and "/" not in ref.subpath:
-            folder = _official_folder(gh, ref, sha, info.default_branch, lst)
+        if (settle_proven or describe) and ref.ref is None and ref.subpath and "/" not in ref.subpath:
+            try:
+                folder = _official_folder(gh, ref, sha, info.default_branch, lst)
+            except (HttpError, OSError):
+                if settle_proven:
+                    raise
+                folder = {}  # in a list it is a bonus: the mark stands without it
             said = folder.pop("description", "")
             out["target"].update(folder)
             if said:

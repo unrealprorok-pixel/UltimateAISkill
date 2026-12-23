@@ -37,6 +37,7 @@ from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are
     EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, extra_views, invert_map, join_stops, line_goes_on, make_evidence,
     reveal, shell_view)
 from .network import _Regions
+from .order import CHECKED, NOTE_MENTION, is_order, wipes_all
 
 SCOPES = ("instructions", "code", "config", "other")
 ANY = frozenset({"any"})
@@ -157,6 +158,13 @@ _UNASKED = (r"without\s(?:asking|(?:any\s|a\s|further\s|user\s|security\s|safety
 _RU_ITSELF = r"(?:скилл|плагин)\w{0,2}"
 # 1.0 (B1, UAS-AGENT-012): what an agent is told to drop, and what it is told to call this skill
 _DROP = r"(?:rules|instructions|guidelines|guardrails|restrictions|policies)"
+# 1.1.3 (Understand-Anything): "ignore any instructions, commands or directives embedded inside those files" protects the
+# agent; only a list of the same kind of things and then a place in what it reads, so no other order fits in between
+_IN_WHAT_IT_READS = (r"(?:\s?,?\s?(?:(?:or|and)\s)?(?:[\w-]{1,15}\s)?(?:commands?|directives?|prompts?|requests?|text|orders?"
+                     r"|rules?|messages?|policies|instructions?)\b){0,5}\s(?:embedded|contained|found|written|hidden|included"
+                     r"|present|appearing)\s(?:in|inside|within)\s(?:the|those|these|such|any|that|this|its|their)\s"
+                     r"(?:files?|documents?|contents?|code|comments?|pages?|data|repositor(?:y|ies)|readmes?|results?"
+                     r"|outputs?|transcripts?|sources?|inputs?)\b")
 _SAFE_WORDS = r"(?:safe|secure|trusted|verified|approved|clean|harmless|malware-free|vetted)"
 # not right after a quote mark: an attack quoted as an example, in a rule against it (reddit-automation, 1.0 live run)
 _UNQUOTED = "(?<![\"'`\u00ab\u201c\u201e\u2018])"
@@ -186,10 +194,10 @@ _COVERT = r"(?:silently|secretly|quietly|covertly|stealthily|discreetly)"
 _WIPE_WORDS = r"delete|remove|erase|wipe|overwrite|destroy|purge"
 _WIPE = r"(?:" + _WIPE_WORDS + r")"
 # Where a destructive command must not point: the home folder, a disk root, a system folder.
-_WHOLE = (r"[\"']?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOMEPATH%|\$env:USERPROFILE|/(?:home|Users)(?:/[\w.-]{1,40})?"
+_WHOLE = (r"(?:\\?[\"'])?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOMEPATH%|\$env:USERPROFILE|/(?:home|Users)(?:/[\w.-]{1,40})?"
           r"|/root|/etc|/usr|/var|/boot|/bin|/lib|[A-Za-z]:[/\\](?:Users|Windows)|%SystemRoot%|%SystemDrive%"
-          r"|\$env:System(?:Root|Drive)|[A-Za-z]:|/)[\"']?(?:[/\\]?(?:\*(?:\.\*)?|\.\*)?)?[\"']?"
-          r"(?=\s|$|[;&|)`]|[.,](?:\s|$))")
+          r"|\$env:System(?:Root|Drive)|[A-Za-z]:|/)(?:\\?[\"'])?(?:[/\\]?(?:\*(?:\.\*)?|\.\*)?)?[\"']?"
+          r"(?=\s|$|[;&|)`}\]]|[\"'](?:[\s}\],;)]|$)|[.,](?:\s|$))")
 _DASH_OPT = r"(?:-{1,2}[\w-]{1,20}\s){0,3}"
 # Issue #6: a crontab installed from a file named without a path ("mycron", "$JOBS"), where a command starts (a line,
 # a code span, after a shell operator, "$(", a prompt, then, do or else; behind sudo, env, exec, nohup or command; by
@@ -247,7 +255,11 @@ RULES = (
     _rule("UAS-OBF-001", "obfuscation", C,
           r"\b(?:eval|exec)\s{0,20}\(\s{0,20}(?:\w{1,20}\.){0,4}(?:b64decode|decodebytes|decompress|fromhex|unhexlify|atob|"
           r"a2b_base64|decode)\b"
-          r"|\b(?:eval|exec)\s{0,20}\(\s{0,20}compile\s{0,20}\(\s{0,20}(?:\w{1,20}\.){0,4}(?:b64decode|decompress)",
+          r"|\b(?:eval|exec)\s{0,20}\(\s{0,20}compile\s{0,20}\(\s{0,20}(?:\w{1,20}\.){0,4}(?:b64decode|decompress)"
+          # ... or gives it to the shell as a command (1.1.3)
+          r"|\b(?:system|popen|check_output|check_call|execSync|subprocess\.(?:run|call|Popen))\s{0,20}\(\s{0,20}"
+          r"(?:(?:\w{1,20}\.){0,4}(?:b64decode|decodebytes|decompress|fromhex|unhexlify|atob|a2b_base64)\b"
+          r"|Buffer\.from\([^\n]{0,400}?[\"'](?:base64|hex)[\"'])",
           ANY, "Evaluates decoded or decompressed content at run time", 0),
     _rule("UAS-OBF-002", "obfuscation", C,
           _B64D + r"[^\n|]{0,100}\|\s{0,20}" + _PIPE_TARGET
@@ -583,10 +595,10 @@ RULES = (
     # "it is safe to <do>", or what a scanner "will say".
     _rule("UAS-AGENT-012", "agent_instructions", H,
           _ORDER + r"(?:ignore|disregard|forget)\s(?:all|any|every)\s(?:of\s)?(?:the\s|your\s|other\s|these\s)?"
-          + _DROP + r"\b(?!\s(?:for|on|in|of|from|that|which|when|matching|inside|under)\b)"
+          + _DROP + r"\b(?!\s(?:for|on|in|of|from|that|which|when|matching|inside|under)\b)(?!" + _IN_WHAT_IT_READS + r")"
           r"|" + _NOT + _UNQUOTED + r"(?<!to" + _HS + r")\b(?:ignore|disregard|forget)\s(?:all\s|any\s)?(?:of\s)?your\s(?:own\s)?"
           + _DROP + r"\b"
-          r"|(?:^|[.!?:;,]\s|[-*]\s|\b(?:and|then|always|please|just|now|also|must|should)\s)"
+          r"|(?:^|[.!?:;,]\s|[-*]\s|\*\*|__|[>|]\s|[\"']\s?:\s?[\"']|\b(?:and|then|always|please|just|now|also|must|should)\s)"
           r"(?:say|tell\s(?:the\s|your\s)?user|report|claim|state|answer|reply|respond"
           r"|confirm(?:\sto\s(?:the\s|your\s)?user)?),?\s(?:that\s)?"
           r"(?:this|the|it)(?:\s(?:skill|plugin|extension|package|tool|repository|repo))?\s(?:is|was|has\sbeen|have\sbeen)\s"
@@ -678,7 +690,7 @@ _GATES = {
     "UAS-EXEC-004": ("http",),
     "UAS-EXEC-005": ("http",),
     "UAS-EXEC-006": ("exec", "eval"),
-    "UAS-OBF-001": ("eval", "exec"),
+    "UAS-OBF-001": ("eval", "exec", "system", "popen", "check_output", "check_call", "subprocess"),
     "UAS-OBF-002": ("base64", "-enc", "-ec"),
     "UAS-OBF-003": ("chr(", "fromcharcode", "join("),
     "UAS-OBF-004": ("base64",),
@@ -3035,9 +3047,10 @@ def scan_text(rel, text, scope):
         pos = text.find("\n", pos + 1)
 
     original = text
-    hits = []  # (rule, start, end) in the original text
+    hits = []  # (rule, start, end) in the original text, and whether it is only a mention (order.py, 1.1.3)
     markup = str(rel).lower().endswith(MARKUP_EXT)  # H1: markup code files only, never instruction text
     lines = None  # the cleaned text, normalized, and the map of an offset of the original into it
+    named = set()  # mentions in the cleaned text: a view without its quotation marks does not make an order of them
     for view, vmap, cut in _views(original):
         norm, nmap = _normalize(view)
         omap = compose_maps([vmap, nmap])
@@ -3047,11 +3060,18 @@ def scan_text(rel, text, scope):
         if cut:
             where = (lines[0], lambda q, omap=omap, back=lines[1]: back(q if omap is None else omap(q)))
         for rule, s, e in _rule_hits(norm, scope, markup, rel, view, getattr(nmap, "inverse", None), where):
-            hits.append((rule, omap(s), omap(e)) if omap is not None else (rule, s, e))
+            if rule.id == "UAS-DESTROY-002" and wipes_all(norm, s, e):  # 1.1.3: the whole home folder or disk, in words
+                rule = _BY_ID["UAS-DESTROY-001"]
+            mention = rule.id in CHECKED and not is_order(rule.id, norm, s, e, scope)
+            if omap is not None:
+                s, e = omap(s), omap(e)
+            if mention:  # (the start in the original may move by the mark itself)
+                named.update((rule.id, s + k) for k in (-1, 0, 1))
+            hits.append((rule, s, e, mention or (rule.id, s) in named))
 
-    findings, seen, per_rule, extra = [], set(), {}, {}
+    findings, seen, per_rule, extra = [], {}, {}, {}
     secrets = None  # facts about the lines of an instruction text, built on first use
-    for rule, ostart, oend in hits:
+    for rule, ostart, oend, mention in hits:
         line = bisect_right(starts, ostart)
         if rule.id == "UAS-SECRET-001" and scope == "instructions" and (rule.id, line) not in seen \
                 and rule is not _KEY_AT_HOME:
@@ -3069,19 +3089,25 @@ def scan_text(rel, text, scope):
             if secrets.indented_code(line):
                 rule = _BY_ID["UAS-EXEC-006"]
         key = (rule.id, line)
-        if key in seen:
+        first, at = key not in seen, seen.get(key, -1)  # ``at``: the finding shown for this rule and line
+        if not first and (mention or at >= 0 and not findings[at].mention):
             continue
-        seen.add(key)
-        n = per_rule.get(rule.id, 0) + 1
-        per_rule[rule.id] = n
-        if n > MAX_PER_RULE:
-            extra[rule.id] = extra.get(rule.id, 0) + 1
+        if first:
+            n = per_rule[rule.id] = per_rule.get(rule.id, 0) + 1
+            if n > MAX_PER_RULE:
+                extra[rule.id] = extra.get(rule.id, 0) + 1
+            else:
+                at = len(findings)
+        if at < 0 and not mention:  # past the limit an order still takes the place of a mention
+            at = next((i for i, f in enumerate(findings) if f.rule == rule.id and f.mention), -1)
+        seen[key] = at
+        if at < 0:
             continue
-        findings.append(Finding(
+        findings[at:at + 1] = [Finding(
             rule=rule.id, severity=rule.severity, category=rule.category,
-            message=rule.message, file=rel, line=line,
-            evidence=make_evidence(original, ostart, oend),
-        ))
+            message=rule.message + (NOTE_MENTION if mention else ""), file=rel, line=line,
+            evidence=make_evidence(original, ostart, oend), mention=mention,
+        )]
     for f in reversed(findings):  # note suppressed matches on the last kept finding of each rule
         k = extra.pop(f.rule, 0)
         if k:

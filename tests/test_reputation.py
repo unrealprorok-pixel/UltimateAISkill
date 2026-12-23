@@ -54,9 +54,9 @@ class KnownProjectTest(unittest.TestCase):
                                  Verdict.YELLOW)
 
     def test_an_unknown_author_keeps_the_colour(self):
-        self.assertEqual(compute_verdict([TEST_SCRIPT], official=False, text_only=False, author=YOUNG), Verdict.RED)
+        self.assertEqual(compute_verdict([TEST_SCRIPT], official=False, text_only=False, author=YOUNG), Verdict.ORANGE)
         self.assertEqual(compute_verdict([UNPINNED], official=False, text_only=False, author=YOUNG), Verdict.ORANGE)
-        self.assertEqual(compute_verdict([TEST_SCRIPT], official=False, text_only=False), Verdict.RED)
+        self.assertEqual(compute_verdict([TEST_SCRIPT], official=False, text_only=False), Verdict.ORANGE)
 
     def test_green_yellow_and_official_stay(self):
         self.assertEqual(compute_verdict([], official=False, text_only=True, author=KNOWN), Verdict.GREEN)
@@ -64,7 +64,7 @@ class KnownProjectTest(unittest.TestCase):
         self.assertEqual(compute_verdict([TEST_SCRIPT], official=True, text_only=False, author=KNOWN),
                          Verdict.OFFICIAL)
 
-    def test_what_reputation_cannot_answer_stays_red(self):
+    def test_what_reputation_cannot_answer_keeps_its_colour(self):
         malicious = Finding("UAS-EXT-002", C, "third_party", "rated", rating={
             "service": "skills_sh_audit/snyk", "level": "critical", "malicious": True})
         cases = (malicious,
@@ -72,15 +72,16 @@ class KnownProjectTest(unittest.TestCase):
                  f("UAS-BIN-002", H, "binary", "a.png"),  # machine code behind an ordinary name
                  f("UAS-BIN-003", H, "binary", "a.txt"),
                  f("UAS-AGENT-005", H, "agent_instructions", "SKILL.md"),  # hand over keys, send data away
-                 f("UAS-REPO-001", H, "repojacking", None),  # the reputation may be someone else's
-                 f("UAS-REPO-002", H, "repojacking", None),
+                 f("UAS-REPO-002", H, "repojacking", None),  # the reputation may be someone else's
                  f("UAS-TYPO-001", H, "typosquat", None),
                  f("UAS-SCAN-009", H, "unscannable", None))  # files changed after the fetch
         for finding in cases:
             with self.subTest(rule=finding.rule):
                 self.assertEqual(keeps_red([TEST_SCRIPT, finding]), [finding])
+                # 1.1.3: a copied name or a commit of a copy is no proof of malice
+                want = Verdict.ORANGE if finding.rule in ("UAS-REPO-002", "UAS-TYPO-001") else Verdict.RED
                 self.assertEqual(compute_verdict([TEST_SCRIPT, finding], official=False, text_only=False,
-                                                 author=KNOWN), Verdict.RED)
+                                                 author=KNOWN), want)
 
     def test_weak_signs_of_harm_do_not_keep_red(self):
         weak = (f("UAS-OBF-010", M, "obfuscation", "key.pem"), PLAIN_HTTP, DOCKER_KEYS,
@@ -131,7 +132,7 @@ class QuickMarkTest(unittest.TestCase):
         mark, reason = quick._mark([TEST_SCRIPT], None, 6187, None, author=KNOWN)
         self.assertEqual(mark, "yellow")
         self.assertTrue(reason.startswith("A well-known project"), reason)
-        self.assertEqual(quick._mark([TEST_SCRIPT], None, 165, None, author=YOUNG)[0], "red")
+        self.assertEqual(quick._mark([TEST_SCRIPT], None, 165, None, author=YOUNG)[0], "orange")
         self.assertEqual(quick._mark([UNPINNED], None, 6187, None, author=KNOWN)[0], "yellow")
         bad = f("UAS-OBF-001", C, "obfuscation", "a.py")
         self.assertEqual(quick._mark([TEST_SCRIPT, bad], None, 6187, None, author=KNOWN)[0], "red")

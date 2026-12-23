@@ -670,7 +670,7 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
             self.assertEqual(run_cli("scan", f["quarantine_id"], env=self.env)[0], 0)
             return f["quarantine_id"], str(src.resolve())
         first, first_src = fetch_scan("cand1", "Takes notes.")
-        code, out = run_cli("install", first, "--target", "claude", env=self.env)
+        code, out = run_cli("install", first, "--target", "claude", *YES, env=self.env)
         self.assertEqual(code, 0, out)
         other, other_src = fetch_scan("other/impostor", "Takes notes too.")
         code, out = run_cli("install", other, "--target", "claude", env=self.env)
@@ -687,12 +687,12 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         code, f = run_cli("fetch", str(src), env=self.env)
         self.assertEqual(code, 0, f)
         qid = f["quarantine_id"]
-        code, out = run_cli("install", qid, "--target", "both", env=self.env)
+        code, out = run_cli("install", qid, "--target", "both", *YES, env=self.env)
         self.assertEqual(code, 3, out)
         self.assertEqual(out["error"]["code"], "scan_required")
         code, s = run_cli("scan", qid, env=self.env)
         self.assertEqual((code, s["verdict"]), (0, "green"), s)
-        code, out = run_cli("install", qid, "--target", "both", env=self.env)
+        code, out = run_cli("install", qid, "--target", "both", *YES, env=self.env)
         self.assertEqual(code, 0, out)
         self.assertEqual([i["app"] for i in out["installed"]], ["claude", "codex"])
         self.assertEqual(out["manual_commands"], [])
@@ -786,8 +786,10 @@ class NoCheckTest(_Base):
         self.assertEqual(set(out["warn_user"]), {"ru", "en"})
         self.assertIn("никто не проверял", out["warn_user"]["ru"])
         self.assertIn("nobody has checked", out["warn_user"]["en"].lower())
-        self.assertNotIn("warn_user", run_cli("install", self.make_q({"SKILL.md": skill_md(name="yy")}), "--target",
-                                              "claude", env=self.env)[1])
+        code, out = run_cli("install", self.make_q({"SKILL.md": skill_md(name="yy")}), "--target", "claude", *YES,
+                            env=self.env)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("warn_user", out)
         self.assertEqual(self.shown()["xl"]["no_check"], "поставь без проверки")
 
 
@@ -795,18 +797,18 @@ class CliTest(_Base):
     def test_install_removes_its_quarantine(self):
         # owner decision 2026-12-05: once installed, the copy no longer needs its quarantine
         qid = self.make_q()
-        code, out = run_cli("install", qid, "--target", "both", env=self.env)
+        code, out = run_cli("install", qid, "--target", "both", *YES, env=self.env)
         self.assertEqual(code, 0, out)
         self.assertIs(out["quarantine_removed"], True)
         self.assertFalse((self.uas / "quarantine" / qid).exists())
         self.assertTrue((self.home / ".claude/skills/xl/SKILL.md").exists())
         self.assertTrue((self.home / ".agents/skills/xl/SKILL.md").exists())
-        code, out = run_cli("install", qid, "--target", "claude", env=self.env)
+        code, out = run_cli("install", qid, "--target", "claude", *YES, env=self.env)
         self.assertEqual((code, out["error"]["code"]), (1, "not_found"))
 
     def test_refused_install_keeps_the_quarantine(self):
         qid = self.make_q(verdict="red")
-        code, out = run_cli("install", qid, "--target", "claude", env=self.env)
+        code, out = run_cli("install", qid, "--target", "claude", *YES, env=self.env)
         self.assertEqual((code, out["error"]["code"]), (3, "red_requires_override"))
         self.assertTrue((self.uas / "quarantine" / qid / "files" / "SKILL.md").exists())
 
@@ -829,7 +831,7 @@ class CliTest(_Base):
         proj.mkdir()
         qid = self.make_q()
         code, out = run_cli("install", qid, "--target", "codex", "--scope", "project",
-                            "--project-dir", str(proj), env=self.env)
+                            "--project-dir", str(proj), *YES, env=self.env)
         self.assertEqual(code, 0, out)
         self.assertTrue((proj / ".agents/skills/xl/SKILL.md").exists())
         qid = self.make_q()  # the installed one's quarantine is gone

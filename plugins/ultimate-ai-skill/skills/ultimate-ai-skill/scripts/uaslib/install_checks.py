@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 from . import frontmatter, quarantine
+from .explain import NO_REPLY_INSTALL
 from .ledger import UNCHECKED, InstallError, is_unchecked, not_checked, valid_name, verdict_of
 from .models import Verdict
 from .safefs import is_link, plain_tree, resolved, same_path
@@ -132,6 +133,27 @@ def reply_words(text) -> str:
     the texts ("<their words>"): none of these was said by anybody."""
     words = _words(text)
     return "" if not words.strip(". \u2026") or re.fullmatch(r"<[^<>]*>", words) else words
+
+
+_FIND = re.compile(r"(?<![\w-])(?:найти|найди(?:те)?|поищи(?:те)?|подбери(?:те)?|подобрать|подыщи(?:те)?|find|"
+                   r"(?:search|look)\s+for|лучш(?:ий|ую|ее|ие|его)|best\s+one|the\s+best(?!\s+practice))(?![\w-])", re.I)
+_PLACE = re.compile(r"[\w-]\.[a-z]{2,}/\w|(?<!\S)[\"'\u00ab]?(?:[a-z]:|~|\.{1,2})?[\\/]\w", re.I)
+
+
+def answer_words(text) -> str:
+    """The user's own words about this very one, for a first install; "" for ``reply_words``' reasons and for a request
+    to find something or to take "the best" (runs of 1.1.3 in Kilo Code: subagents passed the user's "find and install
+    a skill for CSV" and "install the best" as the answer about what they had found). A request that names a link or a
+    folder is about that one."""
+    words = reply_words(text)
+    return "" if _FIND.search(words) and not _PLACE.search(words) else words
+
+
+def need_answer(asked: bool) -> None:
+    """1.1.3 (the owner, 2026-12-23): nothing is installed without the user's own words (``no_reply``). The last check
+    before anything is written, so every other refusal comes first."""
+    if not asked:
+        raise InstallError("no_reply", NO_REPLY_INSTALL)
 
 
 def checked_quarantine(qid: str, kind: str = "skill", no_check: "str | None" = None):

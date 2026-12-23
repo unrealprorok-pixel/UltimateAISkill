@@ -220,7 +220,7 @@ class ReplaceConfirmTest(_Base):
         self.assertIn("Another author.", self.body())
 
     def test_replace_with_nothing_to_replace_installs_at_once(self):
-        code, out = self.cli("install", self.make_q(), "--target", "claude", "--replace")
+        code, out = self.cli("install", self.make_q(), "--target", "claude", "--replace", *YES)
         self.assertEqual(code, 0, out)
         self.assertTrue((self.home / ".claude/skills/xl/SKILL.md").exists())
 

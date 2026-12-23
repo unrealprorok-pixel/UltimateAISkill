@@ -39,19 +39,19 @@ class RegistryInstallDoesNotBackARating(unittest.TestCase):
 
     def test_other_findings_still_back_it(self):
         for f in (Finding("UAS-PERM-003", M, "permissions", "x"), Finding("UAS-PKG-012", M, "packages", "x")):
-            self.assertEqual(compute_verdict([RATING, f], official=False, text_only=False).value, "red")
+            self.assertEqual(compute_verdict([RATING, f], official=False, text_only=False).value, "orange")
 
-    def test_a_new_author_who_tells_the_agent_to_install_is_red_in_scan_and_in_the_quick_check(self):
+    def test_a_new_author_who_tells_the_agent_to_install_is_orange_in_scan_and_in_the_quick_check(self):
         files = {"SKILL.md": HEAD + "First `pip install fancy-formatter`.\n"}
         routes = github_routes("acme", "helper", files,
                                user_created=(NOW - timedelta(days=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))
         routes["https://api.github.com/repos/acme/helper"]["stargazers_count"] = 0
         res = quick_check(parse_target("https://github.com/acme/helper"), GitHub(FakeHttp(routes)),
                           official_list=load_official(), popular=None, official_marketplace_index={}, now=NOW)
-        self.assertEqual(res["mark"], "red", res["reason"])
+        self.assertEqual(res["mark"], "orange", res["reason"])
         with tempfile.TemporaryDirectory() as tmp:
             r = scanner.scan(make_tree(Path(tmp) / "s", files), kind="skill", author=res["author"])
-        self.assertEqual(r.verdict.value, "red")
+        self.assertEqual(r.verdict.value, "orange")
 
 
 class CrontabInstall(unittest.TestCase):

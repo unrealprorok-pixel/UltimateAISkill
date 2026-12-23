@@ -10,7 +10,7 @@ Only an item with a mark has a card: one without a mark gets it from ``meta``.
 """
 from __future__ import annotations
 
-from ..explain import SAFE_SKILL, service_name
+from ..explain import SAFE_SKILL, service_name, service_ru
 from ..why_ru import plural
 
 CIRCLE = {"green": "\U0001f7e2", "yellow": "\U0001f7e1", "orange": "\U0001f7e0", "red": "\U0001f534",
@@ -32,6 +32,7 @@ NEW = {"ru": "новый или малоизвестный: мало устан�
 PAGES = (("skills_sh", {"ru": "страница на skills.sh: %s", "en": "skills.sh page: %s"}),
          ("catalog", {"ru": "страница в каталоге: %s", "en": "catalog page: %s"}),
          ("skillsllm", {"ru": "страница на SkillsLLM: %s", "en": "SkillsLLM page: %s"}))
+MOVED = {"ru": "новый адрес: https://github.com/%s", "en": "new address: https://github.com/%s"}  # 1.1.3
 ARCHIVED = {"ru": "архивирован", "en": "archived"}
 AUDIT = {"ru": "чужая проверка%s", "en": "another audit: %s"}
 # 1.1.1 (full run of 1.1.0): «чужой аудит: Socket critical» put the other service's English word into Russian chats,
@@ -45,11 +46,25 @@ COUNTED = ("high", "critical", "malicious")  # the levels of another service tha
 SKILLS_SH = ("https://skills.sh/", "https://www.skills.sh/")
 
 
+# SkillsLLM asks for this name and the date next to its status; in Russian the line also says what it is (1.1.3)
+OWN_SCAN = {"ru": "проверка каталога SkillsLLM (SkillsLLM catalog scan): %s", "en": "SkillsLLM catalog scan: %s"}
+STATUS_RU = {"WARNING": "есть предупреждение", "WARN": "есть предупреждение", "FAILED": "не пройдена",
+             "FAIL": "не пройдена"}
+
+
+def _own_scan(value: str, lang: str) -> str:
+    """The line of SkillsLLM's own status ("FAILED, 2026-11-11")."""
+    word, comma, date = value.partition(", ")
+    if lang == "ru" and word in STATUS_RU:
+        value = "%s (%s)%s%s" % (STATUS_RU[word], word, comma, date)
+    return OWN_SCAN[lang] % value
+
+
 def _audit(service: str, level: str, lang: str) -> str:
     """The line of another service's rating: «чужая проверка Socket: очень высокий риск», "another audit: Socket
     very high risk"."""
     if lang == "ru":
-        return AUDIT["ru"] % ((" " + service if service else "") + LEVEL_RU.get(level, ": " + level))
+        return AUDIT["ru"] % ((" " + service_ru(service) if service else "") + LEVEL_RU.get(level, ": " + level))
     said = LEVEL.get(level, level)
     return AUDIT["en"] % ("%s %s" % (service, said) if service else said)
 
@@ -108,17 +123,19 @@ def _lines(name, reputation: dict, mark: str, url: str, pages: dict, flags: dict
         rows = [head]
         if url:
             rows.append(PAGES[0][1][lang] % url if url.startswith(SKILLS_SH) else url)
+        if flags.get("moved_to"):
+            rows.append(MOVED[lang] % flags["moved_to"])
         for key, words in PAGES[1:]:
             if pages.get(key):
                 rows.append(words[lang] % pages[key])
         if flags.get("skillsllm_scan"):
-            rows.append("SkillsLLM catalog scan: %s" % flags["skillsllm_scan"])  # their name and word, as is
+            rows.append(_own_scan(flags["skillsllm_scan"], lang))
         for risk in flags.get("third_party_risk") or ():
             if isinstance(risk, str) and risk:
                 source, _, level = risk.rpartition(":")
                 if level not in COUNTED:  # full run of 1.0.3: «aitmpl low» next to another service's high
                     continue
-                rows.append(_audit(source, level, lang))
+                rows.append(_audit(service_name(source) if source else "", level, lang))
         by_rating: dict = {}  # one row per service and level (full run of 1.1.1, 2.1)
         for service, level, skill in rated:
             by_rating.setdefault((service, level), []).extend([skill] if skill else [])
@@ -174,7 +191,8 @@ def of_meta(result: dict) -> "dict | None":
     url = result.get("asked") or ""
     if "://" not in url and (result.get("target") or {}).get("repo") == url:
         url = "https://github.com/" + url
-    return _lines(_meta_name(result), reputation, result["mark"], url, {}, {}, result.get("explanation"),
+    return _lines(_meta_name(result), reputation, result["mark"], url, {},
+                  {"moved_to": result.get("moved_to")}, result.get("explanation"),
                   result.get("proven") is False, _rated(result.get("findings")), result.get("official_catalog"))
 
 

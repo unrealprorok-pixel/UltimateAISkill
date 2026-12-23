@@ -19,7 +19,7 @@ import secrets
 import time
 
 from . import safefs
-from .ledger import InstallError, Ledger
+from .ledger import InstallError, Ledger, no_write_access
 from .safefs import is_link
 
 WAIT = 5.0  # seconds; both steps in one script take less than two
@@ -67,6 +67,8 @@ def _write(ledger: Ledger, data: dict) -> None:
             os.unlink(tmp)
         except OSError:
             pass
+        if isinstance(e, PermissionError):
+            raise no_write_access(path.parent, path) from None
         raise InstallError("confirm_failed", "The confirm code could not be recorded in %s: %s" % (path, e)) from None
 
 

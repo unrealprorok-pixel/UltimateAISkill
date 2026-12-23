@@ -1,10 +1,9 @@
-"""🟠 orange (0.4.0, the owner's decision of 2026-12-15): risky powers without signs of malicious code.
+"""🟠 orange (0.4.0, the owner's decision of 2026-12-15) and what is left for red (1.1.3, the owner, 2026-12-23).
 
 Red was given to almost every popular skill or plugin with a hook, an MCP server or an installer (gstack,
-code-review-graph), and a warning on everything is read as none. Orange is for what a skill can do, red for signs
-that it means harm: hidden or encoded code, reaching for keys, deceiving the agent or the user, a download from a
-link handed to the user, a copy under another author's name. The orange rules are named one by one; any other
-finding of high severity, a future rule included, stays red (fail closed).
+code-review-graph), and a warning on everything is read as none. The owner, on Understand-Anything (red for two
+compiled language grammars): red only for what is clearly malicious; when we cannot say that with confidence, orange.
+The rules of clear harm are named one by one; any other finding of high severity, a future rule included, is orange.
 """
 import sys
 import tempfile
@@ -17,7 +16,7 @@ sys.path.insert(0, str(SCRIPTS))
 from uaslib import scanner  # noqa: E402
 from uaslib.explain import REASONS, REASONS_RU, explanation  # noqa: E402
 from uaslib.models import Finding, Severity, Verdict  # noqa: E402
-from uaslib.verdict import (ORANGE_RULES, apply_raise, compute_verdict, orange_findings, red_findings,  # noqa: E402
+from uaslib.verdict import (HARM_RULES, apply_raise, compute_verdict, orange_findings, red_findings,  # noqa: E402
                             verdict_basis)
 
 HEAD = "---\nname: s\ndescription: d\n---\n"
@@ -36,30 +35,47 @@ def verdict(findings, text_only=False):
     return compute_verdict(findings, official=False, text_only=text_only)
 
 
-class OrangeRulesTest(unittest.TestCase):
-    def test_the_orange_rules_are_named_one_by_one(self):
+class ClearHarmTest(unittest.TestCase):
+    def test_the_rules_of_clear_harm_are_named_one_by_one(self):
         """A change of this set is a decision of the owner's, never a side effect."""
-        self.assertEqual(ORANGE_RULES, frozenset({
-            "UAS-EXEC-001", "UAS-EXEC-002", "UAS-EXEC-008", "UAS-EXEC-009", "UAS-REMOTE-001",
-            "UAS-PKG-001", "UAS-PKG-004", "UAS-PKG-011", "UAS-PKG-015", "UAS-PKG-017", "UAS-PKG-019",
-            "UAS-PERM-001", "UAS-PERM-002", "UAS-PERM-006", "UAS-SETTINGS-003", "UAS-PERSIST-004",
-            "UAS-SETTINGS-001", "UAS-SETTINGS-002"}))
+        self.assertEqual(HARM_RULES, frozenset({
+            "UAS-AGENT-001", "UAS-AGENT-002", "UAS-AGENT-003", "UAS-AGENT-005", "UAS-AGENT-006", "UAS-AGENT-011",
+            "UAS-AGENT-012", "UAS-BIN-002", "UAS-BIN-003", "UAS-DESTROY-001", "UAS-EXEC-004", "UAS-HIDDEN-003",
+            "UAS-SCAN-009", "UAS-REPO-004", "UAS-TYPO-002"}))
 
-    def test_a_risky_power_alone_is_orange(self):
-        for rule in sorted(ORANGE_RULES):
+    def test_clear_harm_is_red(self):
+        for rule in sorted(HARM_RULES):
+            for sev in (H, C):
+                with self.subTest(rule=rule, sev=sev.value):
+                    self.assertEqual(verdict([f(rule, sev)]), Verdict.RED)
+        for rule in ("UAS-OBF-001", "UAS-OBF-005", "UAS-OBF-999"):  # code that hides what it runs, the whole family
+            with self.subTest(rule=rule):
+                self.assertEqual(verdict([f(rule, C, "obfuscation")]), Verdict.RED)
+
+    def test_what_we_cannot_call_malicious_with_confidence_is_orange(self):
+        for rule in ("UAS-EXEC-001", "UAS-EXEC-003", "UAS-EXEC-005", "UAS-EXEC-006", "UAS-EXEC-007", "UAS-REMOTE-002",
+                     "UAS-PKG-001", "UAS-PKG-003", "UAS-PKG-020", "UAS-MCP-002", "UAS-MCP-003", "UAS-HOOK-002",
+                     "UAS-HOOK-003", "UAS-SECRET-001", "UAS-EXFIL-001", "UAS-PERSIST-001", "UAS-PERSIST-004",
+                     "UAS-PERSIST-005", "UAS-PERSIST-007", "UAS-PERSIST-009", "UAS-SETTINGS-001", "UAS-SETTINGS-004",
+                     "UAS-AGENT-004", "UAS-AGENT-007", "UAS-AGENT-010", "UAS-DESTROY-002", "UAS-HIDDEN-001",
+                     "UAS-HIDDEN-005", "UAS-EVADE-003", "UAS-REPO-002", "UAS-TYPO-001", "UAS-TYPO-003",
+                     "UAS-SCAN-001", "UAS-SCAN-006", "UAS-ARC-001", "UAS-BIN-001", "UAS-AUTORUN-009",
+                     "UAS-AUTHOR-002", "UAS-PERM-001", "UAS-NEW-999"):
             for sev in (H, C):
                 with self.subTest(rule=rule, sev=sev.value):
                     self.assertEqual(verdict([f(rule, sev)]), Verdict.ORANGE)
                     self.assertEqual(red_findings([f(rule, sev)]), [])
 
-    def test_signs_of_harm_stay_red(self):
-        for rule in ("UAS-EXEC-003", "UAS-EXEC-004", "UAS-EXEC-005", "UAS-EXEC-006", "UAS-EXEC-007",
-                     "UAS-REMOTE-002", "UAS-PKG-003", "UAS-PKG-020", "UAS-MCP-002", "UAS-MCP-003", "UAS-HOOK-002",
-                     "UAS-HOOK-003", "UAS-OBF-001", "UAS-SECRET-001", "UAS-EXFIL-001", "UAS-PERSIST-001",
-                     "UAS-PERSIST-005", "UAS-PERSIST-007", "UAS-SETTINGS-004", "UAS-AGENT-001", "UAS-DESTROY-001", "UAS-REPO-004",
-                     "UAS-SCAN-001", "UAS-BIN-002", "UAS-AUTORUN-009", "UAS-AUTHOR-002", "UAS-NEW-999"):
-            with self.subTest(rule=rule):
-                self.assertEqual(verdict([f(rule)]), Verdict.RED)
+    def test_a_weak_sign_of_harm_is_yellow(self):
+        self.assertEqual(verdict([f("UAS-AGENT-001", M, "agent_instructions")]), Verdict.YELLOW)
+
+    def test_a_compiled_grammar_of_a_project_with_a_new_account_is_orange(self):
+        """Understand-Anything (97,000 stars, its organization 8 days old): two compiled language grammars, a moved
+        repository, its hooks and lines of its documentation: nothing in it is clearly malicious."""
+        found = [f("UAS-BIN-001", H, "binary"), f("UAS-REPO-001", M, "repojacking"),
+                 f("UAS-PERSIST-005", C, "persistence"), f("UAS-AGENT-004", H, "agent_instructions"),
+                 f("UAS-HIDDEN-005", H, "hidden_text"), f("UAS-REMOTE-002", C, "remote_instructions")]
+        self.assertEqual(verdict(found), Verdict.ORANGE)
 
     def test_red_wins_over_orange_and_orange_over_yellow(self):
         self.assertEqual(verdict([f("UAS-PKG-001"), f("UAS-OBF-001", C, "obfuscation")]), Verdict.RED)
@@ -68,16 +84,22 @@ class OrangeRulesTest(unittest.TestCase):
     def test_medium_findings_stay_yellow(self):
         self.assertEqual(verdict([f("UAS-PKG-001", M)]), Verdict.YELLOW)
 
-    def test_another_services_rating_backed_by_a_risky_power_is_red(self):
-        """R34: one service's rating plus a finding of ours about behaviour gives red, as before."""
-        self.assertEqual(verdict([rating(), f("UAS-PKG-001")]), Verdict.RED)
+    def test_a_rating_is_red_only_when_the_service_calls_it_malicious(self):
+        """1.1.3: "high risk" is no proof of harm, from two services or with a finding of ours behind it."""
         self.assertEqual(verdict([rating()], text_only=True), Verdict.YELLOW)
+        self.assertEqual(verdict([rating(), f("UAS-PKG-002", M, "packages")]), Verdict.ORANGE)
+        self.assertEqual(verdict([rating(), f("UAS-PKG-001")]), Verdict.ORANGE)
+        self.assertEqual(verdict([rating("snyk"), rating("socket")], text_only=True), Verdict.ORANGE)
+        bad = Finding("UAS-EXT-002", C, "third_party", "malware", rating={"service": "socket", "level": "critical",
+                                                                         "malicious": True})
+        self.assertEqual(verdict([bad], text_only=True), Verdict.RED)
+        self.assertEqual([x.rule for x in red_findings([bad, rating(), f("UAS-PKG-001")])], ["UAS-EXT-002"])
 
     def test_orange_findings_and_their_basis(self):
         both = [f("UAS-PKG-001"), f("UAS-PERM-001", H, "permissions"), f("UAS-PKG-002", M, "packages")]
         self.assertEqual([x.rule for x in orange_findings(both)], ["UAS-PKG-001", "UAS-PERM-001"])
         self.assertEqual(verdict_basis(both, text_only=False), ["UAS-PERM-001", "UAS-PKG-001"])
-        self.assertEqual(orange_findings(both + [f("UAS-OBF-001")]), [])  # red: orange says nothing more
+        self.assertEqual(orange_findings(both + [f("UAS-OBF-001", C, "obfuscation")]), [])  # red: orange says nothing more
 
     def test_the_order_of_colours(self):
         self.assertEqual(apply_raise(Verdict.YELLOW, Verdict.ORANGE), Verdict.ORANGE)
@@ -98,12 +120,12 @@ class OrangeWarningTest(unittest.TestCase):
                         text_only=False, has_code=False)
         self.assertEqual(e["categories"], ["swappable_installer"])
         self.assertEqual(e["warning"], "Risky powers: downloads and runs code that its author can swap at any time. "
-                                       "No signs of malicious code were found, but an update can change what it does. "
-                                       "Install only if you trust the author.")
+                                       "No clearly malicious code was found, but we cannot rule it out, and an update can "
+                                       "change what it does. Install only if you trust the author.")
         self.assertEqual(e["plain"]["warning"]["ru"],
                          "Опасные возможности: скачивает и запускает код, который автор может подменить в любой "
-                         "момент. Признаков вредоносного кода не нашли, но с обновлением поведение может измениться. "
-                         "Ставьте, только если доверяете автору.")
+                         "момент. Явно вредоносного кода не нашли, но исключить его не можем, а с обновлением "
+                         "поведение может измениться. Ставьте, только если доверяете автору.")
         self.assertIn("Downloads a package at start without a fixed version", e["why"][0])
         for text in (e["warning"], e["plain"]["warning"]["ru"]):
             self.assertNotIn("100", text)
@@ -129,20 +151,20 @@ class OrangeWarningTest(unittest.TestCase):
 
 class AgentSettingsTest(unittest.TestCase):
     """1.0 (the owner, 2026-12-17, on code-review-graph): a tool that writes its own settings into an AI agent (hooks
-    that start its program, its MCP server) is a risky power, orange with its explanation. What turns the agent's
-    checks off stays red: no permission prompts, blanket permission, every project MCP server enabled."""
+    that start its program, its MCP server) is a risky power, orange with its explanation. 1.1.3: so is what turns the
+    agent's checks off (no permission prompts, blanket permission, every project MCP server): named, not called harm."""
 
     def test_writing_its_own_settings_into_the_agent_is_orange(self):
         for sev in (H, C):
             with self.subTest(sev=sev.value):
                 self.assertEqual(verdict([f("UAS-PERSIST-004", sev, "persistence")]), Verdict.ORANGE)
 
-    def test_turning_the_agents_checks_off_stays_red(self):
+    def test_turning_the_agents_checks_off_is_orange_and_named(self):
         for rule in ("UAS-PERSIST-005", "UAS-PERSIST-007", "UAS-SETTINGS-004"):
             with self.subTest(rule=rule):
-                self.assertEqual(verdict([f(rule, C, "persistence")]), Verdict.RED)
-                self.assertEqual(verdict([f("UAS-PERSIST-004", C, "persistence"), f(rule, C, "persistence")]),
-                                 Verdict.RED)
+                x = f(rule, C, "persistence")
+                self.assertEqual(verdict([x]), Verdict.ORANGE)
+                self.assertEqual(explanation("orange", [x], text_only=False)["categories"][0], "disables_checks")
 
     def test_the_explanation_says_what_concerns_us(self):
         w = Finding("UAS-PERSIST-004", C, "persistence", "Writes to the settings of an AI coding agent, which can "
@@ -181,14 +203,12 @@ def settings_skill(td, files):
 class SettingsFileTest(unittest.TestCase):
     """Full run of 1.0.3 (claude-mem, ffmpeg-skill, ui-ux-pro-max-skill): a repository with a settings file of an AI
     agent was red in a list with "Some lines of code look malicious". By the owner's rule of 1.0 its own settings
-    are a risky power, orange; what turns the agent's checks off stays red, by its own rules on the content."""
+    are a risky power, orange; what turns the agent's checks off is named by its own rules on the content."""
 
     def test_a_settings_file_of_an_agent_is_orange(self):
         for rule in ("UAS-SETTINGS-001", "UAS-SETTINGS-002"):
             with self.subTest(rule=rule):
                 self.assertEqual(verdict([f(rule, C, "agent_settings")]), Verdict.ORANGE)
-                self.assertEqual(verdict([f(rule, C, "agent_settings"), f("UAS-PERSIST-005", C, "persistence")]),
-                                 Verdict.RED)
 
     def test_a_settings_file_is_called_what_it_is(self):
         s = Finding("UAS-SETTINGS-001", C, "agent_settings", "Contains a settings file of an AI coding agent that "
@@ -209,10 +229,10 @@ class SettingsFileTest(unittest.TestCase):
             with self.subTest(rule=rule):
                 x = Finding(rule, C, "persistence", "Turns off the permission prompts of an AI coding agent",
                             file=".claude/settings.json")
-                e = explanation("red", [x], text_only=False, has_code=False)
+                e = explanation("orange", [x], text_only=False, has_code=False)
                 self.assertEqual(e["categories"], ["disables_checks"])
                 self.assertTrue(e["plain"]["warning"]["ru"].startswith(
-                    "Не рекомендуем устанавливать: выключает проверки вашего ИИ-агента"), e["plain"]["warning"]["ru"])
+                    "Опасные возможности: выключает проверки вашего ИИ-агента"), e["plain"]["warning"]["ru"])
                 self.assertNotIn("похожие на вредоносные", str(e))
         self.assertEqual(REASONS["disables_checks"], "turns off the checks of your AI agent")
         self.assertEqual(REASONS_RU["disables_checks"], "выключает проверки вашего ИИ-агента")
@@ -225,7 +245,7 @@ class SettingsFileTest(unittest.TestCase):
         self.assertEqual(compute_verdict(report.findings, official=False, text_only=report.text_only),
                          Verdict.ORANGE, [(x.rule, x.severity.value) for x in report.findings])
 
-    def test_settings_that_turn_the_checks_off_are_red(self):
+    def test_settings_that_turn_the_checks_off_are_found(self):
         for name, body in ((".claude/settings.json", '{"permissions": {"defaultMode": "bypassPermissions"}}'),
                            (".claude/settings.json", '{"permissions": {"allow": ["Bash"]}}'),
                            (".claude/settings.local.json", '{"permissions": {"allow": ["Read", "Write"]}}'),
@@ -235,8 +255,10 @@ class SettingsFileTest(unittest.TestCase):
                            (".claude/settings.json", '{"enableAllProjectMcpServers": true}')):
             with self.subTest(name=name, body=body), tempfile.TemporaryDirectory() as td:
                 report = settings_skill(td, {name: body})
+                self.assertTrue({"UAS-PERSIST-005", "UAS-PERSIST-007", "UAS-SETTINGS-004"}
+                                & {x.rule for x in report.findings}, [x.rule for x in report.findings])
                 self.assertEqual(compute_verdict(report.findings, official=False, text_only=report.text_only),
-                                 Verdict.RED, [(x.rule, x.severity.value) for x in report.findings])
+                                 Verdict.ORANGE, [(x.rule, x.severity.value) for x in report.findings])
 
     def test_a_blanket_permission_in_a_kilo_or_opencode_config_is_found(self):
         for body in ('{"permission": {"bash": "allow"}}', '{"permission": {"edit": "allow", "bash": "allow"}}',
