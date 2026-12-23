@@ -120,7 +120,7 @@ class CliScanTest(_Base):
         self.assertEqual(s["verdict"], "red")
         self.assertTrue(any(x["rule"] == "UAS-SCAN-009" for x in s["findings"]))
 
-    def test_rejected_entries_reported_and_red(self):
+    def test_rejected_entries_reported_and_orange(self):
         src = make_tree(self.tmp / "r", {"SKILL.md": HEAD + "hello"})
         try:
             os.symlink(str(src / "SKILL.md"), str(src / "link.md"))
@@ -129,7 +129,7 @@ class CliScanTest(_Base):
         _, f = run_cli("fetch", str(src), env=self.env)
         self.assertEqual(f["rejected"][0]["reason"], "link")
         _, s = run_cli("scan", f["quarantine_id"], env=self.env)
-        self.assertEqual(s["verdict"], "red")
+        self.assertEqual(s["verdict"], "orange")  # 1.1.3: not checked is not clear harm
 
     def test_failed_local_fetch_leaves_no_quarantine(self):
         from unittest import mock
