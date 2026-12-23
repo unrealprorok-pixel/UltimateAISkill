@@ -398,6 +398,13 @@ def save_meta(qid: str, meta: QuarantineMeta) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def check_writable(qid: str) -> None:
+    """Raises the ``OSError`` that ``save_meta`` would end with, before the work whose result it stores (full run of
+    1.1.1: in the sandbox of Codex ``scan`` read a big candidate to the end, then could not write). Writes nothing."""
+    with open(_meta_path(qid), "r+b"):
+        pass
+
+
 def load_meta(qid: str) -> QuarantineMeta:
     raw = json.loads(_meta_path(qid).read_text(encoding="utf-8"))
     repo = raw.get("repo")

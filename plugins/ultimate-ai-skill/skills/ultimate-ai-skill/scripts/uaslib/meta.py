@@ -168,6 +168,35 @@ def parse_catalog(doc, marketplace: str, catalog: str) -> dict[str, dict]:
     return out
 
 
+def catalog_description(http, plugin: str, marketplace: str, official_list) -> str:
+    """What an official catalog says about its plugin ("" when it cannot be read): the description of its entry, else
+    of the plugin.json in the plugin's folder (the catalog of OpenAI has none). Full run of 1.1.1 (4.6): nothing gave
+    it, and Kilo Code downloaded the whole catalog, 20.5 MB. Read over the raw host, kept for a day; data, as every
+    ``about``."""
+    home = official_marketplace_repo(marketplace, official_list)
+    if home is None:
+        return ""
+    codex = marketplace in official_list.marketplaces.get("codex", ())
+    base = "%s/%s/HEAD/" % (RAW, home)
+    try:
+        doc = http.get_json(base + (".agents/plugins" if codex else ".claude-plugin") + "/marketplace.json",
+                            max_bytes=MAX_INDEX)
+        plugins = doc.get("plugins") if isinstance(doc, dict) else None
+        entry = next((e for e in (plugins if isinstance(plugins, list) else ())
+                      if isinstance(e, dict) and e.get("name") == plugin), {})
+        text = about.description(plugin_json=json.dumps(entry).encode("utf-8"), kind="plugin")
+        source = entry.get("source")
+        path = source.get("path") if isinstance(source, dict) and source.get("source") == "local" else source
+        path = path.removeprefix("./").strip("/") if isinstance(path, str) else ""
+        if text or not path or not _SUBDIR.fullmatch(path) or ".." in path.split("/"):
+            return text
+        return about.description(plugin_json=http.get_bytes(
+            base + path + ("/.codex-plugin" if codex else "/.claude-plugin") + "/plugin.json",
+            max_bytes=MAX_SKILL_MD), kind="plugin")
+    except Exception:  # a bonus: without it the answer stays as it was
+        return ""
+
+
 def parse_marketplace_index(doc) -> dict[str, str]:
     """{"owner/repo" or "owner/repo/path" (lower case): "<plugin>@claude-plugins-official"} for the
     plugins of the official marketplace whose source is another GitHub repository."""

@@ -160,8 +160,8 @@ class RuleIdUniquenessTest(unittest.TestCase):
             self.assertNotIn(rid, NON_CORROBORATING)
         from uaslib.explain import category_of
         from uaslib.models import Finding, Severity
-        for rid, category, kind in (("UAS-PERSIST-013", "persistence", "agent_instructions"),
-                                    ("UAS-PERSIST-014", "persistence", "agent_instructions"),
+        for rid, category, kind in (("UAS-PERSIST-013", "persistence", "autostart"),
+                                    ("UAS-PERSIST-014", "persistence", "autostart"),
                                     ("UAS-SECRET-008", "secrets", "secrets")):
             self.assertEqual(category_of(Finding(rid, Severity.HIGH, category, "m", file="SKILL.md")), kind, rid)
 

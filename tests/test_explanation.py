@@ -65,7 +65,7 @@ class UnitTest(unittest.TestCase):
 
     def test_a_single_service_yellow_names_the_service(self):
         why = explain.explanation("yellow", [rating("snyk")], text_only=True)["why"]
-        self.assertEqual(why, ["only one service (Snyk) rates it critical; our own check found nothing that confirms it"])
+        self.assertEqual(why, ["only one service (Snyk) rates its risk as very high; our own check found nothing that confirms it"])
 
     def test_the_rated_skill_of_a_collection_is_named(self):
         # run of 1.0.1 on another computer: Socket's rating of xbsl-deploy, one of 20 skills, read as the whole set's
@@ -73,7 +73,7 @@ class UnitTest(unittest.TestCase):
                         evidence="xbsl-deploy", rating={"service": "skills_sh_audit/socket", "level": "critical",
                                                         "malicious": False})
         said = explain.explanation("yellow", [rated], text_only=True)
-        self.assertEqual(said["why"], ["only one service (Socket) rates it critical (the skill xbsl-deploy); our own "
+        self.assertEqual(said["why"], ["only one service (Socket) rates its risk as very high (the skill xbsl-deploy); our own "
                                        "check found nothing that confirms it"])
         self.assertIn("(скилл xbsl-deploy)", said["why_ru"][0])
 
@@ -86,7 +86,7 @@ class UnitTest(unittest.TestCase):
                            "fixed version: its author can change the code at any time", file="skills/pw/a.md")
         said = explain.explanation("orange", [rated, unpinned], text_only=True)
         self.assertTrue(said["why"][0].startswith("Tells the agent to download"), said["why"])
-        self.assertIn("only one service (Socket) rates it critical (the skill xbsl-deploy); our own check found "
+        self.assertIn("only one service (Socket) rates its risk as very high (the skill xbsl-deploy); our own check found "
                       "nothing that confirms it", said["why"])
 
     def test_ratings_that_make_red(self):
@@ -99,7 +99,7 @@ class UnitTest(unittest.TestCase):
         backed = explain.explanation("red", [rating("snyk"), Finding(
             "UAS-PERM-003", M, "permissions", "allowed-tools lets the agent run a program without asking you",
             file="SKILL.md")])["why"]
-        self.assertIn("one service (Snyk) rates it critical", backed[0])
+        self.assertIn("one service (Snyk) rates its risk as very high", backed[0])
         self.assertEqual(backed[1], "allowed-tools lets the agent run a program without asking you (SKILL.md)")
 
     def test_no_candidate_text_gets_in(self):

@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import SCRIPTS, answered, load_cli, make_tree, run_cli_inproc
+from tests.helpers import SCRIPTS, YES, answered, load_cli, make_tree, run_cli_inproc
 from tests.test_install_skill import CLAUDE, CODEX, _Base
 from tests.test_listing import cand
 
@@ -84,7 +84,7 @@ class ThirdPartyWordsTest(unittest.TestCase):
         self.assertIn("чужая проверка Snyk: высокий риск", c["ru"])
         for word in ("critical", "high", "критическ", "аудит"):
             self.assertNotIn(word, c["ru"])
-        self.assertIn("another audit: Socket critical — the skill xbsl-deploy", c["en"])
+        self.assertIn("another audit: Socket very high risk — the skill xbsl-deploy", c["en"])
 
     def test_the_card_line_of_a_catalog_flag_is_in_russian(self):
         from tests.test_card import made
@@ -92,7 +92,7 @@ class ThirdPartyWordsTest(unittest.TestCase):
         self.assertIn("чужая проверка skillselion: очень высокий риск", c["ru"])
         self.assertIn("чужая проверка aitmpl: высокий риск", c["ru"])
         self.assertNotIn("critical", c["ru"])
-        self.assertIn("another audit: skillselion critical", c["en"])
+        self.assertIn("another audit: skillselion very high risk", c["en"])
 
     def test_why_says_the_level_in_russian_words(self):
         one = explanation("yellow", [rated("skills_sh_audit/socket", "critical", "xbsl-deploy")], text_only=True)
@@ -213,7 +213,7 @@ class ConfirmLifetimeTest(_Base):
         self.cli("uninstall", "yl")
         self.cli("list")
         answered(self.uas)
-        code, out = self.cli("uninstall", "xl", "--confirm", first)
+        code, out = self.cli("uninstall", "xl", "--confirm", first, *YES)
         self.assertEqual(code, 0, out)
 
 

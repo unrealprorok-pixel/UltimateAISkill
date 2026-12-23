@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 from .. import about, apps, popularity
-from ..explain import MAX_WHY, WARNINGS, clean_categories, plain, warning
+from ..explain import MAX_WHY, WARNINGS, catalog_ratings_line, clean_categories, plain, warning
 from ..http import HttpError, LimitReserved, RateLimited
 from ..models import Candidate, RepoRef
 from ..official import OFFICIAL_REASON, is_official_repo, load_official
@@ -316,15 +316,22 @@ def _describe(e: Exception) -> str:
 
 
 MAX_REASON = 160
-NO_SOURCE_CAUSES = ("tls", "network", "other")
+MAX_SHORT = 320  # the one line of "why" in a list, when it is more than the fixed phrase of its first kind
+NO_SOURCE_CAUSES = ("blocked", "tls", "network", "other")
+# a socket the system refuses to open at all (Windows, then macOS and Linux): a sandbox without network, not a network
+# that is down. The number comes first: Windows tells the rest in its own language
+_BLOCKED = ("winerror 10013", "operation not permitted", "permission denied")
 
 
 def failure_cause(warnings) -> str:
-    """Why no source answered, from the ``source_failed`` warnings: ``tls`` (this Python could not check the
-    sites' certificates), ``network`` (no answer at all: no network, a sandbox without network, a proxy)
+    """Why no source answered, from the ``source_failed`` warnings: ``blocked`` (a sandbox lets nothing reach the
+    network), ``tls`` (this Python could not check the sites' certificates), ``network`` (no answer at all: no
+    network, a sandbox without network, a proxy)
     or ``other`` (the sources answered with errors)."""
     texts = [w.get("message", "").lower() for w in warnings if isinstance(w, dict) and w.get("code") == "source_failed"
              and isinstance(w.get("message"), str)]
+    if any("request failed" in t and any(sign in t for sign in _BLOCKED) for t in texts):
+        return "blocked"
     if any("certificate" in t or "ssl:" in t for t in texts):
         return "tls"
     if any("request failed" in t for t in texts):
@@ -451,6 +458,9 @@ def _check_result(result) -> dict | None:
         out["explanation"] = {"why": [en for en, _line in pairs] or [out["reason"] or "the quick check gave no reason"],
                               "why_ru": why_ru if why_ru and all(why_ru) else [shown["short"]["ru"]],
                               "categories": kinds, "warning": warning(out["mark"], kinds), "plain": shown}
+        short = given.get("short") if isinstance(given, dict) else None
+        if isinstance(short, dict) and all(isinstance(short.get(k), str) and short[k].strip() for k in ("ru", "en")):
+            out["explanation"]["short"] = {k: clean_text(short[k], MAX_SHORT) for k in ("ru", "en")}
     return out
 
 
@@ -462,10 +472,9 @@ def _other_services(c) -> None:
            if isinstance(r, str) and r.rpartition(":")[2] in ("high", "critical", "malicious")]
     if not bad or c.quick_check["mark"] != "green":
         return
-    said = ", ".join("%s: %s" % (clean_text(source, 40), level) for source, _sep, level in bad[:MAX_WHY])
-    c.quick_check = _check_result({"mark": "yellow", "reason": "Rated by another service (%s); our quick check found "
-                                   "nothing that confirms it" % said, "explanation": {
-                                       "categories": ["third_party_rating"]}})
+    en, ru = catalog_ratings_line([(source, level) for source, _sep, level in bad[:MAX_WHY]])
+    c.quick_check = _check_result({"mark": "yellow", "reason": en[:1].upper() + en[1:], "explanation": {
+        "why": [en], "why_ru": [ru], "short": {"ru": ru, "en": en}, "categories": ["third_party_rating"]}})
 
 
 def _is_gone(e: Exception) -> bool:

@@ -38,6 +38,7 @@ from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib import github_login, http as uhttp  # noqa: E402
 from uaslib.http import GITHUB_RESERVE, HttpError, LimitReserved, RateLimited  # noqa: E402
+from uaslib.install_checks import reply_words  # noqa: E402
 from uaslib.ledger import UNCHECKED, InstallError, Ledger, shown  # noqa: E402
 from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict, to_jsonable  # noqa: E402
 from uaslib.scanner import evasion, manifests, typosquat  # noqa: E402
@@ -210,8 +211,10 @@ def _remote(step, what: str):
 
 def _plugin_ref_error(target, lst):
     if official.official_marketplace_repo(target.marketplace, lst):
+        said = quick.catalog_description(_github().http, target.plugin, target.marketplace, lst)
         jsonout.fail("official_plugin", "%s@%s is an official plugin: it is installed with the app's own "
-                     "plugin command, not fetched or checked" % (target.plugin, target.marketplace))
+                     "plugin command, not fetched or checked" % (target.plugin, target.marketplace),
+                     **({"description": said} if said else {}))
     jsonout.fail("marketplace_unknown", "Unknown marketplace '%s': give the link to its GitHub repository"
                  % target.marketplace)
 
@@ -351,9 +354,14 @@ def _quick_check_of(text: str, lst, state: dict) -> dict:
                 state["index"] = _official_index(gh)
             index = state["index"]
     what = target.repo.full if target.repo else text
-    return _remote(lambda: quick.quick_check(target, gh, official_list=lst, popular=typosquat.load_popular(),
+    out = _remote(lambda: quick.quick_check(target, gh, official_list=lst, popular=typosquat.load_popular(),
                                              official_marketplace_index=index,
                                              third_party_http=getattr(gh, "http", None)), what)
+    if target.kind == "plugin_ref":  # an official one: what its catalog says it does
+        if "gh" not in state:
+            state["gh"] = _github()
+        out["about"]["description"] = quick.catalog_description(state["gh"].http, target.plugin, target.marketplace, lst)
+    return out
 
 
 def cmd_meta(args) -> None:
@@ -443,6 +451,8 @@ NO_SOURCE_HINTS = {
     "tls": ("this Python could not check the sites' HTTPS certificates: it finds no trusted certificates, or a "
             "proxy or antivirus replaces them. Run the search with another Python (the finder script lists "
             "them); never turn the certificate check off"),
+    "blocked": ("this app's sandbox does not let the command reach the network. Run the same command again "
+                "with network access (Codex: ask for the permission); until then say nothing about what exists"),
     "network": ("the network could not be reached. In a sandbox without network (Codex), run the same command "
                 "again with network access; otherwise check the internet connection or proxy"),
     "other": "the sources answered with errors; try again later",
@@ -450,19 +460,26 @@ NO_SOURCE_HINTS = {
 
 
 def _fail_if_no_source_answered(main, result) -> None:
-    """Every main source failed and nothing was found: an error, never an empty list that reads as
-    "nothing exists" (the 3-PC test: a Python without certificates searched and found nothing)."""
+    """A search that could not look: an error, never an empty or thin list that reads as "nothing else exists".
+    Nothing was found and every main source failed (the 3-PC test: a Python without certificates), or GitHub, the
+    widest one, could not be reached. 1.1.2: in a sandbox without network always, whatever the cache still gave (full
+    run of 1.1.1, Codex): the same command with network access gives the whole list."""
     asked = {p.id for p in main}
-    if not asked or not asked <= set(result.missing_sources):
+    missing = [s for s in result.missing_sources if s in asked]
+    if not missing:
         return
-    if (result.candidates or result.unproven or result.hidden_red or result.hidden_unproven
-            or result.hidden_other_app):
+    failed = [w for w in result.warnings if w.get("code") == "source_failed" and w.get("source") in missing]
+    cause = finder.failure_cause(failed)
+    found = (result.candidates or result.unproven or result.hidden_red or result.hidden_unproven
+             or result.hidden_other_app)
+    unreached = cause in ("tls", "network") and "github" in missing
+    if cause != "blocked" and (found or not (asked <= set(missing) or unreached)):
         return
-    cause = finder.failure_cause(result.warnings)
-    first = next((w["message"] for w in result.warnings if w.get("code") == "source_failed"), "")
-    jsonout.fail("no_source_answered", "No source answered the search: %s. First failure: %s"
-                 % (NO_SOURCE_HINTS[cause], first or "none recorded"), cause=cause,
-                 missing_sources=result.missing_sources, warnings=result.warnings)
+    first = next((w["message"] for w in failed), "")
+    what = "No source answered the search" if asked <= set(missing) else (
+        "The search is not complete, so it gives no list (no answer from %s)" % ", ".join(missing))
+    jsonout.fail("no_source_answered", "%s: %s. First failure: %s" % (what, NO_SOURCE_HINTS[cause], first or
+                 "none recorded"), cause=cause, missing_sources=result.missing_sources, warnings=result.warnings)
 
 
 APP_UNKNOWN = {"code": "app_unknown", "message": (
@@ -632,6 +649,7 @@ def _evaluate(qid, meta):
 def _run_scan(qid, meta):
     """Scan the quarantine (or skip an official one), store the result in meta; (report, verdict).
     The report is None for an official source."""
+    quarantine.check_writable(qid)
     report, verdict, current = _evaluate(qid, meta)
     meta.scan = {"verdict": verdict.value, "tree_hash": current, "at": _now()}
     quarantine.save_meta(qid, meta)
@@ -909,9 +927,9 @@ def _ask_to_replace(qid: str, e: InstallError) -> None:
     jsonout.fail(e.code, e.message, 3, **e.extra, confirm=code, before_replacing=explain.BEFORE_REPLACE)
 
 
-def _replace_confirmed(qid: str, code: str) -> bool:
-    """True when ``code`` was given for this quarantine, the user had time to answer, and the copy it was given
-    about is still the one installed (or is gone: then there is nothing to replace)."""
+def _replace_confirmed(qid: str, code: str, reply) -> bool:
+    """True when ``code`` was given for this quarantine, the user had time to answer, the copy it was given about is
+    still the one installed (or is gone: then there is nothing to replace), and ``reply`` has the user's words."""
     key = "replace:" + qid
     try:
         status, name = confirmations.check(_ledger(), key, code)
@@ -924,6 +942,8 @@ def _replace_confirmed(qid: str, code: str) -> bool:
         jsonout.fail("not_confirmed", "This code was not given for this copy, the installed one changed since, it is "
                      "older than 10 minutes, or a new check or search started since: run "
                      "the same install without --replace, tell the user what it says and ask again", 3)
+    if not reply_words(reply):
+        jsonout.fail("no_reply", explain.NO_REPLY_REPLACE, 3)
     return True
 
 
@@ -936,8 +956,9 @@ def cmd_install(args) -> None:
     if args.scope == "project":
         project = Path(args.project_dir) if args.project_dir is not None else Path.cwd()
     targets = [installer.InstallTarget(app, args.scope, project) for app in args.target]
-    # --replace alone replaces nothing: a copy in the way gives a code; --replace --confirm <code> after the user's yes
-    replace = args.confirm is not None and _replace_confirmed(args.qid, args.confirm)
+    # --replace alone replaces nothing: a copy in the way gives a code; --replace --confirm <code> --reply '<their
+    # words>' after the user's yes
+    replace = args.confirm is not None and _replace_confirmed(args.qid, args.confirm, args.reply)
     try:  # by the quarantine's kind: a skill, or a plugin (local marketplace, or official natively)
         result = installer.install(args.qid, targets, replace=replace, override_red=args.override_red,
                                    no_check=args.no_check, runner=_runner(), ledger=_ledger())
@@ -1008,6 +1029,8 @@ def cmd_uninstall(args) -> None:
         jsonout.fail("not_confirmed", "This code is not the one of %s as installed now, is older than 10 minutes, or "
                      "a new check or search started since: run uninstall %s without "
                      "--confirm, show the user what it lists and ask again" % (args.name, args.name), 3)
+    if not reply_words(args.reply):  # full run of 1.1.1 (5.10): the code was waited out, the user had said nothing
+        jsonout.fail("no_reply", explain.NO_REPLY_UNINSTALL, 3)
     try:
         result = installer.uninstall(args.name, runner=_runner(), ledger=_ledger())
     except installer.IncompleteUndo as e:
@@ -1104,6 +1127,8 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--replace", action="store_true", help="reinstall over a copy installed earlier")
     install.add_argument("--confirm", default=None, metavar="CODE",
                          help="with --replace: the code the refused install gave; only after the user's yes in the chat")
+    install.add_argument("--reply", default=None, metavar="WORDS",
+                         help="with --confirm: the user's own words, their answer to your question in the chat")
     install.add_argument("--override-red", default=None, metavar="REASON",
                          help="install despite a red verdict; the user's reason is recorded")
     install.add_argument("--no-check", default=None, metavar="WORDS",
@@ -1115,6 +1140,8 @@ def build_parser() -> argparse.ArgumentParser:
     uninstall.add_argument("name")
     uninstall.add_argument("--confirm", default=None, metavar="CODE",
                            help="the code its answer without --confirm gave; only after the user's yes in the chat")
+    uninstall.add_argument("--reply", default=None, metavar="WORDS",
+                           help="with --confirm: the user's own words, their answer to your question in the chat")
     uninstall.set_defaults(func=cmd_uninstall)
     sign = sub.add_parser("sign-in", help="sign in to GitHub with GitHub's own program, after the user's yes")
     how = sign.add_mutually_exclusive_group()
@@ -1135,12 +1162,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# full run of 1.1.1 (Codex): its sandbox lets nothing be written here, and "internal: PermissionError" said a bug
+NO_WRITE_ACCESS = (
+    "UltimateAISkill may not write to its own folder %s (%s), so this command did nothing. In an app's sandbox "
+    "(Codex, DeepSeek Harness) run the same command again with the app's permission to write there; never set "
+    "UAS_HOME and never copy files elsewhere instead. Outside a sandbox another program may hold that file, or the "
+    "folder's rights are wrong: tell the user")
+
+
+def _in_uas_home(filename) -> bool:
+    if not isinstance(filename, (str, os.PathLike)):
+        return False
+    try:
+        return Path(filename).resolve().is_relative_to(paths.uas_home().resolve())
+    except (OSError, ValueError):
+        return False
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     uhttp.forget_token_seen()  # whether this command found a token (signed_in_hints)
     try:
         args.func(args)
     except Exception as exc:  # never a traceback on stdout: a JSON error instead
+        if isinstance(exc, PermissionError) and _in_uas_home(exc.filename):
+            jsonout.fail("no_write_access", NO_WRITE_ACCESS % (paths.uas_home(), exc.filename))
         jsonout.fail("internal", "%s: %s" % (type(exc).__name__, exc))
     return 0
 

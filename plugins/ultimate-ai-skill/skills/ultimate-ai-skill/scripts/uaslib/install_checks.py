@@ -127,6 +127,13 @@ def _words(text) -> str:
     return text.strip() if isinstance(text, str) else ""
 
 
+def reply_words(text) -> str:
+    """The user's own words that go with a confirm code (1.1.2); "" for nothing, dots or a pattern left as it is in
+    the texts ("<their words>"): none of these was said by anybody."""
+    words = _words(text)
+    return "" if not words.strip(". \u2026") or re.fullmatch(r"<[^<>]*>", words) else words
+
+
 def checked_quarantine(qid: str, kind: str = "skill", no_check: "str | None" = None):
     """(meta, files folder, tree hash) of a scanned quarantine of ``kind`` whose files are unchanged
     (R25.1). ``no_check``: the user's words for an install without a check; they count only where there was none."""

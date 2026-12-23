@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.1.2 (2026-12-20)
+
+The owner's decisions after the full test run of 1.1.1:
+
+- A removal and a replacement need the user's own words: `uninstall <name> --confirm <code> --reply '<their words>'`
+  and `install ... --replace --confirm <code> --reply '<their words>'`. In the run Codex waited until the code worked
+  and removed two skills, and the user had answered nothing. Without the words the command is refused (`no_reply`),
+  nothing is changed and the code still works.
+- A plain "install it" after the verdict installs the copy as shown. Pinning a version is one line above the install
+  question, never a choice inside it: in the run Claude Code asked once more instead of installing.
+
+Fixes from the same run in Claude Code, Codex (code mode) and Kilo Code:
+
+- The description of the skill names a request for an install without a check, so that the skill opens for it (Claude
+  Code had started to download the skill itself).
+- `scan`, `pin` and `fetch` in a sandbox that lets nothing be written to the plugin's folder say so at once
+  (`no_write_access`: run the same command again with permission). Before, `scan` read the whole candidate first and
+  ended with `internal`.
+- `search` in a sandbox without network is an error (`no_source_answered`, cause `blocked`) also when some sources
+  answered from the cache, and so is a search that found nothing while GitHub could not be reached. Before, the agent
+  got an empty or thin list.
+- The card of a well-known project says whose project it is and what was found, and the card of a project that
+  another service rates names the service; before, both had only a fixed phrase. Ratings of one service for many skills
+  are one line.
+- An order to change a shell startup file, or to schedule a program, is its own kind, `autostart` ("asks your agent to
+  set up something that then starts by itself"), no longer "inappropriate instructions for your agent". The colour is
+  unchanged.
+- The English texts say "very high" for another service's "critical"; the machine fields keep its word.
+- `meta` and the refusal of `fetch` give the description of an official plugin, so nobody downloads its catalog.
+- A reason found only in a guide for contributors comes last under a well-known project.
+
 ## 1.1.1 (2026-12-19)
 
 The owner's decisions on reputation and on the agent's part in a verdict:

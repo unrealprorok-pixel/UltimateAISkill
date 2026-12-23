@@ -37,17 +37,29 @@ AUDIT = {"ru": "чужая проверка%s", "en": "another audit: %s"}
 # 1.1.1 (full run of 1.1.0): «чужой аудит: Socket critical» put the other service's English word into Russian chats,
 # and the agents repeated it in their own words: in Russian the level is said in words, as that service's rating
 LEVEL_RU = {"high": ": высокий риск", "critical": ": очень высокий риск", "malicious": ": называет вредоносным"}
+LEVEL = {"high": "high risk", "critical": "very high risk", "malicious": "calls it malicious"}
 OF_SKILL = {"ru": " — скилл %s", "en": " — the skill %s"}
+OF_SKILLS = {"ru": (" — скиллы %s", " и ещё %d"), "en": (" — the skills %s", " and %d more")}
+MAX_SKILLS = 3  # of one service and level named in a card; the rest are counted (OfficeCLI: 11 lines of one service)
 COUNTED = ("high", "critical", "malicious")  # the levels of another service that can change a mark
 SKILLS_SH = ("https://skills.sh/", "https://www.skills.sh/")
 
 
 def _audit(service: str, level: str, lang: str) -> str:
     """The line of another service's rating: «чужая проверка Socket: очень высокий риск», "another audit: Socket
-    critical"."""
+    very high risk"."""
     if lang == "ru":
         return AUDIT["ru"] % ((" " + service if service else "") + LEVEL_RU.get(level, ": " + level))
-    return AUDIT["en"] % ("%s %s" % (service, level) if service else level)
+    said = LEVEL.get(level, level)
+    return AUDIT["en"] % ("%s %s" % (service, said) if service else said)
+
+
+def _of_skills(skills, lang: str) -> str:
+    """Which skills a rating is about: one by name, several by the first names and the number of the rest."""
+    if len(skills) < 2:
+        return OF_SKILL[lang] % skills[0] if skills else ""
+    said = OF_SKILLS[lang][0] % ", ".join(skills[:MAX_SKILLS])
+    return said + (OF_SKILLS[lang][1] % (len(skills) - MAX_SKILLS) if len(skills) > MAX_SKILLS else "")
 
 
 def _short(n: int) -> str:
@@ -107,13 +119,16 @@ def _lines(name, reputation: dict, mark: str, url: str, pages: dict, flags: dict
                 if level not in COUNTED:  # full run of 1.0.3: «aitmpl low» next to another service's high
                     continue
                 rows.append(_audit(source, level, lang))
+        by_rating: dict = {}  # one row per service and level (full run of 1.1.1, 2.1)
         for service, level, skill in rated:
-            rows.append(_audit(service, level, lang) + (OF_SKILL[lang] % skill if skill else ""))
+            by_rating.setdefault((service, level), []).extend([skill] if skill else [])
+        for (service, level), skills in by_rating.items():
+            rows.append(_audit(service, level, lang) + _of_skills(skills, lang))
         if new:
             rows.append(NEW[lang])
         shown = (said or {}).get("plain") if isinstance(said, dict) else None
         if mark in WARNED and isinstance(shown, dict):
-            short = (shown.get("short") or {}).get(lang)
+            short = (said.get("short") or shown.get("short") or {}).get(lang)
             warning = (shown.get("warning") or {}).get(lang)
             if short:
                 rows.append(WHY[lang] % (CIRCLE[mark], short))

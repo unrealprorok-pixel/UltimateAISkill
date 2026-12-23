@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import (SCRIPTS, FakeRunner, answered, ledger_lock_code, ledger_locked_elsewhere, load_cli,
+from tests.helpers import (SCRIPTS, YES, FakeRunner, answered, ledger_lock_code, ledger_locked_elsewhere, load_cli,
                            make_dir_link, make_tree, remove_dir_link, run_cli, run_cli_inproc)
 
 sys.path.insert(0, str(SCRIPTS))
@@ -678,7 +678,7 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         self.assertEqual((out["error"]["previous_source"], out["error"]["new_source"]), (first_src, other_src))
         answered(self.uas)  # the user's yes in the chat
         code, out = run_cli("install", other, "--target", "claude", "--replace", "--confirm", out["error"]["confirm"],
-                            env=self.env)
+                            *YES, env=self.env)
         self.assertEqual(code, 0, out)
         self.assertEqual((out["previous_source"], out["new_source"]), (first_src, other_src))
 
@@ -712,7 +712,7 @@ class CyrillicHomeTest(_Base):  # Review Focus 5
         code, out = run_cli("uninstall", "xl", env=self.env)  # removes nothing: the user is asked first
         self.assertEqual((code, out["dry_run"], len(out["would_remove"])), (0, True, 2), out)
         answered(self.uas)  # the user's yes in the chat
-        code, out = run_cli("uninstall", "xl", "--confirm", out["confirm"], env=self.env)
+        code, out = run_cli("uninstall", "xl", "--confirm", out["confirm"], "--reply", "да, удаляй", env=self.env)
         self.assertEqual(code, 0, out)
         self.assertEqual(len(out["removed"]), 2)
         self.assertEqual(list(out)[-1], "reply_in")
@@ -1044,7 +1044,8 @@ class IncompleteUndoTest(_Base):
         given = self.replace_code(cli, two)
         pred = lambda s, d: d.name == "xl" and s.name.startswith((".uas-new-", ".uas-old-"))
         with self.fail_renames(pred):
-            code, out = run_cli_inproc(cli, ["install", two, "--target", "claude", "--replace", "--confirm", given])
+            code, out = run_cli_inproc(cli, ["install", two, "--target", "claude", "--replace", "--confirm", given,
+                                             *YES])
         self.assertEqual((code, out["error"]["code"]), (1, "install_incomplete"))
         self.assertNotIn("undone", out["error"]["message"].lower())
         self.assertTrue(any(Path(x["path"]).name.startswith(".uas-old-") for x in out["error"]["leftovers"]))
@@ -1056,7 +1057,8 @@ class IncompleteUndoTest(_Base):
         given = self.replace_code(cli, two)
         pred = lambda s, d: d.name == "xl" and s.name.startswith(".uas-new-")
         with self.fail_renames(pred):
-            code, out = run_cli_inproc(cli, ["install", two, "--target", "claude", "--replace", "--confirm", given])
+            code, out = run_cli_inproc(cli, ["install", two, "--target", "claude", "--replace", "--confirm", given,
+                                             *YES])
         self.assertEqual((code, out["error"]["code"]), (1, "install_failed"))
         self.assertIn("undone", out["error"]["message"])
         self.assertNotIn("leftovers", out["error"])

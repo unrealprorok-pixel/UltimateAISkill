@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-The user guide for version 1.1.1.
+The user guide for version 1.1.2.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -132,7 +132,7 @@ The list holds only what UltimateAISkill itself installed. Skills installed by h
 
 "remove skill X". The agent:
 
-1. names every place it will remove it from (which apps, for all projects or one project) and asks you to confirm in the chat; the removal works only after your answer, never in the same step as the question;
+1. names every place it will remove it from (which apps, for all projects or one project) and asks you to confirm in the chat; the removal works only after your answer, never in the same step as the question, and the agent passes your own words along with it;
 2. if you changed this skill's files, warns that the changes will be lost and asks again;
 3. removes the skill from everywhere it installed it. If removing a skill fails halfway, all its copies are put back.
 

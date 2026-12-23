@@ -461,6 +461,9 @@ def github_routes(owner, repo, files, *, sha=GH_SHA, full_name=None, branch="mai
     return routes
 
 
+YES = ("--reply", "yes, go on")  # 1.1.2: the user's words go with the code of a removal or a replacement
+
+
 def answered(uas_home, seconds=60):
     """As if the user took ``seconds`` to answer the question: every confirm code UltimateAISkill gave in
     ``uas_home`` (``uninstall`` without ``--confirm``, a refused install with replace) is that much older."""

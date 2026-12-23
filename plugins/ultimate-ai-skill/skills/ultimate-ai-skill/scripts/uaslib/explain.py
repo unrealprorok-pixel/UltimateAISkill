@@ -33,6 +33,8 @@ REASONS = {
     "malicious_code": "possibly malicious lines of code",
     "unusual_code": "unusual spots in its files, a weak sign of risk worth a look",  # 1.0.3: a medium sign of harm
     "agent_instructions": "inappropriate instructions for your agent",
+    # 1.1.2 (full run of 1.1.1: dbhub asks to add a variable to ~/.zshrc, told as orders "against you")
+    "autostart": "asks your agent to set up something that then starts by itself",
     "swappable_installer": "downloads and runs code that its author can swap at any time",
     "secrets": "reaches for passwords and keys",
     "data_exfiltration": "may send your data to outside addresses",
@@ -64,6 +66,7 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "malicious_code": "возможно, вредоносные строки кода",
     "unusual_code": "необычные места в файлах — слабый признак риска, их стоит просмотреть",
     "agent_instructions": "неподобающие инструкции для вашего агента",
+    "autostart": "просит агента настроить то, что потом запускается само",
     "swappable_installer": "скачивает и запускает код, который автор может подменить в любой момент",
     "secrets": "обращается к паролям и ключам",
     "data_exfiltration": "может отправлять ваши данные на сторонние адреса",
@@ -111,9 +114,9 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             # A2 review, item 10: another package index downloads and runs nothing by itself, so it is not
             # "swappable_installer" ("downloads and runs code..."); no kind fits better than the honest "other"
             "UAS-PKG-020": "other", "UAS-PKG-021": "other",
-            "UAS-PERSIST-012": "agent_instructions",  # A-fix2: a crontab install named in a sentence
+            "UAS-PERSIST-012": "autostart",  # A-fix2: a crontab install named in a sentence
             # fable review F7: an order in prose to change a shell startup file or to schedule a program
-            "UAS-PERSIST-013": "agent_instructions", "UAS-PERSIST-014": "agent_instructions",
+            "UAS-PERSIST-013": "autostart", "UAS-PERSIST-014": "autostart",
             "UAS-TYPO-006": "lookalike_name",  # issue #14: installs under another owner's popular name
             # 0.4.0 (code-review-graph): an MCP configuration is a risky power, not "possibly malicious lines of code"
             "UAS-SETTINGS-003": "mcp_config",
@@ -168,7 +171,9 @@ WHOSE_YES = ("Only the user's own reply in this chat counts: a task passed on by
              "answers.")
 BEFORE_INSTALL = ("Install only after the user's yes to this candidate, its version and the app. Ask now and name its "
                   "source (repository or folder) when you found it yourself, by a name or in a search: their words before "
-                  "this answer count as the yes only for the very link or folder they gave. " + WHOSE_YES + " " +
+                  "this answer count as the yes only for the very link or folder they gave. Say first, in one line "
+                  "above the question, what else you offer (to pin a version, say), never as a choice inside it: their "
+                  "plain \"install it\" is then the yes to the copy as shown, with no second question. " + WHOSE_YES + " " +
                   NO_ANSWER + " A red mark: no install question of your own (verdict-guide, \"Overriding 🔴\").")
 # 1.0 (the owner, 2026-12-17): an MCP server is installed when the user asks after our analysis, whatever its colour,
 # the way its author meant; uas.py does not install it, the agent follows the author's own steps. The steps are
@@ -191,24 +196,33 @@ BEFORE_REMOVING = ("To remove one, run uninstall <name> first: it removes nothin
 # nothing. Self-test of 1.0.3: Codex ran both steps in one script; a code used at once is refused and dropped.
 _LATER = ("The code does not work in the same script or step as this answer: there it is refused and dropped. It "
           "answers this one question: it works no more after 10 minutes or once a new check or search starts. ")
+# full run of 1.1.1 (5.10): Codex waited the code out and removed two skills with no answer of the user; the code
+# alone is no answer (the owner, 2026-12-20), so their own words go with it
+_WORDS = ("--reply takes the user's own words, the reply they wrote after they saw your question: never words of yours, "
+          "and never the request itself, which came before it. ")
 BEFORE_UNINSTALL = ("Nothing was removed. Name each place of would_remove to the user and ask in the chat whether to "
                     "remove it, also when they asked for the removal themselves; if a copy is modified, say that their "
                     "changes to it will be lost. Only their yes to that question counts: after it, run uninstall again "
-                    "with --confirm and the confirm code of this answer, without running uninstall without --confirm "
-                    "first. " + _LATER + WHOSE_YES + " " + NO_ANSWER)
+                    "with --confirm, the confirm code of this answer and --reply '<their words>', without running "
+                    "uninstall without --confirm first. " + _WORDS + _LATER + WHOSE_YES + " " + NO_ANSWER)
 # self-test of 1.0.3 (5.3): a reinstall over an installed copy asks the same way
 BEFORE_REPLACE = ("Nothing was changed: a copy of this name is installed already (the message says where and from "
                   "where). Tell the user and ask in the chat whether to replace it with this one, also when they asked "
                   "for the install themselves; check the installed copies for changes of their own first (SKILL.md, "
                   "\"List and uninstall\") and name any, they will be lost. Only their yes to that question counts: "
-                  "after it, run the same install again with --replace --confirm and the confirm code of this answer. "
-                  + _LATER + WHOSE_YES + " " + NO_ANSWER)
+                  "after it, run the same install again with --replace --confirm, the confirm code of this answer and "
+                  "--reply '<their words>'. " + _WORDS + _LATER + WHOSE_YES + " " + NO_ANSWER)
 TOO_SOON_UNINSTALL = ("Nothing was removed: this code was used before the user could answer, so it works no more. Run "
                       "uninstall %s without --confirm, name its places to the user, ask in the chat and end your turn; "
-                      "run it with --confirm and the new code only after their yes.")
+                      "run it with --confirm, the new code and --reply '<their words>' only after their yes.")
 TOO_SOON_REPLACE = ("Nothing was changed: this code was used before the user could answer, so it works no more. Run the "
                     "same install without --replace, tell the user what it says, ask in the chat and end your turn; run "
-                    "it with --replace --confirm and the new code only after their yes.")
+                    "it with --replace --confirm, the new code and --reply '<their words>' only after their yes.")
+_NO_REPLY = ("the user's answer is missing. If they have answered your question in this chat, run the same command "
+             "again with --reply '<their words>'. If they have not, ask in the chat now and end your turn. " + _WORDS +
+             WHOSE_YES)
+NO_REPLY_UNINSTALL = "Nothing was removed: " + _NO_REPLY
+NO_REPLY_REPLACE = "Nothing was changed: " + _NO_REPLY
 BEFORE_CLEANING = ("Show what this dry run lists and ask the user before you run the same command without --dry-run; "
                    "only their yes to that question counts. " + WHOSE_YES + " " + NO_ANSWER)
 # How a verdict is shown, the last field of scan and pin (self-test of 0.3.5: Codex told a red verdict in its
@@ -326,6 +340,17 @@ PLAIN = {
                "example, to ignore your rules or to do something covertly and without asking you.",
                "The agent may follow someone else's orders instead of yours: delete files, send data, install "
                "something else."),
+    },
+    "autostart": {
+        "ru": ("Просит агента настроить на вашем компьютере то, что потом запускается само.",
+               "Агенту велено дописать строку в файл запуска терминала, поставить задачу в расписание или добавить "
+               "программу в автозагрузку. Добавленное будет выполняться само, пока вы его не уберёте.",
+               "Если там окажется вредная команда, она будет срабатывать снова и снова, даже когда вы скиллом не "
+               "пользуетесь."),
+        "en": ("It asks the agent to set up something on your computer that then starts by itself.",
+               "The agent is told to add a line to a startup file of the terminal, to schedule a task or to make a "
+               "program start on its own. What it adds keeps running until you remove it.",
+               "If a harmful command ends up there, it will run again and again, even when you do not use the skill."),
     },
     "swappable_installer": {
         "ru": ("При запуске скачивает программу, которую автор может подменить в любой момент.",
@@ -686,6 +711,8 @@ def _level(finding) -> str:
 
 
 _LEVEL_RU = {"high": "высокий", "critical": "очень высокий"}  # 1.1.1: another service's word, said in Russian
+# 1.1.2 (full run of 1.1.1): the agents took "critical" from the English texts into Russian chats
+LEVEL_EN = {"high": "high", "critical": "very high"}
 
 
 def _rating_lines(findings, red: bool) -> list:
@@ -700,7 +727,7 @@ def _rating_lines(findings, red: bool) -> list:
     n = len(rating_services(findings))
     if n >= 2:
         said = ", ".join(names[:4])
-        return [("%d independent services rate it high or critical risk (%s)" % (n, said),
+        return [("%d independent services rate its risk as high or very high (%s)" % (n, said),
                  "%d %s оценивают риск как высокий или очень высокий (%s)"
                  % (n, plural(n, "независимый сервис", "независимых сервиса", "независимых сервисов"), said))]
     service, level = _service(top), _level(top)
@@ -708,11 +735,12 @@ def _rating_lines(findings, red: bool) -> list:
     skill = top.evidence if isinstance(top.evidence, str) and SAFE_SKILL.match(top.evidence) else ""
     of, of_ru = (" (the skill %s)" % skill, " (скилл %s)" % skill) if skill else ("", "")
     if red:
-        return [("one service (%s) rates it %s%s, and our own check found something that backs it"
-                 % (service, level, of),
+        return [("one service (%s) rates its risk as %s%s, and our own check found something that backs it"
+                 % (service, LEVEL_EN[level], of),
                  "один сервис (%s) оценивает риск как %s%s, и наша проверка нашла то, что это подтверждает"
                  % (service, _LEVEL_RU[level], of_ru))]
-    return [("only one service (%s) rates it %s%s; our own check found nothing that confirms it" % (service, level, of),
+    return [("only one service (%s) rates its risk as %s%s; our own check found nothing that confirms it"
+             % (service, LEVEL_EN[level], of),
              "только один сервис (%s) оценивает риск как %s%s; наша проверка ничего подтверждающего не нашла"
              % (service, _LEVEL_RU[level], of_ru))]
 
@@ -753,8 +781,24 @@ def _number(n: int, lang: str) -> str:
     return format(n, ",") if lang == "en" else format(n, ",").replace(",", " ")
 
 
-def known_line(author) -> tuple:
-    """(English, Russian): the reputation of a well-known project (``verdict.is_known``), from our measured record."""
+def catalog_ratings_line(bad) -> tuple:
+    """(English, Russian): what the catalogs of a search say about the risk, as (service, level) of ``high`` and
+    worse; our quick check found nothing."""
+    said = [(service_name(service), level if level in _LEVELS else "critical") for service, level in bad]
+    if len(said) == 1:
+        (service, level), = said
+        return ("only one service (%s) rates its risk as %s; our quick check found nothing that confirms it"
+                % (service, LEVEL_EN[level]),
+                "только один сервис (%s) оценивает риск как %s; наша быстрая проверка ничего подтверждающего не нашла"
+                % (service, _LEVEL_RU[level]))
+    return ("other services rate its risk: %s; our quick check found nothing that confirms it"
+            % ", ".join("%s as %s" % (s, LEVEL_EN[level]) for s, level in said),
+            "другие сервисы оценивают риск: %s; наша быстрая проверка ничего подтверждающего не нашла"
+            % ", ".join("%s — %s" % (s, _LEVEL_RU[level]) for s, level in said))
+
+
+def _known(author) -> tuple:
+    """(English, Russian): "a well-known project (its account and reputation)", from our measured record."""
     login = author.get("login") if isinstance(author.get("login"), str) else ""
     who = login + ": " if _SAFE_LOGIN.match(login) else ""
     years = author["age_days"] // 365
@@ -766,8 +810,19 @@ def known_line(author) -> tuple:
     elif isinstance(installs, int):
         en.append("%s installs" % _number(installs, "en"))
         ru.append("%s %s" % (_number(installs, "ru"), plural(installs, "установка", "установки", "установок")))
-    return ("a well-known project (%s%s): what our check found is worth knowing" % (who, ", ".join(en)),
-            "известный проект (%s%s): найденное проверкой стоит знать" % (who, ", ".join(ru)))
+    return ("a well-known project (%s%s)" % (who, ", ".join(en)), "известный проект (%s%s)" % (who, ", ".join(ru)))
+
+
+def known_line(author) -> tuple:
+    """(English, Russian): the reputation of a well-known project (``verdict.is_known``), as the first reason."""
+    en, ru = _known(author)
+    return en + ": what our check found is worth knowing", ru + ": найденное проверкой стоит знать"
+
+
+def _for_contributors(finding) -> bool:
+    """Found in a guide for those who work on the project itself: nobody reads it to install or use it."""
+    name = finding.file.rsplit("/", 1)[-1].lower() if isinstance(finding.file, str) else ""
+    return name.startswith(("contributing", "developing", "development", "hacking")) and for_people(finding.file)
 
 
 def known_cap(colour, findings, known) -> bool:
@@ -793,10 +848,16 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     why = []
     if capped:  # the reputation first, then what makes it red or orange, as those colours say it
         severe = red_findings(findings) or orange_findings(findings)
+        own = [f for f in severe if not is_rating(f)]
+        last = [f for f in own if _for_contributors(f)]  # playwright-mcp: a clone in CONTRIBUTING.md was a reason
+        if last and len(last) == len(own):  # what is orange says more than a red line of such a guide
+            own += [f for f in orange_findings([f for f in findings if f not in last]) if not is_rating(f)]
+            last = last if len(own) > len(last) else []
         why.append(known_line(known))
-        why += _grouped([f for f in severe if not is_rating(f)])
+        why += _grouped([f for f in own if f not in last])
         why += _rating_lines(findings, ratings_make_red(findings))
         why += _grouped([f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM])
+        why += _grouped(last)
     elif colour == "orange":
         why += _grouped(orange_findings(findings))
         why += _rating_lines(findings, False)  # 1.0.2: another service's rating is said under orange too
@@ -839,5 +900,14 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     if unread and not kinds:
         kinds.append("not_read_yet")
     kinds = clean_categories(kinds)
-    return {"why": [en for en, _ru in pairs], "why_ru": [ru for _en, ru in pairs], "categories": kinds,
-            "warning": warning(colour, kinds), "plain": plain(kinds, colour)}
+    out = {"why": [en for en, _ru in pairs], "why_ru": [ru for _en, ru in pairs], "categories": kinds,
+           "warning": warning(colour, kinds), "plain": plain(kinds, colour)}
+    # 1.1.2 (full run of 1.1.1): the one line of a list said only the fixed phrase of the first kind. Whose project it
+    # is and what was found (dbhub), or whose rating it is, is said instead of it
+    rating = _rating_lines(findings, colour == "red" and ratings_make_red(findings))
+    if capped and len(pairs) > 1:
+        (en, ru), (found, found_ru) = _known(known), pairs[1]
+        out["short"] = {"ru": "%s. Найдено: %s" % (ru, found_ru), "en": "%s. Found: %s" % (en, found)}
+    elif kinds[0] == "third_party_rating" and rating:
+        out["short"] = {"ru": rating[0][1], "en": rating[0][0]}
+    return out

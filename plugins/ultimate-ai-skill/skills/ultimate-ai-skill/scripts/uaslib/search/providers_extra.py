@@ -657,7 +657,7 @@ def _rating_finding(source: str, level: str, subject: str = "", service: str | N
         return None
     return Finding(_RULE[level], _SEVERITY[level], "third_party",
                    "%s rates this %s as %s risk" % (source, "skill" if source != "claudepluginhub" else "plugin",
-                                                    "critical" if level == "malicious" else level)
+                                                    "high" if level == "high" else "very high")
                    + (" and calls it malicious" if level == "malicious" else ""),
                    evidence=clean_text(subject, 120),
                    rating={"service": service or source, "level": "critical" if level == "malicious" else level,

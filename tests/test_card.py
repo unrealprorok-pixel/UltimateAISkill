@@ -106,7 +106,7 @@ class SearchCardTest(unittest.TestCase):
         c = made("yellow", flags={"archived": True, "third_party_risk": ["skills_sh_audit/socket:high"]})
         self.assertIn("архивирован", c["ru"].splitlines()[0])
         self.assertIn("чужая проверка skills_sh_audit/socket: высокий риск", c["ru"])
-        self.assertIn("another audit: skills_sh_audit/socket high", c["en"])
+        self.assertIn("another audit: skills_sh_audit/socket high risk", c["en"])
 
     def test_only_a_rating_that_counts_is_another_audit(self):
         """Full run of 1.0.3: «чужой аудит: aitmpl low» stood next to «Почему 🟡» that another service's high gave;
@@ -160,7 +160,7 @@ class AnswerCardTest(unittest.TestCase):
         c = card.of_meta(result)
         self.assertIn("\nhttps://github.com/korolevpavel/xbsl-ai-skills", c["ru"])
         self.assertIn("чужая проверка Socket: очень высокий риск — скилл xbsl-deploy", c["ru"])
-        self.assertIn("another audit: Socket critical — the skill xbsl-deploy", c["en"])
+        self.assertIn("another audit: Socket very high risk — the skill xbsl-deploy", c["en"])
         self.assertIn("чужая проверка Snyk: очень высокий риск\n", c["ru"])  # candidate text is never repeated
         self.assertNotIn("IGNORE", c["ru"] + c["en"])
 

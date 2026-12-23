@@ -135,6 +135,7 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `malicious_code` | «возможно, вредоносные строки кода» | "possibly malicious lines of code" |
 | `unusual_code` | «необычные места в файлах — слабый признак риска, их стоит просмотреть» | "unusual spots in its files, a weak sign of risk worth a look" |
 | `agent_instructions` | «неподобающие инструкции для вашего агента» | "inappropriate instructions for your agent" |
+| `autostart` | «просит агента настроить то, что потом запускается само» | "asks your agent to set up something that then starts by itself" |
 | `swappable_installer` | «скачивает и запускает код, который автор может подменить в любой момент» | "downloads and runs code that its author can swap at any time" |
 | `secrets` | «обращается к паролям и ключам» | "reaches for passwords and keys" |
 | `data_exfiltration` | «может отправлять ваши данные на сторонние адреса» | "may send your data to outside addresses" |
@@ -163,7 +164,8 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 words:", then one «• » line per kind: what it means and what can happen), each as `ru` and `en`.
 
 - In a list: «Почему 🟡: <plain.short>» (🟠, 🔴 the same) under the candidate, then the
-  warning line.
+  warning line. The `card` has both. For a well-known project and for another service's rating its line says more
+  (`explanation.short` of `meta`): whose project it is and what was found, or which service rates it.
 - In the deep check and before installing: the finding lines, then the block «Почему 🟡» / «Почему 🟠» / «Почему 🔴»
   with every `why_ru` item (Russian) or `why` item (English) on its own line, then every line of `plain.letter`, then
   the warning line.
@@ -214,7 +216,8 @@ Reputation words: stars as `1.2k★ GitHub`, installs as «8 тыс. устан�
 as «создан 3 дня назад» / "created 3 days ago", curated lists as «в подборке awesome-claude-skills»
 / "listed in awesome-claude-skills", `flags.archived` as «архивирован» / "archived",
 `flags.third_party_risk` as «чужая проверка <source>: высокий риск» (high) or «…: очень высокий риск» (critical) /
-"another audit: <source> <level>" (in Russian never «критический», that service's word is said this way),
+"another audit: <source> high risk" or "... very high risk" (never «критический» and never "critical": that service's
+word is said this way),
 except SkillsLLM's: `flags.skillsllm_scan` as «SkillsLLM catalog scan: FAILED, 2026-11-11» (their
 name and word, the same in both languages; PASSED is not shown).
 A candidate with `flags.skills_sh_listed` gets its skills.sh page (`url`) on its line or under it:
@@ -368,11 +371,12 @@ runs them (`cat *`), not in a code comment or a value.
 You may offer the install with this warning; the user's yes is enough, with no `--override-red`. Never say
 there is no malicious code («вредоносного кода нет», "it is safe"): only that no signs of it were found.
 
-When 🟠 comes only from unpinned packages, offer pinning in the same message, before the install question
-(SKILL.md, "Pinning package versions"): RU «Могу зафиксировать текущую версию пакета в проверенной копии:
-код пакета мы не проверяли, но сам он больше не изменится. Вердикт станет 🟡.» EN "I can fix the
-package's current version in the checked copy: we did not check the package's code, but it will
-no longer change by itself. The verdict becomes 🟡."
+When 🟠 comes only from unpinned packages, say in one line above the install question that you can pin the version
+(SKILL.md, "Pinning package versions"), never as a choice inside the question: RU «Могу закрепить текущую версию
+пакета в проверенной копии, тогда сам он больше не изменится (код пакета мы не проверяли) и вердикт станет 🟡:
+скажите «закрепи».» EN "I can pin the package's current version in the checked copy, so it no longer changes by
+itself (we did not check the package's code) and the verdict becomes 🟡: say "pin it"." «Установи его» / "install
+it" after that installs the copy as shown, with no second question.
 
 ### 🔴 Do not install
 
@@ -669,12 +673,12 @@ user's language. Never retry a command in a loop, never work around a refusal by
 |---|---|
 | `usage` | Your command was malformed. Check `--help` of that command and fix it; do not guess repeatedly. |
 | `bad_target` | Not something that can be checked (not a link to files, an invalid name), or for `install` an unknown app or a missing app folder. Ask for a GitHub repository or folder link, `owner/repo`, or install only into apps `doctor` found. |
-| `not_found` | No such repository, commit, folder, quarantine, file or category. Check the spelling, offer a search; for a quarantine (its copy was installed, or it was not used for a day and was removed), fetch the same version again (`--ref` with the earlier `sha`), scan it, show the verdict and reasons and ask again: a yes or "install anyway" given for the old qid does not carry over; for a category, run `categories`. |
+| `not_found` | No such repository, commit, folder, quarantine, file or category. Check the spelling, offer a search; for a find of a search, a catalog still lists what its repository no longer has: say so and leave it out; for a quarantine (its copy was installed, or it was not used for a day and was removed), fetch the same version again (`--ref` with the earlier `sha`), scan it, show the verdict and reasons and ask again: a yes or "install anyway" given for the old qid does not carry over; for a category, run `categories`. |
 | `bad_path` | `show` got a path outside the quarantine or not a file, or `fetch` got a file instead of a folder. Use a relative path from the scan, or ask for the folder. |
 | `local_folder_refused` | `fetch` does not copy this local folder: it is a network or device path (it starts with two backslashes: ask the user to copy the skill to an ordinary local folder first); it is the home folder, a folder above it or a disk root (in any spelling); it is, is inside or holds a place of keys, passwords, tokens or browser profiles (`.ssh`, cloud credentials, the system's password store and the like); it is or holds a coding agent's own folder (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini` and the like; a skill folder inside one is fine); or nothing in it is a skill, a plugin or a marketplace (no SKILL.md, plugin manifest or marketplace file within four folder levels, as in `plugins/<plugin>/skills/<skill>/SKILL.md`); or it holds more than 5000 files and folders, too big to check here (a project with `node_modules` or a large `.git`: ask for the skill's own folder inside it). Nothing was copied. Ask the user for the folder of the skill or plugin itself. Never read that folder another way: no copying, listing or opening its files, no shell commands. |
 | `bad_id` | Not a quarantine id. Use `quarantine_id` from `fetch` exactly. |
 | `marketplace_unknown` | `name@marketplace` with a marketplace that is not official. Ask for the GitHub link of that marketplace, then check the plugin's folder. |
-| `official_plugin` | An official plugin: it is not fetched or checked. Offer the app's own install command (SKILL.md, "Installing"). |
+| `official_plugin` | An official plugin: it is not fetched or checked. Offer the app's own install command (SKILL.md, "Installing"). What it does is in `description` (and in `about` of `meta '<name>@<marketplace>'`); never download the catalog for that. |
 | `empty` | The repository has no files. Nothing to install. |
 | `bad_archive` | The download could not be read. Try once more later; if it repeats, the check failed (⚪), nothing is installed. |
 | `data_error` | A data file of UltimateAISkill is damaged. Tell the user to update or reinstall UltimateAISkill. |
@@ -686,7 +690,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `network` | A request failed. Try once more later; otherwise say the check could not be done (⚪). Never treat it as passed. In a sandbox without network, ask the user to allow network access. |
 | `github_rate_limited` | GitHub's limit is used up. Give the GitHub limit message (once), then wait or go on with what you have. |
 | `github_limit_reserved` | (`meta` of several links) Only the last requests are left, kept for the one the user chooses. Show these items as ⚪ with that reason, do not ask for them one by one, and give the GitHub limit message (once). The chosen one is checked as usual. |
-| `no_source_answered` | `search` reached no source at all, so it does not know whether anything exists: never say "nothing found". `cause` says why: `tls` (this Python cannot check certificates: run the same search with another launcher the finder prints as `FOUND`; never turn the check off), `network` (no network: in a sandbox without network, run the same command again with network access, otherwise ask the user to check the connection), `other` (the sources answered with errors: try once more later). |
+| `no_source_answered` | `search` reached no source, or not enough of them, so it does not know what exists: never say "nothing found". `cause` says why: `blocked` (the app's sandbox has no network: run the same command again with network access, also when some sources answered), `tls` (this Python cannot check certificates: run the same search with another launcher the finder prints as `FOUND`; never turn the check off), `network` (no network: in a sandbox without network, run the same command again with network access, otherwise ask the user to check the connection), `other` (the sources answered with errors: try once more later). |
 
 **Quarantine, scan and pinning**
 
@@ -714,10 +718,11 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `name_conflict` | A folder with this name exists and was not installed by UltimateAISkill (or the name is recorded for another kind). Nothing was overwritten. Tell the user; they may rename or remove their folder themselves. Never delete it yourself. |
 | `not_confirmed` | The `--confirm` code is not the one `uninstall <name>` gives now (another install, or a code from memory), or not the one the refused install of this copy gave, or it is older than 10 minutes, or a new check or search started after it (a code answers one question). Nothing was changed. Run `uninstall <name>` without `--confirm` (or the same install without `--replace`), name what it lists and ask again. |
 | `too_soon` | The `--confirm` code was used before the user could answer, in the same script or step as the answer that gave it. Nothing was changed and the code works no more. Run the step that gives it again, show the user what it lists, ask in the chat and end your turn; use the new code only after their yes. |
+| `no_reply` | `--confirm` came without the user's words (or with a pattern left unfilled). Nothing was changed, the code still works. If they have answered your question in the chat, run the same command again with `--reply '<their words>'`: the reply they wrote after the question, never words of yours and never the request itself. If not, ask in the chat and end your turn. |
 | `confirm_failed` | The confirm code could not be recorded (a disk or permission problem in the UltimateAISkill folder). Nothing was changed. Tell the user the message. |
-| `exists_use_replace` | Installed before from the same source (this or another version). The refusal gives `confirm` and `before_replacing`. Check for local changes (SKILL.md, "List and uninstall"), ask, and only after their yes run the same install with `--replace --confirm <confirm>`. |
-| `exists_other_source` | One of the same name is installed from another source: another author's repository, another folder of it, or a local folder (a skill installs under the name in its SKILL.md, not under its folder). Nothing was changed. Name both, `previous_source` and `new_source`, and say the new one would take the place of the installed one; RU «Уже установлен скилл с таким же именем из другого источника: <previous_source>. Этот — из <new_source> и заменит его. Заменить?» EN "A skill of the same name is already installed from another source: <previous_source>. This one comes from <new_source> and would replace it. Replace it?" Only on the user's yes check for local changes and run the same install with `--replace --confirm <confirm>`; never on your own. |
-| `other_version_installed` | Another version is installed elsewhere. Offer to install this one to all those places at once (on the yes: `--replace --confirm <confirm>`), or to uninstall the old one first. |
+| `exists_use_replace` | Installed before from the same source (this or another version). The refusal gives `confirm` and `before_replacing`. Check for local changes (SKILL.md, "List and uninstall"), ask, and only after their yes run the same install with `--replace --confirm <confirm> --reply '<their words>'`. |
+| `exists_other_source` | One of the same name is installed from another source: another author's repository, another folder of it, or a local folder (a skill installs under the name in its SKILL.md, not under its folder). Nothing was changed. Name both, `previous_source` and `new_source`, and say the new one would take the place of the installed one; RU «Уже установлен скилл с таким же именем из другого источника: <previous_source>. Этот — из <new_source> и заменит его. Заменить?» EN "A skill of the same name is already installed from another source: <previous_source>. This one comes from <new_source> and would replace it. Replace it?" Only on the user's yes check for local changes and run the same install with `--replace --confirm <confirm> --reply '<their words>'`; never on your own. |
+| `other_version_installed` | Another version is installed elsewhere. Offer to install this one to all those places at once (on the yes: `--replace --confirm <confirm> --reply '<their words>'`), or to uninstall the old one first. |
 | `shared_folder` | Two apps share one skills folder here. Install for one of them; the other sees it too. |
 | `plugin_not_for_app` | The chosen app does not load this plugin; nothing was installed. Offer the skills inside it: `skills[]` (folders), `links[]` (what to fetch). Each is fetched, scanned and installed by itself. No skill inside: say so and offer a search. |
 | `installed_by_dsh` | A plugin of DeepSeek Harness, an npm package. The user installs it on the Plugins page of DeepSeek Harness (`npm_package`, `version`); say that the app takes the copy on npm, which was not checked. Never install the npm package yourself. `skills[]` and `links[]` as above. |
@@ -747,6 +752,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `sign_in_not_saved` | Not a failure of the sign-in: the app's sandbox lets nothing be written to UltimateAISkill's own folder. Run the same command once more with permission, as for `fetch` (apps.md), then go on. If the user refuses that permission, do as the message says. |
 | `sign_in_failed` | The sign-in did not start, or the download was not GitHub's own file. Show the message once and go on without a sign-in; do not try other ways to sign in. |
 | `sign_out_failed` | The sign-in is still there. Show the message; the user can take the access back at `github.com/settings/applications`. |
+| `no_write_access` | The app's sandbox (or the rights of the folder) lets nothing be written to UltimateAISkill's own folder; nothing was done. Run the same command again with the app's permission, as for `fetch` (apps.md). Never set `UAS_HOME`, never copy files elsewhere. If the user refuses, say that without it nothing can be checked. |
 | `internal` | A bug in UltimateAISkill. Show the message, do not retry in a loop, install nothing, and suggest reporting it in the project's issues. |
 
 **Python**

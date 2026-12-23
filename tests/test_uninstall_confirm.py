@@ -9,7 +9,7 @@ dropped, so the places must be listed again. A reinstall over an installed copy 
 import sys
 import unittest
 
-from tests.helpers import SCRIPTS, answered, load_cli, run_cli_inproc
+from tests.helpers import SCRIPTS, YES, answered, load_cli, run_cli_inproc
 from tests.test_install_skill import CLAUDE, CODEX, _Base, skill_md
 
 sys.path.insert(0, str(SCRIPTS))
@@ -43,7 +43,7 @@ class UninstallConfirmTest(_Base):
     def confirm(self, code, name="xl"):
         """After the user's answer in the chat."""
         answered(self.uas)
-        return self.cli("uninstall", name, "--confirm", code)
+        return self.cli("uninstall", name, "--confirm", code, *YES)
 
     def test_the_code_of_the_preview_removes_it(self):
         self.install(self.make_q(), targets=(CLAUDE, CODEX))
@@ -166,7 +166,7 @@ class ReplaceConfirmTest(_Base):
         qid = self.v2()
         given = self.refused(qid)["confirm"]
         answered(self.uas)
-        code, out = self.cli("install", qid, "--target", "claude", "--replace", "--confirm", given)
+        code, out = self.cli("install", qid, "--target", "claude", "--replace", "--confirm", given, *YES)
         self.assertEqual(code, 0, out)
         self.assertIn("Version two.", self.body())
         self.assertTrue(out["installed"][0]["replaced"])
@@ -214,7 +214,8 @@ class ReplaceConfirmTest(_Base):
         self.assertEqual((code, out["error"]["code"]), (3, "exists_other_source"), out)
         self.assertEqual(out["error"]["before_replacing"], explain.BEFORE_REPLACE)
         answered(self.uas)
-        code, out = self.cli("install", other, "--target", "claude", "--replace", "--confirm", out["error"]["confirm"])
+        code, out = self.cli("install", other, "--target", "claude", "--replace", "--confirm", out["error"]["confirm"],
+                             *YES)
         self.assertEqual(code, 0, out)
         self.assertIn("Another author.", self.body())
 
@@ -222,6 +223,64 @@ class ReplaceConfirmTest(_Base):
         code, out = self.cli("install", self.make_q(), "--target", "claude", "--replace")
         self.assertEqual(code, 0, out)
         self.assertTrue((self.home / ".claude/skills/xl/SKILL.md").exists())
+
+
+class UsersWordsTest(_Base):
+    """Full run of 1.1.1 (5.10): Codex waited out the code and removed two skills, and the user had answered nothing.
+    Time alone is no answer (the owner, 2026-12-20): the code works only with the user's own words from the chat."""
+
+    def cli(self, *argv):
+        return run_cli_inproc(load_cli(), list(argv))
+
+    def uninstall_code(self):
+        given = self.cli("uninstall", "xl")[1]["confirm"]
+        answered(self.uas)
+        return given
+
+    def test_a_removal_without_the_users_words_is_refused(self):
+        self.install(self.make_q())
+        given = self.uninstall_code()
+        for more in ((), ("--reply", ""), ("--reply", "  "), ("--reply", "<their words>"), ("--reply", "...")):
+            with self.subTest(more=more):
+                code, out = self.cli("uninstall", "xl", "--confirm", given, *more)
+                self.assertEqual((code, out["error"]["code"]), (3, "no_reply"), out)
+                for part in ("Nothing was removed", "--reply", "ask in the chat", "end your turn",
+                             "the request itself"):
+                    self.assertIn(part, out["error"]["message"])
+                self.assertTrue((self.home / ".claude/skills/xl/SKILL.md").exists())
+                self.assertIsNotNone(self.L.get("xl"))
+        code, out = self.cli("uninstall", "xl", "--confirm", given, "--reply", "да")  # the code is still good
+        self.assertEqual(code, 0, out)
+        self.assertFalse((self.home / ".claude/skills/xl").exists())
+
+    def test_the_words_do_not_shorten_the_wait(self):
+        self.install(self.make_q())
+        given = self.cli("uninstall", "xl")[1]["confirm"]
+        code, out = self.cli("uninstall", "xl", "--confirm", given, "--reply", "да")
+        self.assertEqual((code, out["error"]["code"]), (3, "too_soon"), out)
+        self.assertTrue((self.home / ".claude/skills/xl/SKILL.md").exists())
+
+    def test_a_replacement_without_the_users_words_is_refused(self):
+        self.install(self.make_q())
+        qid = self.make_q({"SKILL.md": skill_md(body="Version two.")})
+        given = self.cli("install", qid, "--target", "claude")[1]["error"]["confirm"]
+        answered(self.uas)
+        again = ("install", qid, "--target", "claude", "--replace", "--confirm", given)
+        installed = self.home / ".claude/skills/xl/SKILL.md"
+        code, out = self.cli(*again)
+        self.assertEqual((code, out["error"]["code"]), (3, "no_reply"), out)
+        for part in ("Nothing was changed", "--reply", "ask in the chat", "the request itself"):
+            self.assertIn(part, out["error"]["message"])
+        self.assertNotIn("Version two.", installed.read_text("utf-8"))
+        code, out = self.cli(*again, "--reply", "да, заменяй")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Version two.", installed.read_text("utf-8"))
+
+    def test_both_questions_tell_the_agent_about_the_words(self):
+        for text in (explain.BEFORE_UNINSTALL, explain.BEFORE_REPLACE, explain.TOO_SOON_UNINSTALL,
+                     explain.TOO_SOON_REPLACE):
+            self.assertIn("--reply", text)
+            self.assertTrue(text.isascii())
 
 
 if __name__ == "__main__":

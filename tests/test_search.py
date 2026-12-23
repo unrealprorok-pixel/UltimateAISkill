@@ -1107,6 +1107,46 @@ class CliSearchTest(unittest.TestCase):
         self.assertIn("CERTIFICATE_VERIFY_FAILED", github[0]["message"])
         self.assertLessEqual(len(github[0]["message"]), 300)
 
+    BLOCKED = "[WinError 10013] An attempt was made to access a socket in a way forbidden by its access permissions"
+
+    def search_without_github(self, reason, query):
+        """GitHub cannot be reached, the other sources answer (from the cache of the day, in a sandbox)."""
+        return run_cli_inproc(self.cli, ["search", query], gh=GitHub(NoGithubHttp(self.routes, reason)))
+
+    def test_a_sandbox_without_network_is_an_error_even_with_cached_answers(self):
+        # full run of 1.1.1, Codex: sockets are blocked there, some sources answered from the cache, and the rest of
+        # an empty or a thin list read as "nothing else exists"
+        for reason in (self.BLOCKED, "[Errno 1] Operation not permitted"):
+            with self.subTest(reason=reason):
+                code, out = self.search_without_github(reason, "excel")
+                self.assertEqual((code, out["ok"]), (1, False), out)
+                error = out["error"]
+                self.assertEqual((error["code"], error["cause"]), ("no_source_answered", "blocked"))
+                self.assertIn("github", error["missing_sources"])
+                for words in ("sandbox", "same command again", "network access", "github"):
+                    self.assertIn(words, error["message"])
+                self.assertNotIn("No source answered", error["message"])  # some did
+
+    def test_nothing_found_without_github_is_an_error_and_finds_are_kept(self):
+        code, out = self.search_without_github("[Errno 11001] getaddrinfo failed", "qwertyzzz")
+        self.assertEqual((code, out.get("error", {}).get("code")), (1, "no_source_answered"), out)
+        self.assertEqual(out["error"]["cause"], "network")
+        code, out = self.search_without_github("[Errno 11001] getaddrinfo failed", "excel")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out["candidates"])
+        self.assertIn("github", out["missing_sources"])
+
+
+class NoGithubHttp(FakeHttp):
+    def __init__(self, routes, reason):
+        super().__init__(routes)
+        self.reason = reason
+
+    def get_bytes(self, url, **kw):
+        if url.startswith("https://api.github.com/"):
+            raise HttpError("request failed: <urlopen error %s>" % self.reason, None, url)
+        return super().get_bytes(url, **kw)
+
 
 class DownHttp(FakeHttp):
     def __init__(self, reason):

@@ -92,7 +92,7 @@ def _check(check: dict) -> dict:
     out = dict(check, reason=_cut(check.get("reason") or "", 120))
     said = out.get("explanation")
     if isinstance(said, dict) and isinstance(said.get("plain"), dict):
-        shown = {"short": said["plain"].get("short")}
+        shown = {"short": said.get("short") or said["plain"].get("short")}
         if said["plain"].get("warning"):
             shown["warning"] = said["plain"]["warning"]
         out["explanation"] = {"categories": said.get("categories"), "warning": said.get("warning"), "plain": shown}

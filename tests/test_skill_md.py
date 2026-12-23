@@ -348,7 +348,7 @@ class SkillMdTest(unittest.TestCase):
                       # self-test of 1.0.3: Claude Code answered in English after long English answers; Codex read its
                       # own chat records and databases; Codex ran uninstall and its --confirm in one script
                       "a subagent's report", "Never read your app's own chat records, logs or databases",
-                      "`--replace --confirm <confirm>`", "no new `uninstall <name>` first", "`too_soon`",
+                      "`--replace --confirm <confirm> --reply '<their words>'`", "no new `uninstall <name>` first", "`too_soon`",
                       "offer the sign-in by a code instead"):  # 6.3: a pasted token, and no word of the sign-in
             self.assertIn(words, body)
         about = " ".join(_meta()["description"].split())

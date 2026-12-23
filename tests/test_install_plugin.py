@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path, PurePosixPath
 from unittest import mock
 
-from tests.helpers import (ROOT, SCRIPTS, FakeRunner, answered, ledger_lock_code, ledger_locked_elsewhere, load_cli,
+from tests.helpers import (ROOT, SCRIPTS, YES, FakeRunner, answered, ledger_lock_code, ledger_locked_elsewhere, load_cli,
                            make_dir_link, make_tree, remove_dir_link, run_cli_inproc)
 
 sys.path.insert(0, str(SCRIPTS))
@@ -1478,7 +1478,7 @@ class CliTest(_Base):
         self.assertEqual([(p["app"], "path" in p) for p in out["would_remove"]], [("claude", False), ("codex", False)])
         self.assertTrue(self.dest.exists())
         answered(self.uas)  # the user's yes in the chat
-        code, out = self.cli(runner, "uninstall", "xl", "--confirm", out["confirm"])
+        code, out = self.cli(runner, "uninstall", "xl", "--confirm", out["confirm"], *YES)
         self.assertEqual(code, 0, out)
         self.assertEqual(runner.calls[0], ["claude", "plugin", "uninstall", "xl@ultimateaiskill-local", "--scope", "user"])
         self.assertFalse(self.dest.exists())
@@ -1503,7 +1503,7 @@ class CliTest(_Base):
         with mock.patch.object(installer, "rename", no_restore), \
                 mock.patch.object(Ledger, "upsert", side_effect=OSError("disk full")):
             code, out = self.cli(FakeRunner(found=BOTH_CLIS), "install", two, "--target", "claude", "--replace",
-                                 "--confirm", given)
+                                 "--confirm", given, *YES)
         self.assertEqual((code, out["error"]["code"]), (1, "install_incomplete"))
         self.assertTrue(out["error"]["leftovers"])
         self.assertNotIn("undone", out["error"]["message"].lower())
@@ -1520,7 +1520,7 @@ class CliTest(_Base):
         confirm = self.cli(FakeRunner(found=BOTH_CLIS), "uninstall", "xl")[1]["confirm"]
         answered(self.uas)
         with mock.patch.object(plugin_installer, "rename", busy):
-            code, out = self.cli(FakeRunner(found=BOTH_CLIS), "uninstall", "xl", "--confirm", confirm)
+            code, out = self.cli(FakeRunner(found=BOTH_CLIS), "uninstall", "xl", "--confirm", confirm, *YES)
         self.assertEqual((code, out["error"]["code"]), (1, "uninstall_partial"))
 
 
