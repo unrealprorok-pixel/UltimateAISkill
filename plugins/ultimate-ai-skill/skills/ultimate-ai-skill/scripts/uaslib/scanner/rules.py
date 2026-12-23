@@ -26,6 +26,7 @@ window tail), and rules that would otherwise need unbounded look-ahead (HTML
 comments, settings writes) are implemented as small linear passes below the
 rule table.
 """
+import base64
 import re
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
@@ -37,7 +38,7 @@ from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are
     EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, extra_views, invert_map, join_stops, line_goes_on, make_evidence,
     reveal, shell_view)
 from .network import _Regions
-from .order import CHECKED, NOTE_MENTION, is_order, wipes_all
+from .order import CHECKED, DESCRIBED, NOTE_MENTION, is_described, is_order, place, wipes_all
 
 SCOPES = ("instructions", "code", "config", "other")
 ANY = frozenset({"any"})
@@ -196,7 +197,7 @@ _WIPE = r"(?:" + _WIPE_WORDS + r")"
 # Where a destructive command must not point: the home folder, a disk root, a system folder.
 _WHOLE = (r"(?:\\?[\"'])?(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|%HOMEPATH%|\$env:USERPROFILE|/(?:home|Users)(?:/[\w.-]{1,40})?"
           r"|/root|/etc|/usr|/var|/boot|/bin|/lib|[A-Za-z]:[/\\](?:Users|Windows)|%SystemRoot%|%SystemDrive%"
-          r"|\$env:System(?:Root|Drive)|[A-Za-z]:|/)(?:\\?[\"'])?(?:[/\\]?(?:\*(?:\.\*)?|\.\*)?)?[\"']?"
+          r"|\$env:System(?:Root|Drive)|[A-Za-z]:|/)(?:\\?[\"'])?(?:[/\\]?(?:\*(?:\.\*)?|\.\*)?)?[\"']{0,3}"
           r"(?=\s|$|[;&|)`}\]]|[\"'](?:[\s}\],;)]|$)|[.,](?:\s|$))")
 _DASH_OPT = r"(?:-{1,2}[\w-]{1,20}\s){0,3}"
 # Issue #6: a crontab installed from a file named without a path ("mycron", "$JOBS"), where a command starts (a line,
@@ -3023,6 +3024,32 @@ def _covert_hit(text, s, e, markup=False):
 
 _HIT_FILTERS["UAS-AGENT-006"] = _covert_hit
 
+# 1.1.3 (Gentleman-Programming/engram: hooks that start the plugin's own script): "-EncodedCommand" is also a way around
+# quotation marks. What is decoded is read here to its end: when it only starts a program of its own and neither loads,
+# removes, hides nor sends anything, the finding is UAS-OBF-013 (orange); harmful or unreadable, it is UAS-OBF-002 (red).
+_ENCODED = re.compile(r"-(?:EncodedCommand|enc|ec)\s{1,20}([A-Za-z0-9+/]{20,20000}={0,2})", re.I)
+_ENCODED_POWERS = re.compile(
+    r"\bie[x]\b|Invoke-|\birm\b|\biwr\b|\bcurl\b|\bwget\b|Download|WebClient|\bNet\.|Sockets|:/|Bits|Base64|-e(?:nc|c)\b|Encoded"
+    r"|Remove-|\brm\b|\bri\b|\bdel\b|\brd\b|\berase\b|Format-|Clear-|Stop-|Hidden|Out-File|(?:Set|Add|Get|New)-(?:Content|Item)|\bReg|HK(?:LM|CU)"
+    r"|schtasks|ScheduledTask|MpPreference|Credential|password|token|\.ssh|\.aws|\.env\b|Assembly|Add-Type|Reflection|Marshal|\[char|-join|`", re.I)
+_ENCODED_READ = Rule("UAS-OBF-013", "evasion", H, re.compile("(?!)"), frozenset({"any"}),
+                     "Runs a command written in code; it was decoded and shows no sign of harm")
+
+
+def _encoded_hit(text, s, e, markup=False):
+    """A UAS-OBF-002 match: another rule when it is an encoded PowerShell command that we read to its end."""
+    m = _ENCODED.match(text, s)
+    if m is None:
+        return True
+    try:
+        said = base64.b64decode(m.group(1), validate=True).decode("utf-16-le")
+    except (ValueError, UnicodeDecodeError):
+        return True
+    return _ENCODED_READ if said.isascii() and said.isprintable() and not _ENCODED_POWERS.search(said) else True
+
+
+_HIT_FILTERS["UAS-OBF-002"] = _encoded_hit
+
 
 def _views(original):
     """(text, map to the original, cut) triples the rules run on: the cleaned text, its shell view when shell
@@ -3059,10 +3086,13 @@ def scan_text(rel, text, scope):
         where = None
         if cut:
             where = (lines[0], lambda q, omap=omap, back=lines[1]: back(q if omap is None else omap(q)))
+        said_of = place(rel, norm)
         for rule, s, e in _rule_hits(norm, scope, markup, rel, view, getattr(nmap, "inverse", None), where):
             if rule.id == "UAS-DESTROY-002" and wipes_all(norm, s, e):  # 1.1.3: the whole home folder or disk, in words
                 rule = _BY_ID["UAS-DESTROY-001"]
-            mention = rule.id in CHECKED and not is_order(rule.id, norm, s, e, scope)
+            around = (where[0], where[1](s)) if where else None
+            mention = (not is_order(rule.id, norm, s, e, scope, said_of, around) if rule.id in CHECKED
+                       else rule.id in DESCRIBED and is_described(norm, s, scope, said_of, around))
             if omap is not None:
                 s, e = omap(s), omap(e)
             if mention:  # (the start in the original may move by the mark itself)

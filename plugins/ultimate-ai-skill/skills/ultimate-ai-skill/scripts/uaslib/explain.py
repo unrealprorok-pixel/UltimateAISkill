@@ -127,6 +127,7 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             # agent's checks off is its own kind; neither is "possibly malicious lines of code"
             "UAS-SETTINGS-001": "settings_file", "UAS-SETTINGS-002": "settings_file",
             "UAS-PERSIST-005": "disables_checks", "UAS-PERSIST-007": "disables_checks",
+            "UAS-OBF-013": "has_code",  # 1.1.3: an encoded command that was read to its end, with no sign of harm
             "UAS-SETTINGS-004": "disables_checks",
             # 1.1.1 (full run of 1.1.0): a compiled program, office macros or an embedded object cannot be read, which
             # is no sign that they are malicious; machine code behind an ordinary name (UAS-BIN-002/003) still is

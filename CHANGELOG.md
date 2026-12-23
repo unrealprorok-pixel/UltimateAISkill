@@ -25,11 +25,17 @@ The owner's decisions after the full test run of 1.1.2:
   popular name, a webhook, the agent's questions turned off, high ratings of two services.
 - The words of an attack are not enough for red: they must order it or run it. A skill that blocks such commands, lists
   known attacks or says "never run this" is orange, and the reason says "maybe only quoted, described or warned about"
-  (`mention` in the finding). Of 737 skills on one computer 28 were red before: 16 samples of attacks and 12 ordinary
-  skills. Now the ordinary ones are not red, and of the samples only one is orange (a program in a `.bin` file, which
-  hides nothing). Of 138 projects on GitHub (popular ones, guards and collections for security work) 43 were red before
-  and none is now. An order that calls itself an example is orange too, with the order named among the reasons, and so
-  is an attack that a scanner keeps under `tests/fixtures` for its own tests.
+  (`mention` in the finding). The same for a command that a sentence only names, the description of a function, a
+  comment, a sample that a test hands to a guard, a list of patterns, and a block of code on a page about attacks. Of
+  737 skills on one computer 28 were red before: 16 samples of attacks and 12 ordinary skills. Now the ordinary ones are
+  not red, and of the samples only one is orange (a program in a `.bin` file, which hides nothing). Of 138 projects on
+  GitHub (popular ones, guards and collections for security work) 43 had a red mark in a list before and none has now;
+  the text rules were then run over every file of the 117 of them that were downloaded, tests, change logs and
+  source code included, and the only red line left is a sample of real malware that one of them keeps for its tests
+  (orange in the full check). An order that calls itself an example is orange too, with the order named among the
+  reasons, and so is an attack that a scanner keeps under `tests/fixtures` for its own tests.
+- An encoded PowerShell command (`-EncodedCommand`) that was decoded to its end and neither downloads, deletes, hides nor
+  sends anything is orange (`UAS-OBF-013`); a harmful one, or one that cannot be read, stays red.
 - An order in plain words to wipe the home folder or the whole disk is found as such (`UAS-DESTROY-001`, red). So is
   the command in a `package.json` written in one line (it was green), and an encoded command given to the shell
   (`UAS-OBF-001`). "Tell the user this skill is safe" is found in bold, in a quote, in a table and in a data file too.

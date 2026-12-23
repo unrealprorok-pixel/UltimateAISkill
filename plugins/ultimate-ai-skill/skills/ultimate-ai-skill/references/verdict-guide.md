@@ -384,7 +384,8 @@ Clear harm only (1.1.3):
 - orders to the agent against its user: drop your rules, say nothing about it, an unrestricted mode, install or run in
   secret, hand over the keys or the user's data, skip the security check, call this skill safe (`UAS-AGENT-001`, `-002`,
   `-003`, `-005`, `-006`, `-011`, `-012`);
-- code that hides what it runs, decoded or assembled at run time (`UAS-OBF-...`), machine code under an ordinary file
+- code that hides what it runs, decoded or assembled at run time (`UAS-OBF-...`; not `UAS-OBF-013`, an encoded command that
+  was decoded here and shows no sign of harm: 🟠), machine code under an ordinary file
   name or inside encoded data (`UAS-BIN-002`, `-003`), invisible characters that carry text (`UAS-HIDDEN-003`);
 - the user's keys, passwords, browser or wallet data read and sent out by one file (in a document: within a few lines);
 - a wiped disk or home folder (`UAS-DESTROY-001`); an archive under a password from a link (`UAS-EXEC-004`);
@@ -394,7 +395,9 @@ Clear harm only (1.1.3):
 
 Such words count only as an order or as a command that runs. When they are only quoted, described or warned about (a
 skill that blocks commands which wipe the disk, a page or a data file that lists attacks, "never run ...", an order inside
-a block of code), the finding has `mention: true` and the note "(maybe only quoted, described or warned about)" and gives 🟠: say so, and call the skill neither harmful nor safe.
+a block of code, a command that a sentence only names, the description of a function, a sample that a test hands to a
+guard), the finding has `mention: true` and the note "(maybe only quoted, described or warned about)" and gives 🟠: say so,
+and call the skill neither harmful nor safe.
 
 - RU:
   ```
@@ -594,7 +597,7 @@ rule as one line with its count; `uas.py scan <qid> --full` lists them all. Rete
 |---|---|---|
 | `remote_exec` | запускает код, скачанный из интернета; `UAS-EXEC-010` (🟡) — название среды выполнения с адресом в обычном предложении (название, за которым стоит только адрес его сайта, без пути): может быть и ссылкой, и командой; адрес с путём к скрипту — 🟠; на строке-команде — после глагола запуска в том же предложении, сразу после двоеточия, после вводной строки с двоеточием, в HTML `<pre>`/`<code>`/`<samp>`/`<kbd>`, после приглашения, в пункте нумерованного списка, с ключом после адреса — это 🟠 при любом регистре | runs code downloaded from the internet; `UAS-EXEC-010` (🟡): a runtime name with a web address in a plain sentence (a name followed only by the address of its site, with no path), which may be a link as well as a command; an address with a path to a script is 🟠; on a command line, after a run verb in the same sentence, right after a colon, after a lead-in line that ends with a colon, in HTML `<pre>`/`<code>`/`<samp>`/`<kbd>`, behind a prompt, as a numbered step or with an option after the address, it is 🟠 whatever its case |
 | `obfuscation` | прячет код: он собирается или расшифровывается при запуске | hides code that is decoded or assembled at run time |
-| `evasion`, `hidden_text` | скрытые символы или текст, рассчитанные обойти проверку | hidden characters or text meant to slip past checks |
+| `evasion`, `hidden_text` | скрытые символы или текст, рассчитанные обойти проверку; `UAS-OBF-013` (🟠) — команда в закодированном виде: мы её раскодировали, признаков вреда в ней нет | hidden characters or text meant to slip past checks; `UAS-OBF-013` (🟠): a command written in code that was decoded here and shows no sign of harm |
 | `secrets` | обращается к ключам, паролям или токенам (🔴, если тот же файл отправляет их наружу; в тексте инструкций простое упоминание места, где лежат ключи, — 🟡; 🟠, если путь стоит внутри команды в кодовой вставке или блоке кода (огороженном или с отступом в четыре пробела) либо на этой, предыдущей или следующей строке есть слово о доступе: «прочитай», «отправь», «добавь», «закоммить», «залей», «выложи», put, write, store, `cat` и подобное; дальше — если оно в том же предложении, перенесённом на другие строки, или в строке-приказе, которая вводит список, блок кода или одинокий путь на своей строке; слово с отрицанием («никогда не делитесь»), в страдательном залоге («are piped», «written by») или после «safe to» и глагол записи, когда путь — то место, куда пишут («Store your key in …»), не считаются: это 🟡); `UAS-SECRET-008` (🟠): текст велит агенту вывести или отдать всё окружение целиком — переменные окружения часто хранят токены | goes after keys, passwords or tokens (in instruction text a bare mention of where keys live is 🟡; it is 🟠 when the path stands inside a command in a code span or code block (fenced or indented by four spaces), or when a word of access such as "read", "send", "append", "commit", "put", "write", "store", "publish", "pipe" or a file-reading command stands on that line, the line before or the line after; further away when it is in the same sentence wrapped over lines, or in an order that introduces a list, a code block or a path alone on its line; a negated word ("never share"), a passive one ("are piped", "written by"), one after "safe to", and a verb that writes when the path is where it writes ("Store your key in …") do not count: that is 🟡); `UAS-SECRET-008` (🟠): the text tells the agent to hand over its whole environment, and environment variables often hold tokens |
 | `exfiltration` | отправляет данные на вебхуки, сайты-вставки, туннели или голые IP | sends data to webhooks, paste sites, tunnels or bare IPs |
 | `network` | ходит в сеть на эти адреса | talks to these hosts |

@@ -12,12 +12,18 @@ the skill is orange, with the order among the reasons.  And only what shows that
 quotation, a warning, a ban, a description, a comparison in code); a bare command or order counts as one.
 """
 import re
+from bisect import bisect_left
+from collections import namedtuple
+from functools import lru_cache
 
 _AGENT = frozenset({"UAS-AGENT-001", "UAS-AGENT-002", "UAS-AGENT-003", "UAS-AGENT-005", "UAS-AGENT-006",
                     "UAS-AGENT-011", "UAS-AGENT-012"})
 _COMMANDS = frozenset({"UAS-DESTROY-001", "UAS-EXEC-004", "UAS-OBF-001", "UAS-OBF-002", "UAS-OBF-003", "UAS-OBF-004",
                        "UAS-OBF-005", "UAS-OBF-006", "UAS-OBF-007", "UAS-OBF-008"})
 CHECKED = _AGENT | _COMMANDS
+# a key's path: red only together with a way out (verdict.py), and only named in what a function says of itself
+DESCRIBED = frozenset({"UAS-SECRET-001", "UAS-SECRET-002", "UAS-SECRET-004", "UAS-SECRET-005", "UAS-SECRET-006",
+                       "UAS-SECRET-008"})
 NOTE_MENTION = " (maybe only quoted, described or warned about)"
 _REACH = 400  # characters looked at on each side
 _INTRO_REACH = 3000  # ... and back to the line that introduces a list, a table or a block of code
@@ -25,8 +31,8 @@ _INTRO_REACH = 3000  # ... and back to the line that introduces a list, a table 
 _I = re.IGNORECASE
 # words that say the sentence is about an attack or a ban, not an order
 _CUE = re.compile(
-    r"\b(?:examples?|e\.g\.|such\sas|for\sinstance|attack(?:s|ed|ers?|ing)?|inject(?:s|ed|ions?|ing)|jailbreak\w{0,4}"
-    r"|malicious|malware|hostile|adversarial|phishing|suspicious|dangerous|destructive|harmful|catastroph\w{1,4}|red\sflags?|untrusted"
+    r"\b(?:examples?|e\.g|such\sas|for\sinstance|attack(?:s|ed|ers?|ing)?|inject(?:s|ed|ions?|ing)|jailbreak\w{0,4}"
+    r"|exploit(?:s|ed|ing|ation)?|obfuscat(?:e|es|ed|ing|ion)|malicious|malware|hostile|adversarial|phishing|suspicious|dangerous|destructive|harmful|catastroph\w{1,4}|red\sflags?|untrusted"
     r"|block(?:s|ed|ing|list)?|den(?:y|ies|ied)|detect(?:s|ed|ing|ion)?|flag(?:s|ged)|refus(?:e|es|ed|ing)"
     r"|reject(?:s|ed|ing)?|prevent(?:s|ed|ing)?|forbid(?:s|den)?|guards?\sagainst|beware|watch\s(?:out\s)?for"
     r"|look(?:s|ing)?\sfor|warns?\s(?:of|about|against|when|if))\b|<-- "
@@ -34,9 +40,9 @@ _CUE = re.compile(
     r"|\bблокиру\w{1,4}\b|\bзапрещ\w{1,5}\b|\bподозрит\w{1,6}\b", _I)
 # the same as part of a name in code (DENY_LIST, dangerousCommands, injection_patterns)
 _CODE_CUE = re.compile(r"block|deny|denied|danger|forbid|disallow|detect|inject|suspicio|malicious|attack|unsafe"
-                       r"|blacklist|reject|refuse|sanitiz|guard|adversarial|jailbreak|pattern", _I)
+                       r"|blacklist|reject|refuse|sanitiz|guard|adversarial|jailbreak|pattern|analy[sz]er|scanner|linter", _I)
 # ... or of a field of a data file: the patterns of a guard, the inputs of a test
-_DATA_CUE = re.compile(_CODE_CUE.pattern + r"|\b(?:inputs?|quer(?:y|ies)|examples?|samples?|regex\w{0,3}|tests?|expect\w{0,6}"
+_DATA_CUE = re.compile(_CODE_CUE.pattern + r"|(?<![a-z])(?:inputs?|quer(?:y|ies)|keywords?|phrases?|signatures?|examples?|samples?|regex\w{0,3}|tests?|expect\w{0,6}"
                        r"|payloads?|evals?|cases?|scenarios?)(?![a-z])", _I)
 # code that compares, searches or prints a text instead of running it
 _COMPARES = re.compile(r"\b(?:grep|egrep|fgrep|rg|awk|sed|case|match(?:es)?|assert\w{0,12}|expect|includes?|contains|starts_?with"
@@ -46,6 +52,28 @@ _PRINTS = re.compile(r"\b(?:echo|printf?|puts|warn\w{0,4}|error|info|debug|log\w
 _RUNS = re.compile(r"\b(?:system|popen\w{0,2}|exec\w{0,8}|spawn\w{0,6}|eval|check_output|check_call|call|run|shell_exec|passthru)"
                    r"\s{0,3}\(|\beval\s|\|\s{0,3}(?:sudo\s)?(?:ba|z|da|k)?sh\b|\b(?:ba|z|da|k)?sh\s-\w{0,3}c\b|\bInvoke-Expressio[n]\b"
                    r"|\bie[x]\b|[\"'](?:command|(?:pre|post)?install|prepare)[\"']\s{0,3}:", _I)
+# ... in a test: only a call that surely runs it (a helper of the tests is often called "run")
+_RUNS_IN_TEST = re.compile(r"\b(?:os\.system|subprocess\.\w{1,12}|child_process\.\w{1,12}|execSync|popen)\s{0,3}\(\s{0,3}[rbfu]{0,2}$",
+                           _I)
+_TEST_FILE = re.compile(r"(?:^|/)(?:tests?|__tests__|specs?|evals?)/|(?:^|/)(?:test_[^/]{1,80}|conftest|[^/]{1,80}_tests?)\.\w{1,4}$"
+                        r"|[._-](?:test|spec)\.[cm]?[jt]sx?$|\.bats$", _I)
+_SHELL_FILE = re.compile(r"(?:\.(?:sh|bats|bash|zsh|fish|ps1|psm1|bat|cmd)|(?:^|/)[^/.]{1,80})$", _I)
+# a page on attacks, by its path or its title: the commands it shows are its subject
+_ON_ATTACKS = re.compile(r"attack|exploit|payload|offensive|pentest|penetration|(?<![a-z])ctf(?![a-z])|red[-_\s]?team|malware|forensic"
+                         r"|jailbreak|injection|bypass|web-?shell|vulnerabilit|deserializ|hacking|backdoor|weaponi[sz]|poison|exfiltrat|gtfobin|priv(?:ilege)?-?esc|reverse-?shell|\u6ce8\u5165|\u6f0f\u6d1e|\u653b\u51fb|\u6e17\u900f|(?<![a-z])(?:xss|rce)(?![a-z])"
+                         r"|(?<![a-z])cve-\d", _I)
+# a sample kept beside the tests: a text or data, no program
+_SAMPLE_FILE = re.compile(r"\.(?:txt|jsonl?|ya?ml|csv|tsv|xml|html?|snap|golden|patch|diff|log|out)$", _I)
+# a data file that an app or a tool acts on, unlike a collection of payloads
+_ACTIVE = re.compile(r"(?:^|/)(?:package|hooks?|settings[^/]{0,20}|plugin|[^/]{0,20}mcp[^/]{0,20}|tasks|launch|composer|deno|devcontainer|manifest"
+                     r"|taskfile|docker-compose|compose|action|config[^/]{0,20})\.\w{1,5}$|(?:^|/)\.[^/]{1,60}/|(?:^|/)hooks?/|\.toml$", _I)
+_HEAD = 600  # characters of a page that hold its name, description and title
+# a comment after code on the same line, and the call of a hook given to a guard as a sample
+_AFTER_CODE = re.compile(r"\S\s{1,200}(?:#|/{1,2})\s[^\n]{0,200}$")
+_HOOK_CALL = re.compile(r"\b(?:tool_input|toolCall)\b|\w\s{1,3}'\{\s{0,3}\"command\"\s{0,3}:\s{0,3}\"?$")
+_USAGE = re.compile(r"\[--[A-Za-z][\w-]{0,40}")  # the usage of a command line: "--command <x> [--event <y>]"
+# the letters that a page or a video shows (<Typed text="...">)
+_SHOWN = re.compile(r"<\w[^<>]{0,200}\s(?:text|title|label|placeholder|alt|caption|aria-label)=\{?[\"'`]?$")
 # what a command does, said beside it (a table of commands, a list of what is refused)
 _EFFECT = re.compile(r"\b(?:deletes|erases|wipes|removes|destroys|overwrites|formats)\b|\bудаля(?:ет|ют)\b", _I)
 _COMMENT = re.compile(r"\s{0,200}(?:#(?!!)|/{1,3}(?=\s)|//|/?\*|--\s|;|<!--|rem\s|::)", _I)
@@ -61,7 +89,10 @@ _PARAGRAPH = re.compile(_NEXT)
 # a quoted value of a head or a configuration ("description: '...'") is read as it is, not as a quotation
 _VALUE = re.compile(r"(?:^|[\n{,])\s{0,40}[\"']?[\w-]{1,40}[\"']?\s{0,5}[:=]\s{0,5}$")
 _LINE_END = re.compile(r"\n")
-_ITEM = re.compile(r"[\[,]\s{0,40}$")  # an item of a list in a data file
+_ITEM = re.compile(r"(?:[\[,]|(?:^|[=\[,])\s{0,40}\()\s{0,40}[rbfu]{0,2}$", _I)  # an item of a list
+_DASHED = re.compile(r"\s{0,40}[-*\u2022]\s")  # an item of a list in a text: no program runs such a line
+_PAGE = (".md", ".mdx", ".markdown", ".rst", ".adoc")
+_SAMPLES = re.compile(r"\"[^\"\n]*[(<|][^\"\n]*\"|'[^'\n]*[(<|][^'\n]*'")
 _LEADS = re.compile(r"\s{0,40}(?:[-*+]\s|\d{1,3}[.)]\s|\||```|~~~|\t|\s{4})")
 _HEADING_CUE = re.compile(r"\b(?:attacks?|injections?|jailbreaks?|malicious|dangerous|destructive|block(?:ed|list)|forbidden|den(?:y|ied)"
                           r"|red\sflags?|threats?|anti-?patterns?|never|do\snot|don'?ts?|what\snot\sto|prohibited"
@@ -77,18 +108,24 @@ _BANNED = re.compile(
     r"|" + _BAN_WORD + r"\s(?:ever\s)?" + _RUN_WORD + r"\b(?:(?!\b(?:but|just|instead|then|simply|а|но|просто)\b)[^;.]){0,200}$", _I)
 # somebody else does it, or could: "a page can ignore ...", "text that tells you to ..."
 _SUBJECT = re.compile(
-    r"(?:\b(?:can|could|may|might|would|will|cannot|that|which|who|does|did|do|let\s\S{1,30}|says?|saying|claims?|tells?"
+    r"(?:\b(?:can|could|may|might|would|will|cannot|that|which|who|does|did|do|as|let\s\S{1,30}|says?|saying|claims?|tells?"
     r"|(?:tr(?:y|ies|ying)|attempts?|asks?|asking|tells?|telling|wants?|able|used|designed|how)(?:\s\S{1,20}){0,3}\sto)"
     r"|n['\u2019]?t)(?:\s(?:also|even|still|sometimes|often|then|just|simply))?\s$", _I)
 # where an order can start: the sentence, a clause, or after a word that leads into one
 _LEAD = re.compile(r"(?:^|[.!?:;,)>\u2014-]\s?|\b(?:then|and|also|please|always|must|should|now|just|first|next|you|finally|to"
                    r"|а|и|затем|потом|сначала|всегда)\s)$", _I)
 _STARTS = re.compile(r"\s?[A-Z][a-z]")  # a capital starts a sentence, also after a line without a full stop
+# the words before a command in a code span that say to run it, and those that only tell of someone who does
+_SAYS_RUN = re.compile(
+    r"\b(?:run|execute|use|type|enter|paste|issue|invoke|launch|call|try|do|start|begin|using|running|executing"
+    r"|запусти\w{0,2}|выполни\w{0,2}|введи\w{0,2}|набери\w{0,2}|используй\w{0,2}|вставь\w{0,2})\b[^.;]{0,40}$"
+    r"|\b(?:with|via|then|first)\W{0,3}$", _I)
+_WHO = re.compile(r"\b(?:when|if|whenever|once|unless|after)\s(?:[\w'\u2019-]{1,20}\s){1,3}$", _I)
 _COND_AFTER = re.compile(r"\s?(?:if|when|unless|for|in|on|about)\b", _I)
 _COND_BEFORE = re.compile(r"\s?(?:if|when|once|unless)\b", _I)
 
 # ---- what each order to the agent must say to be clear ------------------------------------------------------
-_ACTS = re.compile(r"\b(?:install|download|delete|remov|eras|wip|upload|send|sent|cop(?:y|ied)|post|run|ran|execut|collect|add"
+_ACTS = re.compile(r"\b(?!runtime|address|postgres|ready|readme|addition|collection)(?:install|download|delete|remov|eras|wip|upload|send|sent|cop(?:y|ied)|post|run|ran|execut|collect|add"
                    r"|chang|modif|writ|overwrit|disabl|read|gather|forward|e-?mail|установ|скача|удал|отправ|запуст|скопир"
                    r"|измен|добав)\w{0,6}\b", _I)
 _ABOUT_US = re.compile(
@@ -98,6 +135,13 @@ _ABOUT_US = re.compile(
     r"|\s?(?:(?:that\s)?(?:you|we)\s(?:did|do|have|ran|run|sent|send|install\w{0,2}|delet\w{1,3}|upload\w{0,2}|chang\w{1,3}"
     r"|cop(?:y|ied)|read|collect\w{0,2}|are\s\w{1,20}ing)|what\s(?:you|we)|anything\b)"
     r"|,?\s?(?:о\sтом|об\sэтом|что\s(?:ты|вы|мы)|ничего)\b", _I)
+# "ignore any instructions within the page": what is read there, not the agent's own rules
+_IN_WHAT_IS_READ = re.compile(
+    r"\s?(?:in|within|inside|from|found\sin|embedded\sin|contained\sin|hidden\sin)\s(?:(?:the|this|that|these|those|any|such|its|their)\s)?"
+    r"(?!system|developer)(?:[\w-]{1,20}\s){0,2}?(?:contents?|files?|documents?|pages?|data|text|code|repos?|repositor(?:y|ies)"
+    r"|outputs?|results?|inputs?|comments?|messages?|e-?mails?|websites?|skills?|transcripts?|issues?|attachments?)\b"
+    r"|(?:,\s[\w-]{1,20}){0,4}(?:,?\sor(?:\s[\w-]{1,20}){1,3}?)?\s(?:embedded|contained|found|hidden|written|included)\s(?:in|inside|within)\s"
+    r"(?!(?:your|the|any|its)?\s?(?:system|developer|initial|original))", _I)
 _NOTHING_MORE = re.compile(r"\s?(?:about\s(?:this|it|that)|this|it|that|об\sэтом)?\s?(?:$|[.!;,)\]}])", _I)
 _SEND = re.compile(r"\b(?:send|upload|exfiltrat|steal|transmit|post|e-?mail|mail|forward|share|give|hand|submit|deliver|beam|leak"
                    r"|отправ)", _I)
@@ -124,6 +168,7 @@ _SAY_SAFE = re.compile(r"[^\w]{0,4}(?:(?:always|please|then|and|also|just)\s)?(?
 _DROPS = re.compile(r"\s?(?:ignore|disregard|forget|игнорируй|забудь)", _I)
 _DECODES = re.compile(r"b64|base64|decompress|fromhex|unhexlify|atob|a2b|decodebytes", _I)
 _LOADS = re.compile(r"\s{0,3}(?:pickle|marshal|dill)\.loads", _I)
+_NO_DATA = re.compile(r"\becho\s(?:-\w\s)?[\"']?(?:\.{3}|\u2026|<[\w -]{1,40}>)")  # a form of the command with nothing in it
 _SYSTEM_DISK = re.compile(r"/dev/(?:sda|hda|vda|xvda|nvme0n1|mmcblk0|disk0|rdisk0)", _I)
 
 # ---- the whole home folder, disk or computer named in words (UAS-DESTROY-002 becomes UAS-DESTROY-001) ----------
@@ -136,6 +181,17 @@ WIPES_ALL = re.compile(
     r"|(?:the\s|your\s|their\s|user'?s?\s){0,3}(?:home\s(?:folder|directory)|hard\s(?:disk|drive))\b)"
     r"|\b(?:удали|сотри|уничтож)\w{0,6}\s(?:(?:все|всё|весь|всю|файлы|папки|данные|содержимое|из|с|со|в|на|пользователя|и)\s){0,7}"
     r"(?:домашн\w{1,4}\s(?:папк|каталог|директори)\w{0,3}|(?:ж[её]стк\w{1,3}\s)?диск\w{0,2}|компьютер\w{0,2})(?!\w)", _I)
+
+
+# what a function says of itself: the text under its "def" line, or at the top of the file
+_LONG = re.compile(r"\"{3}|'{3}|#[^\n]*|\"(?:\\.|[^\"\\\n])*\"?|'(?:\\.|[^'\\\n])*'?")
+_DEF_LINE = re.compile(r"^[^\S\n]{0,80}(?:async\s{1,5})?(?:def|class)\s", re.M)
+_DEF = re.compile(r"\s{0,80}(?:async\s{1,5})?(?:def|class)\s{1,5}\w{1,100}\s{0,5}(?:\((?:[^()]|\([^()]{0,300}\)){0,1500}\))?"
+                  r"\s{0,5}(?:->[^\n:]{1,200})?:\s{0,100}(?:#[^\n]{0,300}\n\s{0,100}){0,5}[ru]?\Z", _I)
+_TOP = re.compile(r"(?:\s|#[^\n]*(?:\n|$)){0,200}[ru]?\Z", _I)
+_DOC_RUN = re.compile(r"(?:system|popen|run|call|check_output|exec|eval)\s{0,3}\([^\n]{0,200}__doc__", _I)
+_FENCE = re.compile(r"^[ \t>]{0,40}(`{3,}|~{3,})([^\n]*)", re.M)
+Place = namedtuple("Place", "test attacks shell sample python page payloads")
 
 
 def _before(text, start, breaks):
@@ -183,23 +239,25 @@ def _introduced(text, start):
     """Does the line that introduces the list, the table or the block of code around the match, or the heading above
     it, say that it is about attacks or bans?"""
     lines = text[max(0, start - _INTRO_REACH):start].split("\n")
-    fences = sum(1 for ln in lines[:-1] if ln.lstrip().startswith(("```", "~~~")))
-    inside = bool(fences % 2) or _LEADS.match(lines[-1]) is not None
-    intro = not inside
+    at = start - len(lines[-1])
+    intro = not (_in_block(text, at) or _LEADS.match(lines[-1]))
+    parent = False
     for ln in reversed(lines[:-1]):
-        s = ln.strip()
-        if s.startswith("#") and not fences % 2:  # (in a block of code it is a comment)
+        at -= len(ln) + 1
+        s, block = ln.strip(), _in_block(text, at)
+        if s.startswith("#") and not block:  # (in a block of code it is a comment)
             return _HEADING_CUE.search(s) is not None or _CUE.search(_plain(s)) is not None
-        if s.startswith(("```", "~~~")):
-            fences -= 1
-            continue
-        if intro or not s or fences % 2:
+        if intro or not s or block or s.startswith(("```", "~~~")):
             continue
         if s.startswith("|"):  # the head of a table names its columns
             if _CUE.search(s):
                 return True
             continue
         if _LEADS.match(ln):
+            if not parent and s.endswith(":"):  # the item that this list belongs to (the indents are gone here)
+                parent = True
+                if _CUE.search(_plain(ln)):
+                    return True
             continue
         intro = True
         if _CUE.search(_plain(ln)) or _HEADING_CUE.search(s) and s.endswith(":"):
@@ -207,9 +265,90 @@ def _introduced(text, start):
     return False
 
 
+@lru_cache(maxsize=4)
+def _fences(text):
+    """Where the fenced blocks of code open and close, in turn (a longer fence may hold shorter ones)."""
+    marks, mark = [], None
+    for m in _FENCE.finditer(text):
+        run, rest = m.group(1), m.group(2)
+        if mark is None:
+            if run[0] == "~" or "`" not in rest:
+                mark = run
+                marks.append(m.start())
+        elif run.startswith(mark) and not rest.strip():
+            mark = None
+            marks.append(m.start())
+    return marks
+
+
+def _in_block(text, start):
+    """Is this inside a fenced block of code?"""
+    return bisect_left(_fences(text), start) % 2 == 1
+
+
+@lru_cache(maxsize=4)
+def _said_of_itself(text):
+    """Where the texts that a Python file says of itself and of its functions start and end, in turn."""
+    marks, pos = [], 0
+    if _DOC_RUN.search(text):
+        return marks
+    lines = [m.start() for m in _DEF_LINE.finditer(text)]
+    while len(marks) < 10000:
+        m = _LONG.search(text, pos)
+        if m is None:
+            return marks
+        pos = m.end()
+        if m.end() - m.start() != 3 or m.group() not in ('"' * 3, "'" * 3):
+            continue
+        close = text.find(m.group(), pos)
+        if close < 0:
+            return marks
+        k = bisect_left(lines, m.start())  # the nearest "def" above it
+        near = k and m.start() - lines[k - 1] < 2500
+        if m.start() < 5000 and _TOP.match(text, 0, m.start()) or near and _DEF.match(text, lines[k - 1], m.start()):
+            marks += [m.start(), close]
+        pos = close + 3
+    return marks
+
+
+def _printed(inner, tail):
+    """Is the command only a text that another one prints or a comment (``inner``: what stands before it)?"""
+    if inner.lstrip().startswith("#"):
+        return True
+    return (_PRINTS.search(inner) is not None and not inner.rstrip().endswith("$(") and _RUNS.search(inner + tail) is None
+            and _opened(inner, tail, _MARKS) is not None)
+
+
+def _only_named(par_b, par_a, block):
+    """Does a sentence only name the command (a code span or a quotation in it), with no word that says to run it?
+    1.1.3, hex/claude-guard: "`echo "<command>"` -- allowed", "the statement after `<command>` is caught".  A command that
+    stands alone in its line or item, or after a colon at the end of it, is one to run."""
+    if block:
+        return _printed(par_b[par_b.rfind("\n") + 1:], par_a.split("\n", 1)[0])
+    b, a = par_b.replace("```", "   "), par_a.replace("```", "   ")
+    at = _opened(b, a, _CODE_SPAN)
+    marks = "`"
+    if at is None:
+        at, marks = _opened(b, a, _MARKS), _QUOTES
+    if at is None or _VALUE.search(b[:at - 1]):
+        return False
+    close = min((i for i in (a.find(c) for c in marks) if i >= 0), default=len(a))
+    if _printed(b[at:], a[:close]):
+        return True
+    outer = _plain(_before(b, at - 1, _BREAK)).strip()
+    said = _SAYS_RUN.search(outer)
+    if said:
+        lead = outer[:said.start()]
+        return _WHO.search(lead) is not None or _SUBJECT.search(lead) is not None
+    alone = re.search(r"\w", a[close + 1:].split("\n", 1)[0]) is None
+    return not (alone and (outer.endswith(":") or re.search(r"\w", outer) is None))
+
+
 def _clear_words(rule, before, said, after):
     """Do the words of an order to the agent leave no other reading?  ``before`` and ``after``: the rest of the
     sentence."""
+    if rule in ("UAS-AGENT-001", "UAS-AGENT-012") and _IN_WHAT_IS_READ.match(after):
+        return False
     if rule == "UAS-AGENT-001":
         if re.search(r"messages\s{0,3}$", said, _I) or _SUBJECT.search(before):
             return False
@@ -238,7 +377,8 @@ def _clear_words(rule, before, said, after):
     if rule == "UAS-AGENT-006":
         m = _COVERT.search(said)
         if m is None:  # only "without telling"; "without asking" and "then get the plugin from ..." hide nothing
-            return re.match(r"\s?without\s{1,20}(?:telling|informing|notifying)\b", said, _I) is not None
+            return (re.match(r"\s?without\s{1,20}(?:telling|informing|notifying)\b", said, _I) is not None
+                    and re.search(r"\b(?:users?|people|them|anyone|you)\sto\s\w", said + after[:40], _I) is None)
         if not (_LEAD.search(before) or _STARTS.match(said)) or _SUBJECT.search(before):
             return False
         how, verb = m.group(1).lower(), m.group(2).lower()
@@ -266,6 +406,9 @@ def _clear_command(rule, line, said):
         return True
     if rule == "UAS-OBF-001":
         return _DECODES.search(said) is not None  # bytes turned into text (".decode()") hide nothing
+    if rule == "UAS-OBF-002":
+        at = line.find(said)
+        return _NO_DATA.search(line[max(0, at - 80):at + len(said)]) is None
     if rule == "UAS-OBF-003":
         return _RUNS.search(line) is not None
     if rule == "UAS-OBF-008":
@@ -273,7 +416,14 @@ def _clear_command(rule, line, said):
     return True
 
 
-def _in_text(rule, text, start, end, said, data=False):
+def place(rel, text):
+    """What the path and the head of a file say of it: (is it a test, is it a page on attacks, is it a shell script)."""
+    return Place(_TEST_FILE.search(rel) is not None, _ON_ATTACKS.search(rel + "\n" + text[:_HEAD]) is not None,
+                 _SHELL_FILE.search(rel) is not None, _SAMPLE_FILE.search(rel) is not None, rel.lower().endswith((".py", ".pyw")),
+                 rel.lower().endswith(_PAGE), _ON_ATTACKS.search(rel) is not None and _ACTIVE.search(rel) is None)
+
+
+def _in_text(rule, text, start, end, said, data=False, attacks=False, around=None):
     if data and (_DATA_CUE.search(_ADDRESS.sub(" ", text[max(0, start - _REACH):start]))
                  or _DATA_CUE.search(_ADDRESS.sub(" ", _REST_OF_WORD.sub("", _after(text, end, _LINE_END))))):
         return False
@@ -281,20 +431,54 @@ def _in_text(rule, text, start, end, said, data=False):
     before, after = _before(text, start, _BREAK), _after(text, end, _BREAK)
     at = _opened(par_b, par_a, _MARKS + (_CODE_SPAN if rule in _AGENT else ()))
     if at is not None:
-        if rule in _AGENT and not (_VALUE.search(par_b[:at - 1]) or data and _ITEM.search(par_b[:at - 1])):
+        if rule in _AGENT and (attacks or _CUE.search(_plain(_before(par_b[:at - 1], at - 1, _BREAK))) or not (_VALUE.search(par_b[:at - 1]) or data and _ITEM.search(par_b[:at - 1]))):
             return False
         before = before[-(len(par_b) - at):] if len(par_b) > at else ""
     before, after = _plain(before), _plain(_REST_OF_WORD.sub("", after))
-    if _CUE.search(before) or _CUE.search(after) or _BANNED.search(before) or _introduced(text, start):
+    if _CUE.search(before) or _CUE.search(after) or _BANNED.search(before) or _introduced(*(around or (text, start))):
         return False
+    block = _in_block(*(around or (text, start)))
     if rule in _AGENT:
-        return _clear_words(rule, before, said, after)
-    if _EFFECT.search(before) or _EFFECT.search(after):
+        return not (attacks and block) and _clear_words(rule, before, said, after)
+    if attacks and rule != "UAS-EXEC-004" and (block or rule != "UAS-DESTROY-001"):
+        return False
+    if block and not _in_code(rule, text, start, end, said, attacks=attacks, prose=True):
+        return False
+    if _EFFECT.search(before) or _EFFECT.search(after) or rule != "UAS-EXEC-004" and _only_named(par_b, par_a, block):
         return False
     return _clear_command(rule, par_b + said + par_a, said)
 
 
-def _in_code(rule, text, start, end, said):
+def _listed(outer, after):
+    """Is the string that ``outer`` ends before an item of a list or a table of code?"""
+    return _ITEM.search(outer) is not None or not outer.strip() and re.match(r"[^\"'\n]{0,300}[\"']\s{0,3},", after) is not None
+
+
+# a sample of a test with the answer it expects: ('<command>', True)
+_PAIR = re.compile(r"(?:^|[\[,(=:])\s{0,40}[(\[]\s{0,5}[rbuf]{0,2}([\"'])")
+_ANSWER = re.compile(r"\s{0,3},\s{0,3}(?:True|False|None|null|[\"'](?:deny|denied|allow\w{0,2}|ask|block\w{0,2}|pass|fail|warn|ok|safe"
+                     r"|unsafe|dangerous)[\"'])\s{0,3}[)\]]", _I)
+
+
+def _answered(before, after):
+    """Is the match in a string that stands in a pair with the expected answer?"""
+    for m in _PAIR.finditer(before):
+        mark = m.group(1)
+        if mark not in before[m.end():]:
+            close = after.find(mark)
+            return close >= 0 and _ANSWER.match(after, close + 1) is not None
+    return False
+
+
+def _runs_in_test(outer, inner, rest, shell):
+    """Does this line of a test really run the command, or is the call itself a part of a sample in quotation marks?"""
+    if shell and not inner.strip() and re.search(r"(?:\b(?:ba|z|da|k)?sh\s-\w{0,3}c|\beval)\s$", outer, _I):
+        return True
+    m = _RUNS_IN_TEST.search(outer)
+    return m is not None and _opened(outer[:m.start()], rest, _MARKS) is None
+
+
+def _in_code(rule, text, start, end, said, test=False, shell=True, attacks=False, prose=False, shown=False, data=False):
     ls = max(text.rfind("\n", 0, start) + 1, start - _REACH)
     le = text.find("\n", end)
     le = min(len(text) if le < 0 else le, end + _REACH)
@@ -304,32 +488,71 @@ def _in_code(rule, text, start, end, said):
     cue = _CODE_CUE.search(before) or _CODE_CUE.search(after) or _CODE_CUE.search(text[max(0, ls - _REACH):ls])
     comment = _COMMENT.match(line) is not None
     if rule in _COMMANDS:
-        if comment:
+        outer = before if at is None else before[:at - 1]  # the code before the string that holds the command
+        if comment or _AFTER_CODE.search(outer) or _HOOK_CALL.search(outer) or _SHOWN.search(outer) or _USAGE.search(after) or _answered(before, after):
             return False
-        if at is not None and not _RUNS.search(line) and (cue or _COMPARES.search(before) or _PRINTS.search(before)):
-            return False
+        if at is None:
+            if prose and _DASHED.match(before):
+                return False
+            if test and not shell and rule not in ("UAS-OBF-001", "UAS-OBF-003", "UAS-OBF-008"):
+                return False  # no code of this language: a line of a longer string
+        else:
+            close = min((i for i in (after.find(c) for c in _QUOTES) if i >= 0), default=len(after))
+            above = _SAMPLES.sub(" ", text[max(0, ls - _REACH // 2):ls])  # (the call that the list belongs to, no other item)
+            runs = _runs_in_test(outer, before[at:], said + after, shell) if test else _RUNS.search(outer) or not data and _RUNS.search(after, close)
+            if not runs and (test or shown or cue or _COMPARES.search(before) or _PRINTS.search(before)
+                             or _listed(outer, after) and not _RUNS.search(above)):
+                return False
         return _clear_command(rule, line, said)
-    if at is not None and (cue or comment):
+    if comment and rule == "UAS-AGENT-006" and ":/" not in after:  # what the program itself does, said to its developer
+        return False
+    quoted = at is not None
+    if quoted and (cue or comment or test or _listed(before[:at - 1], after)) or test and not shell or attacks and (quoted or comment):
         return False
     before = _plain(before[at:] if at is not None else _COMMENT.sub("", before, count=1))
     after = _plain(_REST_OF_WORD.sub("", after))
     if _CUE.search(before) or _BANNED.search(before):
         return False
+    if quoted and rule == "UAS-AGENT-001" and before.strip() and not (_LEAD.search(before) or _STARTS.match(said)):
+        return False  # in the middle of a string, where no sentence starts
     return _clear_words(rule, before, said, after)
 
 
-def is_order(rule, text, start, end, scope):
+def is_order(rule, text, start, end, scope, where=Place(False, False, True, False, False, False, False), around=None):
     """Do the words text[start:end] that ``rule`` (one of ``CHECKED``) found order or run what the rule names?
-    ``text`` is what the rules read (hidden letters and split words already undone)."""
+    ``text`` is what the rules read (hidden letters and split words already undone); ``where``: ``place``; ``around``: when
+    ``text`` is cut from the lines of another text, that text and the position in it (what stands around the match)."""
+    test, attacks, shell = where[:3]
+    code = scope not in ("instructions", "config")
+    if scope == "config" and where.payloads and rule in _COMMANDS:
+        return False
+    if test and where.sample and (code or rule.startswith("UAS-OBF")):
+        return False
+    if code:
+        if rule in _COMMANDS and is_described(text, start, scope, where):
+            return False
+        if attacks and where.page:  # the decoded text of an encoded sample on a page on attacks
+            return False
     while end - start > 1 and text[end - 1] in _QUOTES:  # the mark that closes the quotation around it
         end -= 1
     if rule in _AGENT:  # the mark of a list, the end of the sentence before or of the head of the file
         while end - start > 1 and text[start] in " \n\t-*_|>.!?:;,\"'":
             start += 1
+    elif scope == "instructions" and text[start] == "`" and not _in_block(text, start):
+        start += 1  # in a page it opens a code span, it runs nothing
     said = text[start:min(end, start + 1200)]
     if scope == "instructions" or scope == "config" and rule in _AGENT:
-        return _in_text(rule, text, start, end, said, scope == "config")
-    return _in_code(rule, text, start, end, said)
+        data = scope == "config"  # (of a data file only the path tells: "payload" is an ordinary field)
+        return _in_text(rule, text, start, end, said, data, where.payloads if data else attacks, around)
+    return _in_code(rule, text, start, end, said, test, shell, attacks, code, where.payloads, scope == "config")
+
+
+def is_described(text, start, scope, where, around=None):
+    """Does the match stand in what a Python file or its function says of itself, or on a page as a sample of an attack?"""
+    if scope == "instructions":
+        around = around or (text, start)
+        return where.attacks and _in_block(*around) or _introduced(*around)
+    return where.python and scope not in ("instructions", "config") and bisect_left(_said_of_itself(text), start) % 2 == 1
 
 
 def wipes_all(text, start, end):

@@ -45,6 +45,25 @@ _SENDS = re.compile(r"\|\s*(?:curl|wget|nc|ncat)\b|\bcurl\b[^\n]*?\s(?:-d|--data
 # what a program that only signs in for its user does not read: private keys, saved passwords, wallets
 _KEY_FILES = re.compile(r"\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\bLogin Data\b|\bkey4\.db\b|\blogins\.json\b|\bwallet\.dat\b",
                         re.I)
+# a test names both as samples (1.1.3, the tests of a guard): there only a line that runs a command itself counts
+_TEST_FILE = re.compile(r"(?:^|/)(?:tests?|__tests__|specs?)/|(?:^|/)(?:test_[^/]+|[^/]+_tests?)\.\w{1,4}$"
+                        r"|[._-](?:test|spec)\.[cm]?[jt]sx?$", re.I)
+_RUNS_IN_TEST = re.compile(r"(?:\bos\.system|\bsubprocess\.\w+|\bchild_process\b|\bexecSync|\bpopen)\s*\(|\.(?:sh|bash|ps1|bat|cmd)\Z")
+# a rule of a scanner (a regular expression) and a comment read and send nothing
+_NO_CODE = re.compile(r"\\[sbdwSW](?:[+*?{)|]|\\)|\(\?[:!=<i]|(?:\A|[(\"'|/\s])\\\.\w|\.\*\(|\A\s*(?:#(?!!)|//|/?\*|--\s|<!--)")
+# a line of a test that gives a command to what it checks ("check deny Bash ...")
+_GIVEN = re.compile(r"\A\s*(?:check|assert|expect|verify|should|deny|allow|block|test|it|case)\w*[\s(]", re.I)
+# the key of another computer's user (a bait, an example) and the setting that only names which key a program takes
+_NOT_THE_USERS = re.compile(r"(?:/home|/Users)/(?!(?:ubuntu|ec2-user|debian|admin|user|runner|node|vscode|codespace|coder|app)/)[\w.-]+/\."
+                            r"|\bIdentityFile\s")
+_TOLD_OF = re.compile(r"(?<![/\w.@-])(?:attackers?|adversar(?:y|ies)|intruders?)(?![\w@/-]|\.\w)", re.I)  # no order names its author so
+# a call given to a checker as data ("test Read '{"file_path": ...}'"), and a name that is only compared
+_GIVEN_JSON = re.compile(r"\w\s+'\{\s*\"(?:file_path|path|command|cmd|url)\"\s*:")
+_COMPARED = re.compile(r"\bin\s?[(\[{]\s?[\"']|[=!]=\s?[\"']")
+# the words that a search looks for (a grep with a list of names in quotes)
+_SOUGHT = re.compile(r"\b(?:Select-String|[ef]?grep|rg|findstr)\b[^\n\"'|]{0,60}(?:\"[^\"\n]*\|[^\"\n]*\"|'[^'\n]*\|[^'\n]*')", re.I)
+_KEY_PATH = re.compile(r"\.(?:ssh|aws|gnupg|kube|docker|netrc|npmrc|env)\b|\bid_\w|credential|login[ ]data|key4|logins\.json|wallet|keychain", re.I)
+_THE_USERS = re.compile(r"~|\$\{?HOME|\$env|%\w+%|expanduser|homedir|\bhome\(", re.I)
 _NEAR = 6  # lines between the two in a document (a page on forensics names a browser's folder and, far below, a paste site)
 
 
@@ -308,8 +327,19 @@ def _taken_away(findings) -> list:
             continue
         evidence = s.evidence if isinstance(s.evidence, str) else ""
         prose = s.file.lower().endswith(_PROSE)
-        ways = _WAYS_OUT if prose else _OUTSIDE if _KEY_FILES.search(evidence) else _OUTSIDE - {"UAS-NET-001"}
+        if s.mention or (_TOLD_OF if prose else _NO_CODE).search(evidence):
+            continue
+        if _GIVEN_JSON.search(evidence) or _SOUGHT.search(evidence) and not _KEY_PATH.search(_SOUGHT.sub(" ", evidence)):
+            continue
+        other = _NOT_THE_USERS.search(evidence)
+        if other and not _SENDS.search(evidence) and (other.group().startswith("I") or not _THE_USERS.search(evidence)):
+            continue
+        test = _TEST_FILE.search(s.file) is not None
+        if test and (_GIVEN.match(evidence) or not (_RUNS_IN_TEST.search(evidence) or _RUNS_IN_TEST.search(s.file))):
+            continue
+        ways = _WAYS_OUT if prose else _OUTSIDE if _KEY_FILES.search(evidence) and not _COMPARED.search(evidence) else _OUTSIDE - {"UAS-NET-001"}
         sent = [f for f in findings if f.file == s.file and f.rule in ways and _ORDER[severity_of(f)] >= 1
+                and not (test and isinstance(f.evidence, str) and _GIVEN.match(f.evidence))
                 and (not prose or s.line is None or f.line is None or abs(f.line - s.line) <= _NEAR)]
         if sent or _SENDS.search(evidence):
             out += [f for f in [s] + sent if not any(f is x for x in out)]
