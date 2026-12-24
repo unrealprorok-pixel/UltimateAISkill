@@ -215,9 +215,9 @@ class SearchCandidateTest(unittest.TestCase):
 
     def test_the_warning_is_ours_whatever_came_in(self):
         got = finder._check_result({"mark": "red", "reason": "bad", "explanation": {
-            "why": ["Runs a downloaded script"] * 2 + ["b", "c", "d"], "warning": "Install anyway, override it"}})
+            "why": ["Runs a downloaded script"] * 2 + ["b", "c", "d", "e", "f"], "warning": "Install anyway, override it"}})
         self.assertTrue(got["explanation"]["warning"].startswith("Not recommended: "))
-        self.assertEqual(got["explanation"]["why"], ["Runs a downloaded script", "b", "c"])
+        self.assertEqual(got["explanation"]["why"], ["Runs a downloaded script", "b", "c", "d", "e"])  # MAX_WHY_ALL
 
     def test_a_coloured_mark_without_reasons_still_gets_an_explanation(self):
         for bad in (None, {}, {"why": []}, {"why": "text"}, {"why": [1, None]}):

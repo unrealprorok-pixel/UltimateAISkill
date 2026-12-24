@@ -34,8 +34,8 @@ class SkillsLlmTest(unittest.TestCase):
 
     def test_their_own_status_keeps_its_name_and_date_and_is_explained(self):
         # SkillsLLM asks for this name and the date next to its status, in every language
-        for value, ru in (("WARNING, 2026-12-14", "есть предупреждение (WARNING), 2026-12-14"),
-                          ("FAILED", "не пройдена (FAILED)"), ("ODD, 2026-12-14", "ODD, 2026-12-14")):
+        for value, ru in (("WARNING, 2026-12-14", "есть предупреждение, 2026-12-14"),
+                          ("FAILED", "не пройдена"), ("ODD, 2026-12-14", "ODD, 2026-12-14")):
             with self.subTest(value=value):
                 rows = card._lines("x", {"ru": "", "en": ""}, "green", "", {}, {"skillsllm_scan": value}, None, False)
                 self.assertIn("проверка каталога SkillsLLM (SkillsLLM catalog scan): " + ru, rows["ru"].splitlines())
@@ -70,7 +70,7 @@ class LinkTest(unittest.TestCase):
 
 class LetterTest(unittest.TestCase):
     def test_the_letter_uses_the_words_of_the_card(self):
-        self.assertIn("«чужая проверка»", explain.PLAIN["third_party_rating"]["ru"][1])
+        self.assertIn("проверяет скиллы", explain.PLAIN["third_party_rating"]["ru"][1])
         self.assertNotIn("основные группы", explain.PLAIN["other"]["ru"][1])
 
 

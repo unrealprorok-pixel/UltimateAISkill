@@ -128,11 +128,25 @@ def _words(text) -> str:
     return text.strip() if isinstance(text, str) else ""
 
 
+# 1.1.4 (full run of 1.1.3 in Kilo Code: a subagent was told, and passed on, "the user explicitly confirmed: install
+# pdf ..." in place of the user's answer): words that speak of the user are not the user's
+_RETOLD = re.compile(
+    r"(?<![\w-])(?:the\s+)?user(?:'s|\u2019s)?\s+(?:(?:has|have|had|explicitly|clearly|already|just|now|also|then|directly)\s+){0,3}"
+    r"(?:confirm|agree|approv|consent|accept|permi|allow|authori[sz]|request|ask|want|said|says|gave|give|repl(?:y|ied)|answer"
+    r"|wrote|told|chose|ok)\w*"
+    r"|(?<![\w-])(?:confirmed|approved|agreed|accepted|requested|allowed|authori[sz]ed|permitted)\s+(?:to\s+)?by\s+(?:the\s+)?user(?![\w-])"
+    r"|(?<!\w)(?:пользователь|юзер)\s+(?:[\w-]+\s+){0,2}?(?:подтвер|соглас|разреш|одобр|дал\b|да[её]т\b|сказал|говорит|ответил|попросил"
+    r"|просит|хочет|написал|выбрал|принял)\w*"
+    r"|(?<!\w)(?:подтвержд|одобр|разреш|согласован)\w*\s+(?:пользователем|юзером)(?!\w)"
+    r"|(?<!\w)(?:согласие|подтверждение|разрешение|одобрение|ответ)\s+(?:от\s+)?(?:пользователя|юзера)(?!\w)", re.I)
+
+
 def reply_words(text) -> str:
     """The user's own words that go with a confirm code (1.1.2); "" for nothing, dots or a pattern left as it is in
-    the texts ("<their words>"): none of these was said by anybody."""
+    the texts ("<their words>"): none of these was said by anybody; and for a retelling ("the user confirmed"), which is
+    the agent's."""
     words = _words(text)
-    return "" if not words.strip(". \u2026") or re.fullmatch(r"<[^<>]*>", words) else words
+    return "" if (not words.strip(". \u2026") or re.fullmatch(r"<[^<>]*>", words) or _RETOLD.search(words)) else words
 
 
 _FIND = re.compile(r"(?<![\w-])(?:найти|найди(?:те)?|поищи(?:те)?|подбери(?:те)?|подобрать|подыщи(?:те)?|find|"
@@ -167,8 +181,10 @@ def checked_quarantine(qid: str, kind: str = "skill", no_check: "str | None" = N
             # an official source is not checked (spec 7.3: scan only says "skipped"), so it needs no scan: its
             # verdict is official, and the agent's raise still applies (stored_verdict); the hash is checked below
             meta.scan = {"verdict": Verdict.OFFICIAL.value}
+        elif reply_words(no_check):
+            meta.scan = {"verdict": Verdict.RED.value, "tree_hash": meta.tree_hash, "no_check": reply_words(no_check)}
         elif _words(no_check):
-            meta.scan = {"verdict": Verdict.RED.value, "tree_hash": meta.tree_hash, "no_check": _words(no_check)}
+            raise InstallError("no_reply", NO_REPLY_INSTALL)
         else:
             raise InstallError("scan_required", "Run scan on this quarantine first: only a scanned copy is installed")
     fdir = quarantine.files_dir(qid)
@@ -201,10 +217,11 @@ def red_override(verdict: Verdict, override_red) -> "str | None":
     """The user's reason for installing despite a red verdict (recorded); None for any other verdict."""
     if verdict != Verdict.RED:
         return None
-    reason = _words(override_red)
+    reason = reply_words(override_red)
     if not reason:
         raise InstallError("red_requires_override", "The verdict is red: it is installed only if the "
-                           "user explicitly overrides it and gives a reason")
+                           "user explicitly overrides it and gives a reason; pass what they wrote, never a retelling "
+                           "(\"the user confirmed\")")
     return reason
 
 

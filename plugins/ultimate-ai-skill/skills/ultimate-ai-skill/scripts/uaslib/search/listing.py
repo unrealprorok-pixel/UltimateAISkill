@@ -48,6 +48,8 @@ HOW_TO_SHOW = (
     "anything of your own, word for word in the user's language (a later page: that of its search): it is the only "
     "question (drop its \"more\" part once no more remain); to a bare yes, ask which one they mean. The shape: "
     "references/verdict-guide.md, Lists.")
+# 1.1.4: added to it when a page of meta has the field (closing of a search holds the sentence itself)
+SAY_RATINGS = " Say ratings_note, in the user's language, under the list and before closing."
 # The last line of a list, ready in both languages (self-test of 0.3.5: lists ended with «Показать ещё 5?», «скрыто
 # N — показать?» and «Какой проверить и установить?» at once, and a bare yes could answer any of them): one question,
 # and the words that show more, which no yes answers.
@@ -64,6 +66,30 @@ MCP_NOTE = {"ru": "MCP-серверы — программы на вашем к�
                   "Плагин проверяет их код, а ставит их ваш агент по инструкции автора.",
             "en": "MCP servers are programs on your computer that give the agent new tools. "
                   "This plugin checks their code; your agent installs one the way its author says."}
+
+
+# 1.1.4 (full run of 1.1.3): a skill that SkillsLLM rates badly turned green in the next search, because the rating could
+# not be read, and nothing said so
+RATING_NAMES = {"skills_sh_audit": "skills.sh", "skillselion": "skillselion", "skillsllm": "SkillsLLM",
+                "claudepluginhub": "claudepluginhub"}
+
+
+def _unread(warnings) -> dict | None:
+    """The sentence on the ratings of other services that could not be read, in Russian and English; None: all were."""
+    failed = [w.get("source") for w in warnings if isinstance(w, dict) and w.get("code") == "third_party_lookup_failed"]
+    names = [name for source, name in RATING_NAMES.items() if source in failed]
+    if not failed:
+        return None
+    if not names:
+        return {"ru": "Оценки риска других сервисов сейчас не удалось прочитать.",
+                "en": "The risk ratings of other services could not be read right now."}
+    return {"ru": "%s риска %s сейчас не удалось прочитать." % ("Оценку" if len(names) == 1 else "Оценки", ", ".join(names)),
+            "en": "The risk rating%s of %s could not be read right now." % ("" if len(names) == 1 else "s", ", ".join(names))}
+
+
+def ratings_note(results) -> dict | None:
+    """``_unread`` of a page of ``meta`` results."""
+    return _unread([w for r in results if isinstance(r, dict) for w in r.get("warnings") or ()])
 
 
 def _cut(text: str, limit: int) -> str:
@@ -265,7 +291,9 @@ def answer(result: SearchResult, for_apps) -> dict:
             out["risky"] = [_row(c, hidden, None) for c in result.risky[:named]]
         if result.mcp_servers:
             out.update(mcp_servers=[_row(c, rest, own) for c in result.mcp_servers], mcp_note=MCP_NOTE)
-        last = closing(result, named=named)
+        last, unread = closing(result, named=named), _unread(result.warnings)
+        if last and unread:
+            last = {lang: "%s %s" % (unread[lang], last[lang]) for lang in last}
         if last:
             out["closing"] = last
         more = {key: closing(result, (key,), named) for key, n in zip(_MORE, (

@@ -46,7 +46,8 @@ COUNTED = ("high", "critical", "malicious")  # the levels of another service tha
 SKILLS_SH = ("https://skills.sh/", "https://www.skills.sh/")
 
 
-# SkillsLLM asks for this name and the date next to its status; in Russian the line also says what it is (1.1.3)
+# SkillsLLM asks for this name and the date next to its status; in Russian the line also says what it is (1.1.3), and
+# the status in Russian
 OWN_SCAN = {"ru": "проверка каталога SkillsLLM (SkillsLLM catalog scan): %s", "en": "SkillsLLM catalog scan: %s"}
 STATUS_RU = {"WARNING": "есть предупреждение", "WARN": "есть предупреждение", "FAILED": "не пройдена",
              "FAIL": "не пройдена"}
@@ -56,7 +57,7 @@ def _own_scan(value: str, lang: str) -> str:
     """The line of SkillsLLM's own status ("FAILED, 2026-11-11")."""
     word, comma, date = value.partition(", ")
     if lang == "ru" and word in STATUS_RU:
-        value = "%s (%s)%s%s" % (STATUS_RU[word], word, comma, date)
+        value = STATUS_RU[word] + comma + date  # 1.1.4: no "(FAILED)" in a Russian line
     return OWN_SCAN[lang] % value
 
 

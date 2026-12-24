@@ -16,6 +16,7 @@ sys.path.insert(0, str(SCRIPTS))
 from uaslib import quarantine, scanner  # noqa: E402
 from uaslib.models import RepoRef  # noqa: E402
 from uaslib.scanner.manifests import detect_kind  # noqa: E402
+from uaslib.search import listing  # noqa: E402
 from uaslib.github import GitHub, TreeEntry  # noqa: E402
 from uaslib.http import GITHUB_RESERVE, HttpError, LimitReserved, RateLimited  # noqa: E402
 from uaslib.meta import (  # noqa: E402
@@ -922,7 +923,8 @@ class CliMetaTest(unittest.TestCase):
         # a page of a list is five candidates: one command, one permission prompt (self-test of 0.3.0)
         routes = {**github_routes("acme", "xl", TEXT_SKILL), **github_routes("acme", "two", TEXT_SKILL)}
         code, out, http = self.run_several(["acme/xl", "https://github.com/acme/two"], routes)
-        self.assertEqual((code, set(out)), (0, {"ok", "results", "how_to_show"}), out)
+        self.assertEqual((code, set(out)), (0, {"ok", "results", "how_to_show", "ratings_note"}), out)  # no ratings here
+        self.assertTrue(out["how_to_show"].endswith(listing.SAY_RATINGS))
         self.assertEqual([r["asked"] for r in out["results"]], ["acme/xl", "https://github.com/acme/two"])
         self.assertEqual([r["repo"]["full_name"] for r in out["results"]], ["acme/xl", "acme/two"])
         alone = self.run_meta("acme/xl", github_routes("acme", "xl", TEXT_SKILL))[1]

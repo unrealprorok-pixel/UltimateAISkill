@@ -64,7 +64,7 @@ class CategoryTest(unittest.TestCase):
         self.assertEqual(explain.category_of(odd), "other")
         e = explain.explanation("red", [odd])
         self.assertEqual(e["categories"], ["other"])
-        self.assertIn("other risky findings", e["warning"])
+        self.assertIn(explain.REASONS["other"], e["warning"])
 
     def test_every_family_in_the_table_names_a_known_reason(self):
         for kind in list(explain._BY_CATEGORY.values()) + list(explain._BY_RULE.values()):
@@ -240,7 +240,7 @@ class SearchCandidateTest(unittest.TestCase):
     def test_a_mark_without_categories_gets_other(self):
         got = finder._check_result({"mark": "yellow", "reason": "r"})
         self.assertEqual(got["explanation"]["categories"], ["other"])
-        self.assertIn("other risky findings", got["explanation"]["warning"])
+        self.assertIn(explain.REASONS["other"], got["explanation"]["warning"])
 
 
 class RatingWordsTest(unittest.TestCase):

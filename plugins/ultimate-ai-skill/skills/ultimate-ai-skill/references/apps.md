@@ -105,7 +105,9 @@ Codex moved `UAS_HOME` to a temporary folder, then removed a skill by hand).
 - **Kilo Code**: it asks before a command that its settings do not allow yet. The user may allow a read-only
   command for good there; never suggest that for `install`, `uninstall`, `pin`, `clean` or `sign-in`. Its window may offer
   to remember a whole program (`sh *`, `python *`): tell the user once not to choose that, it would allow
-  everything that program can do.
+  everything that program can do. A no in that window ends your turn at once, with nothing said: write what you
+  already have (the list, the verdict) to the user before a command of your own that is not `uas.py`, such as a
+  look at the web. Remove a skill only with `uas.py uninstall`, never with a command that deletes its folder.
 - **Antigravity**: it asks before a command as its terminal setting says.
 
 ## After installing

@@ -438,11 +438,15 @@ class SkillsLlm:
         if not q:
             return []
         url = skillsllm_url(q, limit)
+        kept_text = None
         if self._pause.active():
-            raise HttpError("SkillsLLM refused a request a short while ago: not asked until the pause is over",
-                            None, url)
+            # 1.1.4 (full run of 1.1.3): the rating of a skill, read minutes before, was gone in the pause
+            kept_text = self.http.cached_text(url) if hasattr(self.http, "cached_text") else None
+            if kept_text is None:
+                raise HttpError("SkillsLLM refused a request a short while ago: not asked until the pause is over",
+                                None, url)
         try:
-            data = _json_or_none(self.http.get_text(url))
+            data = _json_or_none(self.http.get_text(url) if kept_text is None else kept_text)
         except HttpError as e:
             if getattr(e, "status", None) in SKILLSLLM_PAUSE:
                 self._pause.start(SKILLSLLM_PAUSE[e.status])

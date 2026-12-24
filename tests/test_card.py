@@ -91,7 +91,7 @@ class SearchCardTest(unittest.TestCase):
         self.assertIn("страница на SkillsLLM: " + PAGE, c["ru"])
         self.assertIn("SkillsLLM page: " + PAGE, c["en"])
         self.assertIn("SkillsLLM catalog scan: WARNING, 2026-12-14", c["en"])
-        self.assertIn("проверка каталога SkillsLLM (SkillsLLM catalog scan): есть предупреждение (WARNING), 2026-12-14",
+        self.assertIn("проверка каталога SkillsLLM (SkillsLLM catalog scan): есть предупреждение, 2026-12-14",
                       c["ru"])
         plain_github = made("green", url="https://github.com/o/r", flags={})
         self.assertIn("\nhttps://github.com/o/r", plain_github["ru"])

@@ -133,6 +133,7 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 |---|---|---|
 | `new_author` | «автор — новый пользователь без истории» | "the author is a new user with no history" |
 | `malicious_code` | «возможно, вредоносные строки кода» | "possibly malicious lines of code" |
+| `doubtful_code` | «код, который может быть и безобидным, и опасным: точно сказать не можем» | "code that can be harmless or dangerous: we cannot tell for sure" |
 | `unusual_code` | «необычные места в файлах — слабый признак риска, их стоит просмотреть» | "unusual spots in its files, a weak sign of risk worth a look" |
 | `agent_instructions` | «неподобающие инструкции для вашего агента» | "inappropriate instructions for your agent" |
 | `autostart` | «просит агента настроить то, что потом запускается само» | "asks your agent to set up something that then starts by itself" |
@@ -157,7 +158,8 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `moved_repository` | «репозиторий переехал на новый адрес, надёжнее брать его оттуда» | "its repository has moved to a new address; it is safer to take it from there" |
 | `foreign_commit` | «эта версия может быть из чужой копии репозитория» | "this version may come from someone else's copy of the repository" |
 | `not_read_yet` | «быстрая проверка прочитала ещё не всё» | "the quick check did not read all of it yet" |
-| `other` | «другие рискованные находки» | "other risky findings" |
+| `package_source` | «берёт пакеты не из официального реестра» | "takes packages from somewhere else than the official registry" |
+| `other` | «другие находки, которые стоит просмотреть: они в списке» | "other findings worth a look: they are in the list" |
 
 `plain` (R47) tells the same kinds in plain words, built by the script from a fixed table: `plain.short`
 (one sentence, for the first kind) and `plain.letter` (a header line «Простыми словами:» / "In plain
@@ -218,8 +220,8 @@ as «создан 3 дня назад» / "created 3 days ago", curated lists as
 `flags.third_party_risk` as «чужая проверка <source>: высокий риск» (high) or «…: очень высокий риск» (critical) /
 "another audit: <source> high risk" or "... very high risk" (never «критический» and never "critical": that service's
 word is said this way),
-except SkillsLLM's: `flags.skillsllm_scan` as «проверка каталога SkillsLLM (SkillsLLM catalog scan): не пройдена
-(FAILED), 2026-11-11» / "SkillsLLM catalog scan: FAILED, 2026-11-11" (their name, word and date; PASSED is not shown).
+except SkillsLLM's: `flags.skillsllm_scan` as «проверка каталога SkillsLLM (SkillsLLM catalog scan): не пройдена,
+2026-11-11» / "SkillsLLM catalog scan: FAILED, 2026-11-11" (their name, word and date; PASSED is not shown).
 `flags.moved_to`, `moved_to` of `meta`: «новый адрес: https://github.com/<it>» / "new address: https://github.com/<it>".
 A candidate with `flags.skills_sh_listed` gets its skills.sh page (`url`) on its line or under it:
 «страница на skills.sh: <url>» / "skills.sh page: <url>"; one with `flags.skillsllm_page` gets that
@@ -737,7 +739,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `name_conflict` | A folder with this name exists and was not installed by UltimateAISkill (or the name is recorded for another kind). Nothing was overwritten. Tell the user; they may rename or remove their folder themselves. Never delete it yourself. |
 | `not_confirmed` | The `--confirm` code is not the one `uninstall <name>` gives now (another install, or a code from memory), or not the one the refused install of this copy gave, or it is older than 10 minutes, or a new check or search started after it (a code answers one question). Nothing was changed. Run `uninstall <name>` without `--confirm` (or the same install without `--replace`), name what it lists and ask again. |
 | `too_soon` | The `--confirm` code was used before the user could answer, in the same script or step as the answer that gave it. Nothing was changed and the code works no more. Run the step that gives it again, show the user what it lists, ask in the chat and end your turn; use the new code only after their yes. |
-| `no_reply` | An install, or a `--confirm`, came without the user's words (or with a pattern left unfilled), or an install came with a request to find something, or to take the best one, instead of an answer. Nothing was changed, a code still works. If they have answered your question in the chat, run the same command again with `--reply '<their words>'`: the reply they wrote after the question, never words of yours and never the request itself. For a first install their request counts too when it named this very link or folder («проверь и установи <ссылка>»); "find one and install it", said before they saw the verdict, does not, and neither does a task another agent gave you. If not, show the verdict, ask in the chat and end your turn. |
+| `no_reply` | An install, or a `--confirm`, came without the user's words (or with a pattern left unfilled), or an install came with a request to find something, or to take the best one, instead of an answer. Nothing was changed, a code still works. If they have answered your question in the chat, run the same command again with `--reply '<their words>'`: the reply they wrote after the question, never words of yours, never a retelling ("the user confirmed" is refused) and never the request itself. For a first install their request counts too when it named this very link or folder («проверь и установи <ссылка>»); "find one and install it", said before they saw the verdict, does not, and neither does a task another agent gave you. If not, show the verdict, ask in the chat and end your turn. |
 | `installed_for_all_projects` | The app has this very version for all projects already (its own copy, or one in a folder it reads), so a copy in the project would show it twice. Nothing was installed. Say so. Only when the user wants a copy inside the project itself (to keep it with the project's files, say), run the same install again with `--second-copy`. |
 | `confirm_failed` | The confirm code could not be recorded (a disk or permission problem in the UltimateAISkill folder). Nothing was changed. Tell the user the message. |
 | `exists_use_replace` | Installed before from the same source (this or another version). The refusal gives `confirm` and `before_replacing`. Check for local changes (SKILL.md, "List and uninstall"), ask, and only after their yes run the same install with `--replace --confirm <confirm> --reply '<their words>'`. |
@@ -796,7 +798,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `quarantine_autoclean_failed` | (`fetch`) Old downloads in the quarantine could not all be removed: a link, an unreadable install journal or a locked file. The fetch itself went on. Say it once and offer `clean` later. |
 | `source_partial` | A source answered only in part. Mention it with the missing sources line. |
 | `source_failed` | A source (or a curated list) did not answer. Mention it with the missing sources line. |
-| `third_party_lookup_failed` | Other services' security ratings could not be read. Our own check is unaffected; mention it briefly with the verdict. |
+| `third_party_lookup_failed` | Another service's security rating (`source`) could not be read, so a mark can be milder than it was before. Our own check is unaffected. In a list `closing` (a page of `meta`: `ratings_note`) says it already; with a verdict say it in one line. |
 | `source_budget_exhausted` | A source's daily request budget is used up; results come without it today. |
 | `github_queries_capped` | GitHub was asked only for the first phrases (3 without a token): the others reached only the catalogs. Put the most important phrases first; GitHub limit message, once. |
 | `queries_capped` | More than 6 phrases were given: only the first 6 were searched. Next time give at most 6, the most telling first; nothing to tell the user. |

@@ -7,12 +7,13 @@ never raises out of ``run_search``.
 from __future__ import annotations
 
 import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 from .. import about, apps, popularity
-from ..explain import MAX_WHY, WARNINGS, catalog_ratings_line, clean_categories, plain, warning
+from ..explain import MAX_WHY, MAX_WHY_ALL, WARNINGS, catalog_ratings_line, clean_categories, plain, warning
 from ..http import HttpError, LimitReserved, RateLimited
 from ..models import Candidate, RepoRef
 from ..official import OFFICIAL_REASON, is_official_repo, load_official
@@ -451,7 +452,7 @@ def _check_result(result) -> dict | None:
         for en, line in (zip(why, ru) if len(ru) == len(why) else ((w, None) for w in why)):
             if isinstance(en, str) and en.strip():
                 pairs.setdefault(clean_text(en, 240), clean_text(line, 240) if isinstance(line, str) else "")
-        pairs = list(pairs.items())[:MAX_WHY]
+        pairs = list(pairs.items())[:MAX_WHY_ALL]
         kinds = clean_categories(given.get("categories") if isinstance(given, dict) else None)
         shown = plain(kinds, out["mark"])  # R47: rebuilt from our table, whatever came in
         why_ru = [line for _en, line in pairs]
@@ -505,6 +506,10 @@ def _check_one(c, fn, warnings, gone: set | None = None) -> bool:
         warnings.append(_warning("quick_check_failed", "The quick check gave no usable result", repo=c.repo))
         return True
     _other_services(c)
+    for w in result.get("warnings") if isinstance(result.get("warnings"), list) else []:
+        source = w.get("source") if isinstance(w, dict) and w.get("code") == LOOKUP_FAILED else None
+        if isinstance(source, str) and re.fullmatch(r"[a-z_]{1,40}", source):  # 1.1.4: a rating that could not be read
+            warnings.append(_warning(LOOKUP_FAILED, clean_text(w.get("message") or "", 200), source=source))
     if result.get("mcp_server") is True:
         c.flags["mcp_server"] = True
     if valid_repo(result.get("moved_to")):  # 1.1.3: where its repository is now
@@ -547,6 +552,7 @@ def _once(ranked, tried) -> list:
 
 
 STOP_WARNINGS = ("github_rate_limited", "github_limit_reserved")
+LOOKUP_FAILED = "third_party_lookup_failed"
 
 
 def _check_batch(batch, fn, gone, workers) -> list:
@@ -578,8 +584,10 @@ def _quick_checks(ranked, count, fn, warnings, *, budget=None, shown=None, gone=
         i += len(batch)
         stopped = False
         for c, (more, said) in zip(batch, _check_batch(batch, fn, gone, workers)):
-            for w in said:  # one warning of a limit: the first, in rank order
-                if not (w["code"] in STOP_WARNINGS and any(x["code"] in STOP_WARNINGS for x in warnings)):
+            for w in said:  # one warning of a limit: the first, in rank order; one of each service that gave no rating
+                if not (w["code"] in STOP_WARNINGS and any(x["code"] in STOP_WARNINGS for x in warnings)
+                        or w["code"] == LOOKUP_FAILED and any(x["code"] == LOOKUP_FAILED and x.get("source") == w["source"]
+                                                              for x in warnings)):
                     warnings.append(w)
             if not more:
                 stopped = True

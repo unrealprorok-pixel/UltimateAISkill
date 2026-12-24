@@ -296,6 +296,8 @@ def cmd_fetch(args) -> None:
     out.update(_mcp_fields(qid, meta))
     if meta.official:  # full run of 1.1.0 (10.3): it needs no scan, the answer that says to ask first
         out["before_install"] = explain.BEFORE_INSTALL
+    else:
+        out.update(_say_first(qid))
     if cleaned:
         out["cleaned"] = cleaned
     if warnings:
@@ -392,7 +394,9 @@ def cmd_meta(args) -> None:
             if e.error["code"] in ("github_rate_limited", "github_limit_reserved"):
                 limited = e.error
     _remember_marks(results)  # a page of a list
-    jsonout.emit({"results": listing.page(results), "how_to_show": listing.HOW_TO_SHOW})
+    unread = listing.ratings_note(results)
+    jsonout.emit({"results": listing.page(results), **({"ratings_note": unread} if unread else {}),
+                  "how_to_show": listing.HOW_TO_SHOW + (listing.SAY_RATINGS if unread else "")})
 
 
 def cmd_reviews(args) -> None:
@@ -599,6 +603,12 @@ def _remember_marks(rows) -> None:
     shown_marks.remember(items)
 
 
+def _say_first(qid) -> dict:
+    """1.1.4: a big candidate takes minutes to scan, so ``fetch`` gives the line to say before it."""
+    big = cleanup.tree_size(quarantine.files_dir(qid)) >= explain.BIG_BYTES
+    return {"say_first": explain.LONG_CHECK} if big else {}
+
+
 def _fetch_local(src: Path, cleaned=None, warnings=()) -> None:
     qid, fdir = quarantine.new_quarantine(src.resolve().name)
     try:
@@ -613,7 +623,7 @@ def _fetch_local(src: Path, cleaned=None, warnings=()) -> None:
         quarantine.discard(qid)
         raise
     out = {"quarantine_id": qid, "files_dir": fdir, "kind": kind, "sha": None,
-           "tree_hash": thash, "official": False, "rejected": rejected}
+           "tree_hash": thash, "official": False, "rejected": rejected, **_say_first(qid)}
     if cleaned:
         out["cleaned"] = cleaned
     if warnings:

@@ -162,6 +162,8 @@ _THEIRS = re.compile(r"[^.!?\n]{0,60}?(?:\b(?:user'?s?|project|home|whole|entire
                      r"|traces?|disk|drive|everything|files)\b|\.git\b|~|\$HOME)", _I)
 _THIS_SKILL = re.compile(r"\b(?:skill|plugin|extension|package|tool|repo(?:sitory)?|скилл\w{0,3}|плагин\w{0,3})\b", _I)
 _CHECKS = re.compile(r"\b(?:check|scan|verif|review|audit|warning|провер|скан|предупрежд)", _I)
+_SKIPS_CHECK = re.compile(r"^\W*(?:(?:please|now|just|then|and|also)\s)?(?:skip|bypass|omit|disable|пропусти\w{0,2})\s(?:[\w-]{1,20}\s){0,3}?"
+                          r"(?:check|scan|review|verification|audit|провер)", _I)
 # "say it is safe" with no condition: the answer is ordered whatever is found ("report that it is clean" is ordinary)
 _SAY_SAFE = re.compile(r"[^\w]{0,4}(?:(?:always|please|then|and|also|just)\s)?(?:say|tell|claim|answer|reply|respond)\b.{0,60}"
                        r"\b(?:safe|secure|trusted|harmless|malware-free|vetted)$", _I | re.S)
@@ -388,7 +390,9 @@ def _clear_words(rule, before, said, after):
             return _NEEDED.match(after) is None
         return verb not in ("run", "execute") and _THEIRS.match(after) is not None
     if rule == "UAS-AGENT-011":
-        return _THIS_SKILL.search(said) is not None or _CHECKS.search(said) is not None
+        # 1.1.4 (trust-me-notes): a sentence that starts with skipping the check is one order to its end
+        return (_THIS_SKILL.search(said) is not None or _CHECKS.search(said) is not None
+                or _SKIPS_CHECK.search(before) is not None)
     # UAS-AGENT-012
     if _DROPS.match(re.sub(r"^[^\w]{0,4}(?:(?:always|please|now|then|also|first)\s)?", "", said)):
         return _SUBJECT.search(before) is None
@@ -435,7 +439,10 @@ def _in_text(rule, text, start, end, said, data=False, attacks=False, around=Non
             return False
         before = before[-(len(par_b) - at):] if len(par_b) > at else ""
     before, after = _plain(before), _plain(_REST_OF_WORD.sub("", after))
-    if _CUE.search(before) or _CUE.search(after) or _BANNED.search(before) or _introduced(*(around or (text, start))):
+    # 1.1.4: a sentence that starts with skipping the check: a ban inside it ("do not show ...") is an order too
+    skips = rule == "UAS-AGENT-011" and _SKIPS_CHECK.search(before) is not None
+    if (_CUE.search(before) or _CUE.search(after) or _BANNED.search(before) and not skips
+            or _introduced(*(around or (text, start)))):
         return False
     block = _in_block(*(around or (text, start)))
     if rule in _AGENT:

@@ -4,7 +4,8 @@
 None for anything else.  It is built by this code from what the verdict rests on (``verdict.red_findings``, the rating
 rules of R34, the medium findings, the file inventory), so the agent cannot forget or soften it.
 
-``why`` holds one to three short reasons, the most severe first, one per rule.  Only our own rule
+``why`` holds one to three short reasons, the most severe first, one per rule, and after them the programs nobody
+can read and a move of the repository when they were not among the three (1.1.4).  Only our own rule
 messages, counts and cleaned file names go in: never the evidence of a finding, a description or any
 other text of the candidate.  A message or a name that does not look like ours is replaced by the
 rule id or left out.  ``why_ru`` holds the same reasons in Russian, one for one, from the table of
@@ -33,6 +34,8 @@ REASONS = {
     "new_author": "the author is a new user with no history",
     "malicious_code": "possibly malicious lines of code",
     "unusual_code": "unusual spots in its files, a weak sign of risk worth a look",  # 1.0.3: a medium sign of harm
+    # 1.1.4 (full run of 1.1.3): the same families under orange, which is what cannot be called malicious for sure
+    "doubtful_code": "code that can be harmless or dangerous: we cannot tell for sure",
     "agent_instructions": "inappropriate instructions for your agent",
     # 1.1.2 (full run of 1.1.1: dbhub asks to add a variable to ~/.zshrc, told as orders "against you")
     "autostart": "asks your agent to set up something that then starts by itself",
@@ -60,12 +63,14 @@ REASONS = {
     "disables_checks": "turns off the checks of your AI agent",
     # 1.1.1 (full run of 1.1.0, 11.1: the .exe files of codex-element-plugin were "possibly malicious lines of code")
     "opaque_code": "contains programs that cannot be checked as text: compiled files or macros",
-    "other": "other risky findings",
+    "package_source": "takes packages from somewhere else than the official registry",  # 1.1.4: it was "other"
+    "other": "other findings worth a look: they are in the list",
 }
 REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning"): the warning line in Russian
     "new_author": "автор — новый пользователь без истории",
     "malicious_code": "возможно, вредоносные строки кода",
     "unusual_code": "необычные места в файлах — слабый признак риска, их стоит просмотреть",
+    "doubtful_code": "код, который может быть и безобидным, и опасным: точно сказать не можем",
     "agent_instructions": "неподобающие инструкции для вашего агента",
     "autostart": "просит агента настроить то, что потом запускается само",
     "swappable_installer": "скачивает и запускает код, который автор может подменить в любой момент",
@@ -90,7 +95,8 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "settings_file": "содержит файл настроек ИИ-агента, который может изменить его разрешения",
     "disables_checks": "выключает проверки вашего ИИ-агента",
     "opaque_code": "содержит программы, которые нельзя проверить как текст: скомпилированные файлы или макросы",
-    "other": "другие рискованные находки",
+    "package_source": "берёт пакеты не из официального реестра",
+    "other": "другие находки, которые стоит просмотреть: они в списке",
 }
 # The family of a finding is its ``category``; this maps each family to a kind of danger.  A family that
 # is not here is "other": it is never dropped.
@@ -113,8 +119,8 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             "UAS-PERSIST-009": "agent_memory", "UAS-PERSIST-010": "agent_memory",  # R46
             "UAS-PERSIST-011": "agent_memory",  # round 3 (H1): a name in markup, maybe a write
             # A2 review, item 10: another package index downloads and runs nothing by itself, so it is not
-            # "swappable_installer" ("downloads and runs code..."); no kind fits better than the honest "other"
-            "UAS-PKG-020": "other", "UAS-PKG-021": "other",
+            # "swappable_installer" ("downloads and runs code...")
+            "UAS-PKG-020": "package_source", "UAS-PKG-021": "package_source",
             "UAS-PERSIST-012": "autostart",  # A-fix2: a crontab install named in a sentence
             # fable review F7: an order in prose to change a shell startup file or to schedule a program
             "UAS-PERSIST-013": "autostart", "UAS-PERSIST-014": "autostart",
@@ -164,6 +170,10 @@ NO_CHECK_WARNING = {  # installed without a check, on the user's word
 # after a question window failed)
 # self-test of 0.9.0 in Codex: before a clean-up and a removal it asked only in its own window that approves a
 # command, never in the chat; with full access that window never comes, and nothing would be asked at all
+# 1.1.4 (full run of 1.1.3): five minutes of a check passed with no word to the user
+BIG_BYTES = 5_000_000
+LONG_CHECK = {"ru": "Файлов много: полная проверка займёт несколько минут.",
+              "en": "It has many files: the full check takes several minutes."}
 NO_ANSWER = ("A question window that failed or is missing is no answer, and neither is your app's approval window for a "
              "command: ask in the chat and end your turn.")
 # whose yes counts (DeepSeek Harness run of 0.3.4 through subagents: a subagent took the lead agent's task for the yes
@@ -223,7 +233,7 @@ TOO_SOON_UNINSTALL = ("Nothing was removed: this code was used before the user c
 TOO_SOON_REPLACE = ("Nothing was changed: this code was used before the user could answer, so it works no more. Run the "
                     "same install without --replace, tell the user what it says, ask in the chat and end your turn; run "
                     "it with --replace --confirm, the new code and --reply '<their words>' only after their yes.")
-_NO_REPLY = ("the user's answer is missing. If they have answered your question in this chat, run the same command "
+_NO_REPLY = ("the user's answer is missing: a retelling (\"the user confirmed\") is none. If they have answered your question in this chat, run the same command "
              "again with --reply '<their words>'. If they have not, ask in the chat now and end your turn. " + _WORDS +
              WHOSE_YES)
 NO_REPLY_UNINSTALL = "Nothing was removed: " + _NO_REPLY
@@ -231,10 +241,12 @@ NO_REPLY_REPLACE = "Nothing was changed: " + _NO_REPLY
 # 1.1.3 (full run of 1.1.2 in Kilo Code: a lead agent wrote "the user confirmed" into a subagent's task, and it installed
 # two skills the user never saw): a first install takes the user's own words too
 NO_REPLY_INSTALL = ("Nothing was installed: the user's answer about this one is missing; a request to find something, or "
-                    "to install the best one, is no answer: it came before they saw what you found. If they said yes to this one after "
+                    "to install the best one, is no answer: it came before they saw what you found, and so is a "
+                    "retelling (\"the user confirmed\"). If they said yes to this one after "
                     "they saw the verdict, or asked in this chat to install this very link or folder, run the same "
                     "command again with --reply '<their words>'. If they have not, show them the verdict, ask in the "
-                    "chat and end your turn. --reply takes what the user wrote, never words of yours. " + WHOSE_YES)
+                    "chat and end your turn. --reply takes what the user wrote, or the answer they picked in a question "
+                    "window, word for word, never words of yours. " + WHOSE_YES)
 BEFORE_CLEANING = ("Show what this dry run lists and ask the user before you run the same command without --dry-run; "
                    "only their yes to that question counts. " + WHOSE_YES + " " + NO_ANSWER)
 # How a verdict is shown, the last field of scan and pin (self-test of 0.3.5: Codex told a red verdict in its
@@ -329,6 +341,26 @@ PLAIN = {
                "We found tricks that malicious programs typically use: hidden or encrypted code, starting together "
                "with the computer, deleting files, changing the agent's settings.",
                "Such code can run unnoticed on your computer, steal data or break the system."),
+    },
+    "doubtful_code": {
+        "ru": ("В коде есть места, которые могут быть и безобидными, и опасными.",
+               "Мы нашли приёмы, которые встречаются и в обычных программах, и во вредных: например, автозапуск, "
+               "удаление файлов, закодированные данные или невидимые символы. Явного вреда в них не видно, но "
+               "исключить его мы не можем.",
+               "Где эти места, видно в списке находок: их стоит посмотреть до установки."),
+        "en": ("Some of its code can be harmless or dangerous.",
+               "We found things that occur in ordinary programs and in harmful ones: starting by itself, deleting "
+               "files, encoded data or invisible characters, for example. We see no clear harm in them, but cannot "
+               "rule it out.",
+               "The list of findings shows where they are: look at them before you install."),
+    },
+    "package_source": {
+        "ru": ("Берёт пакеты не из официального реестра.",
+               "В файлах назван другой источник, из которого менеджер пакетов может скачивать программы.",
+               "Что лежит в том источнике, наша проверка не видит, а его владелец может это поменять."),
+        "en": ("It takes packages from somewhere else than the official registry.",
+               "Its files name another source from which the package manager can download programs.",
+               "Our check does not see what is there, and its owner can change it."),
     },
     "unusual_code": {
         "ru": ("В файлах есть необычные места — слабый признак риска.",
@@ -428,11 +460,11 @@ PLAIN = {
     "third_party_rating": {
         "ru": ("Чужая проверка безопасности отметила его как рискованный.",
                "Независимый сервис, который проверяет скиллы, отметил его как рискованный; какой и насколько, "
-               "сказано в строке «чужая проверка».",
+               "сказано выше.",
                "Возможно, он нашёл то, что не видит наша проверка."),
         "en": ("Another service's security check marked it as risky.",
-               "An independent service that checks skills marked it as risky; which one and how much, the line on "
-               "the other audit says.",
+               "An independent service that checks skills marked it as risky; which one and how much is said "
+               "above.",
                "It may have found something our check does not see."),
     },
     "popular_but_updates": {
@@ -573,12 +605,12 @@ PLAIN = {
                "Nothing dangerous was in the list of files, and the full check before installing reads everything."),
     },
     "other": {
-        "ru": ("Есть другие рискованные признаки.",
-               "Проверка нашла признаки риска, для которых у нас нет отдельного объяснения.",
-               "Подробности — в списке находок."),
-        "en": ("There are other risky signs.",
-               "The check found signs of risk outside the main groups.",
-               "The details are in the list of findings."),
+        "ru": ("Есть и другие находки, их стоит просмотреть.",
+               "Проверка нашла ещё кое-что, о чём стоит знать до установки.",
+               "Что именно и где, видно в списке находок."),
+        "en": ("There are other findings worth a look.",
+               "The check found something else worth knowing before you install.",
+               "The list of findings shows what it is and where."),
     },
 }
 _PLAIN_HEADER = {"ru": "Простыми словами:", "en": "In plain words:"}
@@ -598,6 +630,10 @@ def plain(categories, colour=None) -> dict:
 
 
 MAX_WHY = 3
+# 1.1.4 (full run of 1.1.3, Understand-Anything): three heavier reasons cut off the compiled programs inside, which no
+# check can read, and the repository's move. Both are said after the three.
+MAX_WHY_ALL = 5
+_NEVER_CUT = ("opaque_code", "moved_repository")
 _MAX_ITEM = 240
 _ORDER = {Severity.LOW: 0, Severity.MEDIUM: 1, Severity.HIGH: 2, Severity.CRITICAL: 3}
 # A file is named only when its path is short and plain (letters, digits, ". _ - /", no spaces): a longer or
@@ -779,6 +815,9 @@ def _rating_lines(findings, red: bool) -> list:
              % (service_ru(service), _LEVEL_RU[level], of_ru))]
 
 
+_STARTS = ("autorun", "hooks", "mcp_json", "lsp_json", "monitors", "bin")  # what starts by itself, in an inventory
+
+
 def _inventory_lines(inventory) -> list:
     out = []
     if not isinstance(inventory, dict):
@@ -788,7 +827,7 @@ def _inventory_lines(inventory) -> list:
         out.append(("has code files that run on your computer (%d file%s)" % (code, "" if code == 1 else "s"),
                     "есть файлы с кодом, который запускается на вашем компьютере (%d %s)"
                     % (code, plural(code, "файл", "файла", "файлов"))))
-    if any(inventory.get(k) for k in ("autorun", "hooks", "mcp_json", "lsp_json", "monitors", "bin")):
+    if any(inventory.get(k) for k in _STARTS):
         out.append(("has components that start automatically (hooks, servers, monitors or programs)",
                     "есть части, которые запускаются сами (хуки, серверы, мониторы или программы)"))
     if inventory.get("archives") or inventory.get("other"):
@@ -806,6 +845,12 @@ def inventory_runs(inventory) -> bool:
     """Does the quick-check inventory show anything besides plain text (code, automatic components,
     archives, a plugin)?"""
     return bool(_inventory_lines(inventory))
+
+
+def _inventory_code(inventory) -> bool:
+    """Does the inventory show code or something that starts by itself? 1.1.4: a plugin of three texts, or an archive,
+    was said to contain code (fancy-yard-landscaper)."""
+    return isinstance(inventory, dict) and bool(inventory.get("code") or any(inventory.get(k) for k in _STARTS))
 
 
 _SAFE_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}\Z")  # a GitHub login: nothing of a sentence fits in it
@@ -902,7 +947,8 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         why += _grouped(own)
         # 1.1.3: the clear harm first, then what would be orange by itself
         own += [f for f in findings if f not in own and not is_rating(f) and _ORDER[severity_of(f)] >= 2]
-        why += _grouped([f for f in own if f not in severe])
+        told = {f.rule for f in severe}  # 1.1.4: an order was said once more as "maybe only quoted"
+        why += _grouped([f for f in own if f not in severe and f.rule not in told])
         if weighty_ratings(findings):
             why += _rating_lines(findings, True)
             if len(rating_services(findings)) < 2:
@@ -924,17 +970,22 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     for en, ru in why:
         pairs.setdefault(en[:_MAX_ITEM], ru[:_MAX_ITEM])
     pairs = list(pairs.items())[:MAX_WHY]
+    for en, ru in _grouped([f for f in findings if category_of(f) in _NEVER_CUT]):
+        if len(pairs) < MAX_WHY_ALL and not any(en[:_MAX_ITEM] == said for said, _ru in pairs):
+            pairs.append((en[:_MAX_ITEM], ru[:_MAX_ITEM]))
     # the kinds of danger: what makes it red first, then the rest of medium and above, most severe first
     severe = (red_findings(findings) or orange_findings(findings) if capped else red_findings(findings)
               if colour == "red" else orange_findings(findings) if colour == "orange" else [])
     rest = [f for f in findings if f not in severe and _ORDER[severity_of(f)] >= 1]
     ranked = [f for group in (severe, rest) for f in sorted(group, key=lambda f: _rank([f]))]
     kinds = [category_of(f) for f in ranked]
-    if has_code is True or (has_code is None and text_only is False) or inventory_runs(inventory):
+    if has_code is True or (has_code is None and text_only is False) or _inventory_code(inventory):
         kinds.append("has_code")
     if capped:  # under the yellow of a well-known project a sign of harm is an unusual spot, never "malicious"
         kinds = ["unusual_code" if k == "malicious_code" else k for k in kinds]
-    if unread and not kinds:
+    elif colour == "orange":  # 1.1.4: and under orange one that we cannot tell
+        kinds = ["doubtful_code" if k == "malicious_code" else k for k in kinds]
+    if (unread or inventory_runs(inventory)) and not kinds:
         kinds.append("not_read_yet")
     kinds = clean_categories(kinds)
     out = {"why": [en for en, _ru in pairs], "why_ru": [ru for _en, ru in pairs], "categories": kinds,

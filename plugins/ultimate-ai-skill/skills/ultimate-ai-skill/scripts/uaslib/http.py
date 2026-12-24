@@ -472,6 +472,12 @@ class Http:
             return
         raise HttpError("refusing an address that is not https", None, url[:200])
 
+    def cached_text(self, url: str) -> "str | None":
+        """The kept answer of the day for ``url``, None when there is none: never a request."""
+        self._require_https(url)
+        data = self._cache_read(url, 50_000_000)
+        return None if data is None else data.decode("utf-8", errors="replace")
+
     def get_text(self, url: str, **kw) -> str:
         return self.get_bytes(url, **kw).decode("utf-8", errors="replace")
 
