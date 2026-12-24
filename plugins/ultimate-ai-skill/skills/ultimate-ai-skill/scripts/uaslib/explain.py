@@ -299,7 +299,8 @@ SHOW_VERDICT = (
     "word; one line of reviews; the disclaimer, word for word; then what before_install says (with set_of_skills: its "
     "ask, word for word), or, when there is "
     "mcp_note (an MCP server), mcp_note word for word and then what mcp_install says. An official source: a check "
-    "mark, \"official source\", not checked by the project author's decision, no disclaimer.")
+    "mark, \"official source\", one line on what it does (about.description of meta), not checked by the project "
+    "author's decision, no disclaimer.")
 DISCLAIMER = {"ru": "Это оценка риска, а не гарантия: ни один сканер не находит всё.",
               "en": "This is a risk assessment, not a guarantee: no scanner catches everything."}
 HARNESS_HOW = ("A plugin of DeepSeek Harness: show tell_user with the verdict. uas.py does not install it into DeepSeek "
@@ -767,6 +768,12 @@ def _aside(finding) -> bool:
     return isinstance(finding.file, str) and (for_people(finding.file) or in_tests(finding.file))
 
 
+def _in_tests(finding) -> bool:
+    """In the project's own tests, with the scanner's note or without it (live check of 1.1.4, xbsl-ai-skills: a private
+    address in the data of a test was a danger of its own)."""
+    return isinstance(finding.file, str) and in_tests(finding.file)
+
+
 def _rank(findings) -> tuple:
     """Code and configurations before texts for people (full run of 1.0.3, code-review-graph: three READMEs were
     named and its hooks cut off) and tests, then the most severe, then what says the most."""
@@ -984,6 +991,10 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
 
     def rated(red):
         return [(en, ru, ("third_party_rating",)) for en, ru in _rating_lines(findings, red)]
+
+    def medium():  # what is only in tests has no line of its own beside others: the warning does not tell of it
+        found = [f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM]
+        return _grouped([f for f in found if _quiet(f) or not _in_tests(f)] or ([] if why else found))
     why = []  # (English, Russian[, the kinds it tells of])
     if capped:  # the reputation first, then what makes it red or orange, as those colours say it
         severe = red_findings(findings) or orange_findings(findings)
@@ -995,12 +1006,12 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         why.append(known_line(known))
         why += _grouped([f for f in own if f not in last])
         why += rated(weighty_ratings(findings))
-        why += _grouped([f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM])
+        why += medium()
         why += _grouped(last)
     elif colour == "orange":
         why += _grouped([f for f in orange_findings(findings) if not is_rating(f)])
         why += rated(weighty_ratings(findings))  # 1.0.2: a rating is said under orange too
-        why += _grouped([f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM])
+        why += medium()
     elif colour == "red":
         severe = red_findings(findings)
         own = [f for f in severe if not is_rating(f)]
@@ -1016,7 +1027,7 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
                 why += _grouped(backing)
     else:
         why += rated(False)
-        why += _grouped([f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM])
+        why += medium()
         why += _inventory_lines(inventory)
         if text_only is False and inventory is None and not any("run" in w[0] for w in why):
             why.append(("has code or commands that run on your computer",
@@ -1045,7 +1056,7 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     # 1.1.4 (full run): the warning and "Why" tell of the same. The three heaviest kinds each get their reason (what is
     # only in tests or a mention is none of them, unless there is nothing else); one with no room for it is not named;
     # a kind told in "Why" is named too
-    loud = [f for f in ranked if not _quiet(f)] or ranked
+    loud = [f for f in ranked if not _quiet(f) and (f in severe or not _in_tests(f))] or ranked
     wanted = list(dict.fromkeys(category_of(f) for f in loud))[:MAX_WHY]
     for k in wanted:
         if not any(k in told for _ru, told in pairs.values()):

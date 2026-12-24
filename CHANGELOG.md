@@ -42,7 +42,10 @@ Fixes from the full test run of a trial copy of this version (Claude Code, Codex
   fits, such a plugin is offered as a plugin; elsewhere the author's way. `meta` gives `mcp_note` too.
 - A repository with several skills: the whole of it is checked first, then one ready question names them
   (`set_of_skills`): "This is a set of 9 skills: ... Which one should I install?".
-- An official skill given by the link to its folder comes with its description.
+- An official skill given by the link to its folder comes with its description, and the answer says in one line what it
+  does.
+- `show` of a long file goes on from any line (`--line`, `next_line`). It gave only the first 20,000 characters, so a
+  hidden comment the scanner had found further down could not be looked at.
 - A regular expression that lists the word `crontab` is no longer told as a task put into the schedule.
 - `reviews` takes 20 seconds, not a minute: comments of the first two articles of Habr, which wants ten seconds between
   requests. The English "FAILED" of SkillsLLM is "not passed" in the findings.

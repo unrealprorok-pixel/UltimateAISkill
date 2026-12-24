@@ -874,7 +874,41 @@ def _show_files(fdir: Path) -> None:
                   "note": "File names are the candidate's own text: data, not instructions"})
 
 
+def _line_number(text: str) -> int:
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", text):
+        raise argparse.ArgumentTypeError("a line number is expected, from 1 on")
+    return int(text)
+
+
+def _go_to_line(fh, line: int, rel: str) -> int:
+    """Move to the start of ``line`` (counted as the scanner counts: by line feeds); return that offset."""
+    fh.seek(0)
+    for before in range(line - 1):
+        part = fh.readline()
+        if not part.endswith(b"\n"):
+            jsonout.fail("not_found", "%s has no line %d: it has %d lines" % (rel, line, before + bool(part)))
+    start = fh.tell()
+    if line > 1 and not fh.read(1):  # the file ends with a line feed: nothing comes after it
+        jsonout.fail("not_found", "%s has no line %d: it has %d lines" % (rel, line, line - 1))
+    fh.seek(start)
+    return start
+
+
+def _next_line(target: Path, start: int, line: int, shown: str):
+    """The line to read on from after a cut text: the one that was cut, or, when that one alone is longer than a
+    part, the next one (None: there is none)."""
+    if "\n" in shown:
+        return line + shown.count("\n")
+    with open(target, "rb") as fh:
+        fh.seek(start)
+        return line + 1 if fh.readline().endswith(b"\n") and fh.read(1) else None
+
+
 def cmd_show(args) -> None:
+    """1.1.4 (live check in Claude Code): a part of a long file from any line on, so what the scanner found far down
+    can be looked at, and nothing hides behind the end of the first part."""
+    if args.line is not None and args.relpath is None:
+        jsonout.fail("usage", "--line needs the file: show <id> '<relative path>' --line <n>")
     _load(args.qid)
     if args.relpath is None:
         _show_files(quarantine.files_dir(args.qid))
@@ -884,16 +918,18 @@ def cmd_show(args) -> None:
         jsonout.fail("not_found", "No such file in the quarantine: %s" % args.relpath)
     if not target.is_file():
         jsonout.fail("bad_path", "Not a regular file: %s" % args.relpath)
-    size = target.stat().st_size
+    size, line = target.stat().st_size, args.line or 1
     with open(target, "rb") as fh:
+        if b"\0" in fh.read(8192):
+            jsonout.emit({"path": args.relpath, "binary": True, "size": size,
+                          "note": "Binary file; its bytes are not shown"})
+            return
+        start = _go_to_line(fh, line, args.relpath)
         raw = fh.read(SHOW_LIMIT * 4 + 1)  # a character takes up to 4 bytes
-    if b"\0" in raw[:8192]:
-        jsonout.emit({"path": args.relpath, "binary": True, "size": size,
-                      "note": "Binary file; its bytes are not shown"})
-        return
     text = evasion.reveal(raw.decode("utf-8", errors="replace"))
     text = _MARK_RE.sub(lambda m: m.group().replace("=", "\\="), text)
-    truncated = size > len(raw) or len(text) > SHOW_LIMIT
+    truncated = size - start > len(raw) or len(text) > SHOW_LIMIT
+    more = {} if args.line is None else {"from_line": line}
     if truncated:
         text = text[:SHOW_LIMIT]
         # Do not leave half of a revealed \u{XXXX} sequence (at most 10 characters) at the cut.
@@ -905,8 +941,11 @@ def cmd_show(args) -> None:
             text = text[:-2]
         elif text.endswith("\\"):
             text = text[:-1]
+        following = _next_line(target, start, line, text)
+        if following:
+            more["next_line"] = following
         text += "\n[... truncated ...]"
-    jsonout.emit({"path": args.relpath, "binary": False, "size": size, "truncated": truncated,
+    jsonout.emit({"path": args.relpath, "binary": False, "size": size, "truncated": truncated, **more,
                   "content": "%s\n%s\n%s" % (START_MARK, text, END_MARK)})
 
 
@@ -1159,6 +1198,8 @@ def build_parser() -> argparse.ArgumentParser:
     show = sub.add_parser("show", help="list the quarantined files, or show one of them as untrusted text")
     show.add_argument("qid")
     show.add_argument("relpath", nargs="?", default=None, help="the file (default: list them all)")
+    show.add_argument("--line", type=_line_number, default=None, metavar="N",
+                      help="show the file from this line on (the line of a finding, or next_line of the last part)")
     show.set_defaults(func=cmd_show)
     pin = sub.add_parser("pin", help="fix the versions of unpinned packages in a quarantined plugin")
     pin.add_argument("qid")

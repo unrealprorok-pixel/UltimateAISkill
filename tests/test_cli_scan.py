@@ -166,8 +166,8 @@ class CliScanTest(_Base):
 
 
 class ShowTest(_Base):
-    def show(self, qid, rel):
-        return run_cli("show", qid, rel, env=self.env)
+    def show(self, qid, *more):
+        return run_cli("show", qid, *more, env=self.env)
 
     def test_show_rejects_path_outside_quarantine(self):
         qid = self.fetch({"SKILL.md": HEAD + "hello"})["quarantine_id"]
@@ -274,6 +274,55 @@ class ShowTest(_Base):
         body = r["content"].split("\n[... truncated ...]")[0]
         self.assertTrue(body.endswith("}"), body[-12:])
         self.assertIn("\\u{200B}", body)
+
+    def test_show_from_a_line(self):
+        """Live check of 1.1.4 in Claude Code: the scanner named README.md:453, and the agent could not see it."""
+        from tests.helpers import load_cli, run_cli_inproc
+        lines = ["line %d %s" % (i, "x" * 90) for i in range(1, 601)]
+        lines[452] = "<!-- hidden note -->"
+        qid = self.fetch({"SKILL.md": HEAD + "hello", "README.md": "\n".join(lines)})["quarantine_id"]
+        cli = load_cli()
+
+        def show(*more):
+            _code, r = run_cli_inproc(cli, ["show", qid, "README.md", *more])
+            return r, r["content"].replace("\r", "").split("\n")[1:-1]  # Windows writes the test file with CR LF
+
+        first, _text = show()
+        self.assertTrue(first["truncated"])
+        self.assertNotIn("hidden note", first["content"])
+        there, text = show("--line", "453")
+        self.assertEqual((there["from_line"], text[0], text[1][:8]), (453, "<!-- hidden note -->", "line 454"))
+        self.assertFalse(there["truncated"])
+        self.assertNotIn("next_line", there)
+        # the next lines, again and again, are the whole file: nothing is lost between two parts
+        seen, at = [], 1
+        while at:
+            part, text = show("--line", str(at))
+            following = part.get("next_line")
+            seen += text[:following - at] if following else text
+            at = following
+        self.assertEqual(seen, lines)
+
+    def test_show_from_a_line_that_is_not_there(self):
+        qid = self.fetch({"SKILL.md": HEAD + "hello\n"})["quarantine_id"]
+        code, r = self.show(qid, "SKILL.md", "--line", "999")
+        self.assertEqual((code, r["error"]["code"]), (1, "not_found"))
+        self.assertIn("%d lines" % (HEAD + "hello\n").count("\n"), r["error"]["message"])
+        for wrong in ("0", "-3", "x"):
+            code, r = self.show(qid, "SKILL.md", "--line=" + wrong)
+            self.assertEqual((code, r["error"]["code"]), (1, "usage"), wrong)
+        code, r = self.show(qid, "--line", "3")
+        self.assertEqual((code, r["error"]["code"]), (1, "usage"))
+
+    def test_show_goes_past_a_very_long_line(self):
+        qid = self.fetch({"SKILL.md": HEAD + "hello", "a.js": "x" * 30000 + "\nafter\n", "b.js": "y" * 30000})["quarantine_id"]
+        _, r = self.show(qid, "a.js")
+        self.assertEqual((r["truncated"], r["next_line"]), (True, 2))
+        _, r = self.show(qid, "a.js", "--line", "2")
+        self.assertIn("after", r["content"])
+        _, r = self.show(qid, "b.js")  # one line, nothing after it
+        self.assertTrue(r["truncated"])
+        self.assertNotIn("next_line", r)
 
     def body_of(self, content):
         qid = self.fetch({"SKILL.md": content}, name="t%d" % id(content))["quarantine_id"]

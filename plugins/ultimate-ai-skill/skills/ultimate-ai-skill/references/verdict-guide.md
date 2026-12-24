@@ -247,10 +247,12 @@ right below the header, before the findings («Цвет изменился: в �
 
 ### ✔ Official
 
-- RU: «xlsx (github.com/anthropics/skills, версия 1a2b3c4) — ✔ официальный источник. Официальные
-  источники не проверяются: так решил автор проекта. Установить в Claude Code? (На этом компьютере есть ещё Codex и Kilo Code: назовите их, чтобы добавить.)»
-- EN: "xlsx (github.com/anthropics/skills, version 1a2b3c4) — ✔ official source. Official sources are
-  not checked, by the project author's decision. Install it into Claude Code? (Also on this computer: Codex, Kilo Code. Name them to add them.)"
+- RU: «xlsx (github.com/anthropics/skills, версия 1a2b3c4) — ✔ официальный источник. Что делает: открывает,
+  исправляет и создаёт таблицы Excel. Официальные источники не проверяются: так решил автор проекта. Установить в Claude Code? (На этом компьютере есть ещё Codex и Kilo Code: назовите их, чтобы добавить.)»
+- EN: "xlsx (github.com/anthropics/skills, version 1a2b3c4) — ✔ official source. What it does: opens, edits
+  and creates Excel spreadsheets. Official sources are not checked, by the project author's decision. Install it into Claude Code? (Also on this computer: Codex, Kilo Code. Name them to add them.)"
+
+What it does: one line from `about.description` of `meta`, in the user's language; without a description leave it out.
 
 A folder that an official catalog lists (`official_catalog`: `Anthropic` for claude-plugins-official, `OpenAI` for
 openai-curated) is ✔ too, matched by its repository and folder, never by its name, and only at the version the catalog
@@ -705,7 +707,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 |---|---|
 | `usage` | Your command was malformed. Check `--help` of that command and fix it; do not guess repeatedly. |
 | `bad_target` | Not something that can be checked (not a link to files, an invalid name), or for `install` an unknown app or a missing app folder. Ask for a GitHub repository or folder link, `owner/repo`, or install only into apps `doctor` found. |
-| `not_found` | No such repository, commit, folder, quarantine, file or category. Check the spelling, offer a search; for a find of a search, a catalog still lists what its repository no longer has: say so and leave it out; for a quarantine (its copy was installed, or it was not used for a day and was removed), fetch the same version again (`--ref` with the earlier `sha`), scan it, show the verdict and reasons and ask again: a yes or "install anyway" given for the old qid does not carry over; for a category, run `categories`. |
+| `not_found` | No such repository, commit, folder, quarantine, file, line of a file (`show --line`) or category. Check the spelling, offer a search; for a find of a search, a catalog still lists what its repository no longer has: say so and leave it out; for a quarantine (its copy was installed, or it was not used for a day and was removed), fetch the same version again (`--ref` with the earlier `sha`), scan it, show the verdict and reasons and ask again: a yes or "install anyway" given for the old qid does not carry over; for a category, run `categories`. |
 | `bad_path` | `show` got a path outside the quarantine or not a file, or `fetch` got a file instead of a folder. Use a relative path from the scan, or ask for the folder. |
 | `local_folder_refused` | `fetch` does not copy this local folder: it is a network or device path (it starts with two backslashes: ask the user to copy the skill to an ordinary local folder first); it is the home folder, a folder above it or a disk root (in any spelling); it is, is inside or holds a place of keys, passwords, tokens or browser profiles (`.ssh`, cloud credentials, the system's password store and the like); it is or holds a coding agent's own folder (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini` and the like; a skill folder inside one is fine); or nothing in it is a skill, a plugin or a marketplace (no SKILL.md, plugin manifest or marketplace file within four folder levels, as in `plugins/<plugin>/skills/<skill>/SKILL.md`); or it holds more than 5000 files and folders, too big to check here (a project with `node_modules` or a large `.git`: ask for the skill's own folder inside it). Nothing was copied. Ask the user for the folder of the skill or plugin itself. Never read that folder another way: no copying, listing or opening its files, no shell commands. |
 | `bad_id` | Not a quarantine id. Use `quarantine_id` from `fetch` exactly. |

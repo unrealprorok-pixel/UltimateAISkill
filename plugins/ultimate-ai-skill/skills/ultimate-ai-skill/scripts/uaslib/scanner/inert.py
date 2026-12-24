@@ -169,8 +169,11 @@ def kind_of(rel: str):
 
 
 def in_tests(rel: str) -> bool:
-    """A file of the project's own tests, by its folder or its name."""
-    return kind_of(rel) == "tests"
+    """A file of the project's own tests, by its folder or its name. Only for the order and choice of the reasons shown,
+    never for a colour, so a test of a skill counts too (``tests/skills/deploy/test_api.py``): ``kind_of`` leaves
+    everything under a folder of skills to the agent."""
+    *dirs, name = rel.split("/")
+    return kind_of(rel) == "tests" or bool(_TEST_NAME.fullmatch(name) and any(d.lower() in TEST_DIRS for d in dirs))
 
 
 def _forms(path: str, text_doc: bool) -> set:

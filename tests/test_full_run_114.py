@@ -9,7 +9,10 @@
 6. Small ones: the English "FAILED" among the findings, "several minutes" for nine, a minute for the reviews.
 7. MCP servers that are plugins too, or whose name does not say it, were not recognized; ``meta`` had no note on them.
 8. A set of skills: some agents checked it whole, some asked which one to check, some asked nothing.
-9. Kilo Code found servers and ended without an answer: "show what was found first" was not in the step it followed."""
+9. Kilo Code found servers and ended without an answer: "show what was found first" was not in the step it followed.
+
+The live check of these fixes the same day added two: the ready form for an official source had no line on what it does
+(10), and ``show`` gave only the beginning of a long file (11, tests in test_cli_scan)."""
 import json
 import random
 import sys
@@ -28,7 +31,7 @@ from uaslib.meta import says_mcp_server  # noqa: E402
 from uaslib.models import Finding, Severity  # noqa: E402
 from uaslib.scanner import evasion  # noqa: E402
 from uaslib.scanner.files import decode_bytes  # noqa: E402
-from uaslib.scanner.inert import NOTE_TESTS  # noqa: E402
+from uaslib.scanner.inert import NOTE_TESTS, in_tests  # noqa: E402
 from uaslib.search import listing  # noqa: E402
 
 M, H, C = Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL
@@ -211,6 +214,25 @@ class WarningAndReasonsAgreeTest(unittest.TestCase):
         self.assertEqual(e["categories"], ["swappable_installer", "has_code"])
         alone = explain.explanation("yellow", [noted], text_only=True)
         self.assertEqual(alone["categories"], ["unusual_code" if explain.category_of(noted) == "unusual_code" else "secrets"])
+
+    def test_an_address_in_a_test_without_the_note_is_none_either(self):
+        # live check of this version, xbsl-ai-skills: "connects to an address in a private network", from its tests
+        address = f("UAS-NET-003", M, "network", "tests/skills/test_api.py", "Connects to a private address")
+        found = [f("UAS-PKG-011", H, "packages", "references/authoring.md", "Fetches a package"),
+                 f("UAS-PKG-018", M, "packages", "pages.yml", "Installs unknown packages"), address]
+        e = explain.explanation("orange", found, text_only=True)
+        self.assertEqual(e["categories"], ["swappable_installer", "popular_but_updates"])
+        self.assertEqual(e["why"], ["Fetches a package (references/authoring.md)", "Installs unknown packages (pages.yml)"])
+        alone = explain.explanation("yellow", [address], text_only=True)
+        self.assertEqual(alone["why"], ["Connects to a private address (tests/skills/test_api.py)"])
+        # a skill in a folder of tests is none, and what is serious in a test is told
+        self.assertFalse(in_tests("tests/skills/deploy/SKILL.md") or in_tests("tests/skills/deploy/run.py"))
+        serious = explain.explanation("orange", [f("UAS-EXFIL-008", H, "exfiltration", "tests/skills/test_api.py"),
+                                                 f("UAS-PKG-018", M, "packages", "pages.yml")], text_only=True)
+        self.assertEqual(serious["categories"][0], "data_exfiltration")
+        # in code it is told
+        code = explain.explanation("orange", found[:2] + [f("UAS-NET-003", M, "network", "api.py")], text_only=True)
+        self.assertIn("network", code["categories"])
 
     def test_code_comes_before_tests_that_something_runs(self):
         found = [f("UAS-EXFIL-008", C, "exfiltration", "cmd/root_test.go", "Sends data"),
@@ -490,6 +512,22 @@ class GuideTest(unittest.TestCase):
         step = text.partition("   - `unknown`:")[2].partition("   - `rejected[]`")[0]
         self.assertIn("set_of_skills", step)
         self.assertNotIn("let the user", step)
+
+    def test_a_place_far_down_in_a_file_can_be_shown(self):
+        text = (SKILL_DIR / "SKILL.md").read_text("utf-8")
+        entry = text.partition("- `show <qid>`:")[2].partition("\n- `")[0]
+        for words in ("[--line <n>]", "next_line", "the line of a finding"):
+            self.assertIn(words, entry)
+        self.assertIn("--line", text.partition("3. Your review (non-official only):")[2].partition("Compare the stated")[0])
+
+    def test_an_official_one_says_what_it_does(self):
+        """Kilo Code had the description, and showed the ready form of the guide, which had no place for it."""
+        guide = (SKILL_DIR / "references/verdict-guide.md").read_text("utf-8")
+        form = guide.partition("### ✔ Official\n")[2].partition("\n### ")[0]
+        self.assertIn("Что делает: ", form)
+        self.assertIn("What it does: ", form)
+        self.assertIn("about.description", form)
+        self.assertIn("about.description", explain.SHOW_VERDICT.partition("An official source")[2])
 
 
 if __name__ == "__main__":
