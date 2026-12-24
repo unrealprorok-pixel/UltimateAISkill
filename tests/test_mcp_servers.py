@@ -43,7 +43,8 @@ class SignsTest(unittest.TestCase):
         cases = {
             "a list about servers, no code": ("unknown", [], ["README.md"], "acme/awesome-mcp-servers", "", 0),
             "a skill with a server inside": ("skill", ["skill"], [".mcp.json", "SKILL.md"], "acme/mcp-x", "", 1),
-            "a plugin": ("plugin", ["claude"], [".mcp.json"], "acme/mcp-x", "", 1),
+            "a plugin with a server inside": ("plugin", ["claude"], [".mcp.json"], "acme/x", "", 1),
+            "a folder of a plugin's repository": ("plugin", ["claude"], ["server.json"], "acme/mcp-x", "plugins/a", 1),
             "a DeepSeek Harness plugin": ("unknown", ["dsh"], ["server.json"], "acme/mcp-x", "", 1),
             "the file deeper down": ("unknown", [], ["docs/server.json"], "acme/tools", "", 1),
             "mcp only inside a word": ("unknown", [], ["a.py"], "acme/fastmcpx", "", 1),

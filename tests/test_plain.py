@@ -1,7 +1,7 @@
 """R47: a plain-language letter for every 🟡 and 🔴.
 
 ``explanation["plain"]`` = ``{"short": {"ru", "en"}, "letter": {"ru": [...], "en": [...]}}``, built only from the
-fixed table ``explain.PLAIN`` and the ``categories`` of the same explanation (at most three, same order):
+fixed table ``explain.PLAIN`` and the ``categories`` of the same explanation (at most five, same order):
 ``short`` is the short sentence of the first kind, ``letter`` a header line and one bullet per kind.  No text,
 file name or number of the candidate ever reaches it.  It comes with every explanation (scan, meta, the quick
 check of a search candidate) and never without one (✔ and 🟢 have none)."""
@@ -95,8 +95,8 @@ class TableTest(unittest.TestCase):
                                                    "серверам, аккаунтам и деньгам.")
 
     def test_unknown_or_too_many_kinds(self):
-        plain = explain.plain(["secrets", INJECTION, "secrets", "has_code", "network"])
-        assert_plain_is_ours(self, plain, ["secrets", "other", "has_code"])
+        plain = explain.plain(["secrets", INJECTION, "secrets", "has_code", "network", "autostart", "agent_memory"])
+        assert_plain_is_ours(self, plain, ["secrets", "other", "has_code", "network", "autostart"])
         self.assertNotIn(INJECTION, json.dumps(plain, ensure_ascii=False))
         assert_plain_is_ours(self, explain.plain(None), ["other"])
 

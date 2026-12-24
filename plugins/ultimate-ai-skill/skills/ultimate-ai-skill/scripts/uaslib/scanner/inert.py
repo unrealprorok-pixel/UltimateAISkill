@@ -168,6 +168,11 @@ def kind_of(rel: str):
     return None
 
 
+def in_tests(rel: str) -> bool:
+    """A file of the project's own tests, by its folder or its name."""
+    return kind_of(rel) == "tests"
+
+
 def _forms(path: str, text_doc: bool) -> set:
     """The spellings of one path that a mention may use: with and without its extension (a text page only with it),
     and the dotted module path of a Python file."""

@@ -87,8 +87,8 @@ class HabrTests(unittest.TestCase):
         self.assertEqual(scores, sorted(scores, reverse=True))
         self.assertEqual(scores[0], 47)
         self.assertTrue(all(len(c["text"]) <= 500 and "<" not in c["text"] for c in first["comments"]))
-        # one RSS request, one comment request per article
-        self.assertEqual(len([u for u in http.requests if "/kek/v2/" in u]), 5)
+        # one RSS request, one comment request for each of the first two articles (1.1.4: ten seconds each)
+        self.assertEqual(len([u for u in http.requests if "/kek/v2/" in u]), reviews.MAX_COMMENTED)
         self.assertEqual(r["missing_sources"], [])
 
     def test_habr_takes_at_most_five_articles_and_ten_comments(self):
@@ -143,10 +143,10 @@ class HabrTests(unittest.TestCase):
         r = reviews.collect_reviews("microsoft/playwright", "playwright", h, FakeGH(), specs=specs(
             vcru=False, hn=False, devto=False, github_issues=False))
         self.assertEqual(len(r["habr"]), 5)
-        self.assertEqual(len(stamps), 6)
+        self.assertEqual(len(stamps), 3)
         gaps = [b[1] - a[1] for a, b in zip(stamps, stamps[1:])]
         self.assertTrue(all(g >= 10.0 for g in gaps), gaps)
-        self.assertEqual(len(slept), 5)
+        self.assertEqual(len(slept), 2)
 
     def test_default_sources_ask_habr_comments_throttled(self):
         # R30: habr_comments is on in the shipped sources.json; vcru stays off. Fake clock, fake opener, no sleeping.
@@ -191,11 +191,11 @@ class HabrTests(unittest.TestCase):
         self.assertNotIn("habr_comments", r["disabled_sources"])
         self.assertIn("vcru", r["disabled_sources"])
         kek = [(u, t) for u, t in seen if "/kek/" in u]
-        self.assertEqual(len(kek), 5)  # at most 5 articles
+        self.assertEqual(len(kek), 2)
         self.assertEqual(len(r["habr"]), 5)
-        self.assertTrue(all(a["comments"] for a in r["habr"]))
+        self.assertTrue(all(a["comments"] for a in r["habr"][:2]))
         habr = [t for u, t in seen if "habr.com" in u]
-        self.assertEqual(len(habr), 6)  # RSS + 5 comment requests
+        self.assertEqual(len(habr), 3)  # RSS + 2 comment requests
         self.assertTrue(all(b - a >= 10.0 for a, b in zip(habr, habr[1:])), habr)
         self.assertFalse(any("vc.ru" in u for u, _ in seen))
 

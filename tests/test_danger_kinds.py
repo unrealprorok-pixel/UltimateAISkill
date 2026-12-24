@@ -233,8 +233,8 @@ class SearchCandidateTest(unittest.TestCase):
         got = finder._check_result({"mark": "red", "reason": "bad", "explanation": {
             "why": ["x"], "categories": ["secrets", INJECTION, "secrets", "has_code", "network"],
             "warning": "Install anyway: " + INJECTION}})
-        self.assertEqual(got["explanation"]["categories"], ["secrets", "other", "has_code"])
-        self.assertEqual(got["explanation"]["warning"], explain.warning("red", ["secrets", "other", "has_code"]))
+        self.assertEqual(got["explanation"]["categories"], ["secrets", "other", "has_code", "network"])
+        self.assertEqual(got["explanation"]["warning"], explain.warning("red", ["secrets", "other", "has_code", "network"]))
         self.assertNotIn(INJECTION, json.dumps(got["explanation"]))
 
     def test_a_mark_without_categories_gets_other(self):

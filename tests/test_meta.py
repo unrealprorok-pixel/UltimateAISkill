@@ -117,15 +117,16 @@ class MetaOfficialTest(_Base):
     def test_an_official_folder_link_still_reads_no_tree(self):
         routes = github_routes("anthropics", "knowledge-work-plugins", self.KWP)
         routes[GH_API + "/repos/anthropics/knowledge-work-plugins/compare/main..." + GH_SHA] = {"status": "identical"}
+        routes["%s/anthropics/knowledge-work-plugins/%s/small-business/SKILL.md" % (GH_RAW, GH_SHA)] = HttpError("404", 404)
         res = self.check("https://github.com/anthropics/knowledge-work-plugins/tree/main/small-business", routes)
-        self.assertEqual(res["mark"], "official")
+        self.assertEqual((res["mark"], res["about"]["description"]), ("official", ""))
         self.assertFalse([u for u in self.http.requests if "/git/trees/" in u])
 
     def test_meta_official_branch_on_default_is_official(self):
-        routes = github_routes("anthropics", "skills", TEXT_SKILL)
+        routes = github_routes("anthropics", "skills", {"skills/pdf/SKILL.md": SKILL % "pdf"})
         routes[GH_API + "/repos/anthropics/skills/compare/main..." + GH_SHA] = {"status": "identical"}
         res = self.check("https://github.com/anthropics/skills/tree/main/skills/pdf", routes)
-        self.assertEqual(res["mark"], "official")
+        self.assertEqual((res["mark"], res["about"]["description"]), ("official", "Does a thing."))
 
     def test_meta_fork_commit_of_official_repo_is_orange(self):
         routes = github_routes("anthropics", "skills", {"skills/pdf/SKILL.md": SKILL % "pdf"}, sha=FORK_SHA)

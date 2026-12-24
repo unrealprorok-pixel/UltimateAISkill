@@ -26,6 +26,7 @@ from ..http import HttpError
 from ..models import Candidate, Finding, Severity
 from ..paths import uas_home
 from . import matching, merge
+from .card import own_scan_words
 from .providers_main import (
     RISK_LEVELS, MAX_ITEMS, Skillselion, _answer, _github_ref, _items, _json_or_none, _kind, _query_text, _risk, _str,
 )
@@ -736,7 +737,8 @@ def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: 
                     label = src
                     if src == "skillsllm":  # their terms: their status is "SkillsLLM catalog scan", with its date
                         scan = c.flags.get("skillsllm_scan")
-                        label = "SkillsLLM catalog scan" + (" (%s)" % scan if isinstance(scan, str) and scan else "")
+                        label = "SkillsLLM catalog scan" + (" (%s)" % own_scan_words(scan)
+                                                            if isinstance(scan, str) and scan else "")
                     # full run of 1.0.3: an entry named as the repository is about the repository, not one skill
                     subject = c.name if c.subpath or (c.name or "").lower() != short.lower() else ""
                     f = _rating_finding(label, level, subject, service=src) if src != "claudepluginhub" else None

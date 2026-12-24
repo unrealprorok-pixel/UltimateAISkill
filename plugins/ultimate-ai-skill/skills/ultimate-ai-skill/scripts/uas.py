@@ -31,7 +31,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 from uaslib import __version__  # noqa: E402
 from uaslib import apps, categories, cleanup, explain, fold, installer, jsonout, official, paths, pinning, quarantine, reviews, scanner  # noqa: E402
-from uaslib import confirmations, local_source, shown_marks  # noqa: E402
+from uaslib import confirmations, local_source, moves, shown_marks  # noqa: E402
 from uaslib import search as finder  # noqa: E402
 from uaslib.search import card, listing  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
@@ -294,10 +294,14 @@ def cmd_fetch(args) -> None:
     if meta.author:
         out["author"] = meta.author
     out.update(_mcp_fields(qid, meta))
+    several = _set_of_skills(qid, meta)
     if meta.official:  # full run of 1.1.0 (10.3): it needs no scan, the answer that says to ask first
-        out["before_install"] = explain.BEFORE_INSTALL
+        out.update({"set_of_skills": several, "before_install": explain.SET_INSTALL} if several else
+                   {"before_install": explain.BEFORE_INSTALL})
     else:
         out.update(_say_first(qid))
+        if several:
+            out["next"] = explain.CHECK_THE_SET
     if cleaned:
         out["cleaned"] = cleaned
     if warnings:
@@ -376,6 +380,9 @@ def cmd_meta(args) -> None:
         _ask_sign_in_first(getattr(state["gh"], "http", None), args.not_now)
     if len(args.target) == 1:
         one = _quick_check_of(args.target[0], lst, state)  # the first step of a check: its mark is not shown
+        moves.remember([((one.get("target") or {}).get("repo"), one.get("moved_to"))])
+        if one.get("mcp_server"):  # 1.1.4: the search, fetch and scan had it, meta did not
+            one["mcp_note"] = listing.MCP_NOTE
         shown = card.of_meta(to_jsonable({"asked": args.target[0], **one}))
         jsonout.emit({**one, **({"card": shown} if shown else {})})
         return
@@ -396,6 +403,7 @@ def cmd_meta(args) -> None:
     _remember_marks(results)  # a page of a list
     unread = listing.ratings_note(results)
     jsonout.emit({"results": listing.page(results), **({"ratings_note": unread} if unread else {}),
+                  **({"mcp_note": listing.MCP_NOTE} if any(r.get("mcp_server") for r in results) else {}),
                   "how_to_show": listing.HOW_TO_SHOW + (listing.SAY_RATINGS if unread else "")})
 
 
@@ -595,12 +603,14 @@ LISTED_ROWS = ("candidates", "unproven", "other_app", "risky", "mcp_servers")
 
 def _remember_marks(rows) -> None:
     """1.0.2: the marks shown, so that the full check can say when it gives another colour (shown_marks)."""
-    items = []
+    items, moved = [], []
     for row in rows:
         if isinstance(row, dict):
             target = row.get("target") if isinstance(row.get("target"), dict) else row
             items.append((target.get("repo"), target.get("subpath"), (row.get("quick_check") or row).get("mark")))
+            moved.append((target.get("repo"), row.get("moved_to") or (row.get("flags") or {}).get("moved_to")))
     shown_marks.remember(items)
+    moves.remember(moved)
 
 
 def _say_first(qid) -> dict:
@@ -686,7 +696,7 @@ def _verdict_fields(meta, report, verdict) -> dict:
 def _mcp_fields(qid, meta) -> dict:
     """1.0: ``mcp_server`` and ``mcp_note`` when the fetched candidate is taken for an MCP server (the signs of the
     quick check, read from its copy): agents follow an answer more than the docs. Nothing otherwise."""
-    if meta.kind != "unknown":
+    if meta.kind == "skill":
         return {}
     from uaslib.install_checks import harness_package
     root = Path(quarantine.files_dir(qid))
@@ -695,9 +705,21 @@ def _mcp_fields(qid, meta) -> dict:
     rels = [f.relative_to(root).as_posix() for f in root.rglob("*") if f.is_file()]
     code = sum(1 for rel in rels if quick._file_kind(rel) == "code")
     name = meta.repo.repo if meta.repo is not None else Path(meta.source).name
-    if not quick.mcp_server("unknown", [], rels, name, meta.subpath or "", code):
+    if not quick.mcp_server(meta.kind, [], rels, name, meta.subpath or "", code, meta.says_mcp):
         return {}
     return {"mcp_server": True, "mcp_note": listing.MCP_NOTE}
+
+
+def _set_of_skills(qid, meta) -> dict:
+    """1.1.4: the skills in folders of a repository that is neither a skill, a plugin nor an MCP server: the ready
+    question about them (``explain.set_of_skills``). Empty when it is something else or has none."""
+    from uaslib.install_checks import harness_package
+    root = Path(quarantine.files_dir(qid))
+    if meta.kind != "unknown" or harness_package(root) is not None or _mcp_fields(qid, meta):
+        return {}
+    folders = [f.parent.relative_to(root).as_posix() for f in root.rglob("SKILL.md") if f.is_file()]
+    base = meta.subpath + "/" if meta.subpath else ""
+    return explain.set_of_skills([base + d for d in folders]) if folders else {}
 
 
 def _how_to_show(verdict) -> dict:
@@ -736,14 +758,23 @@ def cmd_scan(args) -> None:
             out["author"] = meta.author
     out.update(_verdict_fields(meta, report, verdict))
     if meta.repo is not None:  # 1.0.2: another colour than the list showed is said before the install question
-        change = shown_marks.changed(shown_marks.earlier(meta.repo.full, meta.subpath), verdict)
+        shown = shown_marks.earlier(meta.repo.full, meta.subpath) or shown_marks.earlier(
+            moves.earlier(meta.repo.full), meta.subpath)  # 1.1.4: or under the address it moved from
+        change = shown_marks.changed(shown, verdict)
         if change:
             out["mark_changed"] = change
     out.update(_before_install(args.qid, meta))
     mcp = _mcp_fields(args.qid, meta)
     if mcp:  # 1.0: installed by the agent, the author's way (explain.MCP_INSTALL), never by uas.py install
-        out.pop("before_install", None)
-        out.update(mcp, mcp_install=explain.MCP_INSTALL)
+        if meta.kind == "plugin":  # 1.1.4: a plugin too: that way first, in the apps it fits
+            out.update(mcp, mcp_install=explain.MCP_PLUGIN + explain.MCP_INSTALL)
+        else:
+            out.pop("before_install", None)
+            out.update(mcp, mcp_install=explain.MCP_INSTALL)
+    elif verdict != Verdict.RED:  # a red one gets no question of our own
+        several = _set_of_skills(args.qid, meta)
+        if several:
+            out.update(set_of_skills=several, before_install=explain.SET_INSTALL)
     out.update(_how_to_show(verdict))
     jsonout.emit(out)
 

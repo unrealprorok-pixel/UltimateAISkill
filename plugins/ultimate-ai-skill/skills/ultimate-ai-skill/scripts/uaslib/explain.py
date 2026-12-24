@@ -4,14 +4,15 @@
 None for anything else.  It is built by this code from what the verdict rests on (``verdict.red_findings``, the rating
 rules of R34, the medium findings, the file inventory), so the agent cannot forget or soften it.
 
-``why`` holds one to three short reasons, the most severe first, one per rule, and after them the programs nobody
-can read and a move of the repository when they were not among the three (1.1.4).  Only our own rule
+``why`` holds one to three short reasons, the most severe first, one per rule, and after them, up to five in all, the
+programs nobody can read, a move of the repository and a reason for each kind of danger that the warning names, when
+they were not among the three (1.1.4).  Only our own rule
 messages, counts and cleaned file names go in: never the evidence of a finding, a description or any
 other text of the candidate.  A message or a name that does not look like ours is replaced by the
 rule id or left out.  ``why_ru`` holds the same reasons in Russian, one for one, from the table of
 ``why_ru.py`` (self-test of 0.9.0: DeepSeek showed the English reasons in a Russian answer).
 
-``categories`` holds up to three kinds of danger (ids of ``REASONS``), the most severe first, and
+``categories`` holds up to five kinds of danger (ids of ``REASONS``), the most severe first, each told in ``why`` too, and
 ``warning`` is built from them: a fixed frame per colour around the phrases of that one table (R41).
 The red one says the decision is the user's and offers no way around it.
 
@@ -22,7 +23,7 @@ The red one says the decision is the user's and offers no way around it.
 import re
 
 from .models import Severity
-from .scanner.inert import NOTE_CI, NOTE_DOCS, NOTE_TESTS, for_people
+from .scanner.inert import NOTE_CI, NOTE_DOCS, NOTE_TESTS, for_people, in_tests
 from .scanner.order import NOTE_MENTION
 from .verdict import (KNOWN_STARS, backing_findings, corroborating_findings, is_known, is_rating, keeps_red,
                       orange_findings, rating_services, red_findings, severity_of, weighty_ratings)
@@ -172,8 +173,8 @@ NO_CHECK_WARNING = {  # installed without a check, on the user's word
 # command, never in the chat; with full access that window never comes, and nothing would be asked at all
 # 1.1.4 (full run of 1.1.3): five minutes of a check passed with no word to the user
 BIG_BYTES = 5_000_000
-LONG_CHECK = {"ru": "Файлов много: полная проверка займёт несколько минут.",
-              "en": "It has many files: the full check takes several minutes."}
+LONG_CHECK = {"ru": "Файлов много: полная проверка займёт несколько минут, иногда до 10 минут.",
+              "en": "It has many files: the full check takes several minutes, sometimes up to 10 minutes."}
 NO_ANSWER = ("A question window that failed or is missing is no answer, and neither is your app's approval window for a "
              "command: ask in the chat and end your turn.")
 # whose yes counts (DeepSeek Harness run of 0.3.4 through subagents: a subagent took the lead agent's task for the yes
@@ -203,6 +204,42 @@ MCP_INSTALL = ("An MCP server: uas.py does not install it; you do, the way its a
                "the verdict, name the same and ask once. On the yes run exactly those commands and nothing else; a "
                "key or a password the user types in themselves, never in this chat. uas.py list and uninstall do not "
                "know it: say that its removal also goes the author's way. " + WHOSE_YES + " " + NO_ANSWER)
+# 1.1.4 (its full run: googleapis/mcp-toolbox, timescale/pg-aiguide): a server whose repository is a plugin too
+MCP_PLUGIN = ("This one is also a plugin. In an app it fits (fits of its meta) offer the plugin, as before_install says: one "
+              "step, these very files, and uas.py removes it. For any other app, or when the user prefers the author's "
+              "way: ")
+# 1.1.4 (4.5 and 11.2 of its full run: some agents asked which skill to check, some asked nothing at all)
+CHECK_THE_SET = ("A repository with several skills or one in a folder, not a single skill. Run scan on this quarantine_id "
+                 "now and show its verdict; do not ask first which one to check.")
+SET_INSTALL = ("The repository itself is not installed: ask set_of_skills.ask, word for word (ru, else en), as the only "
+               "question, and end your turn. For the skill they name: fetch its folder (set_of_skills.folders) at the same "
+               "sha and scan it. The same colour or a better one: their choice was the yes, install it with --reply '<their "
+               "words>' and show its verdict. A worse colour: show it and ask again. " + WHOSE_YES + " " + NO_ANSWER)
+MAX_SET = 30  # skills of a set that the question names
+
+
+def set_of_skills(folders) -> dict:
+    """The question about a repository whose skills are in folders of it: how many, their names (plain ones only, a name
+    is the candidate's text) and which one to install; and the folders of the named ones."""
+    folders = sorted(f for f in folders if f)
+    named = [f for f in folders if SAFE_SKILL.match(f.rpartition("/")[2])][:MAX_SET]
+    names, n = [f.rpartition("/")[2] for f in named], len(folders)
+    more = n - len(names)
+    if n == 1:
+        said = ": " + names[0] if names else ""
+        ask = {"ru": "Сам репозиторий не ставится, в нём один скилл%s. Поставить его?" % said,
+               "en": "The repository itself is not installed; it has one skill%s. Should I install it?" % said}
+    else:
+        said = ", ".join(names)
+        ru, en = said + (" и ещё %d" % more if names and more else ""), said + (" and %d more" % more if names and more else "")
+        ask = {"ru": "Это набор из %d %s%s. Целиком он не ставится. Какой поставить?"
+                     % (n, "скилла" if n % 10 == 1 and n % 100 != 11 else "скиллов", ": " + ru if ru else ""),
+               "en": "This is a set of %d skills%s. It is not installed as a whole. Which one should I install?"
+                     % (n, ": " + en if en else "")}
+    return {"count": n, "ask": ask, "folders": [f for f in named if _FOLDER.match(f)]}
+
+
+_FOLDER = re.compile(r"[A-Za-z0-9._/-]{1,200}\Z")
 # self-test of 1.0.3: the question comes after uninstall has listed the places, so the user is asked once, about them
 BEFORE_REMOVING = ("To remove one, run uninstall <name> first: it removes nothing and lists the places. Name them to the "
                    "user and ask in the chat, also when they asked for the removal themselves; only their yes to that "
@@ -259,7 +296,8 @@ SHOW_VERDICT = (
     "yellow, orange and red the block \"Why\" with "
     "each item of explanation.why_ru in Russian (explanation.why otherwise), then every line of explanation.plain.letter "
     "and explanation.plain.warning, word for "
-    "word; one line of reviews; the disclaimer, word for word; then what before_install says, or, when there is "
+    "word; one line of reviews; the disclaimer, word for word; then what before_install says (with set_of_skills: its "
+    "ask, word for word), or, when there is "
     "mcp_note (an MCP server), mcp_note word for word and then what mcp_install says. An official source: a check "
     "mark, \"official source\", not checked by the project author's decision, no disclaimer.")
 DISCLAIMER = {"ru": "Это оценка риска, а не гарантия: ни один сканер не находит всё.",
@@ -280,7 +318,7 @@ def harness_plugin(npm_package) -> dict:
               "files." % name_en}}
 
 
-MAX_CATEGORIES = 3
+MAX_CATEGORIES = 5  # 1.1.4: the three heaviest, and what is never cut from "Why"
 
 
 def category_of(finding) -> str:
@@ -723,15 +761,29 @@ def _for_people(finding) -> bool:
     return isinstance(finding.file, str) and for_people(finding.file)
 
 
+def _aside(finding) -> bool:
+    """Found where it says less of what the candidate does: a text for people, or the project's own tests (full run of
+    1.1.4, googleapis/mcp-toolbox: "may send your data to outside addresses" stood on addresses in its Go tests)."""
+    return isinstance(finding.file, str) and (for_people(finding.file) or in_tests(finding.file))
+
+
 def _rank(findings) -> tuple:
     """Code and configurations before texts for people (full run of 1.0.3, code-review-graph: three READMEs were
-    named and its hooks cut off), then the most severe, then what says the most."""
-    return (all(_for_people(f) for f in findings), -_ORDER[severity_of(findings[0])], _says_little(findings[0]))
+    named and its hooks cut off) and tests, then the most severe, then what says the most."""
+    return (all(_aside(f) for f in findings), -max(_ORDER[severity_of(f)] for f in findings), _says_little(findings[0]))
+
+
+_QUIET = (NOTE_TESTS, NOTE_DOCS, NOTE_CI, NOTE_MENTION)
+
+
+def _quiet(finding) -> bool:
+    """Lowered by the scan with a note: only in tests, the documentation or a hosted CI, or a mere mention."""
+    return isinstance(finding.message, str) and finding.message.endswith(_QUIET)
 
 
 def _grouped(findings) -> list:
     """One line per rule, code and configurations first, then the most severe rule: its message, the first file,
-    how many places; each as (English, Russian)."""
+    how many places; each as (English, Russian, the kinds of danger it tells of)."""
     groups = {}
     for f in findings:
         groups.setdefault(f.rule, []).append(f)
@@ -742,7 +794,7 @@ def _grouped(findings) -> list:
         # stood for 15 places; the first place with a plain name, or plain end, is named instead; in code or a
         # configuration rather than in a text for people
         plain_places = [x for x in g if where(x, "") != ""]
-        first = next((x for x in plain_places if not _for_people(x)), plain_places[0] if plain_places else g[0])
+        first = next((x for x in plain_places if not _aside(x)), plain_places[0] if plain_places else g[0])
         place, place_ru = where(first), where(first, " (файл)")
         n = len(g)
         if n > 1:  # repeats of one rule are one reason
@@ -752,7 +804,7 @@ def _grouped(findings) -> list:
         new = moved_to(g[0])
         if new:  # 1.1.3: where the repository is now
             place, place_ru = " (new address: github.com/%s)" % new, " (новый адрес: github.com/%s)" % new
-        out.append((message(g[0]) + place, message_ru(g[0]) + place_ru))
+        out.append((message(g[0]) + place, message_ru(g[0]) + place_ru, tuple(dict.fromkeys(map(category_of, g)))))
     return out
 
 
@@ -924,7 +976,15 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         return None
     findings = list(findings or ())
     capped = known_cap(colour, findings, known)
-    why = []
+
+    def kind(k):  # under the yellow of a well-known project a sign of harm is an unusual spot, never "malicious";
+        if k != "malicious_code" or not (capped or colour == "orange"):  # 1.1.4: under orange one that we cannot tell
+            return k
+        return "unusual_code" if capped else "doubtful_code"
+
+    def rated(red):
+        return [(en, ru, ("third_party_rating",)) for en, ru in _rating_lines(findings, red)]
+    why = []  # (English, Russian[, the kinds it tells of])
     if capped:  # the reputation first, then what makes it red or orange, as those colours say it
         severe = red_findings(findings) or orange_findings(findings)
         own = [f for f in severe if not is_rating(f)]
@@ -934,12 +994,12 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
             last = last if len(own) > len(last) else []
         why.append(known_line(known))
         why += _grouped([f for f in own if f not in last])
-        why += _rating_lines(findings, weighty_ratings(findings))
+        why += rated(weighty_ratings(findings))
         why += _grouped([f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM])
         why += _grouped(last)
     elif colour == "orange":
         why += _grouped([f for f in orange_findings(findings) if not is_rating(f)])
-        why += _rating_lines(findings, weighty_ratings(findings))  # 1.0.2: a rating is said under orange too
+        why += rated(weighty_ratings(findings))  # 1.0.2: a rating is said under orange too
         why += _grouped([f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM])
     elif colour == "red":
         severe = red_findings(findings)
@@ -950,15 +1010,15 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         told = {f.rule for f in severe}  # 1.1.4: an order was said once more as "maybe only quoted"
         why += _grouped([f for f in own if f not in severe and f.rule not in told])
         if weighty_ratings(findings):
-            why += _rating_lines(findings, True)
+            why += rated(True)
             if len(rating_services(findings)) < 2:
                 backing = [f for f in backing_findings(findings) if f not in own]
                 why += _grouped(backing)
     else:
-        why += _rating_lines(findings, False)
+        why += rated(False)
         why += _grouped([f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM])
         why += _inventory_lines(inventory)
-        if text_only is False and inventory is None and not any("run" in w for w, _ru in why):
+        if text_only is False and inventory is None and not any("run" in w[0] for w in why):
             why.append(("has code or commands that run on your computer",
                         "есть код или команды, которые выполняются на вашем компьютере"))
         if unread:
@@ -966,40 +1026,51 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     if not why:
         why.append(("the check could not confirm that it is only text",
                     "проверка не смогла подтвердить, что это только текст"))
-    pairs = {}  # (English, Russian), one per English line
-    for en, ru in why:
-        pairs.setdefault(en[:_MAX_ITEM], ru[:_MAX_ITEM])
-    pairs = list(pairs.items())[:MAX_WHY]
-    for en, ru in _grouped([f for f in findings if category_of(f) in _NEVER_CUT]):
-        if len(pairs) < MAX_WHY_ALL and not any(en[:_MAX_ITEM] == said for said, _ru in pairs):
-            pairs.append((en[:_MAX_ITEM], ru[:_MAX_ITEM]))
+    pairs = {}  # one per English line: its Russian one and the kinds it tells of
+
+    def add(lines, most=MAX_WHY_ALL):
+        for en, ru, *told in lines:
+            en, told = en[:_MAX_ITEM], told[0] if told else ()
+            if en in pairs:
+                pairs[en] = (pairs[en][0], pairs[en][1] + told)
+            elif len(pairs) < most:
+                pairs[en] = (ru[:_MAX_ITEM], told)
+    add(why, MAX_WHY)
+    add(_grouped([f for f in findings if category_of(f) in _NEVER_CUT]))
     # the kinds of danger: what makes it red first, then the rest of medium and above, most severe first
     severe = (red_findings(findings) or orange_findings(findings) if capped else red_findings(findings)
               if colour == "red" else orange_findings(findings) if colour == "orange" else [])
     rest = [f for f in findings if f not in severe and _ORDER[severity_of(f)] >= 1]
     ranked = [f for group in (severe, rest) for f in sorted(group, key=lambda f: _rank([f]))]
-    kinds = [category_of(f) for f in ranked]
-    if has_code is True or (has_code is None and text_only is False) or _inventory_code(inventory):
+    # 1.1.4 (full run): the warning and "Why" tell of the same. The three heaviest kinds each get their reason (what is
+    # only in tests or a mention is none of them, unless there is nothing else); one with no room for it is not named;
+    # a kind told in "Why" is named too
+    loud = [f for f in ranked if not _quiet(f)] or ranked
+    wanted = list(dict.fromkeys(category_of(f) for f in loud))[:MAX_WHY]
+    for k in wanted:
+        if not any(k in told for _ru, told in pairs.values()):
+            add(rated(colour != "yellow" and weighty_ratings(findings)) if k == "third_party_rating"
+                else _grouped([f for f in loud if category_of(f) == k])[:1])
+    told = {k for _ru, its in pairs.values() for k in its}
+    kinds = list(dict.fromkeys(kind(category_of(f)) for f in loud if category_of(f) in told))
+    if len(kinds) < MAX_WHY and (has_code is True or (has_code is None and text_only is False)
+                                 or _inventory_code(inventory)):
         kinds.append("has_code")
-    if capped:  # under the yellow of a well-known project a sign of harm is an unusual spot, never "malicious"
-        kinds = ["unusual_code" if k == "malicious_code" else k for k in kinds]
-    elif colour == "orange":  # 1.1.4: and under orange one that we cannot tell
-        kinds = ["doubtful_code" if k == "malicious_code" else k for k in kinds]
     if (unread or inventory_runs(inventory)) and not kinds:
         kinds.append("not_read_yet")
     kinds = clean_categories(kinds)
-    out = {"why": [en for en, _ru in pairs], "why_ru": [ru for _en, ru in pairs], "categories": kinds,
+    out = {"why": list(pairs), "why_ru": [ru for ru, _told in pairs.values()], "categories": kinds,
            "warning": warning(colour, kinds), "plain": plain(kinds, colour)}
     # 1.1.2 (full run of 1.1.1): the one line of a list said only the fixed phrase of the first kind. Whose project it
     # is and what was found (dbhub), or whose rating it is, is said instead of it
     rating = _rating_lines(findings, colour in ("red", "orange") and weighty_ratings(findings))
     if capped and len(pairs) > 1:
-        (en, ru), (found, found_ru) = _known(known), pairs[1]
+        (en, ru), (found, (found_ru, _told)) = _known(known), list(pairs.items())[1]
         out["short"] = {"ru": "%s. Найдено: %s" % (ru, found_ru), "en": "%s. Found: %s" % (en, found)}
     elif kinds[0] == "third_party_rating" and rating:
         out["short"] = {"ru": rating[0][1], "en": rating[0][0]}
     elif kinds[0] == "unchecked":  # full run of 1.1.2: «Часть скилла не удалось проверить», with no word on which part
-        en, ru = _grouped([f for f in ranked if category_of(f) == "unchecked"])[0]
+        en, ru, _told = _grouped([f for f in ranked if category_of(f) == "unchecked"])[0]
         out["short"] = {"ru": "часть содержимого не удалось проверить. " + ru,
                         "en": "part of it could not be checked. " + en}
     return out

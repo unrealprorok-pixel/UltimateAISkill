@@ -2538,6 +2538,31 @@ def looks_like_text(s):
     return len(_NON_PRINTABLE.findall(sample)) * 10 <= len(sample)
 
 
+# 1.1.4 (full run of 1.1.4): the noise of a picture went through every rule, a second for each 100 KB, so a repository
+# with 30 MB of pictures took nine minutes. Its readable places are what a rule can say something about.
+_READABLE = re.compile("(?:[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]\x00?){8,}")
+_LONG_RUN, _AROUND = 12, 80
+
+
+def readable_parts(text):
+    """Binary noise (a text that ``looks_like_text`` denies) without the stretches where nobody can read anything:
+    every run of 12 readable characters stays, and of 8 with a space in it, as a command has (also wide ones, a NUL
+    after each), with ``_AROUND`` characters on both sides; of the rest only the line breaks stay, so that line numbers
+    hold. Noise has a run of 8 every few thousand characters, one that passes for words every few ten thousand."""
+    out, end = [], 0
+    for m in _READABLE.finditer(text):
+        run = m.group().replace("\0", "")
+        if len(run) < _LONG_RUN and " " not in run:
+            continue
+        start = max(end, m.start() - _AROUND)
+        if start > end:
+            out.append("\n" * text.count("\n", end, start) or "\ufffd")
+        end = max(end, min(len(text), m.end() + _AROUND))
+        out.append(text[start:end])
+    out.append("\n" * text.count("\n", end))
+    return "".join(out)
+
+
 # Control characters (tab and line breaks excepted), DEL, C1 controls and the replacement mark.
 _NON_PRINTABLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]")
 

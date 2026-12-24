@@ -530,7 +530,8 @@ def _as_instructions(rel, text):
 
 def _analyze_text(rel, text, scope, size, view=None, hosts=None):
     """Text of unknown type that is not really text (a picture, PDF, font, database) gets the
-    rules only: its bytes decoded as text are noise for the Unicode, padding and decoding checks.
+    rules only, on what can be read in it (``evasion.readable_parts``): its bytes decoded as text are noise for the
+    Unicode, padding and decoding checks.
 
     ``view`` (not None): the bytes also parse as an archive, under a name that says text.
     Nothing is skipped then: text placed before or after the archive data is what an agent or a
@@ -540,7 +541,7 @@ def _analyze_text(rel, text, scope, size, view=None, hosts=None):
     if scope == "other" and not evasion.looks_like_text(text):
         if view is not None:
             return _analyze(rel, text, scope, size, view=view, hosts=hosts)
-        return scan_text(rel, text, scope)
+        return scan_text(rel, evasion.readable_parts(text), scope)
     found = _analyze(rel, text, scope, size, hosts=hosts)
     if scope in _ALSO_INSTRUCTIONS:
         have = {(f.rule, f.line) for f in found}

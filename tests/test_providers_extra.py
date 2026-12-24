@@ -631,7 +631,7 @@ class FlagSourcesTest(unittest.TestCase):
         found = third_party_findings("neavo/LinguaGacha", [], FakeHttp({skillsllm_url("LinguaGacha", 50): data}),
                                      specs=only)
         self.assertEqual([(f.severity, f.message, f.rating["service"]) for f in found],
-                         [(Severity.HIGH, "SkillsLLM catalog scan (FAILED, 2026-11-11) rates this skill as high risk",
+                         [(Severity.HIGH, "SkillsLLM catalog scan (not passed, 2026-11-11) rates this skill as high risk",
                            "skillsllm")])
         # WARNING is medium: no finding, only high and critical are
         self.assertEqual(third_party_findings("genspark-ai/genoffice", [],

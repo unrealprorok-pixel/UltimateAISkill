@@ -53,6 +53,16 @@ STATUS_RU = {"WARNING": "есть предупреждение", "WARN": "ест
              "FAIL": "не пройдена"}
 
 
+STATUS_EN = {"WARNING": "has a warning", "WARN": "has a warning", "FAILED": "not passed", "FAIL": "not passed"}
+
+
+def own_scan_words(value: str) -> str:
+    """SkillsLLM's status with its date in plain English, for the message of a finding (full run of 1.1.4: the agents
+    copied "FAILED" from there into Russian chats)."""
+    word, comma, date = value.partition(", ")
+    return STATUS_EN.get(word, word) + comma + date
+
+
 def _own_scan(value: str, lang: str) -> str:
     """The line of SkillsLLM's own status ("FAILED, 2026-11-11")."""
     word, comma, date = value.partition(", ")

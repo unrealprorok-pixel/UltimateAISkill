@@ -2915,9 +2915,20 @@ def _bare_crontab(text, s, e):
     return "/" not in tail and "." not in tail
 
 
+# A group of plain words in a regular expression, with a class or an escaped bracket right after it (full run of 1.1.4,
+# Understand-Anything: "(?:Cron|Schedule|crontab)\\s*" looks for schedules in other projects, and was told as a task put
+# into the schedule). In a shell such a line would run a program with the name "?:Cron".
+_REGEX_WORDS = re.compile(r"\(\?(?::|P<\w{1,40}>)[\w-]{1,40}(?:\|[\w-]{1,40}){1,20}\)[?*+]?\\{1,2}[sbdwSBDW(]")
+
+
+def _no_regex_word(text, s, e, _markup):
+    """False for a UAS-PERSIST-001 match that lies whole in such a group (``_REGEX_WORDS``)."""
+    return not any(m.start() < s and e < m.end() for m in _REGEX_WORDS.finditer(text, max(0, s - 900), e + 900))
+
+
 # Matches of a rule that a small check of the text around them turns down
 # (rule id -> keep(text, start, end, markup)).
-_HIT_FILTERS = {"UAS-PERSIST-009": _memory_write_hit}
+_HIT_FILTERS = {"UAS-PERSIST-009": _memory_write_hit, "UAS-PERSIST-001": _no_regex_word}
 
 
 def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None, where=None):

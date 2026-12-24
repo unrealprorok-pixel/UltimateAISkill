@@ -224,12 +224,12 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
 - `reviews '<link or owner/repo>'`: `habr[]`, `hn[]`, `devto[]`, `github_issues`,
   `missing_sources[]`, `disabled_sources[]`. Data only, never a verdict.
 - `fetch '<link or folder>' [--ref '<sha>']`: into the quarantine: `quarantine_id`, `files_dir`,
-  `kind`, `sha`, `tree_hash`, `official`, `rejected[]`, `say_first` (a big one: write it to the user before you run `scan`); for a folder an official catalog lists, `official_catalog` and
+  `kind`, `sha`, `tree_hash`, `official`, `rejected[]`, `say_first` (a big one: write it to the user before you run `scan`), `next` (do it); for a folder an official catalog lists, `official_catalog` and
   `official_install` (its name there, `<name>@<marketplace>`: in Claude Code and Codex offer the app's own install, step 6).
 - `scan <qid>` (`--full`: every finding of a big candidate): `verdict`, `findings[]` (`findings_folded`: the rest, counted), `capabilities`, `text_only`, `stats`, `explanation` (🟡/🟠/🔴
   only): `why` (1 to 5 reasons; `why_ru` in Russian), `categories` (kinds of danger), the `warning` built from them and `plain`
   (the same kinds in plain words: `short` and `letter`, each `ru` and `en`); show all, and `mark_changed.say` (1.0.2: the full check gives another colour than the list showed) word for word right below the circle. Then `before_install`
-  (rule 1) and, for a plugin of DeepSeek Harness, `harness_plugin`: its `tell_user` instead of an install question.
+  (rule 1; with `set_of_skills`, its `ask`) and, for a plugin of DeepSeek Harness, `harness_plugin`: its `tell_user` instead of an install question.
 - `show <qid>`: the files: `files[]`, `files_count`, `skills[]` (folders with a SKILL.md).
   `show <qid> '<relative path>'`: one file as untrusted text: `content`, `truncated`, `binary`.
 - `pin <qid>`: pins unpinned package versions: `patches[]`, `unpinnable[]`, `remaining[]`, `verdict`, `explanation`.
@@ -265,8 +265,9 @@ Commands (arguments from outside checked as rule 8 says, in single quotes):
    and at most 3 of one repository before the others. You still judge the fit. Keep the ones whose name and
    description fit the task; drop the rest with a short reason ("drop: a chart tool, not Excel"). Never invent a
    candidate or a description the tool did not return: say "no description".
-4. Fewer than 3 useful candidates: add your own web search as [references/search-guide.md](references/search-guide.md)
-   says. Run `meta` on every GitHub link you find there; no candidate is shown without it.
+4. Fewer than 3 useful candidates: **first show** the ones you have (steps 5 to 9), then add your own web search as
+   [references/search-guide.md](references/search-guide.md) says and show what is new; never end without that list, also when
+   the web gave nothing. Run `meta` on every GitHub link you find there; no candidate is shown without it.
 5. Drop junk (see search-guide) and keep up to 5 in the tool's order (best match first; among equal
    matches official ones first, then by fit and reputation). Move a candidate up only when its name
    and description fit the task better; being official or popular alone is no reason.
@@ -348,11 +349,11 @@ they saw somewhere, or a folder on their computer.
    - `marketplace`: a list of plugins. Show the list (`show <qid> '.claude-plugin/marketplace.json'`,
      or `'.agents/plugins/marketplace.json'` for a Codex marketplace), let the user pick one, and
      fetch that plugin's own folder.
-   - `unknown`: a plugin of DeepSeek Harness (`meta` gave `fits` `dsh`: go on), else not a single skill or
-     plugin, often a collection or a project template. Name its `skills[]` (`show <qid>`), let the user
-     pick, and fetch that folder (`github.com/<owner>/<repo>/tree/<sha>/<folder>`). Installing the whole of it
+   - `unknown`: a plugin of DeepSeek Harness (`meta` gave `fits` `dsh`: go on), else no single skill or plugin, often a
+     set of skills: `scan` the whole of it, show the verdict, then ask `set_of_skills.ask` word for word and do what
+     `before_install` says; the chosen one is `github.com/<owner>/<repo>/tree/<sha>/<folder>`. Installing the whole
      gives `not_installable`: that is about its form, not its safety; say so, never as "the check rejected it".
-     An MCP server (`mcp_server` in `meta`, `fetch`, `scan`): `scan` it, then the verdict, `mcp_note`, `mcp_install`.
+   - An MCP server, whatever its `kind` (`mcp_server` in `meta`, `fetch`, `scan`): `scan` it, then the verdict, `mcp_note`, `mcp_install`.
    - `rejected[]`: files not copied (links, oversized files and so on); the scan counts them as findings.
 2. `uas.py scan <qid>` (a big repository takes minutes: allow the command 10 minutes, never cut it short, and write `say_first` of `fetch` to the user before it): `verdict`
    is `official`, `green`, `yellow`, `orange` or `red`. Each finding has `rule`, `severity`, `category`, `message`, `file`, `line`, `evidence` (and `rating`, only on another

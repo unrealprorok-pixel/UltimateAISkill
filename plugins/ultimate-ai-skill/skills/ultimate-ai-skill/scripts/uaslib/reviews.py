@@ -27,6 +27,7 @@ from .search.registry import clean_text, count_or_none, load_sources, safe_url, 
 REVIEW_TEXT_LIMIT = 500
 TITLE_LIMIT = 200
 MAX_ARTICLES = 5
+MAX_COMMENTED = 2  # 1.1.4: articles of Habr with comments: it wants 10 seconds between requests, and five took a minute
 MAX_COMMENTS = 10
 MAX_TITLES = 10
 GENERIC_NAME_LENGTH = 6  # a shorter name is too common to search for alone: the owner is added
@@ -180,9 +181,9 @@ def _habr_comments(http, article_id: str) -> list[dict]:
 def _habr(http, query: str, with_comments: bool, missing: list) -> list[dict]:
     articles = parse_habr_rss(http.get_bytes(habr_rss_url(query), max_bytes=RSS_MAX_BYTES))
     out, comments_failed = [], False
-    for article_id, title in articles:
+    for n, (article_id, title) in enumerate(articles):
         comments = []
-        if with_comments:
+        if with_comments and n < MAX_COMMENTED:
             try:
                 comments = _habr_comments(http, article_id)
             except Exception:  # the article stays; its comments are missing

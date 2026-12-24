@@ -252,9 +252,13 @@ def renamed_finding(ref, info) -> Finding | None:
     it is a caution of its own (medium), never red; the reasons and the card name the new address."""
     if info.full_name.lower() == ref.full.lower():
         return None
+    return moved_finding(ref.full, info.full_name)
+
+
+def moved_finding(old: str, new: str) -> Finding:
     return Finding("UAS-REPO-001", Severity.MEDIUM, "repojacking",
                    "The repository has moved: GitHub serves it under another name (renamed or given to another owner)",
-                   evidence=_ev("%s -> %s" % (ref.full, info.full_name)))
+                   evidence=_ev("%s -> %s" % (old, new)))
 
 
 def default_branch_finding(gh, owner: str, repo: str, sha: str, *, default_branch=None) -> Finding | None:
@@ -538,19 +542,52 @@ def _file_kind(rel: str, mode=None) -> str:
 
 # 0.4.0: what marks a repository that is neither a skill nor a plugin as an MCP server: one of these files at its
 # root, or the word "mcp" in its name or folder name together with code (a list about servers has no code)
-MCP_SERVER_FILES = ("server.json", "smithery.yaml", "smithery.yml") + _MCP_NAMES[:2]
+MCP_REGISTRY_FILES = ("server.json", "smithery.yaml", "smithery.yml")
+MCP_SERVER_FILES = MCP_REGISTRY_FILES + _MCP_NAMES[:2]
 _WORDS = re.compile(r"[^a-z0-9]+")
 
 
-def mcp_server(kind: str, formats, rels, repo: str, sub: str, code: int) -> bool:
-    """Whether the quick check takes the candidate for an MCP server: a program that gives the agent new tools,
-    which this plugin checks but does not install yet. ``rels``: its file paths, relative to the candidate."""
-    if kind != "unknown" or formats:
+# 1.1.4 (its full run: mcp-toolbox, dbhub, pg-aiguide, trace-mcp, pgmcp, xbsl were not recognized): the repository says
+# in its one line on GitHub that it is an MCP server; one, not servers, and not a list, a template or a way to make one
+_SERVER = "(?:server|\u0441\u0435\u0440\u0432\u0435\u0440)"
+_SAYS_SERVER = re.compile(r"(?<![\w-])(?:mcp|model context protocol)[\s-]{1,3}" + _SERVER + r"(?![\w-])", re.I)
+_NOT_ONE = re.compile(
+    r"\b(?:awesome|curated|collection|catalog(?:ue)?|directory|registry|list\s+of)\b"
+    r"|\u043a\u0430\u0442\u0430\u043b\u043e\u0433|\u043f\u043e\u0434\u0431\u043e\u0440\u043a|\u0441\u043f\u0438\u0441\u043e\u043a", re.I)
+_BEFORE_ONE = re.compile(
+    r"\b(?:any|each|every|your|another|other|existing"
+    r"|(?:build|create|develop|write|make|generate|deploy|host|test|debug|turn|convert|wrap|inspect)(?:s|ing)?(?:\s+(?:an?|the|your|any))?)"
+    r"\s+(?:[\w-]+\s+){0,2}\Z", re.I)
+_AFTER_ONE = re.compile(r"\s+(?:template|boilerplate|starter|framework|sdk|builder|generator|inspector|manager|client|gateway"
+                        r"|proxy|list|registry|directory|catalog)\b", re.I)
+_MANY = frozenset(("awesome", "list", "servers", "marketplace", "marketplaces", "catalog", "registry", "directory", "skills",
+                   "plugins"))
+
+
+def says_mcp_server(description) -> "bool | None":
+    """Does the repository's own line on GitHub call it an MCP server? False: it calls itself a list or a collection,
+    so the word in its name is no sign either (untru/1c-mcp); None: it says neither."""
+    text = description if isinstance(description, str) else ""
+    if _NOT_ONE.search(text):
         return False
-    if any(rel.lower() in MCP_SERVER_FILES for rel in rels):
+    return any(not _BEFORE_ONE.search(text[:m.start()]) and not _AFTER_ONE.match(text, m.end())
+               for m in _SAYS_SERVER.finditer(text)) or None
+
+
+def mcp_server(kind: str, formats, rels, repo: str, sub: str, code: int, says: "bool | None" = None) -> bool:
+    """Whether the quick check takes the candidate for an MCP server: a program that gives the agent new tools, which
+    this plugin checks and the agent installs the author's way. ``rels``: its file paths, relative to the candidate;
+    ``says``: the repository calls itself one (``says_mcp_server``).  1.1.4: a whole repository may be a plugin or a
+    marketplace too; its .mcp.json is then a part of the plugin and no sign."""
+    if kind == "skill" or kind == "unknown" and formats or kind != "unknown" and sub:
+        return False
+    signs = MCP_SERVER_FILES if kind == "unknown" else MCP_REGISTRY_FILES
+    if any(rel.lower() in signs for rel in rels):
         return True
     named = {w for part in (repo.rpartition("/")[2], sub.rpartition("/")[2]) for w in _WORDS.split(part.lower())}
-    return "mcp" in named and code > 0
+    if kind != "unknown" and named & _MANY:
+        return False
+    return code > 0 and (says is True and not sub or "mcp" in named and (says is not False or bool(sub)))
 
 
 def inventory(files, kind: str = "unknown") -> dict:
@@ -1015,6 +1052,19 @@ def _official_folder(gh, ref, sha, default_branch: str, lst) -> dict:
     return found
 
 
+def _official_description(gh, ref, sha, default_branch: str) -> str:
+    """What an official skill given by the link to its folder, or to its SKILL.md, says it does (full run of 1.1.4: the
+    agent wrote "judging by the name"). One file of the raw host, no list of files; "" when there is none."""
+    folder = ref.subpath[:-len("SKILL.md")].rstrip("/") if ref.subpath.endswith("SKILL.md") else ref.subpath
+    if not folder:
+        return ""
+    try:
+        sha = sha or gh.resolve_ref(ref.owner, ref.repo, ref.ref, default_branch=default_branch)
+        return about.description(skill_md=gh.raw(ref.owner, ref.repo, sha, folder + "/SKILL.md", max_bytes=MAX_SKILL_MD))
+    except (HttpError, OSError, ValueError):
+        return ""
+
+
 def quick_check(target, gh, *, official_list=None, popular=None, official_marketplace_index=None,
                 now: datetime | None = None, third_party_http=None, settle_proven: bool = True,
                 describe: bool = False) -> dict:
@@ -1068,8 +1118,10 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
                 folder = {}  # in a list it is a bonus: the mark stands without it
             said = folder.pop("description", "")
             out["target"].update(folder)
-            if said:
-                out["about"] = {"description": said, "readme": ""}
+        else:
+            said = _official_description(gh, ref, sha, info.default_branch) if settle_proven or describe else ""
+        if said:
+            out["about"] = {"description": said, "readme": ""}
         out.update(official=True, mark="official", proven=True,
                    reason=OFFICIAL_REASON % info.full_name)
         return out
@@ -1104,7 +1156,8 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         # R48: what it says about itself (data for the list, never a reason for the mark)
         out["about"] = about.about(gh, ref.owner, ref.repo, sha, entries, sub, copied, kind)
         out["inventory"].update(autorun=autorun, components_read=complete)
-        if mcp_server(kind, formats, [rel for rel, _e in files], ref.repo, sub, out["inventory"]["code"]):
+        if mcp_server(kind, formats, [rel for rel, _e in files], ref.repo, sub, out["inventory"]["code"],
+                      says_mcp_server(info.description)):
             out["mcp_server"] = True  # 0.4.0: listed apart by a search; said only when it is one
         findings += _file_findings(entries, sub, files, kind) + found
     if third_party_http is not None:

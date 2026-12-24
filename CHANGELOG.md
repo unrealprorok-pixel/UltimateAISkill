@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.4 (2026-12-23)
+## 1.1.4 (2026-12-24)
 
 Fixes from the full test run of 1.1.3:
 
@@ -26,6 +26,27 @@ Fixes from the full test run of 1.1.3:
   also when asked; it removes a skill only with `uninstall`, never by deleting the folder; it does not take an official
   skill apart; in Kilo Code, where a refused window ends the turn, it shows what it has before it tries a command of
   its own.
+
+Fixes from the full test run of a trial copy of this version (Claude Code, Codex, Kilo Code):
+
+- The full check of a big repository takes one or two minutes, not nine. Nearly all of the time went into its pictures,
+  read as text to the last byte; now only what can be read in the noise is checked, with what stands around it.
+  Understand-Anything: 60 seconds with the same 121 findings (it was 5 to 8 minutes).
+- A move of a repository is not lost when its new address is fetched, as the plugin itself advises: the verdict names
+  it for a day after the quick check found it, and the mark shown under the old address counts.
+- The warning and "Why" tell the same. Each kind of danger in the warning has its reason in "Why", and what "Why" names is
+  in the warning (up to five of each). What the project has only in its tests or its documentation is no longer in the
+  warning when there is anything else, and code comes before tests in "Why".
+- MCP servers that are a plugin or a marketplace too, or whose name does not say it, are recognized: by `server.json`,
+  by the name, or by the repository's own line on GitHub ("... is an open source MCP server for databases"). In an app it
+  fits, such a plugin is offered as a plugin; elsewhere the author's way. `meta` gives `mcp_note` too.
+- A repository with several skills: the whole of it is checked first, then one ready question names them
+  (`set_of_skills`): "This is a set of 9 skills: ... Which one should I install?".
+- An official skill given by the link to its folder comes with its description.
+- A regular expression that lists the word `crontab` is no longer told as a task put into the schedule.
+- `reviews` takes 20 seconds, not a minute: comments of the first two articles of Habr, which wants ten seconds between
+  requests. The English "FAILED" of SkillsLLM is "not passed" in the findings.
+- Few finds: the agent shows them before it searches the web, so a turn that ends early does not end with nothing.
 
 ## 1.1.3 (2026-12-23)
 

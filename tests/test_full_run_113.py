@@ -145,7 +145,10 @@ class WhyKeepsWhatMattersTest(unittest.TestCase):
         self.assertIn("Запускает скачанный скрипт", self.why(self.ALL)["why_ru"][0])
 
     def test_three_stay_three_without_them(self):
-        self.assertEqual(len(self.why([PIPED, CRON, UNPINNED, MEMORY])["why"]), 3)
+        more = Finding("UAS-EXEC-002", Severity.CRITICAL, "remote_exec", "One more download", file="install.ps1")
+        self.assertEqual(len(self.why([PIPED, more, CRON, UNPINNED])["why"]), 3)
+        # 1.1.4 (its full run): a kind of danger that the warning names has its reason too
+        self.assertEqual(len(self.why([PIPED, more, CRON, UNPINNED, MEMORY])["why"]), 4)
 
     def test_nothing_twice(self):
         e = self.why([EXE, MOVED])

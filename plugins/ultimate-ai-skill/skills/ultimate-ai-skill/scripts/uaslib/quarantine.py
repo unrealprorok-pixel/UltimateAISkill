@@ -356,6 +356,8 @@ class QuarantineMeta:
     scan: "dict | None" = None  # {"verdict", "tree_hash", "at"} of the last scan
     # the author's measured history at fetch time (verdict.author_record), None for a local folder (R40)
     author: "dict | None" = None
+    # 1.1.4: the repository calls itself an MCP server (meta.says_mcp_server), read at fetch time
+    says_mcp: "bool | None" = None
 
 
 def _qroot() -> Path:
@@ -521,7 +523,7 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
     (1.1.1): ``ref`` is the commit an official catalog pins for the folder it lists, the catalog's own word for that
     version, so it is not asked to be on the default branch.  Any failure leaves no quarantine behind."""
     # imported here: the scanner imports this module (Limits), and meta imports the scanner
-    from . import meta as quick
+    from . import meta as quick, moves
     from .meta import TargetError
     from .scanner.manifests import detect_kind
     lst = official_list if official_list is not None else load_official()
@@ -529,6 +531,8 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
     findings = []
     info = gh.repo(owner, name)  # read once: its default branch serves the steps below
     moved = quick.renamed_finding(ref, info)
+    if moved is None and not official and moves.earlier(info.full_name):  # 1.1.4: fetched by the new address
+        moved = quick.moved_finding(moves.earlier(info.full_name), info.full_name)
     if moved is not None:
         findings.append(moved)
         official = False
@@ -583,7 +587,8 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
         meta = QuarantineMeta(
             id=qid, source=source, kind=detect_kind(dest), repo=RepoRef(owner, name, ref.ref, sub),
             sha=sha, subpath=sub, official=official, tree_hash=tree_hash(dest), fetched_at=_now(),
-            rejected=rejected, patches=[], meta_findings=findings, agent_raise=None, author=author)
+            rejected=rejected, patches=[], meta_findings=findings, agent_raise=None, author=author,
+            says_mcp=quick.says_mcp_server(info.description))
         save_meta(qid, meta)
     except BaseException:
         discard(qid)
