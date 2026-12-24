@@ -598,8 +598,18 @@ def _continued(t, start, le):
     return text[:_SEGMENT * 2]
 
 
-def _package_hits(t, regions, where=None):
-    count, tap, bucket, env = 0, None, None, None
+def commands(t, regions):
+    """(match of the program, words, package dicts) of every command written as one that fetches a package (1.2.0:
+    mcp_package looks here for what the author tells to install)."""
+    for m, _text, command, words, specs, _install in _commands(t, regions):
+        if command:
+            yield m, words, specs
+
+
+def _commands(t, regions, where=None):
+    """(match, command text, is it written as a command, words, package dicts, is it an install) for every program
+    that fetches a package."""
+    count = 0
     for m in _RUNNER.finditer(t):
         word = m.group(0).lower()
         if word in _NEEDS_INSTALL and not _NEXT.get(word, _INSTALL_NEXT).match(t, m.end()):
@@ -628,8 +638,13 @@ def _package_hits(t, regions, where=None):
             specs, install = _specs(words)
         except (IndexError, ValueError):
             specs, install = None, False
-        if not specs:
-            continue
+        if specs:
+            yield m, text, command, words, specs, install
+
+
+def _package_hits(t, regions, where=None):
+    tap, bucket, env = None, None, None
+    for m, text, command, words, specs, install in _commands(t, regions, where):
         options = any(w.startswith("-") for w in words[1:])
         pip = manifests._program(words[0]) in ("pip", "pip3", "python", "python3", "py", "uv")
         if install and pip and _listed_at_an_address(words):

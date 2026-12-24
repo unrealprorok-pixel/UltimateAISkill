@@ -104,7 +104,7 @@ This is where the agent looks for skills and plugins and what it learns about th
 
 ### Official catalogs
 
-Skills and plugins from the official repositories of Anthropic, OpenAI and Google get the ✔ mark and are installed the normal way, without a scan: [anthropics/skills](https://github.com/anthropics/skills), [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official), [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins), [openai/plugins](https://github.com/openai/plugins) and [google/skills](https://github.com/google/skills). Plugins that `google/skills` only lists and that live in other repositories are scanned like any other. A plugin from another repository that Anthropic's claude-plugins-official or OpenAI's openai-curated catalog lists is ✔ in the folder and at the version the catalog names; any other folder or version of that repository is scanned.
+Skills and plugins from the official repositories of Anthropic, OpenAI and Google get the ✔ mark and are installed the normal way, without a scan: [anthropics/skills](https://github.com/anthropics/skills), [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official), [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins), [anthropics/financial-services](https://github.com/anthropics/financial-services), [openai/plugins](https://github.com/openai/plugins) and [google/skills](https://github.com/google/skills). Plugins that `google/skills` only lists and that live in other repositories are scanned like any other. A plugin from another repository that Anthropic's claude-plugins-official or OpenAI's openai-curated catalog lists is ✔ in the folder and at the version the catalog names; any other folder or version of that repository is scanned.
 
 ### Catalogs and search
 
@@ -179,7 +179,7 @@ Only sites whose robots.txt and terms allow it are used. For skills.sh the robot
 - There is no telemetry. Nothing is sent to the project's authors, and nothing about your machine (its name, paths, what is installed) leaves it.
 - Your search queries are seen by the external catalogs and sites listed above that are switched on: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to every service enabled in `data/sources.json` that rates them, counts their installs or holds reviews of them: GitHub, skills.sh (its security audit and its skill pages with install counts), claudepluginhub, SkillsLLM, Habr, Hacker News and dev.to.
 - The GitHub token goes only to `api.github.com`, never to catalogs or file download servers.
-- `registry.npmjs.org` and `pypi.org` are asked only for the current version of a package.
+- `registry.npmjs.org` and `pypi.org` are asked for the current version of a package. On the full check of an MCP server, the package that its install command names is downloaded from there (or from `files.pythonhosted.org`) and read; it is never run.
 - The ledger and the quarantine are kept locally in `~/.ultimateaiskill/` (override the folder with `UAS_HOME`; while `~/.ultimateaiskill/` is in use, an install or removal with another `UAS_HOME` is refused, so that the records stay in one place).
 
 ## Examples

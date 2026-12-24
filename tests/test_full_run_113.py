@@ -362,8 +362,8 @@ class LongCheckTest(unittest.TestCase):
 
     def test_a_big_one_says_so_first(self):
         said = self.fetch(6_000_000)["say_first"]
-        self.assertIn("несколько минут", said["ru"])
-        self.assertIn("several minutes", said["en"])
+        self.assertIn("минуту-две", said["ru"])
+        self.assertIn("a minute or two", said["en"])
 
     def test_a_small_one_says_nothing(self):
         self.assertNotIn("say_first", self.fetch(1000))

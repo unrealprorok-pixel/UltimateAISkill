@@ -21,11 +21,12 @@ The red one says the decision is the user's and offers no way around it.
 ``categories`` only.
 """
 import re
+from dataclasses import replace
 
 from .models import Severity
 from .scanner.inert import NOTE_CI, NOTE_DOCS, NOTE_TESTS, for_people, in_tests
 from .scanner.order import NOTE_MENTION
-from .verdict import (KNOWN_STARS, backing_findings, corroborating_findings, is_known, is_rating, keeps_red,
+from .verdict import (KNOWN_STARS, PACKAGE_FILE, backing_findings, corroborating_findings, is_known, is_rating, keeps_red,
                       orange_findings, rating_services, red_findings, severity_of, weighty_ratings)
 from .why_ru import NOTE_CI_RU, NOTE_DOCS_RU, NOTE_MENTION_RU, NOTE_TESTS_RU, line as _line_ru, plural
 
@@ -122,6 +123,9 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             # A2 review, item 10: another package index downloads and runs nothing by itself, so it is not
             # "swappable_installer" ("downloads and runs code...")
             "UAS-PKG-020": "package_source", "UAS-PKG-021": "package_source",
+            # 1.2.0: the package that an MCP server's install command downloads
+            "UAS-PKG-022": "has_code", "UAS-PKG-023": "has_code", "UAS-PKG-024": "package_source",
+            "UAS-PKG-026": "unchecked", "UAS-PKG-028": "has_code",
             "UAS-PERSIST-012": "autostart",  # A-fix2: a crontab install named in a sentence
             # fable review F7: an order in prose to change a shell startup file or to schedule a program
             "UAS-PERSIST-013": "autostart", "UAS-PERSIST-014": "autostart",
@@ -173,8 +177,8 @@ NO_CHECK_WARNING = {  # installed without a check, on the user's word
 # command, never in the chat; with full access that window never comes, and nothing would be asked at all
 # 1.1.4 (full run of 1.1.3): five minutes of a check passed with no word to the user
 BIG_BYTES = 5_000_000
-LONG_CHECK = {"ru": "Файлов много: полная проверка займёт несколько минут, иногда до 10 минут.",
-              "en": "It has many files: the full check takes several minutes, sometimes up to 10 minutes."}
+LONG_CHECK = {"ru": "Файлов много: полная проверка займёт минуту-две, иногда дольше.",
+              "en": "It has many files: the full check takes a minute or two, sometimes longer."}
 NO_ANSWER = ("A question window that failed or is missing is no answer, and neither is your app's approval window for a "
              "command: ask in the chat and end your turn.")
 # whose yes counts (DeepSeek Harness run of 0.3.4 through subagents: a subagent took the lead agent's task for the yes
@@ -200,7 +204,8 @@ MCP_INSTALL = ("An MCP server: uas.py does not install it; you do, the way its a
                "take the one for the app you are in. Green, yellow or orange: ask once, in the user's language, "
                "whether to install it the way the author says; in that question name each command it runs, the apps "
                "it changes and what it writes there (settings, hooks, instruction files), as far as the instructions "
-               "and the check show. Red: no question of your own; only when the user asks to install it anyway after "
+               "and the check show. With package_check: write each package the way its install_as says, in place of "
+               "the bare name or @latest, so that what was read is what is installed. Red: no question of your own; only when the user asks to install it anyway after "
                "the verdict, name the same and ask once. On the yes run exactly those commands and nothing else; a "
                "key or a password the user types in themselves, never in this chat. uas.py list and uninstall do not "
                "know it: say that its removal also goes the author's way. " + WHOSE_YES + " " + NO_ANSWER)
@@ -292,7 +297,8 @@ SHOW_VERDICT = (
     "Show the verdict as the block of references/verdict-guide.md, Verdicts, in the user's language (ru, else en), "
     "never in your own words: the name, its source and version (the first 7 characters of sha), the circle and its "
     "word; when there is mark_changed, its say line word for word right below; one line per finding (what, file:line, why it matters; "
-    "never call a finding critical or high: severity is the scanner's own weight, the user hears the colour); for "
+    "never call a finding critical or high: severity is the scanner's own weight, the user hears the colour); with "
+    "package_check, its say line, word for word; for "
     "yellow, orange and red the block \"Why\" with "
     "each item of explanation.why_ru in Russian (explanation.why otherwise), then every line of explanation.plain.letter "
     "and explanation.plain.warning, word for "
@@ -725,6 +731,13 @@ def where(finding, other=" (a file)") -> str:
     name = finding.file
     if not isinstance(name, str) or not name:
         return ""
+    package = PACKAGE_FILE.match(name)  # 1.2.0: a file of the package that the install command downloads
+    if package:
+        called = "%s:%s" % package.group(1, 2)
+        if len(called) > 80:
+            return other
+        inside = where(replace(finding, file=name[package.end():]), "")
+        return " (%s%s" % (called, ", " + inside[2:] if inside else ")")
     parts = name.split("/")
     if ".." in parts:
         return other

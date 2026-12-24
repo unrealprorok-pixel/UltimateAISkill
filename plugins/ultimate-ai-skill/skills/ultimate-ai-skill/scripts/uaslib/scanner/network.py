@@ -784,8 +784,10 @@ _META_KEY = re.compile(r"[\"']?\b(?:homepage|repository|bugs|issues|documentatio
                        r"(?:\{[^{}]{0,80})?[\"']?$", re.IGNORECASE)
 
 
-def _is_comment(prefix):
-    if _COMMENT_LEAD.match(prefix):
+def _is_comment(prefix, cut=False):
+    """``cut``: the line is longer than what is read of it, so its first character here is any one of it (1.2.0: the
+    ";" between two statements of a program without its spaces is no comment)."""
+    if not cut and _COMMENT_LEAD.match(prefix):
         return True
     if "#" not in prefix and "//" not in prefix:
         return False
@@ -851,7 +853,7 @@ class _Context:
     def used_in_code(self, lo, pos, prefix):
         """Is the address at ``pos`` used in code (a literal, an assignment, an argument), not
         only written in a comment or a sentence?  ``prefix``: the text from ``lo`` to it."""
-        if not prefix.strip() or _is_comment(prefix):
+        if not prefix.strip() or _is_comment(prefix, pos - lo >= _LINE_BACK):
             return False
         last = prefix[-1]
         if last in _LITERAL:
@@ -876,7 +878,7 @@ def _rule_for(c, cls, ctx):
     if sem == "code":
         used = c[3] == "arg" or ctx.used_in_code(lo, c[0], prefix)
     else:
-        used = not _is_comment(prefix) and not _META_KEY.search(tail)
+        used = not _is_comment(prefix, c[0] - lo >= _LINE_BACK) and not _META_KEY.search(tail)
     if not used:
         return None, False
     if cls == "private":

@@ -15,13 +15,14 @@ import itertools
 import json
 import os
 import re
+import time
 from bisect import bisect_right
 from dataclasses import replace
 from pathlib import Path
 
 from ..models import Capabilities, Finding, ScanReport, Severity, Verdict
 from ..verdict import apply_author, compute_verdict, is_aggregator
-from . import archives, evasion, inert, instruct, manifests, network
+from . import archives, bundle, evasion, inert, instruct, manifests, network
 from .files import BINARY_EXT, PROGRAM_EXT, classify, decode_bytes, is_inert_media, kind_by_name  # noqa: F401
 from .rules import EVIDENCE_MAX, RULES, make_evidence, scan_text
 
@@ -378,6 +379,8 @@ def _analyze(rel, text, scope, size, depth=DECODE_DEPTH, budget=None, decoded=Fa
     findings += evasion.padding_findings(rel, text, size)
     found, net = network.network_findings(rel, text, scope)
     findings += found
+    if scope == "code":
+        findings = bundle.apart(rel, text, findings)
     if hosts is not None:
         hosts.update(net)
     if scope == "instructions" and not decoded:
@@ -637,7 +640,26 @@ def _printable_paths(paths):
     return {shown(p) for p in paths}
 
 
-def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=None):
+_START_RATE = 150_000  # bytes read a second until it is measured
+_MEASURED = 300_000  # bytes after which it is
+
+
+class _Clock:
+    """Whether a file can still be read before ``until``: by its size and the speed so far."""
+
+    def __init__(self, until):
+        self.until, self.start, self.done = until, time.monotonic(), 0
+
+    def allows(self, size):
+        if self.until is None:
+            return True
+        now = time.monotonic()
+        rate = self.done / max(now - self.start, 0.01) if self.done >= _MEASURED else _START_RATE
+        return now + size / rate <= self.until
+
+
+def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=None, leave=frozenset(), first=(),
+          until=None):
     root = Path(root)
     if not root.is_dir():  # os.walk would yield nothing silently; that must not look like a clean scan
         raise NotADirectoryError("the scan root is not a folder")
@@ -652,7 +674,13 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
         dirnames.sort()
         for fname in sorted(filenames):
             full = Path(dirpath) / fname
-            entries.append((full, full.relative_to(root).as_posix(), classify(full)))
+            rel = full.relative_to(root).as_posix()
+            if rel not in leave:
+                entries.append((full, rel, classify(full)))
+    if until is not None:
+        at = {rel: i for i, rel in enumerate(first)}
+        entries.sort(key=lambda e: (at.get(e[1], len(at)), e[0].stat().st_size, e[1]))
+    clock, unread = _Clock(until), []
     instruct.ORIGIN.set(_origin(entries, origin))  # reset by scan()
     targets = set()  # files the instructions pass to an interpreter
     for full, rel, ftype in entries:
@@ -669,6 +697,10 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
             size = full.stat().st_size
         except OSError:
             size = 0
+        if not clock.allows(size):
+            unread.append(rel)
+            continue
+        clock.done += size
         n_files += 1
         n_bytes += size
         file_kinds.append("media" if ftype == "other" and is_inert_media(full) else ftype)
@@ -740,22 +772,26 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
                                   reads_outside_project=sorted(_printable_paths(outside)), autorun=caps.autorun,
                                   pre_approved_tools=pre_approved),
         text_only=text_only,
-        stats={"files": n_files, "bytes": n_bytes},
+        stats={"files": n_files, "bytes": n_bytes, **({"unread": unread} if unread else {})},
         has_code=has_code,
     )
 
 
-def scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=None):
+def scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=None, leave=frozenset(), first=(),
+         until=None):
     """Scan a candidate folder. Fails closed: any error becomes a high finding, orange by itself (1.1.3).
 
     ``origin``: (owner, repository, folder names of the skill) from the caller's own verified context
     (the quarantine record), or None for a folder of unknown origin.  It only decides whether a package
     a runner starts is the author's own tool (R38b); it is never read from the candidate.
-    ``author``: the measured history of the author (``verdict.author_record``), or None (R40)."""
+    ``author``: the measured history of the author (``verdict.author_record``), or None (R40).
+    ``leave``, ``first``, ``until`` (1.2.0, a package beside the candidate): the paths not to read, those to read before
+    the rest (which then goes from the smallest file on), and the ``time.monotonic`` moment to stop at; the paths left
+    unread then are ``stats["unread"]``."""
     token = instruct.ORIGIN.set(None)
     try:
         return _scan(root, kind=kind, rejected=rejected, extra_findings=extra_findings, origin=origin,
-                     author=author)
+                     author=author, leave=leave, first=first, until=until)
     except Exception as exc:  # includes MemoryError; never a crash or a silent pass
         finding = Finding("UAS-SCAN-006", Severity.HIGH, "unscannable",
                           "The scan failed part-way, so the candidate was not fully inspected",

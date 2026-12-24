@@ -32,7 +32,7 @@ HARM_RULES = frozenset({
 _HARM_FAMILY = "obfuscation"
 # secrets that no ordinary task sends out (not an .env file: a bot reads its webhook address there), and where to: the
 # usual ways to move data out unnoticed, or for a program that reads a key itself any outside address
-_SECRETS = frozenset(("UAS-SECRET-001", "UAS-SECRET-002", "UAS-SECRET-004", "UAS-SECRET-005", "UAS-SECRET-006",
+SECRETS = frozenset(("UAS-SECRET-001", "UAS-SECRET-002", "UAS-SECRET-004", "UAS-SECRET-005", "UAS-SECRET-006",
                       "UAS-SECRET-008"))
 _WAYS_OUT = frozenset(("UAS-EXFIL-001", "UAS-EXFIL-002", "UAS-EXFIL-003", "UAS-EXFIL-004", "UAS-EXFIL-006",
                        "UAS-EXFIL-007", "UAS-EXFIL-009"))
@@ -43,7 +43,7 @@ _SENDS = re.compile(r"\|\s*(?:curl|wget|nc|ncat)\b|\bcurl\b[^\n]*?\s(?:-d|--data
                     r"|\b(?:send|upload|post|e-?mail|forward|transmit|exfiltrate|submit|leak|share)\b[^\n]*?"
                     r"\b(?:to|at|with)\s[<`]?\w{1,12}://|\bотправ\w*[^\n]*?\s(?:на|в)\s[<`]?\w{1,12}://", re.I)
 # what a program that only signs in for its user does not read: private keys, saved passwords, wallets
-_KEY_FILES = re.compile(r"\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\bLogin Data\b|\bkey4\.db\b|\blogins\.json\b|\bwallet\.dat\b",
+KEY_FILES = re.compile(r"\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\bLogin Data\b|\bkey4\.db\b|\blogins\.json\b|\bwallet\.dat\b",
                         re.I)
 # a test names both as samples (1.1.3, the tests of a guard): there only a line that runs a command itself counts
 _TEST_FILE = re.compile(r"(?:^|/)(?:tests?|__tests__|specs?)/|(?:^|/)(?:test_[^/]+|[^/]+_tests?)\.\w{1,4}$"
@@ -132,7 +132,8 @@ def _malicious(findings) -> bool:
 # UAS-REPO-001 (1.1.3, the owner: any move is yellow): a repository that moved; not a behaviour of what is installed.
 NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-SCAN-011",
                                "UAS-PERSIST-010", "UAS-REPO-001",
-                               "UAS-PERSIST-011", "UAS-EXEC-010", "UAS-PKG-021", "UAS-PERSIST-012"})
+                               "UAS-PERSIST-011", "UAS-EXEC-010", "UAS-PKG-021", "UAS-PERSIST-012",
+                               "UAS-PKG-022", "UAS-PKG-025", "UAS-PKG-027"})
 
 
 def corroborating_findings(findings) -> list:
@@ -323,7 +324,7 @@ def _taken_away(findings) -> list:
     """The findings that together say: this file reads the user's secrets and sends them out."""
     out = []
     for s in findings:
-        if s.rule not in _SECRETS or not isinstance(s.file, str) or _ORDER[severity_of(s)] < 2:
+        if s.rule not in SECRETS or not isinstance(s.file, str) or _ORDER[severity_of(s)] < 2:
             continue
         evidence = s.evidence if isinstance(s.evidence, str) else ""
         prose = s.file.lower().endswith(_PROSE)
@@ -337,7 +338,7 @@ def _taken_away(findings) -> list:
         test = _TEST_FILE.search(s.file) is not None
         if test and (_GIVEN.match(evidence) or not (_RUNS_IN_TEST.search(evidence) or _RUNS_IN_TEST.search(s.file))):
             continue
-        ways = _WAYS_OUT if prose else _OUTSIDE if _KEY_FILES.search(evidence) and not _COMPARED.search(evidence) else _OUTSIDE - {"UAS-NET-001"}
+        ways = _WAYS_OUT if prose else _OUTSIDE if KEY_FILES.search(evidence) and not (s.apart or _COMPARED.search(evidence)) else _OUTSIDE - {"UAS-NET-001"}
         sent = [f for f in findings if f.file == s.file and f.rule in ways and _ORDER[severity_of(f)] >= 1
                 and not (test and isinstance(f.evidence, str) and _GIVEN.match(f.evidence))
                 and (not prose or s.line is None or f.line is None or abs(f.line - s.line) <= _NEAR)]
@@ -390,10 +391,18 @@ def is_known(author) -> bool:
     return age is not None and age >= KNOWN_DAYS and ((stars or 0) >= KNOWN_STARS or (installs or 0) >= KNOWN_INSTALLS)
 
 
+PACKAGE_FILE = re.compile(r"(npm|pypi):((?:@[\w.~-]+/)?[\w.~-]+)@([^/]+)/")  # the path of a finding in a package (mcp_package)
+
+
 def keeps_red(findings) -> list:
-    """The findings that keep a well-known project red: what its reputation cannot answer."""
-    out = []
+    """The findings that keep a well-known project red: what its reputation cannot answer. 1.2.0: also clear harm in the
+    package that its install command downloads, which can be taken over while the repository stays clean."""
+    findings = list(findings)
+    packed = [f for f in findings if isinstance(f.file, str) and PACKAGE_FILE.match(f.file)]
+    out = red_findings(packed) if packed else []
     for f in findings:
+        if any(f is x for x in out):
+            continue
         if is_rating(f):
             if isinstance(getattr(f, "rating", None), dict) and f.rating.get("malicious") is True:
                 out.append(f)

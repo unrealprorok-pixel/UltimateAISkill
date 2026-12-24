@@ -16,8 +16,9 @@ import shutil
 import stat
 import tarfile
 import unicodedata
+import zipfile
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -177,7 +178,7 @@ def write_new(base: Path, segs, names: NameSet, write):
 
 
 def safe_extract_tar(data: bytes, dest: Path, *, subpath: str = "",
-                     strip_components: int = 1, limits: Limits = Limits()) -> list:
+                     strip_components: int = 1, limits: Limits = Limits(), mode: str = "r:gz") -> list:
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     base = dest.resolve()
@@ -191,7 +192,7 @@ def safe_extract_tar(data: bytes, dest: Path, *, subpath: str = "",
     def reject(name, reason):
         rejected.append({"name": name, "reason": reason})
 
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+    with tarfile.open(fileobj=io.BytesIO(data), mode=mode) as tf:
         for info in tf:
             name = info.name
             if _is_absolute(name):
@@ -241,6 +242,65 @@ def safe_extract_tar(data: bytes, dest: Path, *, subpath: str = "",
             files += 1
             total += info.size
     return rejected
+
+
+def safe_extract_zip(data: bytes, dest: Path, *, limits: Limits = Limits()) -> list:
+    """``safe_extract_tar`` for a zip (a Python wheel, 1.2.0): the same checks of every name and size. The size counts as
+    it is unpacked, whatever the archive says of itself."""
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    base, budget, names = dest.resolve(), path_budget(dest), NameSet()
+    rejected, files, total = [], 0, 0
+
+    def copy(src, out):
+        size = 0
+        while True:
+            part = src.read(1 << 16)
+            if not part:
+                return size
+            size += len(part)
+            if size > limits.max_file_bytes or total + size > limits.max_total_bytes:
+                raise _Oversize
+            out.write(part)
+
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        for info in zf.infolist():
+            name, segs, why = info.filename, _segments(info.filename), None
+            kind = stat.S_IFMT(info.external_attr >> 16)
+            if info.is_dir() or not segs:
+                continue
+            if _is_absolute(name):
+                why = "absolute"
+            elif ".." in segs:
+                why = "traversal"
+            elif kind and not stat.S_ISREG(kind):
+                why = "link" if stat.S_ISLNK(kind) else "special"
+            elif info.file_size > limits.max_file_bytes:
+                why = "oversize"
+            elif files >= limits.max_files:
+                why = "too_many_files"
+            elif total + info.file_size > limits.max_total_bytes:
+                why = "total_size"
+            else:
+                why = path_problem("/".join(segs), budget=budget)
+            if not why:
+                got = []
+                try:
+                    with zf.open(info) as src:
+                        why = write_new(base, segs, names, lambda out, src=src: got.append(copy(src, out)))
+                except _Oversize:
+                    base.joinpath(*segs).unlink(missing_ok=True)
+                    why = "oversize"
+            if why:
+                rejected.append({"name": name, "reason": why})
+                continue
+            files += 1
+            total += got[0]
+    return rejected
+
+
+class _Oversize(Exception):
+    pass
 
 
 def _is_link(path: str, st) -> bool:
@@ -358,6 +418,9 @@ class QuarantineMeta:
     author: "dict | None" = None
     # 1.1.4: the repository calls itself an MCP server (meta.says_mcp_server), read at fetch time
     says_mcp: "bool | None" = None
+    # 1.2.0: the packages that the install command of an MCP server downloads (mcp_package.download)
+    packages: list = field(default_factory=list)
+    package_check: "dict | None" = None  # what the last scan says of them (mcp_package.join)
 
 
 def _qroot() -> Path:

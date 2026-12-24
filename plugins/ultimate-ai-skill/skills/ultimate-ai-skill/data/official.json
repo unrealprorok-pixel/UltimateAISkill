@@ -3,17 +3,20 @@
     "anthropics/skills",
     "anthropics/claude-plugins-official",
     "anthropics/knowledge-work-plugins",
+    "anthropics/financial-services",
     "openai/plugins",
     "google/skills"
   ],
   "marketplaces": {
-    "claude": ["claude-plugins-official", "anthropic-agent-skills", "knowledge-work-plugins"],
+    "claude": ["claude-plugins-official", "anthropic-agent-skills", "knowledge-work-plugins",
+               "claude-for-financial-services"],
     "codex": ["openai-curated"]
   },
   "marketplace_repos": {
     "claude-plugins-official": "anthropics/claude-plugins-official",
     "anthropic-agent-skills": "anthropics/skills",
     "knowledge-work-plugins": "anthropics/knowledge-work-plugins",
+    "claude-for-financial-services": "anthropics/financial-services",
     "openai-curated": "openai/plugins"
   }
 }

@@ -311,8 +311,8 @@ class SmallOnesTest(unittest.TestCase):
         self.assertEqual(own_scan_words("Odd, 2026-12-16"), "Odd, 2026-12-16")
 
     def test_the_line_before_a_long_check_says_how_long(self):
-        self.assertIn("до 10 минут", explain.LONG_CHECK["ru"])
-        self.assertIn("up to 10 minutes", explain.LONG_CHECK["en"])
+        self.assertIn("иногда дольше", explain.LONG_CHECK["ru"])  # 1.2.0: "up to 10 minutes" was before the check got faster
+        self.assertIn("sometimes longer", explain.LONG_CHECK["en"])
 
     def test_the_reviews_read_the_comments_of_two_articles(self):
         # Habr wants 10 seconds between requests: five articles took a minute in every check

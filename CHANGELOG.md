@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.2.0 (2026-12-24)
+
+- **The package of an MCP server is checked too.** Its install command (`npx`, `uvx`, `pip`, `pipx`) downloads a package
+  from npm or PyPI, not the files of the repository that were read, and an attack on a package leaves the repository
+  clean. On a full check of one MCP server `fetch` now downloads that package into the quarantine and `scan` reads it;
+  nothing of it is run. The answer (`package_check`) says what was read and names the exact version, and the agent
+  installs that version. Bounds: two packages, 20 MB each, about 60 seconds in all; the packages it depends on are not
+  read, and the answer says so. A download that fails is said and never makes the verdict red.
+- New findings about the package: it runs a program of its own while it is being installed (`UAS-PKG-023`), it says it is
+  made from another repository (`024`), its registry does not have it (`025`), npm removed it for security reasons
+  (`026`), it was not checked or not in full (`027`), it puts in place a file whose code runs each time Python starts
+  (`028`, the way real packages were poisoned in 2026). An install command without a version is no longer a reason for
+  orange when the package was read in full (`022`).
+- The file that is read is the one that the installer takes on this computer: an index can hold a clean file for every
+  system beside another one for this system. A program under the name of a text for people (`node LICENSE.md`) is read
+  as a program, and a build that npm or a Python backend starts by itself counts as run during the install.
+- A well-known project keeps red when the clear harm is in its package: the reputation is that of the repository.
+- The check is about twice as fast on large programs (36 real packages and repositories: 1267 seconds of work before,
+  681 now, with the same findings). A letter outside ASCII turned a shortcut off, and a second reading went over the
+  whole text for a few changed characters.
+- No false red on programs that are published as one file put together from many. A name built from two variables counts
+  in JavaScript only when they hold letters (`UAS-OBF-007`; it was red for the MCP servers of Notion and Chrome
+  DevTools), and a key file and an address in different parts of such a file are not "reads a key and sends it out"
+  (dbhub).
+- The line before a long check says "a minute or two, sometimes longer", no more "up to 10 minutes".
+- An address far along a very long line was missed when the part of the line that is read began with ";".
+- `anthropics/financial-services` is an official source.
+
 ## 1.1.4 (2026-12-24)
 
 Fixes from the full test run of 1.1.3:

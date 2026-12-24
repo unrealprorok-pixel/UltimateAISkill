@@ -33,6 +33,12 @@ class OfficialTest(unittest.TestCase):
                      ("google-gemini", "skills"), ("g00gle", "skills"), ("google", "gemini-cli")):
             self.assertFalse(is_official_repo(RepoRef(o, r), self.lst), (o, r))
 
+    def test_financial_services_of_anthropic(self):  # owner decision 2026-12-24
+        self.assertTrue(is_official_repo(RepoRef("anthropics", "financial-services"), self.lst))
+        for o, r in (("anthropic", "financial-services"), ("anthropics", "financial-services-plugins"),
+                     ("anthropics", "financial-service"), ("someone", "financial-services")):
+            self.assertFalse(is_official_repo(RepoRef(o, r), self.lst), (o, r))
+
     def test_unicode_lookalikes_not_official(self):
         for o, r in [("anthropics", "sKills"), ("аnthropics", "skills"),
                      ("anthropics", "skіlls")]:
@@ -49,7 +55,9 @@ class OfficialTest(unittest.TestCase):
         # names as `claude plugin marketplace list` printed them on 2026-12-02 (claude 2.1.334): each one is
         # the marketplace.json of an official repository (spec 6.1: exact organisation and marketplace name)
         for name, repo in (("anthropic-agent-skills", "anthropics/skills"),
-                           ("knowledge-work-plugins", "anthropics/knowledge-work-plugins")):
+                           ("knowledge-work-plugins", "anthropics/knowledge-work-plugins"),
+                           # its marketplace.json, read on 2026-12-24
+                           ("claude-for-financial-services", "anthropics/financial-services")):
             with self.subTest(name):
                 self.assertTrue(is_official_marketplace("claude", name, self.lst))
                 self.assertFalse(is_official_marketplace("codex", name, self.lst))

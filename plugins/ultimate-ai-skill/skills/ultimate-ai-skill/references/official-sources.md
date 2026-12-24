@@ -10,6 +10,7 @@ because they come from the makers of the apps and their models. Everything else 
 | `anthropics/skills` | Anthropic's skills; its marketplace is `anthropic-agent-skills` |
 | `anthropics/claude-plugins-official` | Claude Code's official marketplace `claude-plugins-official` |
 | `anthropics/knowledge-work-plugins` | Anthropic's plugins by profession: sales, finance, legal, marketing, HR, support, small business; its marketplace is `knowledge-work-plugins` |
+| `anthropics/financial-services` | Anthropic's plugins for finance: analysis, investment banking, equity research, private equity, fund administration, and the ones of partners kept in it (LSEG, S&P Global); its marketplace is `claude-for-financial-services` |
 | `openai/plugins` | OpenAI's plugins, home of Codex's official marketplace `openai-curated` |
 | `google/skills` | Google's skills and the plugins kept in that repository; no marketplace of it counts |
 

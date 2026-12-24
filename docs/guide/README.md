@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-The user guide for version 1.1.4.
+The user guide for version 1.2.0.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -107,6 +107,8 @@ The agent downloads the skill into a separate quarantine folder, runs nothing fr
 - the verdict and the findings, each with its file and line;
 - for 🟡 and 🟠, what the skill can do on your computer (run programs, use the network and so on);
 - for 🟡, 🟠 and 🔴, a "Why" block, a "plain words" letter and a warning.
+
+An MCP server is installed by its author's command, which downloads a package from npm or PyPI, not the files on GitHub. So the full check of an MCP server reads that package too and names the version it has read; the agent then installs exactly that version. The bounds: two packages, up to 20 MB each, about a minute in all. What was not read is said. Packages that the package itself depends on are not read.
 
 ### 4. Install
 

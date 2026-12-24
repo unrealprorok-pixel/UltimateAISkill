@@ -1340,19 +1340,41 @@ _VAR_REF = re.compile(r"\$\{?([A-Za-z_]\w{0,30})\}?")
 _COMMAND_WORD = re.compile(r"[a-z][a-z0-9._+-]{1,40}")
 
 
-def _var_command_hits(text):
+_JS_FILE = re.compile(r"\.[cm]?[jt]sx?\Z", re.IGNORECASE)
+_JS_NEAR = 20_000  # characters looked back for the value that a variable of JavaScript has at a place
+
+
+def _js_letters(text, name, s, e, anywhere):
+    """What ``name`` stands for at s..e of a JavaScript program (1.2.0). A program without its spaces uses a short name
+    many times, and "i=new" there is the start of "i=new Name()": only the last value before the place counts, and one
+    without quotes only inside the same text in backticks, which is then a shell line. None: no letters."""
+    last = None
+    for last in re.finditer(r"(?<![\w$.])" + name + r"=(?!=)", text[max(0, s - _JS_NEAR):s]):
+        pass
+    if last is None:  # given a value further off, or below in the text
+        return anywhere.group(3) if anywhere.group(2) else None
+    at = max(0, s - _JS_NEAR) + last.start()
+    m = _ASSIGN.match(text, max(0, at - 1)) or _ASSIGN.match(text, at)
+    if m is None or m.group(1) != name or not m.group(2) and "`" in text[at:e]:
+        return None
+    return m.group(3)
+
+
+def _var_command_hits(text, rel=""):
     """UAS-OBF-007: a command word glued together from variables, reported only when every
     variable is assigned a literal in the same text and the pieces spell a command name, so
     ordinary uses of environment variables ($PREFIX$BIN, ${CC}${CFLAGS}) stay quiet."""
     rule = _BY_ID["UAS-OBF-007"]
     assigns = None
     count = 0
+    js = _JS_FILE.search(rel) is not None
     for s, e in _windowed(rule.pattern, text):
         if assigns is None:
-            assigns = {m.group(1): m.group(3) for m in _ASSIGN.finditer(text)}
+            assigns = {m.group(1): m for m in _ASSIGN.finditer(text)}
         names = _VAR_REF.findall(text, s, e)
         if names and all(n in assigns for n in names):
-            if _COMMAND_WORD.fullmatch("".join(assigns[n] for n in names)):
+            letters = [_js_letters(text, n, s, e, assigns[n]) if js else assigns[n].group(3) for n in names]
+            if None not in letters and _COMMAND_WORD.fullmatch("".join(letters)):
                 yield rule, s, e
                 count += 1
                 if count >= _MAX_HITS_PER_RULE:
@@ -2729,24 +2751,58 @@ def _settings_write_hit(text, s, e, markup=False):
     return True
 
 
-def _windowed(pattern, text, low=None, gate=None):
+def _windows(text, low, only=None):
+    """[(start, folded text with the tail)] of the windows of ``text`` (those of ``only``, a list of starts, when it is
+    given).  ``low``: the folded text; its offsets are those of ``text`` when that is ASCII, else each window is folded
+    by itself (folding works letter by letter, so a word in a window is in its folded text)."""
+    ascii_only = text.isascii()
+    out = []
+    for base in range(0, len(text), _WINDOW) if only is None else only:
+        end = base + _WINDOW + _TAIL
+        out.append((base, low[base:end] if ascii_only else _fold(text[base:end])))
+    return out
+
+
+def _windowed(pattern, text, gate=None, windows=None):
     """finditer over fixed windows; each match is reported once, by the window it starts in.
 
-    With ``low`` (the folded text, offset-aligned with ``text``) and ``gate``, a window is
-    skipped unless a gate word occurs in it or its tail: every match holds a gate word and is
-    shorter than _TAIL, so a match starting in the window has its gate word in that range."""
+    With ``gate`` and ``windows`` (see _windows), a window is skipped unless a gate word occurs in it or its tail: every
+    match holds a gate word and is shorter than _TAIL, so a match starting in the window has its gate word in that
+    range."""
     n = len(text)
     if n <= _WINDOW + _TAIL:
         for m in pattern.finditer(text):
             yield m.start(), m.end()
         return
-    for base in range(0, n, _WINDOW):
-        stop = base + _WINDOW
-        if gate is not None and not any(low.find(g, base, stop + _TAIL) >= 0 for g in gate):
+    for base, low in ((b, "") for b in range(0, n, _WINDOW)) if windows is None else windows:
+        if windows is not None and gate is not None and not any(g in low for g in gate):
             continue
+        stop = base + _WINDOW
         for m in pattern.finditer(text, base, min(n, stop + _TAIL)):
             if m.start() < stop:
                 yield m.start(), m.end()
+
+
+# 1.2.0: the reading of a text without the quotation marks that split words differs from the text itself in a few
+# places, and a bundled program is megabytes: only the windows that differ are read again.  _LOOK: the characters around
+# a window that must be the same too (what the checks of a match read around it); _SHIFT: how far off the map of a
+# folded run may be.
+_LOOK, _SHIFT = 1024, 64
+
+
+def _fresh(view, omap, first):
+    """The starts of the windows of ``view`` whose text is not, with what stands around it, in the first reading at the
+    same place.  ``omap``: from an offset of ``view`` to the original; ``first``: that reading and the map of an offset
+    of the original into it."""
+    text, back = first
+    n, out = len(view), []
+    for base in range(0, n, _WINDOW):
+        lo, hi = max(0, base - _LOOK), min(n, base + _WINDOW + _TAIL + _LOOK)
+        at = back(lo if omap is None else omap(lo))
+        found = text.find(view[lo:hi], max(0, at - _SHIFT), at + _SHIFT + hi - lo)
+        if found < 0 or lo == 0 and found or hi == n and found + hi - lo != len(text):
+            out.append(base)
+    return out
 
 
 # Padding is folded before matching: every run of two or more whitespace characters becomes
@@ -2931,14 +2987,14 @@ def _no_regex_word(text, s, e, _markup):
 _HIT_FILTERS = {"UAS-PERSIST-009": _memory_write_hit, "UAS-PERSIST-001": _no_regex_word}
 
 
-def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None, where=None):
+def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None, where=None, only=None):
     """(rule, start, end) for every rule match in one normalized view of a text.  ``markup``: the text is a
     markup file or instruction text (G1: where a tag around a memory-file name is no write).  ``rel``: the path of
-    the file (a settings file of a package manager is read for its index lines).  ``where``: see _runtime_hits."""
+    the file (a settings file of a package manager is read for its index lines).  ``where``: see _runtime_hits.
+    ``only``: the starts of the windows that the table of rules reads (see _fresh; None: all)."""
     low = _fold(text)
     low_chars = frozenset(low)
-    # Folding ASCII never changes offsets, so per-window gating is exact there.
-    aligned = text.isascii()
+    windows = _windows(text, low, only)
     hits = []
     ignore_list = _IGNORE_LIST.search(str(rel).replace("\\", "/").lower()) is not None
     for rule in RULES:
@@ -2954,7 +3010,7 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None, where=
             continue
         count = side = 0
         keep = _HIT_FILTERS.get(rule.id)
-        for s, e in _windowed(rule.pattern, text, low, gate) if aligned else _windowed(rule.pattern, text):
+        for s, e in _windowed(rule.pattern, text, gate, windows):
             # One count for the hits that may end up as another rule (A3 review, item 3: a filter turns them into
             # another rule; A-fix2, item 2: a bare crontab in instruction text is decided later, code or prose): such
             # hits never use up the cap of the rule, and past their own count they are not set aside -- every hit
@@ -2990,7 +3046,7 @@ def _rule_hits(text, scope, markup=False, rel="", raw=None, to_norm=None, where=
         hits.extend(_memory_var_hits(text, _MEMORY_REQUEST if scope == "instructions" else _BY_ID["UAS-PERSIST-009"],
                                      raw, to_norm, where))
     if "$" in text:
-        hits.extend(_var_command_hits(text))
+        hits.extend(_var_command_hits(text, rel))
     if any(w in low for w in ("cd", "chdir", "location", "pushd", "sl")) and any(w in low for w in _KEY_GATE + (".npmrc",)):
         hits.extend(_home_relative_hits(text, scope))  # issue #7
     if any(w in low for w in _INDEX_WORDS):  # issue #24
@@ -3089,16 +3145,19 @@ def scan_text(rel, text, scope):
     markup = str(rel).lower().endswith(MARKUP_EXT)  # H1: markup code files only, never instruction text
     lines = None  # the cleaned text, normalized, and the map of an offset of the original into it
     named = set()  # mentions in the cleaned text: a view without its quotation marks does not make an order of them
+    only = None  # the windows to read: all of the cleaned text, then those that differ from it
     for view, vmap, cut in _views(original):
         norm, nmap = _normalize(view)
         omap = compose_maps([vmap, nmap])
         if lines is None:
             lines = (norm, invert_map(omap, len(norm)))
+        else:
+            only = None if cut or len(norm) <= _WINDOW + _TAIL else _fresh(norm, omap, lines)
         where = None
         if cut:
             where = (lines[0], lambda q, omap=omap, back=lines[1]: back(q if omap is None else omap(q)))
         said_of = place(rel, norm)
-        for rule, s, e in _rule_hits(norm, scope, markup, rel, view, getattr(nmap, "inverse", None), where):
+        for rule, s, e in _rule_hits(norm, scope, markup, rel, view, getattr(nmap, "inverse", None), where, only):
             if rule.id == "UAS-DESTROY-002" and wipes_all(norm, s, e):  # 1.1.3: the whole home folder or disk, in words
                 rule = _BY_ID["UAS-DESTROY-001"]
             around = (where[0], where[1](s)) if where else None
