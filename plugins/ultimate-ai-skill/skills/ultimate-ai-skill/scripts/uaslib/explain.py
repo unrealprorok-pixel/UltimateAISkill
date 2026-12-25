@@ -836,7 +836,7 @@ def _quiet(finding) -> bool:
 
 def _grouped(findings) -> list:
     """One line per rule, code and configurations first, then the most severe rule: its message, the first file,
-    how many places; each as (English, Russian, the kinds of danger it tells of)."""
+    how many places; each as (English, Russian, the kind of danger it tells of)."""
     groups = {}
     for f in findings:
         groups.setdefault(f.rule, []).append(f)
@@ -857,7 +857,8 @@ def _grouped(findings) -> list:
         new = moved_to(g[0])
         if new:  # 1.1.3: where the repository is now
             place, place_ru = " (new address: github.com/%s)" % new, " (новый адрес: github.com/%s)" % new
-        out.append((message(g[0]) + place, message_ru(g[0]) + place_ru, tuple(dict.fromkeys(map(category_of, g)))))
+        # 1.3.0 (Understand-Anything): the kind of the place it names; one of another place gets a line of its own
+        out.append((message(g[0]) + place, message_ru(g[0]) + place_ru, (category_of(first),)))
     return out
 
 

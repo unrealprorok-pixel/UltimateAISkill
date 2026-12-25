@@ -43,8 +43,9 @@ from .rules import _SETP_RE
 
 TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs"})
 DOC_DIRS = frozenset({"doc", "docs"})
-_TEST_NAME = re.compile(r"(?:test_[^/]+\.py|[^/]+_test\.(?:py|go)|conftest\.py|[^/]+[._](?:test|spec)\.[cm]?[jt]sx?)\Z",
-                        re.I)
+# 1.3.0: "test-unit.mjs" and "a-test.js" too, the names "node --test" looks for by itself
+_TEST_NAME = re.compile(r"(?:test_[^/]+\.py|[^/]+_test\.(?:py|go)|conftest\.py"
+                        r"|[^/]+[._-](?:test|spec)\.[cm]?[jt]sx?|test-[^/]+\.[cm]?[jt]sx?)\Z", re.I)
 _HISTORY_NAME = re.compile(r"(?:CHANGELOG|CHANGES|HISTORY|NEWS|RELEASES?|RELEASE[-_ ]?NOTES)"
                            r"(?:\.(?:md|markdown|rst|txt|adoc))?\Z", re.I)
 # what an agent loads by its name or from its folder: never inert, wherever it is
@@ -85,8 +86,8 @@ _LISTING = re.compile(
     r"[^\n|;&]{0,80}\$\(", re.I)
 _RUNNER = re.compile(
     r"(?<![\w.-])(?:py\.?test|unittest|nose2|nosetests|tox|nox|jest|vitest|mocha|jasmine|phpunit|rspec|ctest"
-    r"|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|(?:go|cargo|deno|dotnet|mvn|gradlew?)\s+test|make\s+(?:test|check))"
-    r"(?![\w-])", re.I)
+    r"|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|(?:go|cargo|deno|dotnet|mvn|gradlew?)\s+test|make\s+(?:test|check)"
+    r"|node(?:\.exe)?\s(?:[^\n;&|]{0,200}\s)?--test)(?![\w-])", re.I)
 # runs the pipelines of a hosted CI on this computer (1.0.2)
 _CI_RUNNER = re.compile(
     r"(?<![\w.-])(?:gh\s+)?act\s+(?:-{1,2}[A-Za-z]|push\b|pull_request\b|workflow_dispatch\b|schedule\b|release\b)"
@@ -99,6 +100,12 @@ _READS_OR_RUNS = re.compile(
     r"|for\s+\S+\s+in)(?![\w-])", re.I)
 _NAME_CHAR = re.compile(r"[\w-]")
 _INSTALL_SCRIPTS = ("preinstall", "install", "postinstall", "prepare", "prepack", "postpack")
+# 1.3.0: the scripts of a package.json that only `npm test` starts, and what else could start them: a word "test", "t" or
+# "tst" among its other scripts, or after npm, node and the like in another file
+_TEST_SCRIPT = re.compile(r"(?:pre|post)?test(?:[:._-].*)?\Z", re.I)
+_TEST_WORD = r"(?<![\w./@-])(?<!\w['\u2019])(?:t|tst|test(?:[:_-][\w:-]*)?)(?![\w.-])"
+_STARTS_TESTS = re.compile(r"\b(?:npm|pnpm|yarn|bun|node|npx|deno)\b.{0,200}?" + _TEST_WORD, re.I | re.S)
+_TEST_WORD_RX = re.compile(_TEST_WORD, re.I)
 _TOKEN = re.compile(r"[^\s\"'`(),;|&<>=]+")
 _CODE_SPAN = re.compile(r"```[^\n]*\n.*?(?:```|\Z)|`[^`\n]{1,300}`", re.S)
 _VAR = re.compile(r"\$\{[^}]{0,80}\}|\$[A-Za-z_]\w*|%[A-Za-z_]\w*%")
@@ -339,6 +346,22 @@ def _install_scripts(text: str) -> str:
     return "\n".join(v for k, v in scripts.items() if k in _INSTALL_SCRIPTS and isinstance(v, str))
 
 
+def _without_test_scripts(text: str):
+    """The text of a package.json without the scripts that only `npm test` starts; None when npm runs something of it
+    on install, when another of its scripts may start tests, or when it cannot be read."""
+    try:
+        data = json.loads(text)
+        scripts = data.get("scripts", {})
+        if not isinstance(scripts, dict) or any(k in scripts for k in _INSTALL_SCRIPTS[:3]):
+            return None
+        rest = {k: v for k, v in scripts.items() if not _TEST_SCRIPT.fullmatch(k) and k != "prepublishOnly"}
+        if any(_TEST_WORD_RX.search(str(v)) or _RUNNER.search(str(v)) for v in rest.values()):
+            return None
+        return json.dumps(dict(data, scripts=rest), ensure_ascii=False)
+    except (ValueError, AttributeError, RecursionError):
+        return None
+
+
 def _read(full, limit: int) -> str:
     try:
         with open(full, "rb") as fh:
@@ -388,11 +411,18 @@ def _named(candidates: list, entries: list, limit: int) -> set:
     read = on_use + readme + sorted(chain(readme, ("inert",)))
     if any(_ACT.search(texts[r]) or _LISTING.search(texts[r]) for r in read):
         return set(candidates)
-    kept = {c for c in candidates if c in read} | _mentioned(candidates, [texts[r] for r in programs])
+    # 1.3.0 (ActiveCampaign/postmark-mcp): "test": "node --test test-unit.mjs" is no use of the test by the program,
+    # unless something that runs, or that the agent reads on use, can start that script
+    packs = [r for r in programs if r.lower().rsplit("/", 1)[-1] == "package.json"]
+    said = {r: _without_test_scripts(texts[r]) for r in packs}
+    if None in said.values() or any(_STARTS_TESTS.search(texts[r]) or _RUNNER.search(texts[r])
+                                    for r in on_use + programs if r not in said):
+        said = {}
+    kept = {c for c in candidates if c in read} | _mentioned(candidates, [said.get(r, texts[r]) for r in programs])
     globs = [rx for r in read for rx in _wildcards(texts[r], r)]
     kept |= {c for c in candidates if any(rx.fullmatch(s) for rx in globs for s in _suffixes(c))}
     runs = [texts[r] for r in on_use]
-    runs += [_install_scripts(texts[r]) for r in programs if r.lower().rsplit("/", 1)[-1] == "package.json"]
+    runs += [_install_scripts(texts[r]) for r in packs]
     if any(_RUNNER.search(t) for t in runs):
         kept |= {c for c in candidates if kind_of(c) == "tests"}
     if any(_CI_RUNNER.search(t) for t in runs):

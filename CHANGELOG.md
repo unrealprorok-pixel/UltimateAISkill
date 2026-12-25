@@ -16,6 +16,13 @@
   database of packages can know it.
 - A database that does not answer changes no colour, and the answer says so. It can be switched off in
   `data/sources.json` (`osv`).
+- The known vulnerabilities come with their numbers (`flaws[].ids`), and a package whose files are all the same as those
+  of its repository is said to be so: "0 files read" was told to the user as "not read".
+- Test files named the way `node --test` looks for them (`test-unit.mjs`, `a-test.js`) count as tests, also when the
+  `test` script of `package.json` names them, unless something can start them on install or use. A server was said to
+  "send your data" because of an address in its own unit test.
+- The warning no longer names a danger that "Why" does not explain, and with several packages the answer says plainly
+  which one was checked and names the database once.
 
 ## 1.2.0 (2026-12-24)
 

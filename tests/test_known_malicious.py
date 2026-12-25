@@ -232,6 +232,30 @@ class Known(Base):
             self.assertIn("lodash 4.17.20", out["package_check"]["say"][lang])
             self.assertIn("4.18.0", out["package_check"]["say"][lang])
 
+    def test_two_clean_packages_are_told_in_one_sentence(self):
+        """Full run of 1.3.0 (4.16, mcp-toolbox): the words about OSV.dev came twice, one sentence after the other."""
+        rows = [{"package": "npm:@acme/a", "version": "1.0.0", "checked": "full", "files": 2, "files_read": 2, "install_as": "@acme/a@1.0.0",
+                 "known": {"compared": 6, "chain": True, "left": 0, "malicious": [], "flaws": []}},
+                {"package": "pypi:b", "version": None, "checked": "no", "why": "too_large",
+                 "known": {"compared": 1, "chain": False, "left": 0, "malicious": [], "flaws": []}}]
+        say = mp._say(rows, 0)
+        self.assertEqual((say["ru"].count("OSV.dev"), say["en"].count("OSV.dev")), (1, 1), say)
+        # "what it downloads was checked: a" and "b, which it downloads, was not checked" stood side by side
+        self.assertTrue(say["ru"].startswith("Из того, что скачает команда установки, проверено не всё. Проверили: @acme/a 1.0.0. "), say)
+        self.assertTrue(say["en"].startswith("Not all that the install command downloads was checked. Checked: @acme/a 1.0.0. "), say)
+        self.assertIn("Пакет b не проверен: ", say["ru"])
+        self.assertIn("The package b was not checked: ", say["en"])
+        self.assertIn("нет ни @acme/a, ни b, ни пакетов, от которых они зависят (сверили 5, не вся цепочка), но это не гарантия.", say["ru"])
+        self.assertIn("None of @acme/a, b and the packages they depend on (5 compared, not the whole chain) is in OSV.dev", say["en"])
+        rows[0]["known"].update(compared=1, flaws=[{"name": "@acme/a", "version": "1.0.0", "count": 1, "fixed": None, "ids": []}])
+        say = mp._say(rows, 0)
+        self.assertIn("пакетов @acme/a, b нет, но это не гарантия. Известные уязвимости: @acme/a 1.0.0 (1).", say["ru"])
+        self.assertIn("@acme/a, b are not in OSV.dev", say["en"])
+        rows[1]["known"]["malicious"] = [{"name": "b", "version": None, "id": "MAL-2026-1"}]  # each has its own words then
+        say = mp._say(rows, 0)
+        self.assertIn("пакета @acme/a нет, но это не гарантия", say["ru"])
+        self.assertIn("числит вредоносным: b (MAL-2026-1)", say["ru"])
+
     def test_a_version_with_a_flaw_of_its_own_is_not_recommended(self):
         """Live check 2026-12-25 (mcp-remote 0.1.15): "install exactly this version" beside "fixed in 0.1.16"."""
         db = Database({("npm", "@acme/files-mcp"): [record("GHSA-6xpm-ggf7-wc3p", fixed="2.0.0")]})

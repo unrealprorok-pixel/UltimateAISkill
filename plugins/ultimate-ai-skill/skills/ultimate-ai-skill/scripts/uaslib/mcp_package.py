@@ -754,32 +754,42 @@ def _say(rows, more) -> dict:
         elif newer:
             last = (" В этой версии есть известная уязвимость, а более новую (%s) мы не проверяли: выбирать вам." % newer,
                     " This version has a known vulnerability, and the newer one (%s) was not checked: the choice is yours." % newer)
-        ru.append("Проверили и то, что скачает команда установки: %s.%s" % (names, last[0]))
-        en.append("What the install command downloads was checked too: %s.%s" % (names, last[1]))
+        if len(full) < len(rows):  # full run of 1.3.0 (mcp-toolbox): "it was checked" beside "it was not checked"
+            ru.append("Из того, что скачает команда установки, проверено не всё. Проверили: %s.%s" % (names, last[0]))
+            en.append("Not all that the install command downloads was checked. Checked: %s.%s" % (names, last[1]))
+        else:
+            ru.append("Проверили и то, что скачает команда установки: %s.%s" % (names, last[0]))
+            en.append("What the install command downloads was checked too: %s.%s" % (names, last[1]))
     for r in full:  # 1.3.0: "0 files read" was told as "not read"
         if not r["files"] and r.get("same_as_repository"):
             name = r["package"].partition(":")[2]
             ru.append("Файлы %s совпадают с файлами репозитория, их мы прочитали там." % name)
             en.append("The files of %s are the same as those of the repository, where they were read." % name)
+    which = ("", "") if full else (", который скачает команда установки,", " that the install command downloads")
     for r in rows:
         name = r["package"].partition(":")[2]
         if r["checked"] == "part":
-            ru.append("Пакет %s %s, который скачает команда установки, проверен не полностью: прочитано файлов %d из %d."
-                      % (name, r["version"], r["files_read"], r["files"]))
-            en.append("The package %s %s that the install command downloads was not checked in full: %d of %d files were read."
-                      % (name, r["version"], r["files_read"], r["files"]))
+            ru.append("Пакет %s %s%s проверен не полностью: прочитано файлов %d из %d."
+                      % (name, r["version"], which[0], r["files_read"], r["files"]))
+            en.append("The package %s %s%s was not checked in full: %d of %d files were read."
+                      % (name, r["version"], which[1], r["files_read"], r["files"]))
         elif r["checked"] == "no":
             why = WHY.get(r["why"], WHY["network"])
-            ru.append("Пакет%s, который скачает команда установки, не проверен: %s." % (" " + name if name else "", why[0]))
-            en.append("The package%s that the install command downloads was not checked: %s." % (" " + name if name else "", why[1]))
+            ru.append("Пакет%s%s не проверен: %s." % (" " + name if name else "", which[0], why[0]))
+            en.append("The package%s%s was not checked: %s." % (" " + name if name else "", which[1], why[1]))
     if more:
         ru.append("Другие пакеты из инструкции не проверялись: %d." % more)
         en.append("Other packages of the instructions were not checked: %d." % more)
-    for r in rows:
-        if r.get("known"):
-            said = _say_known(r["known"], r["package"].partition(":")[2])
-            ru += said[0]
-            en += said[1]
+    known = [(r["package"].partition(":")[2], r["known"]) for r in rows if r.get("known")]
+    clean = [(n, k) for n, k in known if not k.get("error") and not k["malicious"]]
+    if clean:  # full run of 1.3.0 (mcp-toolbox): one sentence for all of them, it came once for each package
+        said = _say_clean([n for n, _k in clean], sum(k["compared"] - 1 for _n, k in clean), all(k["chain"] for _n, k in clean))
+        ru.append(said[0])
+        en.append(said[1])
+    for name, k in known:
+        said = _say_known(k, name)
+        ru += said[0]
+        en += said[1]
     if any(r["checked"] != "no" for r in rows):
         ru.append("Код пакетов, от которых он зависит, мы не читали.")
         en.append("The code of the packages it depends on was not read.")
@@ -789,25 +799,32 @@ def _say(rows, more) -> dict:
 _MAX_SAID = 3  # packages named in one line for the user
 
 
+def _say_clean(names, others, chain) -> tuple:
+    """(ru, en): the packages ``names`` and the ``others`` they depend on are not in OSV.dev, and that is no proof."""
+    one = len(names) == 1
+    if not others:
+        return ("В базе вредоносных пакетов OSV.dev %s %s нет, но это не гарантия." % ("пакета" if one else "пакетов", ", ".join(names)),
+                "%s %s not in OSV.dev, the database of malicious packages, but that is no guarantee."
+                % (", ".join(names), "is" if one else "are"))
+    return ("В базе вредоносных пакетов OSV.dev нет ни %s, ни пакетов, от которых %s (сверили %d, %s), но это не гарантия."
+            % (", ни ".join(names), "он зависит" if one else "они зависят", others, "вся цепочка" if chain else "не вся цепочка"),
+            "%s %s the packages %s on (%d compared, %s) %s in OSV.dev, the database of malicious packages, but that is no guarantee."
+            % ("Neither" if one else "None of", names[0] + " nor" if one else ", ".join(names) + " and",
+               "it depends" if one else "they depend", others, "the whole chain" if chain else "not the whole chain",
+               "are" if one else "is"))
+
+
 def _say_known(known, name) -> tuple:
-    """([ru], [en]): what the comparison with OSV.dev gave, and that it is no proof."""
+    """([ru], [en]): what the comparison of one package with OSV.dev found, or that it could not be made."""
     if known.get("error"):
         return (["Сверить %s с базой вредоносных пакетов OSV.dev не получилось." % name],
                 ["%s could not be compared with OSV.dev, the database of malicious packages." % name])
-    ru, en, n = [], [], known["compared"]
+    ru, en = [], []
     bad, flaws = known["malicious"], known["flaws"]
     if bad:
         names = ", ".join("%s (%s)" % (_called(m, " "), m["id"]) for m in bad[:_MAX_SAID])
         ru.append("База вредоносных пакетов OSV.dev числит вредоносным: %s." % names)
         en.append("OSV.dev, the database of malicious packages, records as malicious: %s." % names)
-    elif n == 1:
-        ru.append("В базе вредоносных пакетов OSV.dev пакета %s нет, но это не гарантия." % name)
-        en.append("%s is not in OSV.dev, the database of malicious packages, but that is no guarantee." % name)
-    else:
-        ru.append("В базе вредоносных пакетов OSV.dev нет ни %s, ни пакетов, от которых он зависит (сверили %d, %s), но это не гарантия."
-                  % (name, n - 1, "вся цепочка" if known["chain"] else "не вся цепочка"))
-        en.append("Neither %s nor the packages it depends on (%d compared, %s) are in OSV.dev, the database of malicious packages, "
-                  "but that is no guarantee." % (name, n - 1, "the whole chain" if known["chain"] else "not the whole chain"))
     if known.get("elsewhere"):
         names = ", ".join(known["elsewhere"][:_MAX_SAID]) + ("…" if len(known["elsewhere"]) > _MAX_SAID else "")
         ru.append("Часть берётся не из реестра, а с другого адреса, сверить её нельзя: %s." % names)

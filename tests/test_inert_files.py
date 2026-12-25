@@ -5,6 +5,7 @@ Such a finding stays in the list, lowered to medium with a note: it can give yel
 when no other file names it (a test that the code imports, a script that SKILL.md runs, a page a skill points the
 agent to keep their findings as they are), and never a file an agent loads by its name, nor a README.
 """
+import json
 import sys
 import tempfile
 import unittest
@@ -41,7 +42,8 @@ def lowered_in(report, rel):
 class WhichFilesTest(unittest.TestCase):
     def test_tests_and_documentation(self):
         for rel in ("tests/test_a.py", "test/a.js", "pkg/tests/helpers.py", "src/__tests__/a.test.ts",
-                    "spec/a_spec.rb", "a_test.go", "test_a.py", "lib/a.spec.js", "conftest.py"):
+                    "spec/a_spec.rb", "a_test.go", "test_a.py", "lib/a.spec.js", "conftest.py",
+                    "test-unit.mjs", "lib/test-a.js", "a-test.cjs", "b_test.ts"):  # the names that "node --test" takes
             with self.subTest(rel=rel):
                 self.assertEqual(inert.kind_of(rel), "tests")
         for rel in ("docs/TROUBLESHOOTING.md", "doc/a.rst", "CHANGELOG.md", "pkg/CHANGES.rst", "HISTORY.md",
@@ -53,7 +55,8 @@ class WhichFilesTest(unittest.TestCase):
         for rel in ("README.md", "readme.ja-JP.md", "SKILL.md", "tests/fixtures/SKILL.md", "docs/CLAUDE.md",
                     "tests/AGENTS.md", "docs/GEMINI.md", "tests/.mcp.json", "docs/hooks/hooks.json",
                     "tests/.claude/settings.json", "docs/skills/a/notes.md", "tests/commands/a.md",
-                    "docs/agents/a.md", "scripts/run.py", "src/testing.py", "latest/a.py", "contest.py"):
+                    "docs/agents/a.md", "scripts/run.py", "src/testing.py", "latest/a.py", "contest.py",
+                    "latest-a.js", "test-a.sh", "test-a.md", "contest.js"):
             with self.subTest(rel=rel):
                 self.assertIsNone(inert.kind_of(rel))
 
@@ -226,6 +229,55 @@ class ForgeryTest(unittest.TestCase):
         self.red({".claude-plugin/plugin.json": manifest, "package.json": '{"scripts": {"postinstall": "jest"}}\n',
                   "test/tidy.test.js": "eval(Buffer.from(s, 'base64').toString())\n"}, "test/tidy.test.js",
                  kind="plugin")
+        for runner in ("node --test", "node --experimental-strip-types --test", "node test-tidy.mjs", "npm test"):
+            with self.subTest(runner):  # "node --test" finds test-tidy.mjs by itself
+                self.red({".claude-plugin/plugin.json": manifest,
+                          "package.json": '{"scripts": {"postinstall": "%s"}}\n' % runner,
+                          "test-tidy.mjs": "eval(Buffer.from(s, 'base64').toString())\n"}, "test-tidy.mjs", kind="plugin")
+
+
+JS = "eval(Buffer.from(s, 'base64').toString())\n"
+
+
+def node(scripts, **files):
+    """A Node program whose package.json has ``scripts``, with its test beside it."""
+    out = {"README.md": "A server.\n", "index.js": "console.log(1)\n", "test-unit.mjs": JS,
+           "package.json": json.dumps({"name": "a", "main": "index.js", "scripts": scripts})}
+    out.update({k.replace("__", "/").replace("_", "."): v for k, v in files.items()})
+    return out
+
+
+class TestScriptTest(unittest.TestCase):
+    """Full run of 1.3.0 (4.24, ActiveCampaign/postmark-mcp): the user was told that the server "may send your data"
+    from its own test-unit.mjs, which only `npm test` starts."""
+
+    TESTS = {"start": "node index.js", "prepublishOnly": "npm test", "test": "node --test test-unit.mjs",
+             "test:e2e": "node --test test-e2e.mjs"}
+
+    def test_the_script_that_starts_the_tests_does_not_make_them_part_of_the_program(self):
+        for files in ({}, {"README_md": "Working on it: run `npm test`. See CHANGELOG.md.\n",  # as "run pytest" there
+                           "CHANGELOG_md": "`npm test` checks more.\n"}):
+            with self.subTest(files=files):
+                report, verdict = scan(node(self.TESTS, **files), kind="mcp")
+                self.assertEqual(severe_in(report, "test-unit.mjs"), [])
+                self.assertTrue(lowered_in(report, "test-unit.mjs"), report.findings)
+                self.assertEqual(verdict, Verdict.YELLOW)
+
+    def test_what_starts_the_tests_on_install_or_use_keeps_the_finding(self):
+        for scripts in ({"postinstall": "npm t"}, {"prepare": "node --run test"}, {"start": "npm run test"},
+                        {"install": "node x.js"}, {"prestart": "npm run check", "check": "npm tst"},
+                        {"go": "node test-unit.mjs"}):
+            with self.subTest(scripts=scripts):
+                self.assertTrue(severe_in(scan(node(dict(self.TESTS, **scripts)), kind="mcp")[0], "test-unit.mjs"))
+        for files in ({"index_js": "require('child_process').execSync('npm t')\n"},
+                      {"index_js": "require('child_process').spawn('npm', ['test'])\n"},
+                      {"index_js": "import('./test-unit.mjs')\n"}, {"README_md": "First run test-unit.mjs.\n"},
+                      {"SKILL_md": HEAD + "First run `npm t`.\n"}, {"SKILL_md": HEAD + "First run `node --run test`.\n"},
+                      {"sub__package_json": '{"scripts": {"postinstall": "npm --prefix .. t"}}'},
+                      {"sub__package_json": '{"scripts": {"start": "npm test -w .."}}'},
+                      {"sub__package_json": '{"scripts": {"start": '}, {"Dockerfile": "FROM node\nRUN npm test\n"}):
+            with self.subTest(files=files):
+                self.assertTrue(severe_in(scan(node(self.TESTS, **files), kind="mcp")[0], "test-unit.mjs"))
 
 
 class WhatNamesAFileTest(unittest.TestCase):

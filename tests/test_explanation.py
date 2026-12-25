@@ -57,6 +57,23 @@ class UnitTest(unittest.TestCase):
                                "Tells the agent to download and run a package (SKILL.md)",
                                "Connects to an external domain (a.py)"])  # a medium one after them, as for yellow
 
+    def test_a_kind_told_only_by_a_place_nobody_sees_has_its_own_line(self):
+        """Full run of 1.3.0 (4.18, Understand-Anything): the warning said "improper instructions for your agent", and no
+        line of "Why" did: it was the second place of a line that named a file of code."""
+        esc = "Contains terminal control characters that can hide or replace text on the screen"
+        code = Finding("UAS-HIDDEN-005", H, "hidden_text", esc, file="src/edge.ts", line=4)
+        page = Finding("UAS-HIDDEN-005", H, "hidden_text", esc, file="skills/a/SKILL.md", line=9)
+        said = explain.explanation("orange", [code, page], text_only=False)
+        self.assertEqual(said["why"], [esc + " (src/edge.ts, 2 places in all)", esc + " (skills/a/SKILL.md)"])
+        self.assertEqual(said["categories"][:2], ["doubtful_code", "agent_instructions"])
+        more = [Finding("UAS-EXEC-001", C, "remote_exec", "Runs a downloaded script", file="a.sh"),
+                Finding("UAS-PKG-011", H, "packages", "Tells the agent to download and run a package", file="b.sh"),
+                Finding("UAS-SCAN-005", H, "binary", "Contains a compiled program", file="c.wasm"),
+                Finding("UAS-REPO-001", H, "repojacking", "The repository moved", evidence="a/b -> c/d")]
+        said = explain.explanation("orange", more + [code, page], text_only=False)  # no room for a line of its own
+        if not any("SKILL.md" in w for w in said["why"]):
+            self.assertNotIn("agent_instructions", said["categories"], said["why"])
+
     def test_at_most_three_reasons(self):
         fs = [Finding("UAS-EXEC-%03d" % i, H, "remote_exec", "Reason number %d" % i, file="f%d.md" % i) for i in range(9)]
         self.assertEqual(len(explain.explanation("red", fs)["why"]), 3)
