@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,7 @@ PACE_LOCK_STALE = 30.0
 PACE_LOCK_WAIT = 15.0
 PACE_POLL = 0.05
 PACE_QUEUE = 20  # a stamp more pauses ahead than this is from a clock set back, or planted: it is ignored
+POST_HOSTS = frozenset(("api.osv.dev",))  # the only host that is asked with a body (Http.post_json)
 # A connection the other side dropped (the 3-PC test: "Connection reset by peer" once, then fine). A
 # certificate, name lookup, refusal or timeout is not asked again: a second try would end the same way.
 _DROPPED = (ConnectionResetError, ConnectionAbortedError, http.client.RemoteDisconnected, http.client.IncompleteRead)
@@ -241,8 +243,8 @@ class Http:
         self._opener_no_redirect = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context),
                                                                _NoRedirect())
 
-    def _headers_for(self, url: str) -> dict[str, str]:
-        headers = {"User-Agent": self.user_agent, "Accept": "*/*"}
+    def _headers_for(self, url: str, accept: str | None = None) -> dict[str, str]:
+        headers = {"User-Agent": self.user_agent, "Accept": accept or "*/*"}
         if _token_allowed(url, self.github_host):
             headers["Accept"] = "application/vnd.github+json"
             if self.github_token:
@@ -390,9 +392,10 @@ class Http:
             self.github_remaining = remaining
 
     def get_bytes(self, url: str, *, use_cache: bool = True, max_bytes: int = 50_000_000,
-                  follow_redirects: bool = True) -> bytes:
+                  follow_redirects: bool = True, accept: str | None = None) -> bytes:
         """The body of ``url`` (from the day cache when ``use_cache``). ``follow_redirects=False``: a 30x
-        answer raises ``HttpError`` with its status instead of being followed.  Only https addresses are
+        answer raises ``HttpError`` with its status instead of being followed. ``accept``: the form asked for, which may
+        then come packed; only together with ``use_cache=False`` (the cache knows an address, not its forms).  Only https addresses are
         asked: any other scheme (http, file, ftp, ...), an address that is not text, and an address with a user
         name, a password or a "%" escape before its path, is refused before anything is read."""
         self._require_https(url)
@@ -400,6 +403,25 @@ class Http:
             cached = self._cache_read(url, max_bytes)
             if cached is not None:
                 return cached
+        data = self._ask(url, max_bytes, follow_redirects, accept)
+        if use_cache:
+            self._cache_write(url, data)
+        return data
+
+    def post_json(self, url: str, body: Any, *, max_bytes: int = 5_000_000) -> Any:
+        """The answer to the question ``body``: only for the hosts of ``POST_HOSTS`` (names and versions of packages go
+        there), never kept, no redirect followed."""
+        self._require_https(url)
+        if urllib.parse.urlsplit(url).netloc.lower() not in POST_HOSTS:
+            raise HttpError("no question with a body goes to this host", None, url)
+        data = self._ask(url, max_bytes, False, "application/json", json.dumps(body).encode("utf-8"))
+        try:
+            return json.loads(data.decode("utf-8", errors="replace"))
+        except (ValueError, RecursionError) as e:
+            raise HttpError("invalid JSON: %s" % e, None, url) from None
+
+    def _ask(self, url: str, max_bytes: int, follow_redirects: bool, accept: str | None, body: bytes | None = None) -> bytes:
+        """One request, with the pauses and the limits of its host."""
         host = _host(url)
         if (self.github_floor and self.github_remaining is not None
                 and self.github_remaining <= self.github_floor and self._counted(url, host)):
@@ -412,7 +434,7 @@ class Http:
         self._throttle(host)
         for attempt in (1, 2):
             try:
-                data = self._open(url, host, max_bytes, follow_redirects)
+                data = self._open(url, host, max_bytes, follow_redirects, accept, body)
                 break
             except (urllib.error.HTTPError, HttpError):
                 raise
@@ -423,12 +445,16 @@ class Http:
                 raise HttpError("request failed: %s" % e, None, url) from None
         if len(data) > max_bytes:
             raise TooLarge("response too large", None, url)
-        if use_cache:
-            self._cache_write(url, data)
         return data
 
-    def _open(self, url: str, host: str, max_bytes: int, follow_redirects: bool) -> bytes:
-        request = urllib.request.Request(url, headers=self._headers_for(url))
+    def _open(self, url: str, host: str, max_bytes: int, follow_redirects: bool, accept: str | None = None,
+              body: bytes | None = None) -> bytes:
+        headers = self._headers_for(url, accept)
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        elif accept is not None:
+            headers["Accept-Encoding"] = "gzip"  # a list of versions is ten times smaller so
+        request = urllib.request.Request(url, data=body, headers=headers)
         try:
             opener = self._opener if follow_redirects else self._opener_no_redirect
             with opener.open(request, timeout=self.timeout) as resp:
@@ -436,7 +462,13 @@ class Http:
                 length = _int_or_none(resp.headers.get("Content-Length"))
                 if length is not None and length > max_bytes:
                     raise TooLarge("response too large", resp.status, url)
-                return resp.read(max_bytes + 1)
+                data = resp.read(max_bytes + 1)
+                if accept is not None and (resp.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    try:  # never more than the limit, however far it swells
+                        data = zlib.decompressobj(31).decompress(data, max_bytes + 1)
+                    except zlib.error as e:
+                        raise HttpError("a broken answer: %s" % e, None, url) from None
+                return data
         except urllib.error.HTTPError as e:
             e.close()
             self._note_headers(url, host, e.headers)

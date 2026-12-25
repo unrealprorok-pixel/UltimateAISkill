@@ -41,7 +41,8 @@ class ClearHarmTest(unittest.TestCase):
         self.assertEqual(HARM_RULES, frozenset({
             "UAS-AGENT-001", "UAS-AGENT-002", "UAS-AGENT-003", "UAS-AGENT-005", "UAS-AGENT-006", "UAS-AGENT-011",
             "UAS-AGENT-012", "UAS-BIN-002", "UAS-BIN-003", "UAS-DESTROY-001", "UAS-EXEC-004", "UAS-HIDDEN-003",
-            "UAS-SCAN-009", "UAS-REPO-004", "UAS-TYPO-002"}))
+            "UAS-SCAN-009", "UAS-REPO-004", "UAS-TYPO-002",
+            "UAS-PKG-029"}))  # 2026-12-25: recorded as malicious in the public database
 
     def test_clear_harm_is_red(self):
         for rule in sorted(HARM_RULES):

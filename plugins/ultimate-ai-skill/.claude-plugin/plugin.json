@@ -1,6 +1,6 @@
 {
   "name": "ultimate-ai-skill",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Find, security-scan and install agent skills and plugins, and check MCP servers, for Claude Code, Codex, Kilo Code, DeepSeek Harness and Antigravity.",
   "license": "MIT"
 }

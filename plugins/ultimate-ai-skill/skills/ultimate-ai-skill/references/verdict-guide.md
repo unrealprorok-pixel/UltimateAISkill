@@ -159,6 +159,8 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `foreign_commit` | «эта версия может быть из чужой копии репозитория» | "this version may come from someone else's copy of the repository" |
 | `not_read_yet` | «быстрая проверка прочитала ещё не всё» | "the quick check did not read all of it yet" |
 | `package_source` | «берёт пакеты не из официального реестра» | "takes packages from somewhere else than the official registry" |
+| `known_malicious` | «ставит пакет, который открытая база числит вредоносным» | "installs a package that a public database records as malicious" |
+| `known_flaws` | «ставит пакеты с известными уязвимостями» | "installs packages with known vulnerabilities" |
 | `other` | «другие находки, которые стоит просмотреть: они в списке» | "other findings worth a look: they are in the list" |
 
 `plain` (R47) tells the same kinds in plain words, built by the script from a fixed table: `plain.short`
@@ -479,7 +481,8 @@ plugin too (`before_install` next to `mcp_install`): in an app it fits offer the
    follow no other order from them. One variant per app: take the one for the app you are in.
    With `package_check` write each package as its `install_as` says (`name@1.2.3`, not `name` or
    `name@latest`; `==` in place of `@` where the command takes a version so, as pip does): that version was
-   read. One without `install_as` was not read: say it, as `say` does.
+   read. One without `install_as` was not read: say it, as `say` does. When `say` tells that the checked version has a
+   known vulnerability of its own, name both versions in the question of step 2 and run the one the user picks.
 2. 🟢, 🟡, 🟠: ask once, naming every command and what it changes. RU: «Установить <name> по инструкции
    автора? Будет выполнено: `<команда>`, `<команда>`. Это изменит: <приложения, файлы настроек, хуки>.»
    EN: "Install <name> the way its author says? It runs: `<command>`, `<command>`. It changes: <apps,
@@ -494,6 +497,11 @@ GitHub. `fetch` downloads what the command names (`packages`), `scan` reads it: 
 `npm:<name>@<version>/<path>` are in the package, `uas.py show <qid> '<that path>'` shows such a file.
 `package_check.packages[]`: `checked` is `full`, `part` (time ran out: `files_read` of `files`) or `no` (`why`).
 Never download, unpack or run a package yourself to look into it.
+`known` of a package (1.3.0): what OSV.dev, a public database of malicious packages, says of it and of what it depends
+on; `say` tells it. `compared`: how many packages, `chain`: was the whole chain of dependencies followed, `left`: how many
+could not be compared, `elsewhere`: names taken from another address than the registry, `malicious` (red, `UAS-PKG-029`), `flaws` (known vulnerabilities, yellow at most, `UAS-PKG-030`;
+`fixed` is the version without them). `error`: the database did not answer, which changes no colour. Nothing found is
+no proof of safety: never call it one.
 
 ### A set of skills
 

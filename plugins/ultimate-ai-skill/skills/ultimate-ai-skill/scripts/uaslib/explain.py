@@ -66,6 +66,8 @@ REASONS = {
     # 1.1.1 (full run of 1.1.0, 11.1: the .exe files of codex-element-plugin were "possibly malicious lines of code")
     "opaque_code": "contains programs that cannot be checked as text: compiled files or macros",
     "package_source": "takes packages from somewhere else than the official registry",  # 1.1.4: it was "other"
+    "known_malicious": "installs a package that a public database records as malicious",  # 1.3.0
+    "known_flaws": "installs packages with known vulnerabilities",
     "other": "other findings worth a look: they are in the list",
 }
 REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning"): the warning line in Russian
@@ -98,6 +100,8 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "disables_checks": "выключает проверки вашего ИИ-агента",
     "opaque_code": "содержит программы, которые нельзя проверить как текст: скомпилированные файлы или макросы",
     "package_source": "берёт пакеты не из официального реестра",
+    "known_malicious": "ставит пакет, который открытая база числит вредоносным",
+    "known_flaws": "ставит пакеты с известными уязвимостями",
     "other": "другие находки, которые стоит просмотреть: они в списке",
 }
 # The family of a finding is its ``category``; this maps each family to a kind of danger.  A family that
@@ -126,6 +130,7 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             # 1.2.0: the package that an MCP server's install command downloads
             "UAS-PKG-022": "has_code", "UAS-PKG-023": "has_code", "UAS-PKG-024": "package_source",
             "UAS-PKG-026": "unchecked", "UAS-PKG-028": "has_code",
+            "UAS-PKG-029": "known_malicious", "UAS-PKG-030": "known_flaws",
             "UAS-PERSIST-012": "autostart",  # A-fix2: a crontab install named in a sentence
             # fable review F7: an order in prose to change a shell startup file or to schedule a program
             "UAS-PERSIST-013": "autostart", "UAS-PERSIST-014": "autostart",
@@ -406,6 +411,26 @@ PLAIN = {
         "en": ("It takes packages from somewhere else than the official registry.",
                "Its files name another source from which the package manager can download programs.",
                "Our check does not see what is there, and its owner can change it."),
+    },
+    "known_malicious": {
+        "ru": ("Ставит пакет, который открытая база числит вредоносным.",
+               "Команда установки скачает пакет, а эта самая его версия записана в OSV.dev, открытой базе вредоносных "
+               "пакетов: специалисты уже нашли в ней вред.",
+               "Такой пакет может украсть пароли и ключи или получить доступ к вашему компьютеру."),
+        "en": ("It installs a package that a public database records as malicious.",
+               "The install command downloads a package, and this very version of it is in OSV.dev, a public database of "
+               "malicious packages: specialists have already found harm in it.",
+               "Such a package can steal passwords and keys or take over your computer."),
+    },
+    "known_flaws": {
+        "ru": ("Ставит пакеты с известными уязвимостями.",
+               "В программах, которые он скачает, нашли ошибки безопасности, и описание этих ошибок открыто.",
+               "Само по себе это не признак злого умысла: ошибкой может воспользоваться кто-то другой, пока автор не "
+               "обновит пакеты."),
+        "en": ("It installs packages with known vulnerabilities.",
+               "Security mistakes were found in the programs it downloads, and they are described in public.",
+               "That is no sign of bad intent: someone else could use such a mistake until the author updates the "
+               "packages."),
     },
     "unusual_code": {
         "ru": ("В файлах есть необычные места — слабый признак риска.",
@@ -725,12 +750,20 @@ def message_ru(finding) -> str:
     return text + next((ru for note, ru in notes if msg.endswith(note)), "")
 
 
+# 1.3.0: the package that OSV.dev records, not the one that brings it in; the names went through ``osv.valid_name``
+_NAMED_IN_EVIDENCE = frozenset(("UAS-PKG-029", "UAS-PKG-030"))
+_CALLED = r"@?[A-Za-z0-9][A-Za-z0-9._~/-]{0,100}(?:@[A-Za-z0-9.+!_-]{1,60})?"
+_NAMED_PACKAGES = re.compile(_CALLED + r"(?: -> [A-Z]{2,12}-[A-Za-z0-9-]{1,40}|(?:, " + _CALLED + r"){0,3})\Z")
+
+
 def where(finding, other=" (a file)") -> str:
     """" (<file>)" for a short plain path, " (…/<end>)" for the plain end of a longer one (its last two parts or its
     last one), ``other`` for any other name, "" when the finding has no file."""
     name = finding.file
     if not isinstance(name, str) or not name:
         return ""
+    if finding.rule in _NAMED_IN_EVIDENCE and _NAMED_PACKAGES.match(finding.evidence or ""):
+        return " (%s)" % finding.evidence
     package = PACKAGE_FILE.match(name)  # 1.2.0: a file of the package that the install command downloads
     if package:
         called = "%s:%s" % package.group(1, 2)

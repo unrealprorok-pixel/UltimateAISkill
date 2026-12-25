@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.0 (2026-12-25)
+
+- **The package of an MCP server is compared with a database of malicious packages.** On the full check of one MCP
+  server `fetch` asks [OSV.dev](https://osv.dev) about the package that its install command downloads and about what that
+  package depends on, by name and version, up to 10 seconds. For npm that is the whole chain of dependencies, worked out
+  from the registry at the versions npm installs today; for PyPI the direct dependencies. `say` tells how many were
+  compared, whether that was the whole chain, and that nothing found is no guarantee.
+- A version that the database records as malicious is red, for a well-known project too (`UAS-PKG-029`), and so is a
+  package that its registry has already removed (postmark-mcp, a real MCP server, is one). A malicious version that npm
+  has removed and no longer installs is not held against those who depend on the package (chalk, debug, axios).
+- An ordinary known vulnerability is yellow at most and backs no rating of another service (`UAS-PKG-030`); the answer
+  names the version that fixes it.
+- A dependency that comes from another address than the registry (a git address, an archive of some site) is named: no
+  database of packages can know it.
+- A database that does not answer changes no colour, and the answer says so. It can be switched off in
+  `data/sources.json` (`osv`).
+
 ## 1.2.0 (2026-12-24)
 
 - **The package of an MCP server is checked too.** Its install command (`npx`, `uvx`, `pip`, `pipx`) downloads a package

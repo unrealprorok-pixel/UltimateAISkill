@@ -270,6 +270,14 @@
       "note": "curated list: being listed adds to reputation; video skills"
     },
     {
+      "id": "osv",
+      "tier": "extra",
+      "url": "https://api.osv.dev/v1/querybatch",
+      "documented": true,
+      "enabled": true,
+      "note": "public database of malicious packages and known vulnerabilities, by Google, free and without a key; asked only on the full check of an MCP server, gets names and versions of packages. API documented at google.github.io/osv.dev/api (checked 2026-12-25); the host has no robots.txt"
+    },
+    {
       "id": "habr_rss",
       "tier": "reviews",
       "url": "https://habr.com/ru/rss/search/",

@@ -6,6 +6,9 @@ PyPI, not the files of the repository that were read. ``fetch`` downloads that p
 run. The bounds are the owner's (2026-12-19): one MCP server on its full check, never a list; two packages at most;
 20 MB and 60 seconds; what could not be downloaded or read is said and never makes the verdict red.
 
+1.3.0: the package and what it depends on are compared with a public database of malicious packages too (``osv``), by
+name and version; ``fetch`` asks, since ``scan`` has no network.
+
 A finding in a package has the path "npm:<name>@<version>/<file>": no file of a candidate can be called so, since ":"
 is refused in every path that is unpacked.
 """
@@ -26,7 +29,7 @@ import zlib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import __version__, pinning, quarantine
+from . import __version__, osv, pinning, quarantine
 from .http import HttpError, TooLarge
 from .models import Finding, Severity
 from .scanner import inert, instruct, manifests, network, scan, scan_text
@@ -38,10 +41,11 @@ MAX_ARCHIVE = 20_000_000
 MAX_UNPACKED = 60_000_000
 MAX_FILES = 5000
 DOWNLOAD_SECONDS = 15
+COMPARE_SECONDS = 10
 READ_SECONDS = 45
 _MAX_ANSWER = 5_000_000  # bytes of a registry's answer about one version
 
-H, M = Severity.HIGH, Severity.MEDIUM
+C, H, M = Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM
 
 
 # ---- which package ------------------------------------------------------------------------------
@@ -60,14 +64,10 @@ def install_as(n, version) -> str:
 
 
 def _key(ecosystem, name) -> tuple:
-    return ecosystem, (re.sub(r"[-_.]+", "-", name) if ecosystem == "pypi" else name).lower()
+    return ecosystem, osv.name_key(ecosystem, name)
 
 
-def _valid(ecosystem, name) -> bool:
-    if not isinstance(name, str):
-        return False
-    return (len(name) <= 214 and pinning._NPM_NAME.fullmatch(name) is not None if ecosystem == "npm"
-            else len(name) <= 100 and pinning._PY_NAME.fullmatch(name) is not None)
+_valid = osv.valid_name
 
 
 _MAX_LOOKED_AT = 60  # manifests, and texts, read for the names
@@ -270,7 +270,9 @@ def _repositories(*texts) -> list:
     return ["%s/%s" % m.groups() for t in texts if isinstance(t, str) for m in _GITHUB.finditer(t[:500])]
 
 
-def _get_npm(n: Named, http) -> tuple:
+def _get_npm(n: Named, http, found) -> tuple:
+    """(version, archive, its kind, the repositories it names); ``found`` gets the version and what the package depends
+    on as soon as the registry has said them, also when the archive does not come."""
     url = pinning.NPM_URL % urllib.parse.quote(n.name, safe="@")
     doc = _ask(http, url[:-len("latest")] + (_asked(n, pinning._SEMVER) or "latest"))
     dist = doc.get("dist") if isinstance(doc, dict) else None
@@ -278,6 +280,7 @@ def _get_npm(n: Named, http) -> tuple:
     if (not isinstance(dist, dict) or doc.get("name") != n.name or not isinstance(version, str) or len(version) > 64
             or not pinning._SEMVER.fullmatch(version)):
         raise NotRead("bad_answer")
+    found.update(version=version, needs=osv.npm_needs(doc))
     data = _archive(http, dist.get("tarball"), "registry.npmjs.org")
     integrity, shasum = str(dist.get("integrity") or ""), str(dist.get("shasum") or "")
     sums = [s[7:] for s in integrity.split() if s.startswith("sha512-")]
@@ -332,7 +335,7 @@ def _choose(rows) -> tuple:
     return (max(fits, key=lambda w: w[0])[1], "zip") if fits else (None, "")
 
 
-def _get_pypi(n: Named, http) -> tuple:
+def _get_pypi(n: Named, http, found) -> tuple:
     asked = _asked(n, pinning._PEP440)
     url = pinning.PYPI_URL % (urllib.parse.quote(_key("pypi", n.name)[1], safe="")
                               + ("/" + urllib.parse.quote(asked, safe="") if asked else ""))
@@ -343,6 +346,7 @@ def _get_pypi(n: Named, http) -> tuple:
     if (not isinstance(version, str) or len(version) > 64 or not pinning._PEP440.fullmatch(version)
             or not isinstance(info.get("name"), str) or _key("pypi", info["name"]) != _key("pypi", n.name)):
         raise NotRead("bad_answer")
+    found.update(version=version, needs=osv.pypi_needs(info.get("requires_dist"), n.extras))
     row, kind = _choose(rows if isinstance(rows, list) else ())
     digests = row.get("digests") if row else None
     if not isinstance(digests, dict) or not digests.get("sha256"):
@@ -416,12 +420,12 @@ def download(qid, meta, gh) -> None:
         meta.packages = [{"ecosystem": "", "name": "", "version": None, "dir": None, "error": "unclear"}]
         return
     until = time.monotonic() + DOWNLOAD_SECONDS
-    records = []
+    records, asked = [], []
     for i, n in enumerate(named, 1):
-        p = {"ecosystem": n.ecosystem, "name": n.name, "asked": n.asked, "version": None, "dir": None}
+        p, found = {"ecosystem": n.ecosystem, "name": n.name, "asked": n.asked, "version": None, "dir": None}, {}
         try:
             get = _get_npm if n.ecosystem == "npm" else _get_pypi
-            version, data, kind, repos = _in_time(lambda get=get, n=n: get(n, gh.http), until - time.monotonic())
+            version, data, kind, repos = _in_time(lambda get=get, n=n, found=found: get(n, gh.http, found), until - time.monotonic())
             where = "package-%d" % i
             dest = quarantine.files_dir(qid).parent / where
             dest.mkdir()
@@ -434,9 +438,29 @@ def download(qid, meta, gh) -> None:
         except Exception:  # whatever a registry sends: the check of the repository goes on
             p["error"] = "network"
         records.append(p)
+        asked.append((p, dict(found)))
+    _compare(asked, gh.http)
     if records and more:
         records[-1]["more"] = more
     meta.packages = records
+
+
+def _compare(asked, http) -> None:
+    """Put into each record what the database of malicious packages knows of it (``known``). Nothing is put in when it
+    was not asked: a package whose version is not known says nothing, unless its registry has removed it."""
+    until = time.monotonic() + COMPARE_SECONDS
+    for p, found in asked:
+        eco, name = p["ecosystem"], p["name"]
+        try:
+            version = found.get("version")
+            if version is None and not (p.get("error") == "not_found" and osv.together(
+                    [lambda eco=eco, name=name: osv.is_gone(http, eco, name)], until)[0]):
+                continue
+            known = osv.look_up(eco, name, version, found.get("needs") or {}, http, until)
+        except Exception:  # whatever the services send
+            known = {"error": "unavailable"}
+        if known is not None:
+            p["known"] = known
 
 
 def _other(repos, meta, gh) -> "str | None":
@@ -634,6 +658,22 @@ def _of(p, repo_root, qid, origin, until) -> dict:
     return got
 
 
+def _called(row, between="@") -> str:
+    return row["name"] + (between + row["version"] if row["version"] else "")
+
+
+def _known_findings(p) -> list:
+    known = p.get("known") or {}
+    where = label(dict(p, version=p["version"] or "unknown")) + "/"
+    out = [Finding("UAS-PKG-029", C, "packages", "A public database records a package that the install command downloads as "
+                   "malicious", file=where, evidence="%s -> %s" % (_called(m), m["id"])) for m in known.get("malicious") or ()]
+    flaws = known.get("flaws")
+    if flaws:
+        out.append(Finding("UAS-PKG-030", M, "packages", "Known vulnerabilities in the package that the install command "
+                           "downloads, or in one it depends on", file=where, evidence=", ".join(map(_called, flaws[:_MAX_SAID]))))
+    return out
+
+
 _READ_INSTEAD = frozenset(("UAS-PKG-001", "UAS-PKG-002", "UAS-PKG-011", "UAS-PKG-012", "UAS-PKG-016", "UAS-PKG-018",
                            "UAS-PKG-019"))
 
@@ -655,6 +695,9 @@ def join(qid, meta, report, origin):
     for p in meta.packages:
         row = {"package": "%s:%s" % (p["ecosystem"], p["name"]) if p["name"] else "", "version": p["version"]}
         rows.append(row)
+        findings += _known_findings(p)
+        if p.get("known"):
+            row["known"] = p["known"]
         if p.get("error"):
             row.update(checked="no", why=p["error"])
             missing = p["error"] == "not_found"
@@ -699,8 +742,17 @@ def _say(rows, more) -> dict:
     full = [r for r in rows if r["checked"] == "full"]
     if full:
         names = ", ".join("%s %s" % (r["package"].split(":", 1)[1], r["version"]) for r in full)
-        ru.append("Проверили и то, что скачает команда установки: %s. Ставить нужно именно эту версию." % names)
-        en.append("What the install command downloads was checked too: %s. Install exactly this version." % names)
+        last = (" Ставить нужно именно эту версию.", " Install exactly this version.")
+        # 1.3.0: the checked version has a known flaw of its own and a newer one is without it: the choice is the user's
+        newer = ", ".join(f["fixed"] for r in full for f in (r.get("known") or {}).get("flaws") or ()
+                          if f["name"] == r["package"].partition(":")[2] and f["fixed"])
+        if any((r.get("known") or {}).get("malicious") for r in rows):
+            last = ("", "")
+        elif newer:
+            last = (" В этой версии есть известная уязвимость, а более новую (%s) мы не проверяли: выбирать вам." % newer,
+                    " This version has a known vulnerability, and the newer one (%s) was not checked: the choice is yours." % newer)
+        ru.append("Проверили и то, что скачает команда установки: %s.%s" % (names, last[0]))
+        en.append("What the install command downloads was checked too: %s.%s" % (names, last[1]))
     for r in rows:
         name = r["package"].partition(":")[2]
         if r["checked"] == "part":
@@ -715,7 +767,52 @@ def _say(rows, more) -> dict:
     if more:
         ru.append("Другие пакеты из инструкции не проверялись: %d." % more)
         en.append("Other packages of the instructions were not checked: %d." % more)
+    for r in rows:
+        if r.get("known"):
+            said = _say_known(r["known"], r["package"].partition(":")[2])
+            ru += said[0]
+            en += said[1]
     if any(r["checked"] != "no" for r in rows):
-        ru.append("Пакеты, от которых он зависит, мы не проверяли.")
-        en.append("The packages it depends on were not checked.")
+        ru.append("Код пакетов, от которых он зависит, мы не читали.")
+        en.append("The code of the packages it depends on was not read.")
     return {"ru": " ".join(ru), "en": " ".join(en)}
+
+
+_MAX_SAID = 3  # packages named in one line for the user
+
+
+def _say_known(known, name) -> tuple:
+    """([ru], [en]): what the comparison with OSV.dev gave, and that it is no proof."""
+    if known.get("error"):
+        return (["Сверить %s с базой вредоносных пакетов OSV.dev не получилось." % name],
+                ["%s could not be compared with OSV.dev, the database of malicious packages." % name])
+    ru, en, n = [], [], known["compared"]
+    bad, flaws = known["malicious"], known["flaws"]
+    if bad:
+        names = ", ".join("%s (%s)" % (_called(m, " "), m["id"]) for m in bad[:_MAX_SAID])
+        ru.append("База вредоносных пакетов OSV.dev числит вредоносным: %s." % names)
+        en.append("OSV.dev, the database of malicious packages, records as malicious: %s." % names)
+    elif n == 1:
+        ru.append("В базе вредоносных пакетов OSV.dev пакета %s нет, но это не гарантия." % name)
+        en.append("%s is not in OSV.dev, the database of malicious packages, but that is no guarantee." % name)
+    else:
+        ru.append("В базе вредоносных пакетов OSV.dev нет ни %s, ни пакетов, от которых он зависит (сверили %d, %s), но это не гарантия."
+                  % (name, n - 1, "вся цепочка" if known["chain"] else "не вся цепочка"))
+        en.append("Neither %s nor the packages it depends on (%d compared, %s) are in OSV.dev, the database of malicious packages, "
+                  "but that is no guarantee." % (name, n - 1, "the whole chain" if known["chain"] else "not the whole chain"))
+    if known.get("elsewhere"):
+        names = ", ".join(known["elsewhere"][:_MAX_SAID]) + ("…" if len(known["elsewhere"]) > _MAX_SAID else "")
+        ru.append("Часть берётся не из реестра, а с другого адреса, сверить её нельзя: %s." % names)
+        en.append("Some of them come from another address, not from the registry, and cannot be compared: %s." % names)
+    if known["left"]:
+        ru.append("Не удалось сверить зависимостей: %d." % known["left"])
+        en.append("Dependencies that could not be compared: %d." % known["left"])
+    if flaws:
+        more = len(flaws[_MAX_SAID:]) + known.get("more_flaws", 0)
+        ru.append("Известные уязвимости: %s%s." % (", ".join("%s (%d%s)" % (
+            _called(f, " "), f["count"], ", исправлено в %s" % f["fixed"] if f["fixed"] else "") for f in flaws[:_MAX_SAID]),
+            "; ещё пакетов: %d" % more if more else ""))
+        en.append("Known vulnerabilities: %s%s." % (", ".join("%s (%d%s)" % (
+            _called(f, " "), f["count"], ", fixed in %s" % f["fixed"] if f["fixed"] else "") for f in flaws[:_MAX_SAID]),
+            "; more packages: %d" % more if more else ""))
+    return ru, en

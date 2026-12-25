@@ -353,7 +353,7 @@ they saw somewhere, or a folder on their computer.
      set of skills: `scan` the whole of it, show the verdict, then ask `set_of_skills.ask` word for word and do what
      `before_install` says; the chosen one is `github.com/<owner>/<repo>/tree/<sha>/<folder>`. Installing the whole
      gives `not_installable`: that is about its form, not its safety; say so, never as "the check rejected it".
-   - An MCP server, whatever its `kind` (`mcp_server` in `meta`, `fetch`, `scan`): `scan` it, then the verdict (with `package_check.say`: the package its install command downloads was read too), `mcp_note`, `mcp_install`.
+   - An MCP server, whatever its `kind` (`mcp_server` in `meta`, `fetch`, `scan`): `scan` it, then the verdict (with `package_check.say`: the package its install command downloads was read too and compared with OSV.dev), `mcp_note`, `mcp_install`.
    - `rejected[]`: files not copied (links, oversized files and so on); the scan counts them as findings.
 2. `uas.py scan <qid>` (a big repository takes minutes: allow the command 10 minutes, never cut it short, and write `say_first` of `fetch` to the user before it): `verdict`
    is `official`, `green`, `yellow`, `orange` or `red`. Each finding has `rule`, `severity`, `category`, `message`, `file`, `line`, `evidence` (and `rating`, only on another

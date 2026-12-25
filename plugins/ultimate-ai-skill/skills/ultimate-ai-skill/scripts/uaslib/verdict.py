@@ -28,7 +28,8 @@ _RANK = {Verdict.OFFICIAL: 0, Verdict.GREEN: 1, Verdict.YELLOW: 2, Verdict.ORANG
 HARM_RULES = frozenset({
     "UAS-AGENT-001", "UAS-AGENT-002", "UAS-AGENT-003", "UAS-AGENT-005", "UAS-AGENT-006", "UAS-AGENT-011",
     "UAS-AGENT-012", "UAS-BIN-002", "UAS-BIN-003", "UAS-DESTROY-001", "UAS-EXEC-004", "UAS-HIDDEN-003",
-    "UAS-SCAN-009", "UAS-REPO-004", "UAS-TYPO-002"})
+    "UAS-SCAN-009", "UAS-REPO-004", "UAS-TYPO-002",
+    "UAS-PKG-029"})  # 1.3.0: this very version is in the public database of malicious packages
 _HARM_FAMILY = "obfuscation"
 # secrets that no ordinary task sends out (not an .env file: a bot reads its webhook address there), and where to: the
 # usual ways to move data out unnoticed, or for a program that reads a key itself any outside address
@@ -133,7 +134,8 @@ def _malicious(findings) -> bool:
 NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-SCAN-011",
                                "UAS-PERSIST-010", "UAS-REPO-001",
                                "UAS-PERSIST-011", "UAS-EXEC-010", "UAS-PKG-021", "UAS-PERSIST-012",
-                               "UAS-PKG-022", "UAS-PKG-025", "UAS-PKG-027"})
+                               "UAS-PKG-022", "UAS-PKG-025", "UAS-PKG-027",
+                               "UAS-PKG-030"})  # 1.3.0: a known vulnerability is yellow by itself, no sign of harm
 
 
 def corroborating_findings(findings) -> list:

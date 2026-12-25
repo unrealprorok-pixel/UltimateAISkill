@@ -35,7 +35,7 @@ def readmes(en, ru):
 # must be named here on purpose.
 ALLOWED_HOSTS = frozenset({
     "github.com", "api.github.com", "raw.githubusercontent.com", "codeload.github.com",
-    "registry.npmjs.org", "pypi.org",
+    "registry.npmjs.org", "pypi.org", "api.osv.dev",
     "skills.sh", "www.skills.sh", "skillselion.com", "claudeskills.info", "www.aitmpl.com", "skillsmp.com",
     "api.claude-plugins.dev", "claudepluginhub.com", "skillsllm.com", "discover.skillsllm.com", "hol.org",
     "geminicli.com", "awesome-dsh-plugin.com",
@@ -349,7 +349,14 @@ class FakeHttp:
         self.max_bytes = {}  # url -> the cap the caller asked for
         self.redirects = {}  # url -> whether the caller let Http follow a redirect
 
-    def get_bytes(self, url, *, use_cache=True, max_bytes=50_000_000, follow_redirects=True):
+    def post_json(self, url, body, *, max_bytes=5_000_000):
+        """The answer of the route ``("POST", url)``: a value, an error, or a function of the body."""
+        value = self.routes[("POST", url)]
+        if isinstance(value, Exception):
+            raise value
+        return json.loads(json.dumps(value(json.loads(json.dumps(body))) if callable(value) else value))
+
+    def get_bytes(self, url, *, use_cache=True, max_bytes=50_000_000, follow_redirects=True, accept=None):
         if url == SKILLS_SH_ROBOTS and url not in self.routes:
             # the audit lookup reads the site's rules first: a permissive default, counted apart so that
             # the tests which list the requests of a lookup stay about the lookup itself

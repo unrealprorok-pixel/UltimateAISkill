@@ -86,6 +86,7 @@ NAME_BY_ID = {
     "habr_rss": "Habr", "habr_comments": "Habr", "hn": "Hacker News", "devto": "dev.to",
     "github_issues": "GitHub", "mkt_google_skills": "google/skills", "gemini_extensions": "geminicli.com",
     "dsh_skills": "awesome-dsh-skills", "dsh_plugins": "awesome-dsh-plugin.com", "skillsllm": "SkillsLLM",
+    "osv": "OSV.dev",
 }
 
 

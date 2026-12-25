@@ -84,7 +84,7 @@ Verdicts:
 | 🟢 | text instructions only, no findings above low |
 | 🟡 | has executable code or medium findings, read the reasons. Executable code from an unofficial author never gets 🟢. A "dangerous" rating from one other service (for example Snyk) also gives 🟡 |
 | 🟠 | something serious that we cannot call malicious with confidence: it runs a downloaded script or a package without a fixed version, starts by itself, writes its own settings or hooks into your agent, turns the agent's questions off, talks to a webhook, contains a compiled program that cannot be read, comes from a new author with no history, or other services rate its risk as high. No clearly malicious code was found, but we cannot rule it out: install only if you trust the author |
-| 🔴 | clearly malicious: orders to your agent against you (drop its rules, hide something from you, hand over your keys), code that hides what it runs, a file that reads your keys or passwords and sends them out, a wiped disk or home folder, a name faked with look-alike letters, or another service that plainly calls it malicious: do not install |
+| 🔴 | clearly malicious: orders to your agent against you (drop its rules, hide something from you, hand over your keys), code that hides what it runs, a file that reads your keys or passwords and sends them out, a wiped disk or home folder, a name faked with look-alike letters, a package that a public database records as malicious, or another service that plainly calls it malicious: do not install |
 
 A skill that is only too big (files over 10 MB, over 100 MB in all, or more than 5,000 files) gets 🟡: the extra files are not checked and not installed, but the skill may not work completely. Other services' ratings give 🟠 when two services agree, or when one service and a finding of ours about behaviour do (a mention of an ordinary site does not count).
 
@@ -156,6 +156,7 @@ A place in one of these lists adds to a skill's reputation:
 
 - **Reviews and mentions:** [Habr](https://habr.com), [Hacker News](https://news.ycombinator.com), [dev.to](https://dev.to), and GitHub issues (reports of malware and other complaints).
 - **Security audits:** skills.sh, which shows the results of Gen, Socket and Snyk.
+- **Malicious packages and known vulnerabilities:** [OSV.dev](https://osv.dev), asked on the full check of an MCP server about the package that its install command downloads and the packages it depends on.
 
 ### Built, switched off for now
 
@@ -172,14 +173,14 @@ Support for these sources is written and tested, but they stay off until the sit
 
 ### Source policy
 
-Only sites whose robots.txt and terms allow it are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand between 2026-12-01 and 2026-12-11, as recorded in `data/sources.json`. SkillsLLM opened its Discover API to this project itself, on 2026-12-14, and its terms are kept: at most 30 requests a minute, a day of cache, a pause after a refusal. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
+Only sites whose robots.txt and terms allow it are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand between 2026-12-01 and 2026-12-25, as recorded in `data/sources.json`. The package registries npm and PyPI are no source of finds: they are asked only about the package being checked and what it depends on, at the addresses that installers use. PyPI's robots.txt keeps robots away from those addresses, so there the plugin opens only the pages of the package itself and of a dependency that OSV.dev has a record of. SkillsLLM opened its Discover API to this project itself, on 2026-12-14, and its terms are kept: at most 30 requests a minute, a day of cache, a pause after a refusal. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
 
 ## Privacy
 
 - There is no telemetry. Nothing is sent to the project's authors, and nothing about your machine (its name, paths, what is installed) leaves it.
 - Your search queries are seen by the external catalogs and sites listed above that are switched on: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to every service enabled in `data/sources.json` that rates them, counts their installs or holds reviews of them: GitHub, skills.sh (its security audit and its skill pages with install counts), claudepluginhub, SkillsLLM, Habr, Hacker News and dev.to.
 - The GitHub token goes only to `api.github.com`, never to catalogs or file download servers.
-- `registry.npmjs.org` and `pypi.org` are asked for the current version of a package. On the full check of an MCP server, the package that its install command names is downloaded from there (or from `files.pythonhosted.org`) and read; it is never run.
+- `registry.npmjs.org` and `pypi.org` are asked for the current version of a package. On the full check of an MCP server, the package that its install command names is downloaded from there (or from `files.pythonhosted.org`) and read; it is never run. Its name and version and those of the packages it depends on are sent to `api.osv.dev`, nothing else.
 - The ledger and the quarantine are kept locally in `~/.ultimateaiskill/` (override the folder with `UAS_HOME`; while `~/.ultimateaiskill/` is in use, an install or removal with another `UAS_HOME` is refused, so that the records stay in one place).
 
 ## Examples
