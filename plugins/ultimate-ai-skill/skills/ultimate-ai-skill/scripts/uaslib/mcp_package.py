@@ -503,8 +503,8 @@ def _started(full) -> str:
 
 
 def _left_out(root, repo_root) -> tuple:
-    """(the files of a package that need no reading, those with a name of that kind that its package.json starts). No
-    reading: texts for people, source maps and type declarations, unless something in the package names them, and files
+    """(the files of a package that need no reading, those with a name of that kind that its package.json starts, how
+    many of the first are read in the repository). No reading: texts for people, source maps and type declarations, unless something in the package names them, and files
     equal to one of the repository that was read there as a program."""
     files = [(p.relative_to(root).as_posix(), p) for p in root.rglob("*") if p.is_file()]
     out, quiet, others, manifests_say = set(), {}, [], ""
@@ -527,7 +527,7 @@ def _left_out(root, repo_root) -> tuple:
                         if not _REMARK.fullmatch(text, text.rfind(b"\n", 0, m.start()) + 1, m.start()))
     out |= {rel for name, rels in quiet.items() if name not in said for rel in rels}
     programs = frozenset(rel for name in started for rel in quiet[name])
-    known, sums = {}, {}
+    known, sums, same = {}, {}, 0
 
     def digest(full):
         if full not in sums:
@@ -541,7 +541,8 @@ def _left_out(root, repo_root) -> tuple:
         twins = known.get(full.name)
         if rel not in out and twins and _equal(full) in {digest(t) for t in twins[:50]}:
             out.add(rel)
-    return frozenset(out), programs - out
+            same += 1
+    return frozenset(out), programs - out, same
 
 
 def _entry_files(root) -> list:
@@ -564,13 +565,13 @@ def _entry_files(root) -> list:
 
 def _read(root, repo_root, origin, until) -> dict:
     """The findings of the package's files with their own paths, and how much of it was read."""
-    left_out, programs = _left_out(root, repo_root)
+    left_out, programs, same = _left_out(root, repo_root)
     files = sum(1 for p in root.rglob("*") if p.is_file()) - len(left_out)
     report = scan(root, kind="unknown", origin=origin, leave=left_out, first=_entry_files(root), until=until)
     seen = {(f.rule, f.file) for f in report.findings}
     for rel in sorted(programs)[:_MAX_LOOKED_AT]:  # by its name a text, but the package starts it
         report.findings += [f for f in scan_text(rel, _text(root / rel), "code") if (f.rule, f.file) not in seen]
-    return {"findings": report.findings, "files": files, "read": report.stats["files"], "network": report.capabilities.network,
+    return {"findings": report.findings, "files": files, "same": same, "read": report.stats["files"], "network": report.capabilities.network,
             "runs_programs": report.capabilities.runs_programs}
 
 
@@ -709,6 +710,8 @@ def join(qid, meta, report, origin):
         got = _of(p, repo_root, qid, origin, until)
         full = got["read"] == got["files"] and not got.get("changed")
         row.update(checked="full" if full else "no" if got.get("changed") else "part", files=got["files"], files_read=got["read"])
+        if got.get("same"):
+            row["same_as_repository"] = got["same"]
         if got.get("changed"):
             row["why"] = "changed"
         else:
@@ -753,6 +756,11 @@ def _say(rows, more) -> dict:
                     " This version has a known vulnerability, and the newer one (%s) was not checked: the choice is yours." % newer)
         ru.append("Проверили и то, что скачает команда установки: %s.%s" % (names, last[0]))
         en.append("What the install command downloads was checked too: %s.%s" % (names, last[1]))
+    for r in full:  # 1.3.0: "0 files read" was told as "not read"
+        if not r["files"] and r.get("same_as_repository"):
+            name = r["package"].partition(":")[2]
+            ru.append("Файлы %s совпадают с файлами репозитория, их мы прочитали там." % name)
+            en.append("The files of %s are the same as those of the repository, where they were read." % name)
     for r in rows:
         name = r["package"].partition(":")[2]
         if r["checked"] == "part":

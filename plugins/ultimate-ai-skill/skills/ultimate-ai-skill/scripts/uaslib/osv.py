@@ -197,19 +197,22 @@ def _records(http, question) -> dict:
 
 
 def _flaw(eco, name, version, ids, records) -> "dict | None":
-    """One row about known vulnerabilities: how many different ones, and the version that has none of them."""
-    groups, fixes = [], []
+    """One row about known vulnerabilities: how many different ones, a number of each (its page is
+    https://osv.dev/vulnerability/<number>), and the version that has none of them."""
+    groups, fixes, numbers = [], [], []
     for i in ids:
         r = (records or {}).get(i, {"back": False, "names": {i}, "fixed": None})
         if r["back"]:
             continue
         fixes.append(r["fixed"])
         same = [g for g in groups if g & r["names"]]
+        if not same:
+            numbers.append(i)
         groups = [g for g in groups if not g & r["names"]] + [set(r["names"]).union(*same)]
     if not groups:
         return None
     return {"name": name, "version": version, "count": len(groups),
-            "fixed": None if None in fixes else max(fixes, key=lambda f: versions.key(eco, f))}
+            "fixed": None if None in fixes else max(fixes, key=lambda f: versions.key(eco, f)), "ids": numbers[:MAX_NAMED]}
 
 
 def _walk(http, needs, until) -> tuple:

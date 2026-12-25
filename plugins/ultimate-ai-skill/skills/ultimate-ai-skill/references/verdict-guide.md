@@ -496,11 +496,13 @@ The package (1.2.0): the author's command downloads it from npm or PyPI, and it 
 GitHub. `fetch` downloads what the command names (`packages`), `scan` reads it: findings with a `file` like
 `npm:<name>@<version>/<path>` are in the package, `uas.py show <qid> '<that path>'` shows such a file.
 `package_check.packages[]`: `checked` is `full`, `part` (time ran out: `files_read` of `files`) or `no` (`why`).
+`files` counts what the repository does not have; `same_as_repository` more files are equal to its own and were read there.
 Never download, unpack or run a package yourself to look into it.
 `known` of a package (1.3.0): what OSV.dev, a public database of malicious packages, says of it and of what it depends
 on; `say` tells it. `compared`: how many packages, `chain`: was the whole chain of dependencies followed, `left`: how many
 could not be compared, `elsewhere`: names taken from another address than the registry, `malicious` (red, `UAS-PKG-029`), `flaws` (known vulnerabilities, yellow at most, `UAS-PKG-030`;
-`fixed` is the version without them). `error`: the database did not answer, which changes no colour. Nothing found is
+`fixed` is the version without them, `ids` their numbers: when the user asks what they are, open or link
+`https://osv.dev/vulnerability/<id>`, and say which of them a server used on one's own computer can meet). `error`: the database did not answer, which changes no colour. Nothing found is
 no proof of safety: never call it one.
 
 ### A set of skills

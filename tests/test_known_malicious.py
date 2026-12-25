@@ -222,8 +222,9 @@ class Known(Base):
                        ("npm", "ws"): [record("GHSA-aaaa-bbbb-cccc")]}, lists={"lodash": (["4.17.20"], "4.17.20"), "ws": (["8.0.0"], "8.0.0")})
         out, known = self.compare(db, needs={"lodash": "^4.17.0", "ws": "^8"})
         self.assertEqual(out["verdict"], "yellow")
-        self.assertEqual(known["flaws"], [{"name": "lodash", "version": "4.17.20", "count": 2, "fixed": "4.18.0"},
-                                          {"name": "ws", "version": "8.0.0", "count": 1, "fixed": None}])
+        self.assertEqual(known["flaws"], [{"name": "lodash", "version": "4.17.20", "count": 2, "fixed": "4.18.0",
+                                           "ids": ["GHSA-29mw-wpgm-hmr9", "GHSA-r5fr-rjxr-66jc"]},
+                                          {"name": "ws", "version": "8.0.0", "count": 1, "fixed": None, "ids": ["GHSA-aaaa-bbbb-cccc"]}])
         f, = self.found(out, "UAS-PKG-030")
         self.assertEqual(f["severity"], "medium")
         self.assertIn("known_flaws", out["explanation"]["categories"])
@@ -254,7 +255,8 @@ class Known(Base):
         self.assertEqual((out["verdict"], [m["id"] for m in known["malicious"]]), ("red", ["MAL-2026-1"]))
         self.assertEqual([len(q) for q in db.asked], [1, 1, 1])
         db = Database({("npm", "@acme/files-mcp"): flaws}, page=2)
-        self.assertEqual(self.compare(db)[1]["flaws"], [{"name": "@acme/files-mcp", "version": "1.2.3", "count": 5, "fixed": "1.9.4"}])
+        self.assertEqual(self.compare(db)[1]["flaws"], [{"name": "@acme/files-mcp", "version": "1.2.3", "count": 5, "fixed": "1.9.4",
+                                                         "ids": ["GHSA-aaaa-bbbb-%04d" % i for i in range(5)]}])
 
     def test_only_the_questions_with_more_are_asked_again(self):
         db = Database({("npm", "ws"): [record("GHSA-aaaa-bbbb-0001"), record("GHSA-aaaa-bbbb-0002"), record("MAL-2026-2")]},
@@ -271,7 +273,8 @@ class Known(Base):
     def test_one_flaw_under_two_numbers_is_one(self):
         db = Database({("npm", "@acme/files-mcp"): [record("GHSA-29mw-wpgm-hmr9", fixed="2.0.0", aliases=["CVE-2026-1"]),
                                                     record("PYSEC-2026-1", fixed="2.0.0", aliases=["CVE-2026-1"])]})
-        self.assertEqual(self.compare(db)[1]["flaws"][0]["count"], 1)
+        flaw, = self.compare(db)[1]["flaws"]
+        self.assertEqual((flaw["count"], flaw["ids"]), (1, ["GHSA-29mw-wpgm-hmr9"]))  # one number of each is enough to read it
 
     def test_a_record_that_was_taken_back_does_not_count(self):
         db = Database({("npm", "@acme/files-mcp"): [record("MAL-2026-1", withdrawn="2026-02-01T00:00:00Z")]})

@@ -205,6 +205,22 @@ class Check(Base):
         self.assertEqual(self.rules(out, "pypi:"), [])
         self.assertEqual(out["package_check"]["packages"][0]["checked"], "full")
 
+    def test_a_package_that_is_the_same_as_the_repository_says_so(self):
+        """Full run of 1.3.0 (4.20, postgres-mcp): every file of the package was one of the repository, and Codex told the
+        user "0 files of the package were read, its content was not checked"."""
+        code = "print(1)\n"
+        own = {"pyproject.toml": '[project]\nname = "files-mcp"\n', "README.md": "```\nuvx files-mcp\n```\n", "src/srv/run.py": code}
+        whole = {"srv/run.py": code, "files_mcp-0.4.0.dist-info/METADATA": "x\n"}
+        check = self.check(own, pypi_routes("files-mcp", files=whole))["package_check"]
+        p, = check["packages"]
+        self.assertEqual((p["checked"], p["files"], p["same_as_repository"]), ("full", 0, 1))
+        self.assertIn("совпадают с файлами репозитория", check["say"]["ru"])
+        self.assertIn("the same as those of the repository", check["say"]["en"])
+        check = self.check(own, pypi_routes("files-mcp", files=dict(whole, **{"srv/more.py": code * 2})))["package_check"]
+        p, = check["packages"]
+        self.assertEqual((p["checked"], p["files"], p["files_read"], p["same_as_repository"]), ("full", 1, 1, 1))
+        self.assertNotIn("совпадают", check["say"]["ru"])
+
     def test_a_source_map_that_the_program_reads_is_read_too(self):
         out = self.check(OWN, npm_routes("@acme/files-mcp", manifest=REPOSITORY, files={
             "dist/index.js": 'require("fs").readFileSync("dist/data.map");\n//# sourceMappingURL=index.js.map\n',
