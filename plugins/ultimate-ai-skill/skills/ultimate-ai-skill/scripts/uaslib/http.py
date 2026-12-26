@@ -463,11 +463,16 @@ class Http:
                 if length is not None and length > max_bytes:
                     raise TooLarge("response too large", resp.status, url)
                 data = resp.read(max_bytes + 1)
+                if length is not None and len(data) < length:  # 1.3.0: read() with a limit does not say that it broke off
+                    raise http.client.IncompleteRead(b"", length - len(data))
                 if accept is not None and (resp.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    packed = zlib.decompressobj(31)
                     try:  # never more than the limit, however far it swells
-                        data = zlib.decompressobj(31).decompress(data, max_bytes + 1)
+                        data = packed.decompress(data, max_bytes + 1)
                     except zlib.error as e:
                         raise HttpError("a broken answer: %s" % e, None, url) from None
+                    if not packed.eof and len(data) <= max_bytes:
+                        raise http.client.IncompleteRead(b"")
                 return data
         except urllib.error.HTTPError as e:
             e.close()

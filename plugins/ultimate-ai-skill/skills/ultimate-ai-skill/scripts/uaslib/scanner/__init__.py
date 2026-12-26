@@ -250,6 +250,16 @@ _OUTSIDE_PATTERNS = (
 )
 
 
+# 1.3.0 (full run, 4.18): in the noise of a picture or a compiled file "~/" comes by chance, a name after it does not
+_NAMED_PLACE = re.compile(r"~[/\\](?:\.[a-z][\w-]{2,}|[a-z][\w.-]{4,})(?:[/\\][\w.-]+)*", re.IGNORECASE | re.ASCII)
+
+
+def _named_places(text, outside):
+    """The places ``outside`` the project that binary noise really names, without the noise after the name. Display
+    only: the rules read the bytes themselves."""
+    return {p for p in outside if p[0] != "~"} | {m.group()[:60] for m in _NAMED_PLACE.finditer(text)}
+
+
 def _prog_name(raw):
     name = raw.replace("\\", "/").rsplit("/", 1)[-1]
     if name.lower().endswith(".exe"):
@@ -585,6 +595,8 @@ def _scan_bytes(rel, raw, ftype, size, state=None, hosts=None):
         view = archives.unicode_view(raw, text) if noisy else text
     findings.extend(_analyze_text(rel, text, ftype, size, view, hosts))
     progs, outs = _capabilities_of(rel, text, ftype)
+    if outs and ftype == "other" and not evasion.looks_like_text(text):
+        outs = _named_places(text, outs)
     return findings, runs | progs, outside | outs
 
 

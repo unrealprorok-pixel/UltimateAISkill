@@ -207,6 +207,17 @@ class TestReport(ScannerTestCase):
         self.assertEqual([p for p in r.capabilities.reads_outside_project if not p.isprintable()], [])
         self.assertEqual([p for p in r.capabilities.reads_outside_project if "�" in p], [])
 
+    def test_the_noise_of_a_picture_names_no_place(self):
+        """Full run of 1.3.0 (4.18, Understand-Anything): "reads outside the project ... and 218 places more", nearly all
+        of them bytes of pictures and compiled files that happen to hold "~/"."""
+        noise = bytes(range(128, 256)) * 4
+        junk = b"".join(noise + b"~/" + x for x in (b"+\x995 ", b"8n ", b"9nc\x81M/ ", b"5z\x90~7W|\x0f:7H ", b"a ", b"\x05k#1x\x00 "))
+        real = noise + b"~/.ssh/id_rsa\x00" + noise + b"~/notes/plan.txt\x81 " + noise + b"/etc/passwd " + noise
+        r = scan(make_tree(self.tmp / "a", {"SKILL.md": "hi", "img/a.gif": b"GIF89a" + junk}), kind="skill")
+        self.assertEqual(r.capabilities.reads_outside_project, [])
+        r = scan(make_tree(self.tmp / "b", {"SKILL.md": "hi", "img/a.gif": b"GIF89a" + junk + real}), kind="skill")
+        self.assertEqual(r.capabilities.reads_outside_project, ["/etc/passwd", "~/.ssh/id_rsa", "~/notes/plan.txt"])
+
     def test_deceptive_outside_paths_are_escaped_not_dropped(self):
         """A zero-width or replacement character in a path is shown as a code, so the path stays visible."""
         text = 'p = open("~/notes/a\u200bb.txt").read()\nq = open("~/x\ufffdy").read()\n'

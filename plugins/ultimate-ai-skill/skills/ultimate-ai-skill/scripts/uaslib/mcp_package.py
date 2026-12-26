@@ -745,7 +745,8 @@ def _say(rows, more) -> dict:
     full = [r for r in rows if r["checked"] == "full"]
     if full:
         names = ", ".join("%s %s" % (r["package"].split(":", 1)[1], r["version"]) for r in full)
-        last = (" Ставить нужно именно эту версию.", " Install exactly this version.")
+        last = ((" Ставить нужно именно эту версию.", " Install exactly this version.") if len(full) == 1 else
+                (" Ставить нужно именно эти версии.", " Install exactly these versions."))
         # 1.3.0: the checked version has a known flaw of its own and a newer one is without it: the choice is the user's
         newer = ", ".join(f["fixed"] for r in full for f in (r.get("known") or {}).get("flaws") or ()
                           if f["name"] == r["package"].partition(":")[2] and f["fixed"])
@@ -791,8 +792,8 @@ def _say(rows, more) -> dict:
         ru += said[0]
         en += said[1]
     if any(r["checked"] != "no" for r in rows):
-        ru.append("Код пакетов, от которых он зависит, мы не читали.")
-        en.append("The code of the packages it depends on was not read.")
+        ru.append("Код пакетов, от которых %s, мы не читали." % ("он зависит" if len(rows) == 1 else "они зависят"))
+        en.append("The code of the packages %s on was not read." % ("it depends" if len(rows) == 1 else "they depend"))
     return {"ru": " ".join(ru), "en": " ".join(en)}
 
 

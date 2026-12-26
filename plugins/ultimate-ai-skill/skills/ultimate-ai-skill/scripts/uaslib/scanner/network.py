@@ -783,6 +783,20 @@ _META_KEY = re.compile(r"[\"']?\b(?:homepage|repository|bugs|issues|documentatio
                        r"|author|contributors|maintainers|sponsor)\b[\"']?\s{0,3}[:=]\s{0,3}"
                        r"(?:\{[^{}]{0,80})?[\"']?$", re.IGNORECASE)
 
+# 1.3.0 (full run, 4.20): a LABEL of a Dockerfile (also on its next lines, by the names that image registries agreed
+# on) is a caption of the image: a build writes it down and connects to nothing. A command inside the value counts.
+_DOCKERFILE = re.compile(r"(?:^|[/\\!])(?:Dockerfile|Containerfile)(?:\.[^/\\!]*)?$"
+                         r"|\.(?:dockerfile|containerfile)$", re.IGNORECASE)
+_IMAGE_LABEL = re.compile(r"(?:^\s{0,20}LABEL\s[^$`|;&<>]{0,200}?|^\s{0,20}(?:[\w.-]{1,60}=[^$`|;&<>]{0,120}?\s)?)"
+                          r"(?P<key>[\w.-]{1,80})=[\"']?$", re.IGNORECASE)
+
+
+def _is_label(prefix):
+    """Is the address right after ``prefix`` (its line of a Dockerfile so far) the value of an image's label?"""
+    m = _IMAGE_LABEL.search(prefix)
+    return bool(m) and (prefix.lstrip()[:5].upper() == "LABEL"
+                        or m.group("key").lower().startswith("org.opencontainers."))
+
 
 def _is_comment(prefix, cut=False):
     """``cut``: the line is longer than what is read of it, so its first character here is any one of it (1.2.0: the
@@ -805,8 +819,9 @@ class _Context:
     command words are also taken from the cleaned text, so a look-alike or invisible character
     inside one does not hide it."""
 
-    def __init__(self, text, cleaned, cmap, scope):
+    def __init__(self, text, cleaned, cmap, scope, rel=""):
         self.t = text
+        self.labels = bool(_DOCKERFILE.search(rel))
         self.cleaned, self.cmap = cleaned, cmap
         self.scope = scope
         self.regions = _Regions(text) if scope == "instructions" else None
@@ -875,6 +890,8 @@ def _rule_for(c, cls, ctx):
         low = tail.lower()
         if any(w in low for w in _IDENT_WORDS) and _IDENT_CONTEXT.search(tail):
             return None, False
+    if ctx.labels and c[3] != "arg" and _is_label(prefix):
+        return None, False
     if sem == "code":
         used = c[3] == "arg" or ctx.used_in_code(lo, c[0], prefix)
     else:
@@ -969,7 +986,7 @@ def network_findings(rel, text, scope):
     if not (_maybe(cleaned) or cleaned != text and _maybe(text)):
         return _findings(rel, text, hits), list(hosts)
     cands = _all_candidates(text, cleaned, cmap)
-    ctx = _Context(text, cleaned, cmap, scope) if cands else None
+    ctx = _Context(text, cleaned, cmap, scope, rel) if cands else None
     for c in cands:
         _readings, best = _resolve(c, text)
         if best is None:

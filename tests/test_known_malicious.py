@@ -247,6 +247,15 @@ class Known(Base):
         self.assertIn("The package b was not checked: ", say["en"])
         self.assertIn("нет ни @acme/a, ни b, ни пакетов, от которых они зависят (сверили 5, не вся цепочка), но это не гарантия.", say["ru"])
         self.assertIn("None of @acme/a, b and the packages they depend on (5 compared, not the whole chain) is in OSV.dev", say["en"])
+        # live check 2026-12-25 (mcp-toolbox): two packages, "the packages it depends on" at the end
+        self.assertTrue(say["ru"].endswith("Код пакетов, от которых они зависят, мы не читали."), say)
+        self.assertTrue(say["en"].endswith("The code of the packages they depend on was not read."), say)
+        both = [rows[0], dict(rows[0], package="pypi:c", version="2.0.0", install_as="c==2.0.0")]
+        self.assertIn("@acme/a 1.0.0, c 2.0.0. Ставить нужно именно эти версии.", mp._say(both, 0)["ru"])
+        self.assertIn("@acme/a 1.0.0, c 2.0.0. Install exactly these versions.", mp._say(both, 0)["en"])
+        alone = mp._say(rows[:1], 0)
+        self.assertIn("Ставить нужно именно эту версию.", alone["ru"])
+        self.assertTrue(alone["ru"].endswith("Код пакетов, от которых он зависит, мы не читали."), alone)
         rows[0]["known"].update(compared=1, flaws=[{"name": "@acme/a", "version": "1.0.0", "count": 1, "fixed": None, "ids": []}])
         say = mp._say(rows, 0)
         self.assertIn("пакетов @acme/a, b нет, но это не гарантия. Известные уязвимости: @acme/a 1.0.0 (1).", say["ru"])

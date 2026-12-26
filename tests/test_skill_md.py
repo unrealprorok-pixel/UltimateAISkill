@@ -221,6 +221,11 @@ class SkillMdTest(unittest.TestCase):
         for name, text in _docs().items():
             self.assertNotIn("Never install the GitHub CLI", " ".join(text.split()), name)
 
+    def test_after_an_install_the_verdict_is_named_too(self):
+        # full runs of 1.1.4 and 1.3.0 (5.1): "installed" and the folder, but not which version and with what verdict
+        part = " ".join(_between(SKILL_MD.read_text("utf-8"), "## Installing", "\n## ").split())
+        self.assertIn("First name what was installed: name, version, the circle of its `verdict`, app and folder.", part)
+
     def test_the_sign_in_is_offered_once_and_only_a_yes_starts_it(self):
         # owner decision 2026-12-13: not on request but as a message that comes up, "please sign in ... yes"
         body = " ".join(_between(SKILL_MD.read_text("utf-8"), "## GitHub sign-in and sources", "\n## ").split())

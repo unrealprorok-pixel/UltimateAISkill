@@ -23,6 +23,13 @@
   "send your data" because of an address in its own unit test.
 - The warning no longer names a danger that "Why" does not explain, and with several packages the answer says plainly
   which one was checked and names the database once.
+- An answer that breaks off on a bad line is asked for again and never kept. Half an answer of GitHub was taken for all
+  of it and stayed in the cache for a day, so every check of that repository failed.
+- An address in a `LABEL` of a Dockerfile is a caption of the image, not a connection. With a plain `http://` address it
+  made a harmless repository orange.
+- The places outside the project that a candidate reads no longer include bytes of pictures and compiled files that
+  happen to look like `~/`.
+- After an install the agent names the version and the verdict too, not only the folder.
 
 ## 1.2.0 (2026-12-24)
 

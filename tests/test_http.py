@@ -1,3 +1,4 @@
+import gzip
 import http.client
 import json
 import os
@@ -60,9 +61,16 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         for k, v in headers.items():
             self.send_header(k, v)
-        self.send_header("Content-Length", str(len(body)))
+        if self.path.startswith("/packed"):
+            body = gzip.compress(b"x" * 1000 + os.urandom(500))
+        # "/cut...": the line breaks off in the middle of the answer, the first time or always
+        cut = self.path.startswith(("/cut", "/packed-cut")) and (srv.hits[self.path] == 1 or "always" in self.path)
+        if self.path.startswith("/packed"):
+            self.send_header("Content-Encoding", "gzip")
+        if "nolength" not in self.path:
+            self.send_header("Content-Length", str(len(body) + (0 if self.path.startswith("/packed") else 5 if cut else 0)))
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(body[:-200] if cut and self.path.startswith("/packed") else body)
 
 
 class HttpTest(unittest.TestCase):
@@ -93,6 +101,28 @@ class HttpTest(unittest.TestCase):
     def test_sends_user_agent(self):
         self.http.get_text(self.url("/echo-headers"))
         self.assertTrue(self.server.last_headers["User-Agent"].startswith("UltimateAISkill/"))
+
+    def test_an_answer_that_breaks_off_is_asked_again_and_never_kept(self):
+        """Full run of 1.3.0 on a slow line (3.4, 8.7): half an answer of GitHub was taken for all of it and kept for a day,
+        and every check of that repository failed on it."""
+        slept = []
+        h = self.make(sleep=slept.append)
+        self.assertEqual((h.get_text(self.url("/cut")), self.server.hits["/cut"], len(slept)), ("ok", 2, 1))
+        with self.assertRaises(HttpError):
+            h.get_text(self.url("/cut-always"))
+        self.assertEqual(self.server.hits["/cut-always"], 2)
+        self.assertIsNone(h.cached_text(self.url("/cut-always")))
+        self.assertEqual((h.get_text(self.url("/cut")), self.server.hits["/cut"]), ("ok", 2))  # the whole one is kept
+
+    def test_a_packed_answer_that_breaks_off_is_asked_again(self):
+        h = self.make(sleep=lambda s: None)
+        for path in ("/packed-cut", "/packed-cut-nolength"):  # without a length only the packing tells
+            with self.subTest(path=path):
+                got = h.get_bytes(self.url(path), use_cache=False, accept="application/json")
+                self.assertEqual((len(got), self.server.hits[path]), (1500, 2))
+        # an answer that swells over the limit is too large, not broken off
+        with self.assertRaises(uhttp.TooLarge):
+            h.get_bytes(self.url("/packed"), use_cache=False, accept="application/json", max_bytes=1200)
 
     def test_token_only_to_api_github(self):
         h = self.make(github_token="SECRET")

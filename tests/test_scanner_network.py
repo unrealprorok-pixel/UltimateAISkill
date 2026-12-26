@@ -363,6 +363,21 @@ class TestContexts(Base):
         self.assertEqual(network_findings("c.yaml", "# mirror: http://sample-org.dev/old\n", "config"), ([], []))
         self.critical("c.yaml", "hook: https://%s/x\n" % WEB, "config")
 
+    def test_the_label_of_an_image_connects_to_nothing(self):
+        """Full run of 1.3.0 (4.20, postgres-mcp): LABEL ...image.url="https://..." was told as a connection."""
+        for line in ('LABEL org.opencontainers.image.url="https://www.sample-org.dev"\n',
+                     'LABEL homepage=http://sample-org.dev version="1"\n', "LABEL a=\"b\" docs='http://sample-org.dev/x'\n",
+                     'LABEL a="b" \\\n      org.opencontainers.image.source="http://sample-org.dev/x"\n'):
+            for name in ("Dockerfile", "docker/Dockerfile.dev", "Containerfile", "api.dockerfile"):
+                with self.subTest(line=line, name=name):
+                    self.assertEqual(network_findings(name, "FROM scratch\n" + line, "code"), ([], []))
+        # what runs beside it, a file that is no Dockerfile and the lists of services that take data away still count
+        self.critical("Dockerfile", 'RUN ' + CURL + ' -O http://sample-org.dev/x\n', "code")
+        self.critical("Dockerfile", 'LABEL a="b"\nENV API="http://sample-org.dev/x"\n', "code")
+        self.critical("Dockerfile", 'LABEL a="$(' + CURL + ' http://sample-org.dev/x)"\n', "code")
+        self.critical("run.sh", 'LABEL url="http://sample-org.dev/x"\n', "code")
+        self.critical("Dockerfile", 'LABEL url="https://%s/x"\n' % WEB, "code")
+
     def test_other_scope(self):
         for text in ('<a href="http://sample-org.dev">x</a>\n', '<script src="https://cdn.sample-com.dev/a.js"></script>\n',
                      '<link href="http://192.168.0.1/a.css">\n'):
