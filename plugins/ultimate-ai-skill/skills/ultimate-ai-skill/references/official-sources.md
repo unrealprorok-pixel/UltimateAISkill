@@ -1,6 +1,6 @@
 # Official sources
 
-Official sources get ✔, are shown first among equal matches and are **not checked**: the project's author decided so,
+Official sources get ✔, are shown first among equal matches and are **not checked**: the author of UltimateAISkill decided so,
 because they come from the makers of the apps and their models. Everything else is checked, however popular.
 
 ## What is official

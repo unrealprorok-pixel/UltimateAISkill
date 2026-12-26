@@ -9,7 +9,17 @@ What the full test run of 1.4.1 in Claude Code, Codex and Kilo Code found:
   check of `mcp-toolbox` went from 41 KB to 28 KB.
 - **"While working it downloads a program and runs it" is said only of what works on your computer.** Commands in a README, a page
   of documentation, a guide for contributors or a test have words of their own. A script of `package.json` that only the
-  project's developers start (`inspect`, `lint`, `dev` ...) no longer makes a verdict orange, when nothing else starts it.
+  project's developers start (`inspect`, `lint`, `dev` ...) no longer makes a verdict orange, when nothing else starts it; a
+  guide for those developers (`CLAUDE.md`, `CONTRIBUTING.md`) that names it does not count.
+- **Cloning the very repository that was checked and building it is a note of its own**, yellow and not orange: its files were
+  read, and a later version may differ. `postmark-mcp` was orange for "clone and install" in its own README.
+- **Settings among the samples of a project's own tests are not told as its settings** (`tests/fixtures/...`), in the quick check
+  and in the full one, and what the check itself says nothing runs no longer backs another service's rating. `agnix`, which
+  checks settings of agents, was "turns off the checks of your AI agent".
+- **The wrong examples of a checker are no harm**: a page under the heading "Invalid", a field `bad_example` in a list of rules and
+  the tests of a Rust program. The full check of `agnix` was red for a hook that wipes the disk, shown there as the wrong one.
+- **A skill at the top of a repository goes by its own name**, and so its installs are found: `pdf-converter`, with 9,881 installs
+  in the list, was "pdf-converter-mineru, 55 stars" when the link to it was checked.
 - A program that the line before has just installed at a fixed version (`npm install`, then `npm exec -- playwright install`) is no
   longer "without a fixed version". `xbsl-ai-skills` was orange for this one line.
 - An address without encryption is said as that, not as "may send your data to outside addresses".
@@ -31,7 +41,7 @@ What the full test run of 1.4.1 in Claude Code, Codex and Kilo Code found:
   copy in a collection.
 - The card of an archived project says so when GitHub does, not only when a catalog does; its stars are those of today; and the
   audits that were not asked are "the rest" when the card already tells of one.
-- The skill also answers to "check the package" in Russian.
+- The skill also answers to "check the package" and "check https://github.com/..." in Russian.
 
 ## 1.4.1 (2026-12-26)
 

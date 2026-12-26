@@ -114,7 +114,7 @@ class SkillMdTest(unittest.TestCase):
         self.assertLessEqual(len(meta["description"]), 1024)
         for trigger in ("find", "install", "check", "skill", "plugin", "найди скилл", "проверь скилл",
                         "категории скиллов", "что установить",
-                        "checks MCP servers", "найди MCP-сервер", "проверь пакет"):  # full run of 1.0.3: the description named none
+                        "checks MCP servers", "найди MCP-сервер", "проверь пакет", "проверь https://github.com/"):  # full run of 1.0.3: the description named none
             self.assertIn(trigger, meta["description"])
 
     def test_allowed_tools_exclude_mutating_commands(self):

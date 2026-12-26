@@ -257,7 +257,7 @@ right below the header, before the findings («Цвет изменился: в �
 ### ✔ Official
 
 - RU: «xlsx (github.com/anthropics/skills, версия 1a2b3c4) — ✔ официальный источник. Что делает: открывает,
-  исправляет и создаёт таблицы Excel. Официальные источники не проверяются: так решил автор проекта. Установить в Claude Code? (На этом компьютере есть ещё Codex и Kilo Code: назовите их, чтобы добавить.)»
+  исправляет и создаёт таблицы Excel. Официальные источники не проверяются: так решил автор UltimateAISkill. Установить в Claude Code? (На этом компьютере есть ещё Codex и Kilo Code: назовите их, чтобы добавить.)»
 - EN: "xlsx (github.com/anthropics/skills, version 1a2b3c4) — ✔ official source. What it does: opens, edits
   and creates Excel spreadsheets. Official sources are not checked, by the project author's decision. Install it into Claude Code? (Also on this computer: Codex, Kilo Code. Name them to add them.)"
 

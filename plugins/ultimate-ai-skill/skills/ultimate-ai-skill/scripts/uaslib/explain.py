@@ -154,6 +154,7 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             "UAS-PKG-002": "installed_packages", "UAS-PKG-012": "installed_packages", "UAS-PKG-013": "installed_packages",
             "UAS-PKG-016": "installed_packages",
             "UAS-PKG-026": "unchecked", "UAS-PKG-028": "has_code",
+            "UAS-EXEC-011": "has_code",  # 1.4.2: the project's own code, which this check has read
             "UAS-PKG-029": "known_malicious", "UAS-PKG-030": "known_flaws",
             "UAS-PERSIST-012": "autostart",  # A-fix2: a crontab install named in a sentence
             # fable review F7: an order in prose to change a shell startup file or to schedule a program

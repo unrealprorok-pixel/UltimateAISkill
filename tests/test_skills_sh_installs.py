@@ -120,6 +120,20 @@ class SameCountTest(_Base):
         f, _s = self.fetch_scan(self.routes(files, page_installs=3), link)
         self.assertEqual(f["author"]["installs"], 250_000)  # from the cache, as the quick check had it
 
+    def test_a_skill_at_the_top_goes_by_its_own_name(self):
+        """1.4.2 (full run of 1.4.1): pdf-converter, 9,881 installs in the list, was "pdf-converter-mineru, 55 stars" by its link."""
+        for name, want, installs in (("pdf-tools", "pdf-tools", 250_000), ("Not a plain name!", "helper", 3)):
+            with self.subTest(name=name):
+                files = {"SKILL.md": skill("Tidy the text.", name)}
+                self.listed("acme/helper/" + want, installs)
+                res = self.meta(self.routes(files, page_installs=None))
+                self.assertEqual(res["author"]["installs"], installs)
+                self.assertTrue(res["card"]["ru"].startswith(want + " "), res["card"]["ru"])
+                f, _s = self.fetch_scan(self.routes(files, page_installs=None))
+                self.assertEqual(f["author"]["installs"], installs)
+        files = {"skills/one/SKILL.md": skill("Tidy.", "one"), "README.md": "Two skills."}
+        self.assertTrue(self.meta(self.routes(files, page_installs=None))["card"]["ru"].startswith("helper "))
+
     def test_page_reads_switched_off_or_stopped_are_not_made(self):
         for how in ("switch", "refused"):
             with self.subTest(how=how):

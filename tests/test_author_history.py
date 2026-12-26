@@ -146,7 +146,7 @@ class QuickCheckTest(unittest.TestCase):
         self.http = FakeHttp(routes)
         with temp_uas_home():
             if installs is not None:
-                skills_sh_listed(owner, repo, repo, installs)
+                skills_sh_listed(owner, repo, "helper", installs)  # the name in SKILL.md (1.4.2)
             return quick_check(parse_target("https://github.com/%s/%s" % (owner, repo)), GitHub(self.http),
                                official_list=load_official(), popular=None, official_marketplace_index={}, now=NOW)
 

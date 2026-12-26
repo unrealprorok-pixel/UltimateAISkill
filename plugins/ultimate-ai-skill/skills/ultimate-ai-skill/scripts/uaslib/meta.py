@@ -41,7 +41,7 @@ from .safefs import scratch_dir
 from .scanner import (MEDIUM_REASONS, inert, instruct, instruction_findings, manifests, name_findings,
                       rejected_finding, typosquat)
 from .scanner.evasion import reveal
-from .explain import explanation, inventory_runs, known_line, message, moved_to, plain_evidence, said_of, where
+from .explain import SAFE_SKILL, explanation, inventory_runs, known_line, message, moved_to, plain_evidence, said_of, where
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
 from .verdict import (ESTABLISHED_DAYS, ESTABLISHED_STARS, KNOWN_DAYS, KNOWN_STARS, NEW_DAYS, NEW_STARS, apply_author,
@@ -765,7 +765,7 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str
     blobs = {rel: e for rel, e in files if e.mode != LINK_MODE}
     listing = _Listing(blobs)
     order = (lambda r: (r.count("/"), r))
-    base, names, findings, complete = root.resolve(), NameSet(), [], True
+    base, names, findings = root.resolve(), NameSet(), []
 
     def copy(rel) -> str | None:
         e = blobs[rel]
@@ -780,8 +780,12 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str
         return why
 
     copied = {}
-    queue = sorted((r for r in blobs if _is_manifest(r.lower())), key=order)
-    mds = dict.fromkeys(sorted((r for r in blobs if _is_component_md(r.lower())), key=order)[:MAX_COMPONENT_MD + 1])
+    # 1.4.2 (agnix): 40 samples of its tests were "too many manifests": those are left to the full check
+    found = [r for r in blobs if _is_manifest(r.lower())]
+    queue = sorted((r for r in found if not inert.is_sample(r)), key=order)
+    complete = len(queue) == len(found)
+    mds = dict.fromkeys(sorted((r for r in blobs if _is_component_md(r.lower())),
+                               key=lambda r: (inert.is_sample(r), order(r)))[:MAX_COMPONENT_MD + 1])
     done = set()
     for rel in queue:  # grows while manifests name more files
         if rel in done:
@@ -890,6 +894,13 @@ def _file_findings(entries, sub, files, kind) -> list:
         out.append(replace(rejected_finding(first["name"], first["reason"]),
                            evidence="%s; %d more files will be rejected" % (first["reason"], len(rest))))
     return out
+
+
+def name_at_top(skill_md: "bytes | None", sub: str) -> str:
+    """The name that the SKILL.md at the top of a whole repository gives itself, when it is a plain one, else "".  Full run of
+    1.4.1: pdf-converter, with 9,881 installs in the list, was "pdf-converter-mineru, 55 stars" by the link to it."""
+    name = _skill_md_name(skill_md) if skill_md and not sub else None
+    return name if name and SAFE_SKILL.match(name) else ""
 
 
 def skills_sh_slug(asked: str, located: str, repo: str) -> str:
@@ -1135,7 +1146,7 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
     created = _user_created(gh, info.owner_login)
     age = _age_days(created, now)
     out["owner"] = {"login": info.owner_login, "type": info.owner_type, "created_at": created, "age_days": age}
-    sub = ref.subpath
+    sub, called = ref.subpath, ""
     try:
         entries = gh.tree(ref.owner, ref.repo, sha)
     except TreeTruncated:  # fail closed: never an inventory of a partial listing
@@ -1157,6 +1168,7 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
             found += fetched_name_findings(tmp, owner=ref.owner, repo=ref.repo, subpath=sub, official_list=lst,
                                            popular=popular, extra_names=[asked])
         out["inventory"] = inventory(files, kind)
+        called = name_at_top(copied.get("SKILL.md"), sub)
         out.update(formats=formats, fits=apps.fits(kind, formats) if formats else [])
         # R48: what it says about itself (data for the list, never a reason for the mark)
         out["about"] = about.about(gh, ref.owner, ref.repo, sha, entries, sub, copied, kind)
@@ -1164,7 +1176,8 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         if mcp_server(kind, formats, [rel for rel, _e in files], ref.repo, sub, out["inventory"]["code"],
                       says_mcp_server(info.description)):
             out["mcp_server"] = True  # 0.4.0: listed apart by a search; said only when it is one
-        findings += _file_findings(entries, sub, files, kind) + found
+        findings += inert.samples(_file_findings(entries, sub, files, kind) + found,
+                                  [(rel, partial(decode_bytes, data)) for rel, data in copied.items()])
     if third_party_http is not None:
         from .search.providers_extra import skill_names_from_paths
         # a skill in a folder is asked about alone (with the skills inside its folder), never with its
@@ -1176,7 +1189,7 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         findings += third_party_lookup(third_party_http, ref.full, names, warnings, skill_folders(paths))
         if warnings:
             out["warnings"] = warnings
-    out["target"].update(sha=sha, subpath=sub)
+    out["target"].update(sha=sha, subpath=sub, **({"skill": called} if called and called != ref.repo else {}))
     listing = official_listing(official_marketplace_index or {}, ref.full, sub)
     alternative = listing["install"] if listing else None
     if listing is not None and moved is None and catalog_version(listing, ref.ref, info.default_branch):
@@ -1187,7 +1200,7 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
         return out
     out.update(official_alternative=alternative, findings=findings)
     inv = out["inventory"]
-    author = author_history(third_party_http, ref.owner, ref.repo, skills_sh_slug(ref.subpath, sub, ref.repo),
+    author = author_history(third_party_http, ref.owner, ref.repo, skills_sh_slug(ref.subpath, sub, called or ref.repo),
                             info.owner_login, age, info.stars, for_proven=settle_proven)
     out["author"] = author
     # R49: proven by what meta knows (the skills.sh installs of author_history, the repository's own stars);

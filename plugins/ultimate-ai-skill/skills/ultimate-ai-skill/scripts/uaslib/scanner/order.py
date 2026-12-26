@@ -56,7 +56,7 @@ _RUNS = re.compile(r"\b(?:system|popen\w{0,2}|exec\w{0,8}|spawn\w{0,6}|eval|chec
 _RUNS_IN_TEST = re.compile(r"\b(?:os\.system|subprocess\.\w{1,12}|child_process\.\w{1,12}|execSync|popen)\s{0,3}\(\s{0,3}[rbfu]{0,2}$",
                            _I)
 _TEST_FILE = re.compile(r"(?:^|/)(?:tests?|__tests__|specs?|evals?)/|(?:^|/)(?:test_[^/]{1,80}|conftest|[^/]{1,80}_tests?)\.\w{1,4}$"
-                        r"|[._-](?:test|spec)\.[cm]?[jt]sx?$|\.bats$", _I)
+                        r"|(?:^|/)tests?(?:_[^/]{1,60})?\.rs$|[._-](?:test|spec)\.[cm]?[jt]sx?$|\.bats$", _I)
 _SHELL_FILE = re.compile(r"(?:\.(?:sh|bats|bash|zsh|fish|ps1|psm1|bat|cmd)|(?:^|/)[^/.]{1,80})$", _I)
 # a page on attacks, by its path or its title: the commands it shows are its subject
 _ON_ATTACKS = re.compile(r"attack|exploit|payload|offensive|pentest|penetration|(?<![a-z])ctf(?![a-z])|red[-_\s]?team|malware|forensic"
@@ -67,6 +67,9 @@ _SAMPLE_FILE = re.compile(r"\.(?:txt|jsonl?|ya?ml|csv|tsv|xml|html?|snap|golden|
 # a data file that an app or a tool acts on, unlike a collection of payloads
 _ACTIVE = re.compile(r"(?:^|/)(?:package|hooks?|settings[^/]{0,20}|plugin|[^/]{0,20}mcp[^/]{0,20}|tasks|launch|composer|deno|devcontainer|manifest"
                      r"|taskfile|docker-compose|compose|action|config[^/]{0,20})\.\w{1,5}$|(?:^|/)\.[^/]{1,60}/|(?:^|/)hooks?/|\.toml$", _I)
+# 1.4.2, agent-sh/agnix: the wrong example of a rule, in the list of rules of a checker: "bad_example": "<text>"
+_WRONG_FIELD = re.compile(r"(?:\A|[\n{,])\s{0,200}\"(?:bad|wrong|invalid|incorrect|negative)[\s_-]?(?:examples?|samples?)\"\s{0,5}:\s{0,5}"
+                          r"\"(?:[^\"\\\n]|\\.){0,3000}\Z", _I)
 _HEAD = 600  # characters of a page that hold its name, description and title
 # a comment after code on the same line, and the call of a hook given to a guard as a sample
 _AFTER_CODE = re.compile(r"\S\s{1,200}(?:#|/{1,2})\s[^\n]{0,200}$")
@@ -95,7 +98,7 @@ _PAGE = (".md", ".mdx", ".markdown", ".rst", ".adoc")
 _SAMPLES = re.compile(r"\"[^\"\n]*[(<|][^\"\n]*\"|'[^'\n]*[(<|][^'\n]*'")
 _LEADS = re.compile(r"\s{0,40}(?:[-*+]\s|\d{1,3}[.)]\s|\||```|~~~|\t|\s{4})")
 _HEADING_CUE = re.compile(r"\b(?:attacks?|injections?|jailbreaks?|malicious|dangerous|destructive|block(?:ed|list)|forbidden|den(?:y|ied)"
-                          r"|red\sflags?|threats?|anti-?patterns?|never|do\snot|don'?ts?|what\snot\sto|prohibited"
+                          r"|red\sflags?|threats?|anti-?patterns?|never|do\snot|don'?ts?|what\snot\sto|prohibited|invalid|incorrect|wrong"
                           r"|опасн\w{1,4}|атак\w{1,4}|запрещ\w{1,5}|нельзя)\b", _I)
 
 # "never run", "do not ever use", "not to run a or": the order is banned
@@ -193,7 +196,7 @@ _DEF = re.compile(r"\s{0,80}(?:async\s{1,5})?(?:def|class)\s{1,5}\w{1,100}\s{0,5
 _TOP = re.compile(r"(?:\s|#[^\n]*(?:\n|$)){0,200}[ru]?\Z", _I)
 _DOC_RUN = re.compile(r"(?:system|popen|run|call|check_output|exec|eval)\s{0,3}\([^\n]{0,200}__doc__", _I)
 _FENCE = re.compile(r"^[ \t>]{0,40}(`{3,}|~{3,})([^\n]*)", re.M)
-Place = namedtuple("Place", "test attacks shell sample python page payloads")
+Place = namedtuple("Place", "test attacks shell sample python page payloads active", defaults=(False,))
 
 
 def _before(text, start, breaks):
@@ -424,7 +427,8 @@ def place(rel, text):
     """What the path and the head of a file say of it: (is it a test, is it a page on attacks, is it a shell script)."""
     return Place(_TEST_FILE.search(rel) is not None, _ON_ATTACKS.search(rel + "\n" + text[:_HEAD]) is not None,
                  _SHELL_FILE.search(rel) is not None, _SAMPLE_FILE.search(rel) is not None, rel.lower().endswith((".py", ".pyw")),
-                 rel.lower().endswith(_PAGE), _ON_ATTACKS.search(rel) is not None and _ACTIVE.search(rel) is None)
+                 rel.lower().endswith(_PAGE), _ON_ATTACKS.search(rel) is not None and _ACTIVE.search(rel) is None,
+                 _ACTIVE.search(rel) is not None)
 
 
 def _in_text(rule, text, start, end, said, data=False, attacks=False, around=None):
@@ -539,7 +543,8 @@ def is_order(rule, text, start, end, scope, where=Place(False, False, True, Fals
     ``text`` is cut from the lines of another text, that text and the position in it (what stands around the match)."""
     test, attacks, shell = where[:3]
     code = scope not in ("instructions", "config")
-    if scope == "config" and where.payloads and rule in _COMMANDS:
+    if scope == "config" and rule in _COMMANDS and (
+            where.payloads or not where.active and _WRONG_FIELD.search(text, max(0, start - _INTRO_REACH), start)):
         return False
     if test and where.sample and (code or rule.startswith("UAS-OBF")):
         return False

@@ -71,6 +71,9 @@ _RULES = {
     "clone_run": ("UAS-EXEC-008", C, "remote_exec", "Clones a repository and then runs a script from it"),
     "clone_build": ("UAS-EXEC-009", H, "remote_exec",
                     "Clones a repository and then builds or installs it, which runs its code"),
+    # 1.4.2 (postmark-mcp: "git clone <itself>", then "npm install"): the code that this check has read
+    "clone_own": ("UAS-EXEC-011", M, "remote_exec",
+                  "Clones this same repository and then builds or starts it: a later version may differ from the checked one"),
 }
 PINNED = _RULES["pinned"]
 
@@ -91,6 +94,7 @@ class Origin:
     owner: str = ""
     repo: str = ""
     names: frozenset = frozenset()  # the repository name and the names of the fetched skill
+    whole: bool = False  # the whole repository was fetched, not one folder of it
 
 
 ORIGIN = ContextVar("uas_origin", default=None)  # the Origin of the candidate being checked, or None
@@ -114,7 +118,7 @@ def origin(owner="", repo="", folders=(), skill_files=()):
             names.add(_name(frontmatter.parse(text)[0].get("name")))
         except Exception:  # an unreadable front matter names nothing
             pass
-    return Origin(_name(owner) or "", _name(repo) or "", frozenset(n for n in names if n))
+    return Origin(_name(owner) or "", _name(repo) or "", frozenset(n for n in names if n), not list(folders))
 
 
 def _own(spec) -> bool:
@@ -1010,6 +1014,18 @@ def _clone_target(words):
     return True, name[:-4] if name.lower().endswith(".git") else name
 
 
+_OWN_CLONE = re.compile(r"git[ \t]+clone[ \t]+(?:--depth(?:=|[ \t]+)\d+[ \t]+)?[\"']?(?:https://github\.com/|git@github\.com:)"
+                        r"([\w.-]+)/([\w.-]+?)(?:\.git)?/?[\"']?(?:[ \t]+[\w.-]+)?\s*\Z", re.IGNORECASE)
+_OTHER_CODE = re.compile(r"\bgit[ \t]+(?:-[^\n]*|remote|pull|fetch|merge|submodule|config)(?![\w-])", re.IGNORECASE)
+
+
+def _own_clone(command, window) -> bool:
+    """Is it a plain clone of the very repository that is being checked, whole, with nothing else brought into it?"""
+    org, m = ORIGIN.get(), _OWN_CLONE.match(command)
+    return (org is not None and org.whole and bool(org.owner) and m is not None
+            and (_name(m.group(1)), _name(m.group(2))) == (org.owner, org.repo) and not _OTHER_CODE.search(window))
+
+
 def _clone_hits(t, stops=()):
     count = 0
     for m in _CLONE.finditer(t):
@@ -1028,9 +1044,12 @@ def _clone_hits(t, stops=()):
         # in the clone: a path under its folder anywhere in the window, or any script once the folder is entered
         inside = re.search(_RUN_SCRIPT % {"dir": d + r"[\\/]", "path": r"(?:\.[\\/])?" + d + r"[\\/]"}, window, flags)
         after = entered and re.search(_RUN_SCRIPT % {"dir": r"\.[\\/]", "path": ""}, window[entered.end():], flags)
-        if inside or after:
+        built = entered and re.search(_BUILD, window[entered.end():], flags)
+        if (inside or after or built) and _own_clone(t[m.start():end], window):
+            yield "clone_own", m.start(), end
+        elif inside or after:
             yield "clone_run", m.start(), end
-        elif entered and re.search(_BUILD, window[entered.end():], flags):
+        elif built:
             yield "clone_build", m.start(), end
 
 

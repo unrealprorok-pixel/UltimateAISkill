@@ -546,7 +546,7 @@ _SAMPLES = re.compile(r"(?:[^/]+/)*?(?:tests?|__tests__|specs?)/(?:[^/]+/)*?(fix
 
 # 1.4.2 (ActiveCampaign/postmark-mcp): "inspector": "npx @modelcontextprotocol/inspector index.js" was the first reason of
 # an orange verdict, as an order to the agent.  A script that its developers start by hand; one that anything else names
-# (another script, a README, a text the agent reads) stays as it is, and so does any other name of a script.
+# (another script, a README, a text the agent reads; not a guide for contributors) stays as it is, and so does any other name.
 _DEV_SCRIPT = re.compile(r"(?:pre|post)?(?:test|lint|format|fmt|type-?check|check|inspect(?:or)?|coverage|watch|debug|bench(?:mark)?"
                          r"|storybook|dev|e2e)(?:[:._-].*)?\Z", re.I)
 _KEY_OF_LINE = re.compile(r'\s*"([\w:.-]{1,60})"\s*:\s*(".*")\s*,?\s*\Z')
@@ -579,7 +579,10 @@ def developers(findings: list, texts) -> list:
         return findings
     texts = list(texts)
     own = {rel: read() for rel, read in texts if rel in files}
-    others = [read for rel, read in texts if rel not in files and not _silent(rel)]
+    # a guide for working on the repository itself (CLAUDE.md of postmark-mcp) sends no user there, unless the agent is sent to it
+    sent = "\n".join(read().lower() for rel, read in texts if _agent_text(rel))
+    aside = {rel for rel, _read_it in texts if _guide(rel) and rel.lower().rsplit("/", 1)[-1] not in sent}
+    others = [read for rel, read in texts if rel not in files and rel not in aside and not _silent(rel)]
     return [replace(f, severity=Severity.MEDIUM, message=DEV_SCRIPT)
             if asked(f) and f.file in own and _dev_script(own[f.file], f.line, others) else f for f in findings]
 
@@ -649,18 +652,35 @@ def readers(entries: list, limit: int) -> list:
     return [(rel, partial(_read, full, limit)) for full, rel, ftype in entries if ftype not in ("binary", "archive")]
 
 
+def is_sample(rel: str) -> bool:
+    """A file among the samples of a project's own tests (tests/fixtures/...)."""
+    return _SAMPLES.match(rel) is not None
+
+
+# 1.4.2 (agent-sh/agnix, a checker of agents' settings): the settings files among its samples were "its" settings, and orange.
+# An app reads such a file in the folder it works in, never in tests/fixtures/<sample>/
+_BY_NAME = frozenset(("UAS-SETTINGS-001", "UAS-SETTINGS-002", "UAS-SETTINGS-003"))
+
+
 def samples(findings: list, texts) -> list:
-    """``findings`` with the orders in the samples of tests marked as mentions.  ``texts``: (path, a function that gives
-    the text) of every file that could name such a folder."""
-    found = {f.file: m.group(1).lower() for f in findings if f.rule in CHECKED and not f.mention and isinstance(f.file, str)
+    """``findings`` with the orders in the samples of tests marked as mentions, and the settings files found there by their
+    names lowered to medium.  ``texts``: (path, a function that gives the text) of every file that could name such a folder."""
+    found = {f.file: m.group(1).lower() for f in findings if isinstance(f.file, str) and (
+                 f.rule in CHECKED and not f.mention or f.rule in _BY_NAME and f.severity == Severity.CRITICAL)
              for m in [_SAMPLES.match(f.file)] if m}
     if not found:
         return findings
     loaded = [read().lower() for rel, read in texts if _agent_text(rel) and not _SAMPLES.match(rel)]
     named = {d for d in set(found.values())
              if any(re.search(r"[/\\]%s\b|\b%s[/\\]" % (d, d), text) for text in loaded)}
-    return [replace(f, mention=True, message=_noted(f.message, NOTE_MENTION))
-            if f.file in found and f.rule in CHECKED and not f.mention and found[f.file] not in named else f for f in findings]
+
+    def said(f):
+        if f.file not in found or found[f.file] in named:
+            return f
+        if f.rule in _BY_NAME:
+            return replace(f, severity=Severity.MEDIUM, message=_noted(f.message, NOTE_TESTS)) if f.severity == Severity.CRITICAL else f
+        return replace(f, mention=True, message=_noted(f.message, NOTE_MENTION)) if f.rule in CHECKED and not f.mention else f
+    return [said(f) for f in findings]
 
 
 # 1.1.1 (the owner, 2026-12-19; xbsl-ai-skills, tests/test_repository_layout.py): a test that checks that a file names

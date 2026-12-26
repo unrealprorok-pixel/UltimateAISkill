@@ -133,15 +133,19 @@ def _malicious(findings) -> bool:
 # UAS-REPO-001 (1.1.3, the owner: any move is yellow): a repository that moved; not a behaviour of what is installed.
 NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-SCAN-011",
                                "UAS-PERSIST-010", "UAS-REPO-001",
-                               "UAS-PERSIST-011", "UAS-EXEC-010", "UAS-PKG-021", "UAS-PERSIST-012",
+                               "UAS-PERSIST-011", "UAS-EXEC-010", "UAS-EXEC-011", "UAS-PKG-021", "UAS-PERSIST-012",
                                "UAS-PKG-022", "UAS-PKG-032", "UAS-PKG-025", "UAS-PKG-027",
                                "UAS-PKG-030"})  # 1.3.0: a known vulnerability is yellow by itself, no sign of harm
 
 
 def corroborating_findings(findings) -> list:
-    """Our own findings (category not ``third_party``) of severity medium or above that back up a rating."""
+    """Our own findings (category not ``third_party``) of severity medium or above that back up a rating.  1.4.2 (agnix: a sample
+    of its own tests backed the rating of Snyk): not what the scan itself says nothing runs or loads on install or use."""
+    from .scanner import inert  # here: the scanner imports this module
+    nothing_runs = (inert.NOTE_TESTS, inert.NOTE_DOCS, inert.NOTE_CI, inert.NOTE_ERROR, inert.DEV_SCRIPT)
     return [f for f in findings
-            if f.category != "third_party" and f.rule not in NON_CORROBORATING and _ORDER[severity_of(f)] >= 1]
+            if f.category != "third_party" and f.rule not in NON_CORROBORATING and _ORDER[severity_of(f)] >= 1
+            and not (isinstance(f.message, str) and f.message.endswith(nothing_runs))]
 
 
 def _rated_folder(finding) -> str:

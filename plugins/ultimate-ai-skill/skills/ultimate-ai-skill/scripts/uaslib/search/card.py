@@ -198,6 +198,8 @@ def _meta_name(result: dict) -> str:
     target = result.get("target") or {}
     if isinstance(target.get("plugin"), str) and target["plugin"]:  # a skill inside a plugin: {"folder", "marketplace"}
         return target["plugin"]
+    if isinstance(target.get("skill"), str) and target["skill"]:  # 1.4.2: the skill at the top of the repository (name_at_top)
+        return target["skill"]
     sub = (target.get("subpath") or "").strip("/")
     if sub:
         return sub.rsplit("/", 1)[-1]

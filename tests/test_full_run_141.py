@@ -9,6 +9,7 @@
 7. `allowed-tools: Bash(*)` of a command was also "lets the AI agent run any tool, with no limits".
 8. The abilities named `x`, `kiro` and the words of a Python program in a shell script (`def`, `from`, `import`).
 9. A command for the project's developers in package.json ("inspect": "npx ...") was an order to the agent, and orange.
+20. Settings among the samples of a project's own tests were told as its settings.
 19. `npm exec -- playwright install` right after `npm install` of a package.json with a fixed version was "without a fixed version".
 10. `list` gave the time of an install in UTC, and it was told as the time here.
 11. A quick answer of the user ("yes" in a window) was "before the user could answer".
@@ -26,15 +27,19 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from tests.helpers import SCRIPTS, make_tree, run_cli, temp_uas_home
+from tests.helpers import SCRIPTS, FakeHttp, github_routes, make_tree, run_cli, temp_uas_home
 from tests.test_cli_scan import HEAD, _Base
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import confirmations, explain, jsonout, ledger, search  # noqa: E402
+from uaslib.github import GitHub  # noqa: E402
+from uaslib.meta import quick_check  # noqa: E402
 from uaslib.models import Candidate, Finding, Severity  # noqa: E402
-from uaslib.scanner import scan  # noqa: E402
+from uaslib.scanner import inert, scan  # noqa: E402
 from uaslib.scanner.rules import scan_text  # noqa: E402
 from uaslib.search import card  # noqa: E402
+from uaslib.targets import parse_target  # noqa: E402
+from uaslib.verdict import backing_findings  # noqa: E402
 
 M, H, C = Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL
 KNOWN = {"login": "acme", "age_days": 4000, "stars": 40000, "installs": None}
@@ -306,6 +311,61 @@ class ScanTest(unittest.TestCase):
         named = {"SKILL.md": HEAD + "Run `npm run inspect` first.\n"}  # a text the agent loads asks for it
         self.assertEqual([x.severity for x in of({"inspect": "npx some-tool-of-theirs run"}, **named)
                           if x.file == "package.json"], [H])
+
+    def test_a_guide_for_developers_names_a_command_for_developers(self):  # postmark-mcp: CLAUDE.md, "npm run inspector"
+        def of(**more):
+            return [x.severity for x in self.scan({"package.json": json.dumps({"name": "a", "scripts": {"inspector": "npx some-tool-of-theirs run"}}, indent=2),
+                                                   **more}, kind="unknown").findings if x.rule == "UAS-PKG-011"]
+        guide = "- **Debug:** `npm run inspector`\n"
+        self.assertEqual(of(**{"CLAUDE.md": guide, "CONTRIBUTING.md": guide}), [M])
+        self.assertEqual(of(**{"CLAUDE.md": guide, "skills/a/SKILL.md": HEAD + "Do what CLAUDE.md says.\n"}), [H])  # the agent is sent there
+        self.assertEqual(of(**{"skills/a/CLAUDE.md": guide}), [H])
+
+    def test_a_clone_of_the_repository_that_was_checked(self):  # postmark-mcp: "git clone <itself>", then "npm install"
+        def of(clone, then="npm install", origin=("Acme", "tool", [])):
+            text = "```sh\n%s\ncd tool\n```\n\nThen:\n```sh\n%s\n```\n" % (clone, then)
+            return [(x.rule, x.severity) for x in self.scan({"README.md": text}, kind="unknown", origin=origin).findings if x.rule.startswith("UAS-EXEC-0")]
+        address = "git clone https://github.com/acme/tool"
+        for clone in (address, address + ".git", "git clone --depth 1 " + address[10:], "git clone git@github.com:Acme/Tool.git tool"):
+            self.assertEqual(of(clone), [("UAS-EXEC-011", M)], clone)
+        self.assertEqual(of(address, "./install.sh"), [("UAS-EXEC-011", M)])  # a script that this check has read
+        for clone in ("git clone https://github.com/other/tool", "git clone https://github.com@acme.example/acme/tool", address + "-x tool",
+                      "git clone -b next " + address[10:], "git -c http.proxy=x clone " + address[10:], "git clone https://gitlab.com/acme/tool"):
+            self.assertEqual(of(clone), [("UAS-EXEC-009", H)], clone)
+        self.assertEqual(of(address, "git pull https://acme.example/x\nnpm install"), [("UAS-EXEC-009", H)])
+        self.assertEqual(of("git clone https://github.com/other/tool", "./install.sh"), [("UAS-EXEC-008", C)])
+        self.assertEqual(of(address, origin=("Acme", "tool", ["one-skill"])), [("UAS-EXEC-009", H)])  # only a folder of it was read
+        self.assertEqual(of(address, origin=None), [("UAS-EXEC-009", H)])
+
+    def test_what_nothing_runs_backs_no_rating(self):  # agnix: a sample of its tests "backed" the rating of another service
+        rating = f("UAS-EXT-001", H, "third_party", rating={"service": "socket", "level": "critical"})
+        real = f("UAS-EXFIL-008", M, "network", "a.py", "Connects to an external address without encryption")
+        for note in (inert.NOTE_TESTS, inert.NOTE_CI, inert.NOTE_DOCS, inert.NOTE_ERROR):
+            self.assertEqual(backing_findings([rating, f("UAS-SETTINGS-003", M, "agent_settings", "tests/fixtures/a/.mcp.json", "Contains a file" + note)]), [], note)
+        self.assertEqual(backing_findings([rating, f("UAS-PKG-011", M, "packages", "package.json", inert.DEV_SCRIPT)]), [])
+        self.assertEqual(backing_findings([rating, real]), [real])
+
+    # agnix, a checker of agents' settings: "turns off the checks of your AI agent" stood on the samples of its own tests
+    SAMPLES = {"tests/fixtures/bad/.claude/settings.json": '{"permissions": {"allow": ["Read"]}}', "tests/fixtures/bad/.codex/config.toml": "x = 1\n",
+               "tests/fixtures/bad/.mcp.json": '{"mcpServers": {"a": {"command": "npx", "args": ["-y", "some-tool"]}}}'}
+
+    def test_settings_among_the_samples_of_tests_are_none_of_yours(self):
+        def of(**more):
+            return {x.file: x.severity for x in self.scan({"SKILL.md": HEAD, **self.SAMPLES, **more}).findings if x.rule.startswith("UAS-SETTINGS-00")}
+        self.assertEqual(of(), dict.fromkeys(self.SAMPLES, M))
+        self.assertEqual(set(of(**{"SKILL.md": HEAD + "Copy fixtures/bad into the project.\n"}).values()), {C})  # the agent is sent there
+        moved = {name.replace("tests/fixtures/", "setup/"): text for name, text in self.SAMPLES.items()}
+        got = [x.severity for x in self.scan({"SKILL.md": HEAD, **moved}).findings if x.rule.startswith("UAS-SETTINGS-00")]
+        self.assertEqual(got, [C] * 3)
+
+    def test_the_quick_check_leaves_them_to_the_full_one(self):
+        def of(files):
+            return quick_check(parse_target("acme/xl"), GitHub(FakeHttp(github_routes("acme", "xl", {"SKILL.md": HEAD, **files}))))
+        many = {"tests/fixtures/p%02d/.claude-plugin/plugin.json" % i: '{"name": "p", "hooks": "./x.json"}' for i in range(40)}
+        got = of({**self.SAMPLES, **many})
+        self.assertEqual(got["mark"], "yellow", [(x.rule, x.file) for x in got["findings"]])
+        self.assertFalse(got["inventory"]["components_read"])
+        self.assertEqual(of({name.replace("tests/fixtures/", "setup/"): text for name, text in self.SAMPLES.items()})["mark"], "orange")
 
     def test_a_tool_installed_the_line_before_at_a_fixed_version(self):
         # xbsl-ai-skills was orange for `npm exec -- playwright install` after `npm install` of its own package.json

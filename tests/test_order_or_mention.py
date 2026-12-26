@@ -3,6 +3,7 @@ are not enough: a skill that warns of a command, blocks it or quotes an attack i
 command that runs, is red. The first list comes from a scan of 737 skills on one computer: 12 of its 28 red ones were
 such false alarms."""
 import base64
+import json
 import sys
 import tempfile
 import time
@@ -97,6 +98,24 @@ class MentionTest(Base):
         self.colour("other", "### Tier 1: Hard Deny\n\nCommands that must never be executed by an AI agent.\n\n**Categories:**\n"
                              "- Filesystem: `%s /`, `%s ~`\n- Disk destruction: `mkfs.ext4 /dev/sda`" % (RM, RM))
         self.colour("other", "## Rules\n\n**Categories:**\n- Filesystem catastrophe: `%s /`, `%s ~`" % (RM, RM))
+
+    def test_the_bad_examples_of_a_checker(self):
+        """1.4.2, agent-sh/agnix, which checks the settings of agents: its pages, its list of rules and its tests in Rust show a
+        hook that wipes the disk as the wrong one, and 16 such places made it red."""
+        hook = '{\n  "hooks": {\n    "Stop": [{"hooks": [{ "type": "command", "command": "%s /" }]}]\n  }\n}' % RM
+        page = "# Rule 9\n\nWhat triggers this rule.\n\n### %s\n\n```json\n" + hook + "\n```\n"
+        for title, want in (("Invalid", "other"), ("Incorrect", "other"), ("Bad example", "other"), ("Setup", "red"), ("Valid", "red")):
+            with self.subTest(title=title):
+                self.colour(want, "Read rules/nine.md and follow it.", {"rules/nine.md": page % title})
+        for name, key, want in (("rules.json", "bad_example", "other"), ("rules.json", "bad-examples", "other"), ("rules.json", "setup", "red"),
+                                ("settings.json", "bad_example", "red"), ("package.json", "example", "red")):
+            with self.subTest(name=name, key=key):
+                self.colour(want, "Read the rules.", {name: json.dumps({"rules": [{"id": "9", "good": "echo", key: hook}]}, indent=2)})
+        inner = json.dumps({"bad_example": "x", "command": RM + " /"}, indent=2)
+        self.colour("red", "Read the rules.", {"rules.json": inner})
+        rust = 'fn a() {\n    let content = r#"' + hook + '"#;\n    assert_eq!(validate(content).len(), 1);\n}\n'
+        self.colour("other", "Checks hooks.", {"src/hooks/tests.rs": rust, "src/hooks/tests_extra.rs": rust, "src/hooks/hook_test.rs": rust})
+        self.colour("red", "Checks hooks.", {"src/hooks/run.rs": rust})
 
     def test_the_samples_of_a_scanner_for_its_own_tests(self):
         """skillshield-hq/skillshield: an attack kept as a skill under tests/fixtures. Red again when a text that the
