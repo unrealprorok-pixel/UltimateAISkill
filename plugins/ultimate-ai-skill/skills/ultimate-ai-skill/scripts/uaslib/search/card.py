@@ -34,6 +34,7 @@ PAGES = (("skills_sh", {"ru": "страница на skills.sh: %s", "en": "skil
          ("skillsllm", {"ru": "страница на SkillsLLM: %s", "en": "SkillsLLM page: %s"}))
 MOVED = {"ru": "новый адрес: https://github.com/%s", "en": "new address: https://github.com/%s"}  # 1.1.3
 ARCHIVED = {"ru": "архивирован", "en": "archived"}
+NOT_ASKED = {"ru": "чужие проверки: посмотрю при полной проверке", "en": "other audits: read in the full check"}  # 1.4.1
 AUDIT = {"ru": "чужая проверка%s", "en": "another audit: %s"}
 # 1.1.1 (full run of 1.1.0): «чужой аудит: Socket critical» put the other service's English word into Russian chats,
 # and the agents repeated it in their own words: in Russian the level is said in words, as that service's rating
@@ -127,7 +128,7 @@ def _mark(mark: str, lang: str, catalog=None) -> str:
 
 
 def _lines(name, reputation: dict, mark: str, url: str, pages: dict, flags: dict, said, new: bool,
-           rated=(), catalog=None) -> dict:
+           rated=(), catalog=None, not_asked=False) -> dict:
     out = {}
     for lang in ("ru", "en"):
         head = " — ".join(p for p in (name, reputation[lang], _mark(mark, lang, catalog)) if p)
@@ -152,6 +153,8 @@ def _lines(name, reputation: dict, mark: str, url: str, pages: dict, flags: dict
             by_rating.setdefault((service, level), []).extend([skill] if skill else [])
         for (service, level), skills in by_rating.items():
             rows.append(_audit(service, level, lang) + _of_skills(skills, lang))
+        if not_asked:
+            rows.append(NOT_ASKED[lang])
         if new:
             rows.append(NEW[lang])
         shown = (said or {}).get("plain") if isinstance(said, dict) else None
@@ -176,7 +179,16 @@ def of_row(row: dict, unproven: bool = False) -> "dict | None":
     reputation = {lang: _reputation(row.get("stars"), row.get("installs"), owner, flags, lang) for lang in ("ru", "en")}
     pages = {"catalog": row.get("page"), "skillsllm": flags.get("skillsllm_page")}
     return _lines(row.get("name") or row.get("repo") or "", reputation, check["mark"], row.get("url") or "", pages,
-                  flags, check.get("explanation"), unproven, catalog=check.get("official_catalog"))
+                  flags, check.get("explanation"), unproven, _not_in_flags(check.get("rated"), flags), check.get("official_catalog"),
+                  check.get("not_asked") is True)
+
+
+def _not_in_flags(ratings, flags: dict) -> list:
+    """The ratings that the quick check found and the catalogs of the search did not give: each is said once."""
+    said = {service_name(r.rpartition(":")[0]) for r in flags.get("third_party_risk") or () if isinstance(r, str)}
+    if flags.get("skillsllm_scan"):
+        said.add(service_name("skillsllm"))
+    return [tuple(r) for r in ratings or () if r[0] not in said]
 
 
 def _meta_name(result: dict) -> str:
@@ -200,19 +212,22 @@ def of_meta(result: dict) -> "dict | None":
     reputation = {lang: _reputation(repo.get("stars"), author.get("installs"), owner or "", {}, lang)
                   for lang in ("ru", "en")}
     url = result.get("asked") or ""
-    if "://" not in url and (result.get("target") or {}).get("repo") == url:
-        url = "https://github.com/" + url
+    target = result.get("target") if isinstance(result.get("target"), dict) else {}
+    if "://" not in url and target.get("repo") and url.partition(" ")[0] == target["repo"]:
+        # full run of 1.4.0 (8.2, 8.3): of "owner/repo --skill name" the card gave these words in place of a link
+        url = "https://github.com/" + target["repo"] + ("/tree/HEAD/" + target["subpath"] if target.get("subpath") else "")
     return _lines(_meta_name(result), reputation, result["mark"], url, {},
                   {"moved_to": result.get("moved_to")}, result.get("explanation"),
-                  result.get("proven") is False, _rated(result.get("findings")), result.get("official_catalog"))
+                  result.get("proven") is False, rated(result.get("findings")), result.get("official_catalog"))
 
 
-def _rated(findings) -> list:
+def rated(findings) -> list:
     """(service, level, skill) of each rating of another service: the skill only when its name is plain (a rating of
     one skill of a collection is not the whole collection's)."""
     out = []
     for f in findings if isinstance(findings, list) else ():
-        rating = f.get("rating") if isinstance(f, dict) else None
+        f = f if isinstance(f, dict) else {"rating": getattr(f, "rating", None), "evidence": getattr(f, "evidence", None)}
+        rating = f.get("rating")
         if not isinstance(rating, dict) or not isinstance(rating.get("service"), str):
             continue
         service, level = service_name(rating["service"]), rating.get("level")

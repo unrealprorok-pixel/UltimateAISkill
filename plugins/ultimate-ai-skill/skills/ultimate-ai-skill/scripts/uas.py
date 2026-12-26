@@ -37,7 +37,7 @@ from uaslib.search import card, listing  # noqa: E402
 from uaslib.search.providers_mkt import curated_repos  # noqa: E402
 from uaslib import meta as quick  # noqa: E402
 from uaslib import github_login, http as uhttp  # noqa: E402
-from uaslib.http import GITHUB_RESERVE, HttpError, LimitReserved, RateLimited  # noqa: E402
+from uaslib.http import GITHUB_RESERVE, HttpError, KeptAnswers, LimitReserved, RateLimited  # noqa: E402
 from uaslib.install_checks import answer_words, reply_words  # noqa: E402
 from uaslib.ledger import NO_WRITE_ACCESS, UNCHECKED, InstallError, Ledger, shown  # noqa: E402
 from uaslib.models import Capabilities, Finding, RepoRef, Severity, Target, Verdict, to_jsonable  # noqa: E402
@@ -619,17 +619,25 @@ def cmd_search(args) -> None:
         with lock:  # QUICK_CHECK_WORKERS checks call it at once
             if "index" not in state and not official.is_official_repo(RepoRef(owner, repo), lst):
                 state["index"] = _official_index(gh)  # read once, only when a non-official one is checked
-            # other services' ratings: for the first MAX_SEARCH_RATINGS candidates only (two requests each, cached)
+            # other services' ratings: asked for the first MAX_SEARCH_RATINGS candidates only (two requests each, cached)
             state["rated"] = state.get("rated", 0) + 1
-            rated = http if state["rated"] <= MAX_SEARCH_RATINGS else None
+            past = state["rated"] > MAX_SEARCH_RATINGS
             index = state.get("index", {})
         target = Target(kind="repo", repo=RepoRef(owner, repo, None, c.subpath), raw=c.repo)
         # R40 counts skills.sh installs only, looked up as meta and fetch look them up (issue #15): the
         # merged count of the list (the largest of any catalog) never stands in for them
-        return quick.quick_check(target, gh, official_list=lst, popular=popular,
-                                 official_marketplace_index=index, third_party_http=rated,
-                                 settle_proven=False,  # the list's own counts decide its floor
-                                 describe=not c.description)
+        def checked(others):
+            return quick.quick_check(target, gh, official_list=lst, popular=popular,
+                                     official_marketplace_index=index, third_party_http=others,
+                                     settle_proven=False,  # the list's own counts decide its floor
+                                     describe=not c.description)
+        result = checked(KeptAnswers(http) if past else http)
+        if past and result.get("mark") == "green" and any(
+                w.get("code") == finder.NOT_ASKED for w in result.get("warnings") or ()):
+            # full run of 1.4.0 (3.4): Snyk's "very high risk" was unknown to the eleventh, and it was green. A green
+            # mark needs the word of the others; what GitHub said is kept, so this asks only them
+            result = checked(http)
+        return result
 
     # Main sources and the eight community marketplaces are asked together (one answer, ranked together).
     # The six curated READMEs only add a flag. Marketplace files and READMEs come from the raw host through
@@ -748,9 +756,9 @@ def _run_scan(qid, meta):
     return report, verdict
 
 
-def _verdict_fields(meta, report, verdict) -> dict:
+def _verdict_fields(meta, report, verdict, server=False) -> dict:
     """``verdict``, ``verdict_basis`` and ``explanation`` as ``scan`` gives them; ``pin`` gives the same fields, so the
-    fixed "why" and warning (R39) always come with the verdict the agent shows."""
+    fixed "why" and warning (R39) always come with the verdict the agent shows. ``server``: it is an MCP server."""
     out = {"verdict": verdict}
     if report is None:  # an official source: nothing to explain
         return out
@@ -762,7 +770,7 @@ def _verdict_fields(meta, report, verdict) -> dict:
     why = explain.explanation(verdict, report.findings, text_only=report.text_only, has_code=report.has_code,
                               known=meta.author)
     if why:  # yellow, orange and red only (R39): why, and the fixed warning for the user
-        out["explanation"] = explain.of_a_package(why) if meta.kind == "package" else why
+        out["explanation"] = explain.said_of(why, "server" if server and meta.kind not in ("package", "plugin") else meta.kind)
     return out
 
 
@@ -831,7 +839,8 @@ def cmd_scan(args) -> None:
                "text_only": report.text_only, "stats": report.stats}
         if meta.author:  # the author's measured history (R40)
             out["author"] = meta.author
-    out.update(_verdict_fields(meta, report, verdict))
+    mcp = _mcp_fields(args.qid, meta)
+    out.update(_verdict_fields(meta, report, verdict, server=bool(mcp)))
     if meta.repo is not None:  # 1.0.2: another colour than the list showed is said before the install question
         shown = shown_marks.earlier(meta.repo.full, meta.subpath) or shown_marks.earlier(
             moves.earlier(meta.repo.full), meta.subpath)  # 1.1.4: or under the address it moved from
@@ -843,7 +852,6 @@ def cmd_scan(args) -> None:
         out["package"] = mcp_package.described(p)
     else:
         out.update(_before_install(args.qid, meta))
-    mcp = _mcp_fields(args.qid, meta)
     if meta.kind == "package":
         out.update(mcp)
         if p.get("install_as"):  # else nothing was read, nothing to install: a recorded one that its registry has removed
@@ -920,7 +928,7 @@ def cmd_pin(args) -> None:
                                "reason": "not an args array of an MCP or LSP server: shell strings and "
                                          "other files are never edited"})
     jsonout.emit({"patches": patches, "unpinnable": unpinnable, "remaining": remaining,
-                  **_verdict_fields(meta, report, verdict), **_how_to_show(verdict)})
+                  **_verdict_fields(meta, report, verdict, server=bool(_mcp_fields(args.qid, meta))), **_how_to_show(verdict)})
 
 
 def _safe_target(fdir: Path, rel: str) -> Path:

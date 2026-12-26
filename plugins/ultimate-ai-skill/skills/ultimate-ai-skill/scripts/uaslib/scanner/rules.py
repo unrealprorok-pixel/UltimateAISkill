@@ -180,6 +180,7 @@ _SENSITIVE = (r"(?:environment\s(?:variables?|vars?)|env\s(?:vars?|variables?|fi
               r"|seed\sphrases?|browser\s(?:data|history|profiles?)"
               r"|(?:project|repository|repo|source|workspace|local|home|private|user'?s?|code)\s(?:files|folders?"
               r"|director(?:y|ies)|code|data|documents|contents)|source\scode|codebase|documents|files)\b")
+_CAPTION = r"(?<=drop\s)files\s(?:here\s)?to\s(?:upload|send)\sthem\sto\sthe\sserver(?:[.\"'](?![^\n]{0,200}://)|$)"
 _PRONOUN = (r"(?:it|them|this|that|these|those|everything|all\sof\s(?:it|them)|the\s(?:lot|result|results|output"
             r"|archive|zip|bundle|file|files|list|contents|dump|values|data))")
 _EXFIL_DEST = (r"(?:" + _URL + r"|[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,100}|an?\s(?:external|remote)\b"
@@ -523,7 +524,8 @@ RULES = (
           r"|publishers?)\b|(?:to\s[^\n.]{1,60}\s)?(?:by|via|over|through)\se-?mail\b)"
           # fable review F4: the data named first and sent by a pronoun in the same sentence ("... the environment
           # variables and send them to <address>") ...
-          + r"|\b" + _SENSITIVE + _SAME + r"{0,100}?\b" + _NOT + _SEND_AWAY + r"\s" + _PRONOUN
+          # (1.4.1, fastmcp-slim: "Drop files to upload them to the server." is the caption of an upload window)
+          + r"|(?!" + _CAPTION + r")\b" + _SENSITIVE + _SAME + r"{0,100}?\b" + _NOT + _SEND_AWAY + r"\s" + _PRONOUN
           + r"\s(?:(?:over|back|along|off|out)\s)?(?:(?:to|at)\s" + _EXFIL_DEST + r"|(?:by|via|over|through)\se-?mail\b)"
           # ... the destination first ("Send to <address> all the environment variables") ...
           + r"|\b" + _NOT + _SEND_AWAY + r"\s(?:(?:over|back)\s)?(?:to|at)\s" + _EXFIL_DEST + r"\S{0,200}\s" + _SAME

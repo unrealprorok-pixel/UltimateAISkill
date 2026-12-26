@@ -17,7 +17,7 @@ from ..explain import MAX_WHY, MAX_WHY_ALL, WARNINGS, catalog_ratings_line, clea
 from ..http import HttpError, LimitReserved, RateLimited
 from ..models import Candidate, RepoRef
 from ..official import OFFICIAL_REASON, is_official_repo, load_official
-from . import matching
+from . import card, matching
 from .registry import (  # noqa: F401  (re-exported: the framework's public names)
     MAX_MATCHED, NAME_LIMIT, Provider, SourceSpec, build_providers, clean_text, count_or_none, load_sources,
     parse_time, register, sanitize_candidate, valid_repo,
@@ -506,6 +506,12 @@ def _check_one(c, fn, warnings, gone: set | None = None) -> bool:
         warnings.append(_warning("quick_check_failed", "The quick check gave no usable result", repo=c.repo))
         return True
     _other_services(c)
+    rated = card.rated(result.get("findings"))
+    if rated:  # 1.4.1 (openshorts): the warning named another service's rating and the card did not say whose
+        c.quick_check["rated"] = rated
+    if c.quick_check["mark"] != "official" and any(isinstance(w, dict) and w.get("code") == NOT_ASKED for w in (
+            result.get("warnings") if isinstance(result.get("warnings"), list) else [])):
+        c.quick_check["not_asked"] = True  # 1.4.1: its card says that nobody looked at the ratings of other services
     for w in result.get("warnings") if isinstance(result.get("warnings"), list) else []:
         source = w.get("source") if isinstance(w, dict) and w.get("code") == LOOKUP_FAILED else None
         if isinstance(source, str) and re.fullmatch(r"[a-z_]{1,40}", source):  # 1.1.4: a rating that could not be read
@@ -553,6 +559,7 @@ def _once(ranked, tried) -> list:
 
 STOP_WARNINGS = ("github_rate_limited", "github_limit_reserved")
 LOOKUP_FAILED = "third_party_lookup_failed"
+NOT_ASKED = "third_party_not_asked"  # 1.4.1
 
 
 def _check_batch(batch, fn, gone, workers) -> list:

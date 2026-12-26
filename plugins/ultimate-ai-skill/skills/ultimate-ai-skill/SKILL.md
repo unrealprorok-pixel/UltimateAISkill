@@ -96,7 +96,7 @@ judgment, which can only make a verdict stricter.
 
 Write every reply in the user's language, from the first to the last, also when the texts and answers you read
 are in another one: every line between the steps (what you do next, what you found), the findings, the question, and what you say after a long English answer of `uas.py` or a subagent's report; templates in Russian and English: [references/verdict-guide.md](references/verdict-guide.md).
-Reference paths are relative to the skill folder (see "Running the scripts").
+Reference paths are relative to the skill folder (see "Running the scripts"). In Windows PowerShell, read this file and the references with `Get-Content -Raw -Encoding UTF8 -LiteralPath <file>`: opened without it, the Russian words here are broken, so read this file again that way before you answer.
 
 ## Rules that always apply
 
@@ -318,7 +318,7 @@ they saw somewhere, the name of a package, or a folder on their computer.
    skill name given with `--skill` (only `a-z`, `0-9`, `-`) and a branch given in it (written as
    `--ref <branch>`, only letters, digits and `. _ - /`); rebuild them as one argument, such as
    `meta 'acme/xl --skill pdf'`, which the tool reads. Nothing usable in it: ask for the link.
-2. A folder: `fetch '<folder>'`, then "Deep check". A command that downloads a package and names no repository (also inside `claude mcp add ... -- <command>`), a page on npmjs.com or pypi.org, or only the name of a package: take the name out of it and `fetch 'npm:mail-mcp@1.2.0'` (no `meta`, no `reviews`), then "Deep check". `npx`, `npm`, `pnpm`, `yarn` and `bunx` give `npm:<name>`; `uvx`, `uv`, `pip` and `pipx` give `pypi:<name>`; only a name gives `package:<name>`. Keep a version, leave out a range (`^1.2`). A command with another registry or address (`--registry`, `--index-url`, `--from git+...`) downloads something else than that name in npm or PyPI: say that it cannot be checked by its name, and ask for its repository.
+2. A folder: `fetch '<folder>'`, then "Deep check". A command that downloads a package and names no repository (also inside `claude mcp add ... -- <command>`), a page on npmjs.com or pypi.org, or a name that the user calls a package: take the name out of it and `fetch 'npm:mail-mcp@1.2.0'` (no `meta`, no `reviews`), then "Deep check". `npx`, `npm`, `pnpm`, `yarn` and `bunx` give `npm:<name>`; `uvx`, `uv`, `pip` and `pipx` give `pypi:<name>`; only a name gives `package:<name>`. A bare name that the user does not call a package is a skill or a plugin first: `search '<name>'` (after `list`, when it may be installed); `package:<name>` only when none has that name. Keep a version, leave out a range (`^1.2`). A command with another registry or address (`--registry`, `--index-url`, `--from git+...`) downloads something else than that name in npm or PyPI: say that it cannot be checked by its name, and ask for its repository.
 3. `name@marketplace`: `meta` it. Official gives ✔ (see "Official sources"); `marketplace_unknown`
    means you need the GitHub link of that marketplace, then you check the plugin's folder in it.
 4. A link: `meta` first (officiality, `official_alternative`, author age, quick mark), then "Deep check".
@@ -391,7 +391,7 @@ they saw somewhere, the name of a package, or a folder on their computer.
      Why 🟡:
      • has code or commands that run on your computer
      In plain words:
-     • Besides text, the skill has program code. The automatic check looks for known dangerous tricks, but no check is a full guarantee. The code runs with your rights: it can read and change your files.
+     • Besides text, the skill has program code or a command that starts a program. The automatic check looks for known dangerous tricks, but no check is a full guarantee. The code runs with your rights: it can read and change your files.
      ⚠ Caution: contains code that runs on your computer. Install only if you trust the author and you really need it.
      This is a risk assessment, not a guarantee.
    Install it into Claude Code? (Also on this computer: Codex, Kilo Code. Name them to add them.)

@@ -163,6 +163,9 @@ def _row(c: Candidate, description: int, own: "tuple[int, int] | None", unproven
     if raw["formats"] and set(raw["fits"]) != set(apps.IDS):  # named only when some app is left out
         out["fits"] = raw["fits"]
     shown = card.of_row(out, unproven=unproven)
+    if isinstance(out.get("quick_check"), dict):
+        out["quick_check"].pop("rated", None)  # said in the card
+        out["quick_check"].pop("not_asked", None)
     if shown:
         out["card"] = shown
         said = (out.get("quick_check") or {}).get("explanation")

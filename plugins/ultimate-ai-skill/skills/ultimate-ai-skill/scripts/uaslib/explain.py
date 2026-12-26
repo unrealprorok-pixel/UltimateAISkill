@@ -24,11 +24,11 @@ import re
 from dataclasses import replace
 
 from .models import Severity
-from .scanner.inert import NOTE_CI, NOTE_DOCS, NOTE_TESTS, for_people, in_tests
+from .scanner.inert import NOTE_CI, NOTE_DOCS, NOTE_ERROR, NOTE_TESTS, for_people, in_tests, on_a_server
 from .scanner.order import NOTE_MENTION
 from .verdict import (KNOWN_STARS, PACKAGE_FILE, backing_findings, corroborating_findings, is_known, is_rating, keeps_red,
                       orange_findings, rating_services, red_findings, severity_of, weighty_ratings)
-from .why_ru import NOTE_CI_RU, NOTE_DOCS_RU, NOTE_MENTION_RU, NOTE_TESTS_RU, line as _line_ru, plural
+from .why_ru import NOTE_CI_RU, NOTE_DOCS_RU, NOTE_ERROR_RU, NOTE_MENTION_RU, NOTE_TESTS_RU, line as _line_ru, plural
 
 # ---- the kinds of danger a warning names (R41) -------------------------------------------------------
 # One table: the phrases of every warning come from here and from nowhere else.
@@ -68,6 +68,11 @@ REASONS = {
     "package_source": "takes packages from somewhere else than the official registry",  # 1.1.4: it was "other"
     "known_malicious": "installs a package that a public database records as malicious",  # 1.3.0
     "known_flaws": "installs packages with known vulnerabilities",
+    # 1.4.1 (full run of 1.4.0): it was "part of it could not be checked", as of files that were not read
+    "absent_package": "names a package that its registry does not have",
+    "brought_packages": "its code is in other packages that it downloads, and those were not read",
+    # 1.4.1 (seoskill.dev): it was "downloads and runs code that its author can swap at any time"
+    "remote_server": "works through a server on the internet: what you ask it goes there",
     "other": "other findings worth a look: they are in the list",
 }
 REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning"): the warning line in Russian
@@ -102,13 +107,16 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "package_source": "берёт пакеты не из официального реестра",
     "known_malicious": "ставит пакет, который открытая база числит вредоносным",
     "known_flaws": "ставит пакеты с известными уязвимостями",
+    "absent_package": "называет пакет, которого нет в его реестре",
+    "brought_packages": "его код лежит в других пакетах, которые он скачает, а их мы не читали",
+    "remote_server": "работает через сервер в интернете: ваши запросы уходят туда",
     "other": "другие находки, которые стоит просмотреть: они в списке",
 }
 # The family of a finding is its ``category``; this maps each family to a kind of danger.  A family that
 # is not here is "other": it is never dropped.
 _BY_CATEGORY = {
     "author": "new_author",
-    "remote_exec": "swappable_installer", "packages": "swappable_installer", "remote_mcp": "swappable_installer",
+    "remote_exec": "swappable_installer", "packages": "swappable_installer", "remote_mcp": "remote_server",
     "remote_instructions": "swappable_installer",
     "obfuscation": "malicious_code", "evasion": "malicious_code", "persistence": "malicious_code",
     "binary": "malicious_code", "agent_settings": "malicious_code",
@@ -129,6 +137,7 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             "UAS-PKG-020": "package_source", "UAS-PKG-021": "package_source",
             # 1.2.0: the package that an MCP server's install command downloads
             "UAS-PKG-022": "has_code", "UAS-PKG-023": "has_code", "UAS-PKG-024": "package_source",
+            "UAS-PKG-025": "absent_package", "UAS-PKG-031": "brought_packages",  # 1.4.1
             "UAS-PKG-026": "unchecked", "UAS-PKG-028": "has_code",
             "UAS-PKG-029": "known_malicious", "UAS-PKG-030": "known_flaws",
             "UAS-PERSIST-012": "autostart",  # A-fix2: a crontab install named in a sentence
@@ -427,12 +436,12 @@ PLAIN = {
     },
     "known_malicious": {
         "ru": ("Ставит пакет, который открытая база числит вредоносным.",
-               "При установке или запуске скачается пакет, а эта самая его версия записана в OSV.dev, открытой базе вредоносных "
-               "пакетов: специалисты уже нашли в ней вред.",
+               "При установке или запуске скачивается пакет, который записан в OSV.dev, открытой базе вредоносных пакетов: "
+               "специалисты уже нашли в нём вред.",
                "Такой пакет может украсть пароли и ключи или получить доступ к вашему компьютеру."),
         "en": ("It installs a package that a public database records as malicious.",
-               "Installing or starting it downloads a package, and this very version of it is in OSV.dev, a public database of "
-               "malicious packages: specialists have already found harm in it.",
+               "Installing or starting it downloads a package that is in OSV.dev, a public database of malicious packages: "
+               "specialists have already found harm in it.",
                "Such a package can steal passwords and keys or take over your computer."),
     },
     "known_flaws": {
@@ -444,6 +453,32 @@ PLAIN = {
                "Security mistakes were found in the programs it downloads, and they are described in public.",
                "That is no sign of bad intent: someone else could use such a mistake until the author updates the "
                "packages."),
+    },
+    "absent_package": {
+        "ru": ("Называет пакет, которого нет в его реестре.",
+               "При установке или запуске должен скачаться пакет, а в npm или PyPI его сейчас нет: его убрали или никогда не "
+               "публиковали.",
+               "Свободное имя может занять кто угодно, и тогда на ваш компьютер попадёт чужая программа."),
+        "en": ("It names a package that its registry does not have.",
+               "Installing or starting it should download a package, but npm or PyPI does not have it now: it was removed or never "
+               "published.",
+               "Anyone can take a free name, and then a stranger's program gets onto your computer."),
+    },
+    "brought_packages": {
+        "ru": ("Его код лежит в других пакетах, которые он скачает.",
+               "Своего кода в нём нет: при установке он скачивает другие пакеты, и работать будут они.",
+               "Те пакеты мы не читали. Их можно проверить отдельно, по имени."),
+        "en": ("Its code is in other packages that it downloads.",
+               "It has no code of its own: installing it downloads other packages, and those do the work.",
+               "We did not read those packages. They can be checked separately, by name."),
+    },
+    "remote_server": {
+        "ru": ("Работает через сервер в интернете.",
+               "Агент подключается к чужому серверу и отправляет ему ваши запросы и то, что для них нужно.",
+               "Владелец сервера видит эти данные и может в любой момент изменить то, что сервер делает."),
+        "en": ("It works through a server on the internet.",
+               "The agent connects to someone else's server and sends it your requests and what they need.",
+               "The owner of the server sees that data and can change what the server does at any time."),
     },
     "unusual_code": {
         "ru": ("В файлах есть необычные места — слабый признак риска.",
@@ -544,11 +579,11 @@ PLAIN = {
         "ru": ("Чужая проверка безопасности отметила его как рискованный.",
                "Независимый сервис, который проверяет скиллы, отметил его как рискованный; какой и насколько, "
                "сказано выше.",
-               "Возможно, он нашёл то, что не видит наша проверка."),
+               "Он проверяет по-своему, поэтому его мнение стоит учесть."),
         "en": ("Another service's security check marked it as risky.",
                "An independent service that checks skills marked it as risky; which one and how much is said "
                "above.",
-               "It may have found something our check does not see."),
+               "It checks in its own way, so its opinion is worth taking into account."),
     },
     "popular_but_updates": {
         "ru": ("Популярный скилл известного автора, но его программа скачивается заново при каждом запуске.",
@@ -640,11 +675,13 @@ PLAIN = {
     },
     "has_code": {
         "ru": ("Содержит программы, которые запускаются на вашем компьютере.",
-               "Кроме текста, в скилле есть программный код. Автоматическая проверка ищет известные опасные приёмы, "
+               "Кроме текста, в скилле есть программный код или команда, которая запускает программу. Автоматическая "
+               "проверка ищет известные опасные приёмы, "
                "но полной гарантии не даёт никакая проверка.",
                "Код работает с вашими правами: он может читать и менять ваши файлы."),
         "en": ("It contains programs that run on your computer.",
-               "Besides text, the skill has program code. The automatic check looks for known dangerous tricks, but "
+               "Besides text, the skill has program code or a command that starts a program. The automatic check looks for "
+               "known dangerous tricks, but "
                "no check is a full guarantee.",
                "The code runs with your rights: it can read and change your files."),
     },
@@ -716,7 +753,8 @@ MAX_WHY = 3
 # 1.1.4 (full run of 1.1.3, Understand-Anything): three heavier reasons cut off the compiled programs inside, which no
 # check can read, and the repository's move. Both are said after the three.
 MAX_WHY_ALL = 5
-_NEVER_CUT = ("opaque_code", "moved_repository")
+# 1.4.1 (seoskill.dev): and a server on the internet, where the data goes
+_NEVER_CUT = ("opaque_code", "moved_repository", "remote_server")
 _MAX_ITEM = 240
 _ORDER = {Severity.LOW: 0, Severity.MEDIUM: 1, Severity.HIGH: 2, Severity.CRITICAL: 3}
 # A file is named only when its path is short and plain (letters, digits, ". _ - /", no spaces): a longer or
@@ -735,6 +773,8 @@ _LEAST = frozenset(("UAS-NET-001",))
 
 def _says_little(finding) -> int:
     """Among equals: what was found goes first, then what could not be read, then the mention of a site."""
+    if finding.rule == "UAS-PKG-025":  # 1.4.1: a free name was cut off by "starts a local MCP server", which it is about
+        return -1
     return 2 if finding.rule in _LEAST else 1 if finding.category == "unscannable" else 0
 
 
@@ -758,25 +798,27 @@ def message_ru(finding) -> str:
     text = _line_ru(rule, msg)
     if text is None:
         return "находка правила %s: %s" % (rule, REASONS_RU[category_of(finding)])
-    notes = ((NOTE_TESTS, NOTE_TESTS_RU), (NOTE_DOCS, NOTE_DOCS_RU), (NOTE_CI, NOTE_CI_RU),
+    notes = ((NOTE_TESTS, NOTE_TESTS_RU), (NOTE_DOCS, NOTE_DOCS_RU), (NOTE_CI, NOTE_CI_RU), (NOTE_ERROR, NOTE_ERROR_RU),
              (NOTE_MENTION, NOTE_MENTION_RU))
     return text + next((ru for note, ru in notes if msg.endswith(note)), "")
 
 
 # 1.3.0: the package that OSV.dev records, not the one that brings it in; the names went through ``osv.valid_name``
-_NAMED_IN_EVIDENCE = frozenset(("UAS-PKG-029", "UAS-PKG-030"))
+_NAMED_IN_EVIDENCE = frozenset(("UAS-PKG-029", "UAS-PKG-030", "UAS-PKG-031"))
 _CALLED = r"@?[A-Za-z0-9][A-Za-z0-9._~/-]{0,100}(?:@[A-Za-z0-9.+!_-]{1,60})?"
 _NAMED_PACKAGES = re.compile(_CALLED + r"(?: -> [A-Z]{2,12}-[A-Za-z0-9-]{1,40}|(?:, " + _CALLED + r"){0,3})\Z")
 
 
-def where(finding, other=" (a file)") -> str:
+def where(finding, other=" (a file)", recorded="%s, record %s of OSV.dev") -> str:
     """" (<file>)" for a short plain path, " (…/<end>)" for the plain end of a longer one (its last two parts or its
-    last one), ``other`` for any other name, "" when the finding has no file."""
+    last one), ``other`` for any other name, "" when the finding has no file; ``recorded``: the words for a package and its
+    record in the database (1.4.1: "postmark-mcp -> MAL-2025-47604" said nothing to a user)."""
     name = finding.file
     if not isinstance(name, str) or not name:
         return ""
     if finding.rule in _NAMED_IN_EVIDENCE and _NAMED_PACKAGES.match(finding.evidence or ""):
-        return " (%s)" % finding.evidence
+        package, arrow, rid = finding.evidence.partition(" -> ")
+        return " (%s)" % (recorded % (package, rid) if arrow else package)
     package = PACKAGE_FILE.match(name)  # 1.2.0: a file of the package that the install command downloads
     if package:
         called = "%s:%s" % package.group(1, 2)
@@ -823,8 +865,13 @@ def _for_people(finding) -> bool:
 
 def _aside(finding) -> bool:
     """Found where it says less of what the candidate does: a text for people, or the project's own tests (full run of
-    1.1.4, googleapis/mcp-toolbox: "may send your data to outside addresses" stood on addresses in its Go tests)."""
-    return isinstance(finding.file, str) and (for_people(finding.file) or in_tests(finding.file))
+    1.1.4, googleapis/mcp-toolbox: "may send your data to outside addresses" stood on addresses in its Go tests), or what
+    runs on a server that builds it, and an example of settings (1.4.1: arxiv-mcp-server, mcp-toolbox, dbhub)."""
+    name = finding.file
+    return isinstance(name, str) and (for_people(name) or in_tests(name) or on_a_server(name) or bool(_EXAMPLE.search(name)))
+
+
+_EXAMPLE = re.compile(r"\.(?:example|sample|template)\Z", re.I)
 
 
 def _in_tests(finding) -> bool:
@@ -835,16 +882,25 @@ def _in_tests(finding) -> bool:
 
 def _rank(findings) -> tuple:
     """Code and configurations before texts for people (full run of 1.0.3, code-review-graph: three READMEs were
-    named and its hooks cut off) and tests, then the most severe, then what says the most."""
-    return (all(_aside(f) for f in findings), -max(_ORDER[severity_of(f)] for f in findings), _says_little(findings[0]))
+    named and its hooks cut off) and tests, then the most severe, then an order to the agent, then what says the most."""
+    return (all(_aside(f) for f in findings), -max(_ORDER[severity_of(f)] for f in findings),
+            not any(_orders_the_agent(f) for f in findings), _says_little(findings[0]))
 
 
-_QUIET = (NOTE_TESTS, NOTE_DOCS, NOTE_CI, NOTE_MENTION)
+def _orders_the_agent(finding) -> bool:
+    """A strong order to the agent where it works. 1.4.1 (Understand-Anything): the order in its hooks to act with no question to
+    the user was cut off by a control character, and the warning did not tell of it either."""
+    return finding.category == "agent_instructions" and _ORDER[severity_of(finding)] >= 2 and not (_aside(finding) or _quiet(finding))
+
+
+_QUIET = (NOTE_TESTS, NOTE_DOCS, NOTE_CI, NOTE_ERROR, NOTE_MENTION)
 
 
 def _quiet(finding) -> bool:
-    """Lowered by the scan with a note: only in tests, the documentation or a hosted CI, or a mere mention."""
-    return isinstance(finding.message, str) and finding.message.endswith(_QUIET)
+    """Lowered by the scan with a note: only in tests, the documentation, the text of an error or a hosted CI, or a mere
+    mention; and what a server that builds it runs, whose findings of a medium weight have no note (1.4.1)."""
+    return (isinstance(finding.message, str) and finding.message.endswith(_QUIET)) or (
+        isinstance(finding.file, str) and on_a_server(finding.file) and _ORDER[severity_of(finding)] < 2)
 
 
 def _grouped(findings) -> list:
@@ -859,9 +915,8 @@ def _grouped(findings) -> list:
         # full run of 1.0.3 (superpowers): the first place of a group had a long name and «(файл, всего 15 мест)»
         # stood for 15 places; the first place with a plain name, or plain end, is named instead; in code or a
         # configuration rather than in a text for people
-        plain_places = [x for x in g if where(x, "") != ""]
-        first = next((x for x in plain_places if not _aside(x)), plain_places[0] if plain_places else g[0])
-        place, place_ru = where(first), where(first, " (файл)")
+        first = min((x for x in g if where(x, "") != ""), key=_aside, default=g[0])
+        place, place_ru = where(first), where(first, " (файл)", "%s, запись %s в базе OSV.dev")
         n = len(g)
         if n > 1:  # repeats of one rule are one reason
             place = (place[:-1] + ", %d places in all)" % n) if place else " (%d places)" % n
@@ -871,7 +926,8 @@ def _grouped(findings) -> list:
         if new:  # 1.1.3: where the repository is now
             place, place_ru = " (new address: github.com/%s)" % new, " (новый адрес: github.com/%s)" % new
         # 1.3.0 (Understand-Anything): the kind of the place it names; one of another place gets a line of its own
-        out.append((message(g[0]) + place, message_ru(g[0]) + place_ru, (category_of(first),)))
+        # 1.4.1: its words too («только в конвейере облачной сборки» stood beside a place that runs here)
+        out.append((message(first) + place, message_ru(first) + place_ru, (category_of(first),)))
     return out
 
 
@@ -1030,12 +1086,20 @@ def known_cap(colour, findings, known) -> bool:
             and bool(red_findings(findings) or orange_findings(findings)))
 
 
-def of_a_package(why):
-    """The same ``explanation`` with its plain words about a package, not a skill (1.4.0: a package checked by its name)."""
+_CALLED_THAT = {"package": ("пакет", "package"), "server": ("сервер", "server"), "plugin": ("плагин", "plugin")}  # one declension
+
+
+def said_of(why, what):
+    """The same ``explanation`` with its plain words about a package, an MCP server or a plugin, not a skill (1.4.0: a package
+    checked by its name; 1.4.1: the other two). Any other ``what`` leaves it as it is."""
+    if what not in _CALLED_THAT:
+        return why
+    ru, en = _CALLED_THAT[what]
+
     def said(x):
         if isinstance(x, str):
-            x = x.replace("скилл", "пакет").replace("Скилл", "Пакет")
-            return re.sub(r"\bskill(s?)\b", r"package\1", x)
+            x = x.replace("скилл", ru).replace("Скилл", ru.capitalize())
+            return re.sub(r"\bskill(s?)\b", en + r"\1", x)
         return {k: said(v) for k, v in x.items()} if isinstance(x, dict) else [said(v) for v in x]
     return dict(why, plain=said(why["plain"])) if why and "plain" in why else why
 
@@ -1099,7 +1163,8 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         why += rated(False)
         why += medium()
         why += _inventory_lines(inventory)
-        if text_only is False and inventory is None and not any("run" in w[0] for w in why):
+        # 1.4.1 (pypi:fastmcp): a package of two texts was said to have code
+        if text_only is False and has_code is not False and inventory is None and not any("run" in w[0] for w in why):
             why.append(("has code or commands that run on your computer",
                         "есть код или команды, которые выполняются на вашем компьютере"))
         if unread:

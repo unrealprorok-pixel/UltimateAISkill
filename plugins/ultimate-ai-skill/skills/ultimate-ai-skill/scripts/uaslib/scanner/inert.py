@@ -31,8 +31,11 @@ What is left: a pointer in plain words that names no file and does not tell the 
 file at the root"), and a program that finds a file by a pattern of its own.  Both need code or text that an
 attacker writes for that purpose; the finding is still listed, with its note.
 """
+import ast
+import builtins
 import json
 import re
+import warnings
 from dataclasses import replace
 from functools import partial
 
@@ -67,6 +70,7 @@ _CI_PIPELINES = (".github/workflows/", ".github/actions/", ".azure-pipelines/", 
 NOTE_TESTS = " (only in tests, which nothing runs on install or use)"
 NOTE_DOCS = " (only in the documentation, which nothing runs)"
 NOTE_CI = " (only in the pipeline of a hosted CI, which runs on its servers, not here)"
+NOTE_ERROR = " (only in the text of an error, which runs nothing)"
 _URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://[^\s\"'<>()\]]+", re.I)
 MAX_MESSAGE = 200  # explain.message shows a longer message as the rule id
 
@@ -181,6 +185,15 @@ def in_tests(rel: str) -> bool:
     everything under a folder of skills to the agent."""
     *dirs, name = rel.split("/")
     return kind_of(rel) == "tests" or bool(_TEST_NAME.fullmatch(name) and any(d.lower() in TEST_DIRS for d in dirs))
+
+
+_BUILDS = re.compile(r"(?:^|/)(?:Dockerfile|Containerfile)(?:\.[^/]*)?\Z|\.(?:dockerfile|containerfile)\Z|^\.ci/", re.I)
+
+
+def on_a_server(rel: str) -> bool:
+    """What a hosted CI runs, or what builds a container image: it works there, not on the computer of whoever installs the
+    candidate. Only for the order and choice of the reasons shown, like ``in_tests``."""
+    return kind_of(rel) == "ci" or _BUILDS.search(rel) is not None
 
 
 def _forms(path: str, text_doc: bool) -> set:
@@ -450,6 +463,67 @@ def lower(findings: list, entries: list, limit: int) -> list:
             f = replace(f, severity=Severity.MEDIUM, message=_noted(f.message, note))
         out.append(f)
     return out
+
+
+# 1.4.1 (fastmcp-slim): `raise RuntimeError("uv is not installed. Install it with: <a command>")` tells a person what to
+# type and runs nothing. Only the plain text of a built-in exception, raised as such, in a file that does not take its name
+# over and does not both catch such exceptions and run commands.
+_ERRORS = frozenset(n for n, v in vars(builtins).items() if isinstance(v, type) and issubclass(v, Exception))
+_RUNNERS = frozenset(("system", "popen", "Popen", "run", "call", "check_call", "check_output", "getoutput", "getstatusoutput", "exec", "eval",
+                      "execfile", "create_subprocess_shell", "create_subprocess_exec", "startfile"))
+_LAST_ERROR = frozenset(("exc_info", "exception", "last_value", "format_exc", "format_exception", "print_exc", "excepthook", "__context__", "__cause__"))
+_MAX_ERRORS = 1_000_000  # characters of a program parsed for this
+
+
+def _said_in_errors(text: str) -> list:
+    """[(first line, last line)] of the texts that this Python program only raises as built-in exceptions; [] when it is no
+    Python, or could run such a text."""
+    if len(text) > _MAX_ERRORS or "raise" not in text:
+        return []
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            nodes = list(ast.walk(ast.parse(text)))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    taken = {n.id for n in nodes if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)}
+    taken |= {n.name for n in nodes if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler))}
+    taken |= {n.arg for n in nodes if isinstance(n, ast.arg)}
+    taken |= {(n.asname or n.name).split(".")[0] for n in nodes if isinstance(n, ast.alias)}
+    # a program that runs commands and keeps the text of an error it catches could run that text
+    words = {getattr(n, "attr", getattr(n, "id", None)) for n in nodes if isinstance(n, (ast.Name, ast.Attribute))}
+    keeps = [n.type for n in nodes if isinstance(n, ast.ExceptHandler) and (n.name or words & _LAST_ERROR)] if words & _RUNNERS else []
+    kinds = [x for t in keeps for x in (t.elts if isinstance(t, ast.Tuple) else [t])]
+    caught = {getattr(x, "attr", getattr(x, "id", None)) for x in kinds}
+    if None in caught or caught & taken:
+        return []
+    lines, out = text.split("\n"), []
+    starts = [n.lineno for n in nodes if isinstance(n, ast.stmt)]
+    for n in nodes:
+        exc = n.exc if isinstance(n, ast.Raise) else None
+        if not (isinstance(exc, ast.Call) and isinstance(exc.func, ast.Name) and exc.func.id in _ERRORS - taken) or n.cause is not None:
+            continue
+        if caught & {c.__name__ for c in getattr(builtins, exc.func.id).__mro__}:
+            continue
+        texts = [x for a in exc.args for x in ast.walk(a)]
+        if exc.keywords or not all(isinstance(x, (ast.Constant, ast.JoinedStr, ast.FormattedValue, ast.Name, ast.Load, ast.BinOp, ast.Add)) for x in texts):
+            continue
+        # the whole lines are its own: no other statement on them
+        if n.end_lineno <= len(lines) and not lines[n.lineno - 1][:n.col_offset].strip() \
+                and sum(n.lineno <= s <= n.end_lineno for s in starts) == 1:
+            out.append((n.lineno, n.end_lineno))
+    return out
+
+
+def errors(findings: list, texts) -> list:
+    """``findings`` with the downloads that a Python program only names in the text of an error lowered to medium, with a
+    note.  ``texts``: as for ``samples``."""
+    asked = {f.file for f in findings if f.category == "remote_exec" and f.severity in (Severity.HIGH, Severity.CRITICAL) and f.line
+             and isinstance(f.file, str) and f.file.lower().endswith(".py")}
+    said = {rel: _said_in_errors(read()) for rel, read in texts if rel in asked} if asked else {}
+    return [replace(f, severity=Severity.MEDIUM, message=_noted(f.message, NOTE_ERROR))
+            if f.file in asked and f.category == "remote_exec" and any(a <= (f.line or 0) <= b for a, b in said.get(f.file, ())) else f
+            for f in findings]
 
 
 # 1.1.3 (skillshield-hq/skillshield): a scanner keeps attacks for its own tests, as skills under tests/fixtures.  A

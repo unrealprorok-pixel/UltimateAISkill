@@ -118,7 +118,7 @@ class ByName(Base):
                 out = self.vouched(repo)
                 self.assertEqual(out["verdict"], "orange")
                 self.assertNotIn("author", out)
-                self.assertIn("не подтвердилось", out["package_note"]["ru"])
+                self.assertRegex(out["package_note"]["ru"], "не подтвердилось|не учтена")
 
     def test_github_that_does_not_answer(self):
         out = self.vouched(self.OWN, down=True)
@@ -158,7 +158,7 @@ class ByName(Base):
                 self.assertNotIn("mcp_install", out)
                 self.assertNotIn("package_install", out)
                 self.assertNotIn("package_note", out)  # it says that the package itself was checked
-                self.assertEqual(out["explanation"]["categories"], ["known_malicious", "unchecked"])  # nobody saw its code
+                self.assertEqual(out["explanation"]["categories"], ["known_malicious", "absent_package"])
 
     def test_a_recorded_version_that_was_removed_is_red_too(self):
         db = Database({("npm", "chalk"): [record("MAL-2025-46969", only=["5.6.1"])]}, lists={"chalk": (["5.6.0", "5.6.2"], "5.6.2")})

@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.4.1 (2026-12-26)
+
+What the full test run of 1.4.0 in Claude Code, Codex and Kilo Code found in the plugin's own words:
+
+- **A package that its registry does not have is said as that**, with its own reason and warning. It was "part of it could
+  not be checked". A package recorded in OSV.dev is no longer "this very version" when the version is not known, and the
+  record is named in words.
+- **A package with no code of its own is said to have none**, and the answer names the packages it installs, which can be
+  checked by their names. `fastmcp` was said to contain code; its code is in `fastmcp-slim`.
+- **An order to the agent that works in the project itself comes first among reasons of its weight.** "Do not ask the user for
+  a confirmation" in the hooks of a plugin was found and told neither in "Why" nor in the warning.
+- The place named with a reason is one that works on your computer, when there is one, and not a pipeline of a hosted CI, a
+  Dockerfile or an example of settings; its words belong to that place.
+- The addresses that name a format (Atom of arXiv, OpenSearch, a kind of link of OAuth) are no connections without encryption.
+- The caption of an upload window is no order to the agent, and a command that a Python program only names in the text of a
+  built-in error is a note, not a command that runs. `fastmcp-slim` was orange for these three.
+- A server on the internet that a plugin connects to has a reason of its own, which is always told: what you ask it goes there.
+- An MCP configuration in the root of a repository that is no plugin is no longer "outside the root of a plugin". A plugin and
+  an MCP server are called that in the plain words, not "the skill".
+- When a package names a repository whose install steps do not name the package, the answer says exactly that.
+- A card of a search names the service whose rating its warning tells of.
+- SKILL.md says how to read it in Windows PowerShell 5.1, which breaks its Russian words. Codex read it broken in 26 of 30
+  chats and answered in its own words.
+- **No green mark in a search before other services were asked.** A search asks them about its first ten checks only; the
+  eleventh, rated "very high risk" by Snyk, came out green and nothing said that nobody had looked. Ratings that are kept
+  are now used for every candidate, a green mark past the tenth is asked about, and any other card there says that the
+  other audits are read in the full check.
+- **"Install <name>" looks for a skill or a plugin of that name first.** 1.4.0 took a bare name for a package and asked
+  whether npm or PyPI was meant.
+- The card of a skill given as `owner/repo --skill name` has a link again. After a red verdict a less risky replacement is
+  offered, not a "safe" one. The notes on the apps say how Kilo Code writes an MCP server in its settings.
+
 ## 1.4.0 (2026-12-25)
 
 - **A package can be checked by its name.** Many videos and posts give only a command, `npx -y some-mcp`, with no link to

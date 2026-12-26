@@ -108,6 +108,9 @@ Codex moved `UAS_HOME` to a temporary folder, then removed a skill by hand).
   everything that program can do. A no in that window ends your turn at once, with nothing said: write what you
   already have (the list, the verdict) to the user before a command of your own that is not `uas.py`, such as a
   look at the web. Remove a skill only with `uas.py uninstall`, never with a command that deletes its folder.
+  Its settings of MCP servers are not `mcpServers` of Claude's apps: in `~/.config/kilo/kilo.jsonc` (one project:
+  `kilo.jsonc` in it) `"mcp": {"<name>": {"type": "local", "command": ["uvx", "<package>"], "environment": {"KEY": "..."}}}`,
+  a server on the internet `{"type": "remote", "url": "..."}`; `kilo mcp add` does the same.
 - **Antigravity**: it asks before a command as its terminal setting says.
 
 ## After installing

@@ -73,6 +73,40 @@ class LimitReserved(RateLimited):
     """Not asked: only the requests kept for the chosen skill are left (``Http.github_floor``)."""
 
 
+class NotAsked(HttpError):
+    """The answer is not kept, and no request was made for it (``KeptAnswers``)."""
+
+
+class KeptAnswers:
+    """The kept answers of an ``Http`` and never a request: for the candidates of a search that are past its share of
+    questions to other services (1.4.1; full run of 1.4.0: a rating read a minute before was left out without a word)."""
+
+    def __init__(self, http):
+        self._http = http
+
+    def cached_text(self, url: str) -> "str | None":
+        read = getattr(self._http, "cached_text", None)
+        return read(url) if read is not None else None
+
+    def get_text(self, url: str, *, use_cache: bool = True, **_kw) -> str:
+        text = self.cached_text(url) if use_cache else None
+        if text is None:
+            raise NotAsked("no kept answer, and nothing was asked", None, str(url)[:200])
+        return text
+
+    def get_bytes(self, url: str, **kw) -> bytes:
+        return self.get_text(url, **kw).encode("utf-8")
+
+    def get_json(self, url: str, **kw) -> Any:
+        try:
+            return json.loads(self.get_text(url, **kw))
+        except (ValueError, RecursionError) as e:
+            raise HttpError("invalid JSON: %s" % e, None, url) from None
+
+    def post_json(self, url: str, _body: Any, **_kw) -> Any:
+        raise NotAsked("nothing was asked", None, str(url)[:200])
+
+
 def _retry_after_seconds(value, now: float) -> float:
     """Seconds to wait from a Retry-After header (a number or an HTTP date), clamped to 1..3600;
     absent or unparseable gives ``BACKOFF_SECONDS``."""

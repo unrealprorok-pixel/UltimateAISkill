@@ -161,6 +161,9 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `package_source` | «берёт пакеты не из официального реестра» | "takes packages from somewhere else than the official registry" |
 | `known_malicious` | «ставит пакет, который открытая база числит вредоносным» | "installs a package that a public database records as malicious" |
 | `known_flaws` | «ставит пакеты с известными уязвимостями» | "installs packages with known vulnerabilities" |
+| `absent_package` | «называет пакет, которого нет в его реестре» | "names a package that its registry does not have" |
+| `brought_packages` | «его код лежит в других пакетах, которые он скачает, а их мы не читали» | "its code is in other packages that it downloads, and those were not read" |
+| `remote_server` | «работает через сервер в интернете: ваши запросы уходят туда» | "works through a server on the internet: what you ask it goes there" |
 | `other` | «другие находки, которые стоит просмотреть: они в списке» | "other findings worth a look: they are in the list" |
 
 `plain` (R47) tells the same kinds in plain words, built by the script from a fixed table: `plain.short`
@@ -292,7 +295,7 @@ official catalog of Anthropic". In Claude Code and Codex offer the app's own ins
     Почему 🟡:
     • есть код или команды, которые выполняются на вашем компьютере
     Простыми словами:
-    • Кроме текста, в скилле есть программный код. Автоматическая проверка ищет известные опасные приёмы, но полной гарантии не даёт никакая проверка. Код работает с вашими правами: он может читать и менять ваши файлы.
+    • Кроме текста, в скилле есть программный код или команда, которая запускает программу. Автоматическая проверка ищет известные опасные приёмы, но полной гарантии не даёт никакая проверка. Код работает с вашими правами: он может читать и менять ваши файлы.
     ⚠ Осторожно: содержит код, который запускается на вашем компьютере. Ставьте, только если доверяете автору и вам это действительно нужно.
     Это оценка риска, а не гарантия: ни один сканер не находит всё.
   Установить в Claude Code? (На этом компьютере есть ещё Codex и Kilo Code: назовите их, чтобы добавить.)
@@ -307,7 +310,7 @@ official catalog of Anthropic". In Claude Code and Codex offer the app's own ins
     Why 🟡:
     • has code or commands that run on your computer
     In plain words:
-    • Besides text, the skill has program code. The automatic check looks for known dangerous tricks, but no check is a full guarantee. The code runs with your rights: it can read and change your files.
+    • Besides text, the skill has program code or a command that starts a program. The automatic check looks for known dangerous tricks, but no check is a full guarantee. The code runs with your rights: it can read and change your files.
     ⚠ Caution: contains code that runs on your computer. Install only if you trust the author and you really need it.
     This is a risk assessment, not a guarantee: no scanner catches everything.
   Install it into Claude Code? (Also on this computer: Codex, Kilo Code. Name them to add them.)
@@ -418,7 +421,7 @@ and call the skill neither harmful nor safe.
     • Во время работы скилл скачивает из интернета программу и сразу её запускает. Сегодня она может быть безобидной, но автор — или тот, кто взломает его аккаунт, — может в любой момент её заменить. Тогда на вашем компьютере запустится код, который никто не проверял: он может украсть пароли и файлы или установить вредоносную программу.
     ⛔ Не рекомендуем устанавливать: неподобающие инструкции для вашего агента; скачивает и запускает код, который автор может подменить в любой момент. Установить можно только по вашему прямому решению.
     Это оценка риска, а не гарантия: ни один сканер не находит всё.
-  Не советую ставить. Могу поискать безопасную альтернативу для той же задачи.
+  Не советую ставить. Могу поискать менее рискованную замену для той же задачи.
   ```
 - EN:
   ```

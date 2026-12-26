@@ -96,6 +96,9 @@ _IDENT_HOSTS = frozenset((
     "json-schema.org", "schema.org", "1c.ru", "xmlns.com", "schemas.android.com", "java.sun.com", "xmlns.jcp.org",
     "oasis-open.org", "opengis.net", "creativecommons.org", "opensource.org", "spdx.org", "purl.oclc.org",
     "relaxng.org", "graphdrawing.org"))
+# 1.4.1 (full run of 1.4.0): names of formats and of a kind of link that stand on ordinary hosts: only these addresses, and
+# what is below them, are names; any other address of the host is a connection.
+_IDENT_PATHS = {"arxiv.org": ("/schemas/atom", "/api/errors"), "a9.com": ("/-/spec/opensearch",), "oauth.net": ("/core",)}
 _PRIVATE_SUFFIXES = frozenset(("local", "internal", "lan", "home.arpa", "intranet", "corp", "localdomain"))
 # Top-level names reserved for examples and tests (RFC 2606): they never resolve.
 # The example domains of RFC 2606 / 6761 as whole names: matched by labels, so a name that only starts with
@@ -330,6 +333,13 @@ _SEVERE = ("exfil", "ip_public")
 _NONE = (None, None, None, None)
 
 
+def _names_a_format(host, path):
+    if host not in _IDENT_PATHS or "?" in path:
+        return False
+    p = _path_forms(path)[0]
+    return any(p == known or p.startswith(known + "/") for known in _IDENT_PATHS[host])
+
+
 def _classify(readings):
     """(rank, class, host as shown, exfiltration category) of the worst reading, or None.
     A strict reading (see _readings) counts only when it is an exfiltration host or a public IP."""
@@ -342,6 +352,8 @@ def _classify(readings):
                 cand = (0, "exfil", v, cat)
             elif v is host:
                 cls, shown = _host_class(v)
+                if _names_a_format(v, path):
+                    cls = "ident"
                 if strict and cls not in _SEVERE:
                     continue
                 cand = (_RANK[cls], cls, shown, None)

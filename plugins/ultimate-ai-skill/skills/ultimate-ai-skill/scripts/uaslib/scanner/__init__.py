@@ -316,7 +316,9 @@ def _path_findings(rel, kind):
     if in_dir(".codex") and name == "config.toml":
         out.append(("UAS-SETTINGS-002", "Contains a configuration file of an AI coding agent that can change its permissions"))
     if name in _MCP_NAMES and not (kind == "plugin" and (len(parts) == 1 or "/".join(parts) in manifests.BESIDE)):
-        out.append(("UAS-SETTINGS-003", "Contains an MCP server configuration outside the root of a plugin"))
+        # 1.4.1 (code-review-graph): it is in the root of a repository that is no plugin
+        out.append(("UAS-SETTINGS-003", "Contains an MCP server configuration outside the root of a plugin" if kind == "plugin" else
+                    "Contains a ready MCP server configuration, which an app may offer to switch on"))
     return out
 
 
@@ -777,6 +779,8 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
     findings = inert.drop_checks(findings, entries, MAX_READ)
     # 1.1.3: the attacks that a scanner keeps as samples for its own tests order nothing (inert.py)
     findings = inert.samples(findings, inert.readers(entries, MAX_READ))
+    # 1.4.1: a command that a program only names in the text of an error (inert.py)
+    findings = inert.errors(findings, inert.readers(entries, MAX_READ))
     # R40; always, also with no author.  A collection of other people's skills never has an established author.
     aggregator = bool(origin) and is_aggregator(origin[0], origin[1])
     findings = apply_author(findings, text_only=text_only, author=author, aggregator=aggregator)

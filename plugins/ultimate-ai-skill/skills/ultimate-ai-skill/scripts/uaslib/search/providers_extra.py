@@ -22,7 +22,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ..http import HttpError
+from ..http import HttpError, NotAsked
 from ..models import Candidate, Finding, Severity
 from ..paths import uas_home
 from . import matching, merge
@@ -63,6 +63,7 @@ _SKILL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z", re.ASCII)
 _SOURCE_ID = re.compile(r"[a-z][a-z0-9_]{0,39}\Z", re.ASCII)
 _AUDITOR = re.compile(r"[a-z][a-z0-9_-]{0,19}\Z", re.ASCII)
 LOOKUP_WARNING = "third_party_lookup_failed"
+NOT_ASKED = "third_party_not_asked"  # 1.4.1: no failure, a search asks about its first checks only (http.KeptAnswers)
 # The services asked about every non-official candidate that is checked (its repository and skill names), in
 # the order third_party_findings asks them; the README's privacy sentence names every enabled one (a test
 # holds it to this list).
@@ -677,7 +678,8 @@ def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: 
     names), skillselion ``riskLevel``, SkillsLLM ``securityStatus`` and claudepluginhub ``repositoryMismatch``.
     A source that is off in ``sources.json`` (robots.txt, ``enabled: false``) is not asked. ``hasBin`` is not
     a finding: the scanner already reports a bin/ folder as an autorun component. A lookup that fails
-    (network, a wrong answer) adds one ``third_party_lookup_failed`` entry to ``warnings`` (when it is a
+    (network, a wrong answer) adds one ``third_party_lookup_failed`` entry (``third_party_not_asked`` when ``http``
+    gives kept answers only) to ``warnings`` (when it is a
     list) and never raises. Only GET requests are made, with the repository and skill names."""
     repo = normalize_repo(repo)
     if repo is None:
@@ -692,6 +694,9 @@ def third_party_findings(repo: str, skill_names, http, *, specs=None, warnings: 
 
     def failed(source: str, e: Exception) -> None:
         if isinstance(warnings, list) and not any(w.get("source") == source for w in warnings):
+            if isinstance(e, NotAsked):
+                warnings.append({"code": NOT_ASKED, "source": source, "message": "%s: not asked yet" % source})
+                return
             status = getattr(e, "status", None)
             warnings.append({"code": LOOKUP_WARNING, "source": source, "message": (
                 "%s: the security rating could not be read (%s%s)" % (

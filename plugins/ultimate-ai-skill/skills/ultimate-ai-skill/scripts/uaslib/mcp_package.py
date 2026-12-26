@@ -478,7 +478,7 @@ def _download_these(qid, meta, gh, named) -> None:
             rejected = _unpack(data, kind, dest)
             p.update(version=version, dir=where, sources=n.ecosystem == "pypi" and kind == "tar",
                      install_as=install_as(n, version), rejected=rejected, tree_hash=quarantine.tree_hash(dest),
-                     other_repository=_other(repos, meta, gh))
+                     other_repository=_other(repos, meta, gh), needs=sorted(name for name, _spec in (found.get("needs") or {}).values())[:_MAX_SAID])
             if meta.repo is None and repos:
                 p["says_repository"] = repos[0]
         except NotRead as e:
@@ -581,6 +581,7 @@ def _vouched(p, gh) -> "dict | None":
     folders = {path.rpartition("/")[0] for path, text in found if key in _names_in(path.rsplit("/", 1)[-1], text)}
     if not folders:
         return None
+    p["in_repository"] = True
     guides = [x for x in paths if x.rpartition("/")[0] in folders | {""} and _README.match(x.rsplit("/", 1)[-1])]
     if not any(_key(n.ecosystem, n.name) == key for _path, text in read(guides[:_MAX_CONFIRM]) for n, _config in _told(text)):
         return None
@@ -628,7 +629,12 @@ def note(p) -> dict:
     ru = "Проверен сам пакет из %s, без репозитория: об авторе и его репутации эта проверка ничего не знает." % where
     en = ("The package itself was checked, as %s has it, without a repository: this check knows nothing of its author or their "
           "reputation." % where)
-    if says and vouched is False:
+    if says and vouched is False and p.get("in_repository"):  # 1.4.1 (fastmcp-slim: the README installs fastmcp)
+        ru += (" Пакет называет своим репозиторием github.com/%s. Пакет с таким именем там есть, но в инструкции по установке он не назван, "
+               "поэтому репутация автора не учтена." % says)
+        en += (" The package names github.com/%s as its repository. A package of this name is there, but its install steps do not name it, "
+               "so the reputation of the author does not count." % says)
+    elif says and vouched is False:
         ru += " Пакет называет своим репозиторием github.com/%s, но по файлам этого репозитория это не подтвердилось." % says
         en += " The package names github.com/%s as its repository, but the files of that repository do not confirm it." % says
     elif says:
@@ -912,6 +918,18 @@ def _called(row, between="@") -> str:
     return row["name"] + (between + row["version"] if row["version"] else "")
 
 
+# 1.4.1 (pypi:fastmcp, a package of two texts that installs fastmcp-slim): what is no code of a package
+_NO_CODE = re.compile(r"(?:[^/]+\.(?:dist|egg)-info/(?:METADATA|PKG-INFO|WHEEL|RECORD|INSTALLER|REQUESTED|requires\.txt|top_level\.txt"
+                      r"|dependency_links\.txt|SOURCES\.txt|licenses/[^/]+|(?:LICEN[CS]E|NOTICE|COPYING|AUTHORS)[^/]*)"
+                      r"|package\.json|PKG-INFO|(?:README|LICEN[CS]E|NOTICE|CHANGELOG)(?:\.(?:md|txt|rst))?)\Z", re.I)
+
+
+def _has_code(p, root) -> bool:
+    """Does the package hold anything besides its own papers, or run something while it is installed?"""
+    files = [x.relative_to(root).as_posix() for x in root.rglob("*") if x.is_file()]
+    return bool(p.get("rejected")) or not files or not all(map(_NO_CODE.match, files)) or _install_script(p, root) is not None
+
+
 def _known_findings(p) -> list:
     known = p.get("known") or {}
     where = label(dict(p, version=p["version"] or "unknown")) + "/"
@@ -977,6 +995,11 @@ def join(qid, meta, report, origin):
         else:
             row["install_as"] = p["install_as"]
         prefix = label(p) + "/"
+        if alone and full and not _has_code(p, folder(qid, p)):
+            row["code"], row["brings"] = False, p.get("needs") or []
+            if row["brings"]:
+                findings.append(Finding("UAS-PKG-031", M, "packages", "The package has no code of its own: it installs other packages, which "
+                                        "this check did not read", file=prefix, evidence=", ".join(row["brings"])))
         for f in got["findings"]:
             if f.evidence and order.get(seen.get((f.rule, f.evidence)), -1) >= order.get(f.severity, 0):
                 continue  # the same words were found in the repository
@@ -1001,7 +1024,7 @@ def join(qid, meta, report, origin):
     if not rows:  # nothing more was read: the rest of the report stays as it is
         return replace(report, findings=findings), check
     caps = replace(report.capabilities, network=sorted(hosts), runs_programs=sorted(programs))
-    looked = not alone or any(r["checked"] != "no" for r in rows)  # of a removed package nobody saw what it holds
+    looked = not alone or any(r["checked"] != "no" and r.get("code") is not False for r in rows)  # of a removed package nobody saw what it holds
     return replace(report, findings=findings, capabilities=caps, text_only=False, has_code=looked), check
 
 
@@ -1059,6 +1082,13 @@ def _say(rows, more, started=(), more_started=0, alone=False) -> dict:
             name = r["package"].partition(":")[2]
             ru.append("Файлы %s совпадают с файлами репозитория, их мы прочитали там." % name)
             en.append("The files of %s are the same as those of the repository, where they were read." % name)
+    for r in full:
+        if r.get("code") is False:
+            name, brings = r["package"].partition(":")[2], ", ".join(r["brings"])
+            ru.append("Своего кода в пакете %s нет%s." % (name, ": он ставит другие пакеты (%s). Их можно проверить отдельно" % brings
+                                                          if brings else ""))
+            en.append("The package %s has no code of its own%s." % (name, ": it installs other packages (%s). They can be checked separately"
+                                                                    % brings if brings else ""))
     which = ("", "") if full or alone else (", который скачает команда установки,", " that the install command downloads")
     for r in rows:
         name = r["package"].partition(":")[2]
