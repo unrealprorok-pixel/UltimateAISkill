@@ -10,6 +10,8 @@ What the full test run of 1.4.1 in Claude Code, Codex and Kilo Code found:
 - **"While working it downloads a program and runs it" is said only of what works on your computer.** Commands in a README, a page
   of documentation, a guide for contributors or a test have words of their own. A script of `package.json` that only the
   project's developers start (`inspect`, `lint`, `dev` ...) no longer makes a verdict orange, when nothing else starts it.
+- A program that the line before has just installed at a fixed version (`npm install`, then `npm exec -- playwright install`) is no
+  longer "without a fixed version". `xbsl-ai-skills` was orange for this one line.
 - An address without encryption is said as that, not as "may send your data to outside addresses".
 - **A high rating of a catalog is told in "Why" and in the warning beside the other reasons.** It stood in the card alone. A
   catalog that says "the repository is not the one of the listing" is no longer "another service's security check".
@@ -18,11 +20,17 @@ What the full test run of 1.4.1 in Claude Code, Codex and Kilo Code found:
 - When a repository moved to an account that is a few days old, the age of the account is a reason.
 - The place named with a reason is the README itself, not its translation, and `.mcp.json` rather than its copy for Codex.
 - "From an established author" is "from a well-known author": nobody checked the author. "Our own check found something that
-  backs it" is no longer said of a name that only resembles another one. A package recorded as malicious is not "harmless today".
+  backs it" is no longer said of a name that only resembles another one, and a card says what it found. A package recorded as malicious is not "harmless today".
 - A hint inside a form of the project (`e.g. Claude Code, Cursor`) is no hidden order, and the right of a command to run
   anything in the shell is said once. The abilities no longer list words of a program inside a shell script or names that are no addresses.
 - The quick check calls a server and a plugin that, not "the skill", and says that it did not open all of the files.
 - `list` gives the time of an install in the time of your computer. A quick "yes" is no longer refused as "too soon".
+- **A project with ordinary skills and a manifest for Antigravity is no longer "only for Antigravity"** in a search. It was hidden
+  from Codex, Kilo Code and DeepSeek Harness (`alibaba/open-code-review`).
+- **Of several skills with one name the official or the most used one comes first.** `frontend-design` of Anthropic stood below a
+  copy in a collection.
+- The card of an archived project says so when GitHub does, not only when a catalog does; its stars are those of today; and the
+  audits that were not asked are "the rest" when the card already tells of one.
 - The skill also answers to "check the package" in Russian.
 
 ## 1.4.1 (2026-12-26)

@@ -1305,6 +1305,10 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         out["short"] = {"ru": "%s. Найдено: %s" % (ru, found_ru), "en": "%s. Found: %s" % (en, found)}
     elif kinds[0] == "third_party_rating" and rating:
         out["short"] = {"ru": rating[0][1], "en": rating[0][0]}
+        backing = [f for f in backing_findings(findings) if f.category != "typosquat"]
+        if rating[0][0].endswith("something that backs it") and backing:  # 1.4.2 (pdf-processing-pro): it did not say what
+            en, ru, _told = _grouped(backing)[0]
+            out["short"] = {"ru": "%s: %s" % (out["short"]["ru"], ru), "en": "%s: %s" % (out["short"]["en"], en)}
     elif kinds[0] == "unchecked":  # full run of 1.1.2: «Часть скилла не удалось проверить», with no word on which part
         en, ru, _told = _grouped([f for f in ranked if category_of(f) == "unchecked"])[0]
         out["short"] = {"ru": "часть содержимого не удалось проверить. " + ru,

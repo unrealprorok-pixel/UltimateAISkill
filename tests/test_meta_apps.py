@@ -31,6 +31,9 @@ class QuickCheckTest(unittest.TestCase):
                  ({".codex-plugin/plugin.json": MANIFEST, "skills/one/SKILL.md": SKILL}, ["codex"]),
                  ({"gemini-extension.json": MANIFEST}, ["antigravity"]),
                  ({"plugin.json": MANIFEST, "rules/a.md": "Be kind."}, ["antigravity"]),
+                 # 1.4.2 (alibaba/open-code-review): its skills are ordinary ones, and it was hidden from every other app
+                 ({".antigravity-plugin/plugin.json": MANIFEST, "skills/review/SKILL.md": SKILL}, ["skill", "antigravity"]),
+                 ({"gemini-extension.json": MANIFEST, "src/skills/review/SKILL.md": SKILL}, ["antigravity"]),
                  ({".claude-plugin/plugin.json": MANIFEST, "gemini-extension.json": MANIFEST}, ["claude", "antigravity"]),
                  ({".claude-plugin/marketplace.json": '{"name": "m", "plugins": []}'}, []),
                  ({"notes.md": "x"}, []))

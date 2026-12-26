@@ -9,6 +9,7 @@
 7. `allowed-tools: Bash(*)` of a command was also "lets the AI agent run any tool, with no limits".
 8. The abilities named `x`, `kiro` and the words of a Python program in a shell script (`def`, `from`, `import`).
 9. A command for the project's developers in package.json ("inspect": "npx ...") was an order to the agent, and orange.
+19. `npm exec -- playwright install` right after `npm install` of a package.json with a fixed version was "without a fixed version".
 10. `list` gave the time of an install in UTC, and it was told as the time here.
 11. A quick answer of the user ("yes" in a window) was "before the user could answer".
 12. The quick check called a server and a plugin "the skill".
@@ -22,6 +23,7 @@ import json
 import sys
 import time
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 from tests.helpers import SCRIPTS, make_tree, run_cli, temp_uas_home
@@ -32,6 +34,7 @@ from uaslib import confirmations, explain, jsonout, ledger, search  # noqa: E402
 from uaslib.models import Candidate, Finding, Severity  # noqa: E402
 from uaslib.scanner import scan  # noqa: E402
 from uaslib.scanner.rules import scan_text  # noqa: E402
+from uaslib.search import card  # noqa: E402
 
 M, H, C = Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL
 KNOWN = {"login": "acme", "age_days": 4000, "stars": 40000, "installs": None}
@@ -70,6 +73,62 @@ class ShownInOnePieceTest(_Base):
         code, got = run_cli("show", qid, "long.md", env=self.env)
         self.assertEqual(code, 0, got)
         self.assertEqual(got["content"].count("word"), 4000)
+
+
+class CardTest(unittest.TestCase):
+    """Cards of a search after the quick check: an archived project was not called that, the stars were a catalog's old ones, and
+    "other audits: read in the full check" stood right below another service's rating."""
+
+    def checked(self, repo, **flags):
+        c = Candidate(name="dbx", kind="skill", repo="acme/dbx", stars=33_000, flags=flags)
+        search._check_one(c, lambda _c: {"mark": "yellow", "reason": "r", "repo": repo, "warnings": [{"code": search.NOT_ASKED}],
+                                         "explanation": {"why": ["a"], "why_ru": ["b"], "categories": ["has_code"]}}, [])
+        return c
+
+    def test_what_github_says_now(self):
+        c = self.checked({"stars": 34_654, "archived": True})
+        self.assertEqual((c.stars, c.flags["archived"]), (34_654, True))
+        c = self.checked({"stars": None, "archived": False})
+        self.assertEqual((c.stars, c.flags.get("archived")), (33_000, None))
+        got = card.of_meta({"mark": "yellow", "asked": "acme/dbx", "repo": {"full_name": "acme/dbx", "stars": 5, "archived": True}})
+        self.assertIn("архивирован", got["ru"])
+
+    def test_the_other_audits_are_the_rest(self):
+        c = self.checked({"stars": 1})
+        rows = card.of_row({"name": "dbx", "quick_check": c.quick_check, "flags": {}})["ru"]
+        self.assertIn("\nчужие проверки: посмотрю при полной проверке", rows)
+        rows = card.of_row({"name": "dbx", "quick_check": c.quick_check, "flags": {"third_party_risk": ["skillsllm:high"]}})
+        self.assertIn("\nостальные чужие проверки: посмотрю при полной проверке", rows["ru"])
+        self.assertIn("\nthe rest of the other audits: read in the full check", rows["en"])
+
+
+class SameNameTest(unittest.TestCase):
+    """"frontend-design" of Anthropic (1.3 million installs) was sixth, below a copy in a collection; the first page had none of
+    the two skills that everybody means."""
+
+    def order(self, *cands):
+        return [c.repo for c in search.rank(list(cands), datetime(2026, 12, 26, tzinfo=timezone.utc))]
+
+    def one(self, repo, name="frontend-design", queries=("frontend design",), field="name", **kw):
+        return Candidate(name=name, kind=kw.pop("kind", "skill"), repo=repo, matched=[{"query": q, "field": field} for q in queries], **kw)
+
+    def test_the_known_one_of_a_name_takes_the_best_place(self):
+        both = ("frontend design", "design to code")
+        copy = self.one("coll/design-to-code", queries=both, installs=57_921, stars=35_240, description="design to code")
+        other = self.one("x/ui", name="ui-kit", queries=both, stars=900, description="frontend design, design to code")
+        real = self.one("vercel/skills", installs=1_023_011)
+        self.assertEqual(self.order(copy, other, real), ["vercel/skills", "coll/design-to-code", "x/ui"])
+        official = self.one("anthropics/skills", official=True)
+        self.assertEqual(self.order(copy, other, official, real)[0], "anthropics/skills")
+
+    def test_other_names_kinds_and_weaker_matches_keep_their_places(self):
+        first = self.one("a/one", queries=("frontend design", "ui"), stars=10, description="ui")
+        for other in (self.one("b/two", name="frontend-design-pro", installs=900_000), self.one("b/two", kind="plugin", installs=900_000),
+                      self.one("b/two", field="readme", installs=900_000)):
+            with self.subTest(other=other):
+                self.assertEqual(search._known_first([first, other]), [first, other])
+        plain = [self.one("a/one", name="sql", stars=10), self.one("b/two", name="sql", installs=900_000)]
+        self.assertEqual(search._known_first(plain), plain)  # everybody has a skill of this name
 
 
 class WordsTest(unittest.TestCase):
@@ -159,6 +218,18 @@ class WordsTest(unittest.TestCase):
             why = explain.explanation("yellow" if known else "orange", found, known=known)["why"]
             self.assertEqual(why[1 if known else 0], "Downloads a package at start without a fixed version (.mcp.json)", why)
 
+    def test_the_one_line_of_a_list_says_what_backs_the_rating(self):
+        # pdf-processing-pro, trace-mcp: "our own check found something that backs it", and not what
+        rated = f("UAS-EXT-001", H, "third_party", rating={"service": "snyk", "level": "high"})
+        backing = f("UAS-SECRET-001", M, "secrets", "scripts/run.py", "Reads private keys")
+        e = explain.explanation("orange", [rated, backing])
+        self.assertEqual(e["categories"][0], "third_party_rating")
+        self.assertTrue(e["short"]["ru"].startswith("один сервис (Snyk) оценивает риск как высокий, и наша проверка нашла то, что это подтверждает: "), e["short"])
+        self.assertIn("(scripts/run.py)", e["short"]["ru"])
+        self.assertTrue(e["short"]["en"].endswith("found something that backs it: Reads private keys (scripts/run.py)"), e["short"])
+        two = explain.explanation("orange", [rated, f("UAS-EXT-001", H, "third_party", rating={"service": "socket", "level": "high"}), backing])
+        self.assertNotIn(": Reads", two["short"]["en"])
+
     def test_a_number_is_no_name_of_a_skill(self):
         # claude-mem: "Snyk: very high risk: the skills community-sweep, 2026"
         def line(skill):
@@ -235,6 +306,28 @@ class ScanTest(unittest.TestCase):
         named = {"SKILL.md": HEAD + "Run `npm run inspect` first.\n"}  # a text the agent loads asks for it
         self.assertEqual([x.severity for x in of({"inspect": "npx some-tool-of-theirs run"}, **named)
                           if x.file == "package.json"], [H])
+
+    def test_a_tool_installed_the_line_before_at_a_fixed_version(self):
+        # xbsl-ai-skills was orange for `npm exec -- playwright install` after `npm install` of its own package.json
+        def of(text, needs, where="skills/e2e/assets/package.json", **more):
+            files = {"skills/e2e/SKILL.md": HEAD + "Read references/setup.md.\n", "skills/e2e/references/setup.md": "# Setup\n\n" + text,
+                     where: json.dumps({"name": "a", "private": True, "devDependencies": needs}, indent=2), **more}
+            return [(x.rule, x.severity) for x in self.scan(files).findings
+                    if x.rule in ("UAS-PKG-011", "UAS-PKG-012") and x.file.endswith("setup.md")]
+        two = "```sh\nnpm %s\n%s playwright install chromium\n```\n"
+        for text in (two % ("install", "npm exec --"), two % ("ci", "npx"), "```sh\nnpm ci && npx playwright install\n```\n"):
+            for name in ("playwright", "@playwright/test"):
+                self.assertEqual(of(text, {name: "1.62.1"}), [("UAS-PKG-012", M)], text)
+        same = two % ("install", "npm exec --")
+        for text, needs, where in ((same, {"playwright": "^1.62.1"}, None), (same, {"other": "1.0.0"}, None), (same, {"playwright": "1.62.1"}, "skills/b/package.json"),
+                                   ("```sh\nnpm exec -- playwright install\n```\n", {"playwright": "1.62.1"}, None),
+                                   ("```sh\nnpm install other\nnpx playwright install\n```\n", {"playwright": "1.62.1"}, None),
+                                   ("```sh\nnpm ci\nnpx -y playwright@latest install\n```\n", {"playwright": "1.62.1"}, None),
+                                   ("```sh\nnpm ci\nnpx playwright2 install\n```\n", {"playwright": "1.62.1"}, None)):
+            with self.subTest(text=text, needs=needs, where=where):
+                self.assertEqual(of(text, needs, *([where] if where else []))[0], ("UAS-PKG-011", H))
+        ranges = {"skills/e2e/other/package.json": '{"dependencies": {"playwright": "*"}}'}
+        self.assertEqual(of(same, {"playwright": "1.62.1"}, **ranges), [("UAS-PKG-011", H)])
 
     def test_a_hint_in_a_form_is_no_hidden_order(self):
         for text in ("- **Platform**: <!-- e.g. Claude Code, Cursor, Codex, Copilot, OpenCode -->\n",

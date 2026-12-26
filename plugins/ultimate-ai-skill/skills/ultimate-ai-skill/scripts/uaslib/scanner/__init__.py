@@ -810,6 +810,8 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
     findings = inert.errors(findings, inert.readers(entries, MAX_READ))
     # 1.4.2: a command that only the project's developers start (inert.py)
     findings = inert.developers(findings, inert.readers(entries, MAX_READ))
+    # 1.4.2: a program that the line before has just installed at a fixed version (inert.py)
+    findings = inert.installed(findings, inert.readers(entries, MAX_READ), instruct.PINNED)
     # 1.4.2 (claude-guard): the grant in its frontmatter is for the time it runs, said once and not as a setting
     granted = {(f.file, f.line) for f in findings if f.rule == "UAS-PERM-001"}
     findings = [f for f in findings if f.rule != "UAS-PERSIST-007" or (f.file, f.line) not in granted]

@@ -72,6 +72,7 @@ _RULES = {
     "clone_build": ("UAS-EXEC-009", H, "remote_exec",
                     "Clones a repository and then builds or installs it, which runs its code"),
 }
+PINNED = _RULES["pinned"]
 
 # ---- whose package a runner starts (ruling R38b) ----------------------------------------------------
 # An unpinned runner is medium when the package is the author's own tool and high when it is anyone

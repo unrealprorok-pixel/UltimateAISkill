@@ -35,6 +35,7 @@ PAGES = (("skills_sh", {"ru": "страница на skills.sh: %s", "en": "skil
 MOVED = {"ru": "новый адрес: https://github.com/%s", "en": "new address: https://github.com/%s"}  # 1.1.3
 ARCHIVED = {"ru": "архивирован", "en": "archived"}
 NOT_ASKED = {"ru": "чужие проверки: посмотрю при полной проверке", "en": "other audits: read in the full check"}  # 1.4.1
+REST_NOT_ASKED = {"ru": "остальные чужие проверки: посмотрю при полной проверке", "en": "the rest of the other audits: read in the full check"}  # 1.4.2
 AUDIT = {"ru": "чужая проверка%s", "en": "another audit: %s"}
 # 1.1.1 (full run of 1.1.0): «чужой аудит: Socket critical» put the other service's English word into Russian chats,
 # and the agents repeated it in their own words: in Russian the level is said in words, as that service's rating
@@ -140,6 +141,7 @@ def _lines(name, reputation: dict, mark: str, url: str, pages: dict, flags: dict
         for key, words in PAGES[1:]:
             if pages.get(key):
                 rows.append(words[lang] % pages[key])
+        before = len(rows)
         if flags.get("skillsllm_scan"):
             rows.append(_own_scan(flags["skillsllm_scan"], lang))
         for risk in flags.get("third_party_risk") or ():
@@ -153,8 +155,9 @@ def _lines(name, reputation: dict, mark: str, url: str, pages: dict, flags: dict
             by_rating.setdefault((service, level), []).extend([skill] if skill else [])
         for (service, level), skills in by_rating.items():
             rows.append(_audit(service, level, lang) + _of_skills(skills, lang))
+        told = len(rows) > before
         if not_asked:
-            rows.append(NOT_ASKED[lang])
+            rows.append((REST_NOT_ASKED if told else NOT_ASKED)[lang])
         if new:
             rows.append(NEW[lang])
         shown = (said or {}).get("plain") if isinstance(said, dict) else None
@@ -209,7 +212,7 @@ def of_meta(result: dict) -> "dict | None":
     repo = result.get("repo") if isinstance(result.get("repo"), dict) else {}
     author = result.get("author") if isinstance(result.get("author"), dict) else {}
     owner = result["owner"].get("login") if isinstance(result.get("owner"), dict) else ""
-    reputation = {lang: _reputation(repo.get("stars"), author.get("installs"), owner or "", {}, lang)
+    reputation = {lang: _reputation(repo.get("stars"), author.get("installs"), owner or "", {"archived": repo.get("archived") is True}, lang)
                   for lang in ("ru", "en")}
     url = result.get("asked") or ""
     target = result.get("target") if isinstance(result.get("target"), dict) else {}

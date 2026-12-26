@@ -293,7 +293,24 @@ def rank(cands: list[Candidate], now: datetime, for_apps=None) -> list[Candidate
         seen[group] = seen.get(group, 0) + 1
         placed.append((group[:2], bool(c.repo) and seen[group] > MAX_PER_REPO, c))
     placed.sort(key=lambda p: p[:2])  # stable: the order above is kept on both sides
-    return [c for _t, _over, c in placed]
+    return _known_first([c for _t, _over, c in placed])
+
+
+def _known_first(ranked) -> list:
+    """1.4.2 (full run of 1.4.1, 11.4): of several skills with one name the official one takes the best place of theirs, then
+    the most used: a copy in a collection whose repository's name matched too stood above the skill that everybody means.
+    Only they change places, and only inside a tier. A name of one word (sql, pdf) says nothing of whose skill it is."""
+    def known(c) -> float:
+        return max(math.log10(1 + (count_or_none(c.installs) or 0)), 0.8 * math.log10(1 + (count_or_none(c.stars) or 0)))
+    places: dict = {}
+    for i, c in enumerate(ranked):
+        if len(matching.tokens(c.name)) > 1:
+            places.setdefault((tier(c), c.kind, c.name.lower()), []).append(i)
+    out = list(ranked)
+    for at in places.values():
+        for i, c in zip(at, sorted((ranked[i] for i in at), key=lambda c: (not c.official, -known(c)))):
+            out[i] = c
+    return out
 
 
 # ---- run_search -----------------------------------------------------------------------------------
@@ -537,8 +554,10 @@ def _check_one(c, fn, warnings, gone: set | None = None) -> bool:
         c.fits = apps.fits(c.kind, c.formats)
     repo = result.get("repo") if isinstance(result.get("repo"), dict) else {}
     stars = count_or_none(repo.get("stars"))
-    if c.stars is None and stars is not None:  # R49: the stars of its own repository, read by the quick check
+    if stars is not None:  # R49: the stars of its own repository, read by the quick check; 1.4.2: a catalog's number is an old one
         c.stars = stars
+    if repo.get("archived") is True:
+        c.flags["archived"] = True
     return True
 
 

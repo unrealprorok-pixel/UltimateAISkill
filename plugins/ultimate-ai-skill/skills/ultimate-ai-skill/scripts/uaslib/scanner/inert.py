@@ -584,6 +584,66 @@ def developers(findings: list, texts) -> list:
             if asked(f) and f.file in own and _dev_script(own[f.file], f.line, others) else f for f in findings]
 
 
+# 1.4.2 (xbsl-ai-skills): "npm install", and in the next line "npm exec -- playwright install": what starts is the program that
+# was just installed, at the version of the package.json beside it.  Anything less plain than that stays as it is: a version or
+# another package in the command, more commands after it, a range of versions, a package.json of another skill.
+_RUN_INSTALLED = re.compile(r"\b(?:npm\s+(?:exec|x)\s+(?:--\s+)?|npx\s+(?:(?:-y|--yes)\s+)?)(@?[a-z0-9][\w./-]{0,80})(?=\s|\Z)", re.I)
+_JUST_INSTALLED = re.compile(r"\s*(?:\$\s+)?npm\s+(?:install|i|ci)\s*(?:&&\s*|;\s*)?\Z", re.I)
+_EXACT = re.compile(r"\d+\.\d+\.\d+(?:-[\w.]+)?\Z")
+_BIN_OF = {"playwright": ("@playwright/test",)}  # a program that another package brings under this name
+
+
+def _installed_above(text: str, line: int) -> str:
+    """The name of the program that line ``line`` starts when the line, or the one before it, has just installed what the
+    project lists; "" for any other line."""
+    lines = text.split("\n")
+    if not 0 < line <= len(lines):
+        return ""
+    here = lines[line - 1]
+    m = _RUN_INSTALLED.search(here)
+    if m is None or re.search(r"[;&|`$<>]", here[m.end():]):
+        return ""
+    before = here[:m.start()]
+    if not before.strip(" \t$") and line > 1:
+        before = lines[line - 2]
+    return m.group(1).lower() if _JUST_INSTALLED.fullmatch(before) else ""
+
+
+def _fixed(name: str, manifests) -> bool:
+    """Does some package.json of ``manifests`` (their texts) name what brings the program, and each that does an exact version?"""
+    versions = []
+    for text in manifests:
+        try:
+            data = json.loads(text)
+        except (ValueError, RecursionError):
+            return False
+        for key in ("dependencies", "devDependencies", "optionalDependencies"):
+            its = data.get(key) if isinstance(data, dict) else None
+            versions += [its[n] for n in (name, *_BIN_OF.get(name, ())) if isinstance(its, dict) and n in its]
+    return bool(versions) and all(isinstance(v, str) and _EXACT.match(v) for v in versions)
+
+
+def installed(findings: list, texts, rule: tuple) -> list:
+    """``findings`` with a program without a version that was just installed at a fixed one said as ``rule`` (its id, severity,
+    category and message).  ``texts``: as for ``samples``."""
+    asked = [f for f in findings if f.rule == "UAS-PKG-011" and f.line and (f.file or "").lower().endswith(_TEXT_EXT)]
+    if not asked:
+        return findings
+    texts = dict(texts)
+    skills = {rel.rpartition("/")[0] for rel in texts if rel.rsplit("/", 1)[-1] == "SKILL.md"}
+    known, out = {}, []
+    for f in findings:
+        if any(f is a for a in asked) and f.file in texts:
+            own = known.setdefault(f.file, texts[f.file]())
+            name = _installed_above(own, f.line)
+            top = max((d for d in skills if d and f.file.startswith(d + "/")), key=len, default="")
+            if name and _fixed(name, [texts[rel]() for rel in texts if rel.rsplit("/", 1)[-1] == "package.json"
+                                      and (not top or rel.startswith(top + "/"))]):
+                f = replace(f, rule=rule[0], severity=rule[1], message=rule[3])
+        out.append(f)
+    return out
+
+
 def readers(entries: list, limit: int) -> list:
     """The ``texts`` of ``samples`` for the files of a scan."""
     return [(rel, partial(_read, full, limit)) for full, rel, ftype in entries if ftype not in ("binary", "archive")]

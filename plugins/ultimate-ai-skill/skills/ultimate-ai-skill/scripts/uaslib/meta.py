@@ -750,6 +750,9 @@ def _named_files(rel: str, data: bytes, listing) -> tuple:
     return configs, mds, None
 
 
+_ITS_SKILL = re.compile(r"skills/[^/]+/SKILL\.md")
+
+
 def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str = "") -> tuple:
     """Mirror into ``root`` the files manifests.inspect reads, with their relative paths, and run it
     there: (findings, kind as scan() detects it, its formats (the names of apps.FORMATS), automatic entries, every
@@ -817,6 +820,8 @@ def _components(gh, owner: str, repo: str, sha: str, files, root: Path, sub: str
     formats = manifests.plugin_formats(root) if kind == "plugin" else []
     if kind == "skill" or kind == "plugin" and one_skill_plugin(root, tops):
         formats.insert(0, "skill")
+    elif formats == ["antigravity"] and any(_ITS_SKILL.fullmatch(rel) for rel in blobs):
+        formats.insert(0, "skill")  # 1.4.2: the manifest adds an app; each skill in its folder works in all of them
     if harness:
         formats.append("dsh")
     try:
