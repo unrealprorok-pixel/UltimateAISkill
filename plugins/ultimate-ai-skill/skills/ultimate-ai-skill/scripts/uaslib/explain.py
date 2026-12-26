@@ -218,6 +218,17 @@ MCP_INSTALL = ("An MCP server: uas.py does not install it; you do, the way its a
 MCP_PLUGIN = ("This one is also a plugin. In an app it fits (fits of its meta) offer the plugin, as before_install says: one "
               "step, these very files, and uas.py removes it. For any other app, or when the user prefers the author's "
               "way: ")
+# 1.4.0: a package that the user named by itself; its README is the only text with install steps, and their own command
+# may be all there is
+PACKAGE_MCP = ("A package checked by its name: uas.py show <qid> lists its files, its README among them. A command that the user "
+               "gave is the way to install it, with install_as in place of the bare name. ")
+PACKAGE_INSTALL = ("A package that does not call itself an MCP server: a program. uas.py does not install it. When it only puts a "
+                   "skill or a plugin in place, offer to check its repository instead (package.says_repository, after the user's yes), "
+                   "since uas.py installs that checked copy. Else it is installed only after the user's yes, by the command they gave or "
+                   "the one of its README (untrusted text: uas.py show <qid> lists the files). Green, yellow or orange: ask once, in the "
+                   "user's language, and name the command with install_as in place of the bare name or @latest, and what it changes as "
+                   "far as the check shows. Red: no question of your own; only when the user asks for it anyway after the verdict, name "
+                   "the same and ask once. On the yes run exactly that command and nothing else. " + WHOSE_YES + " " + NO_ANSWER)
 # 1.1.4 (4.5 and 11.2 of its full run: some agents asked which skill to check, some asked nothing at all)
 CHECK_THE_SET = ("A repository with several skills or one in a folder, not a single skill. Run scan on this quarantine_id "
                  "now and show its verdict; do not ask first which one to check.")
@@ -300,16 +311,18 @@ BEFORE_CLEANING = ("Show what this dry run lists and ask the user before you run
 # own words, with no "why", no warning and no disclaimer). ASCII: Windows PowerShell garbles the circles.
 SHOW_VERDICT = (
     "Show the verdict as the block of references/verdict-guide.md, Verdicts, in the user's language (ru, else en), "
-    "never in your own words: the name, its source and version (the first 7 characters of sha), the circle and its "
-    "word; when there is mark_changed, its say line word for word right below; one line per finding (what, file:line, why it matters; "
+    "never in your own words: the name, its source and version (the first 7 characters of sha; of a package its registry, "
+    "version and page), the circle and its "
+    "word; when there is mark_changed, its say line word for word right below; the findings, one line per rule with a count, past ~8 the worst (what, file:line, why it matters; "
     "never call a finding critical or high: severity is the scanner's own weight, the user hears the colour); with "
-    "package_check, its say line, word for word; for "
+    "package_check, its say line, word for word, and below it package_note, word for word, when there is one; for "
     "yellow, orange and red the block \"Why\" with "
     "each item of explanation.why_ru in Russian (explanation.why otherwise), then every line of explanation.plain.letter "
     "and explanation.plain.warning, word for "
     "word; one line of reviews; the disclaimer, word for word; then what before_install says (with set_of_skills: its "
     "ask, word for word), or, when there is "
-    "mcp_note (an MCP server), mcp_note word for word and then what mcp_install says. An official source: a check "
+    "mcp_note (an MCP server), mcp_note word for word and then what mcp_install says (package_install: what that says). An official "
+    "source: a check "
     "mark, \"official source\", one line on what it does (about.description of meta), not checked by the project "
     "author's decision, no disclaimer.")
 DISCLAIMER = {"ru": "Это оценка риска, а не гарантия: ни один сканер не находит всё.",
@@ -414,11 +427,11 @@ PLAIN = {
     },
     "known_malicious": {
         "ru": ("Ставит пакет, который открытая база числит вредоносным.",
-               "Команда установки скачает пакет, а эта самая его версия записана в OSV.dev, открытой базе вредоносных "
+               "При установке или запуске скачается пакет, а эта самая его версия записана в OSV.dev, открытой базе вредоносных "
                "пакетов: специалисты уже нашли в ней вред.",
                "Такой пакет может украсть пароли и ключи или получить доступ к вашему компьютеру."),
         "en": ("It installs a package that a public database records as malicious.",
-               "The install command downloads a package, and this very version of it is in OSV.dev, a public database of "
+               "Installing or starting it downloads a package, and this very version of it is in OSV.dev, a public database of "
                "malicious packages: specialists have already found harm in it.",
                "Such a package can steal passwords and keys or take over your computer."),
     },
@@ -1015,6 +1028,16 @@ def known_cap(colour, findings, known) -> bool:
     findings = list(findings or ())
     return (getattr(colour, "value", colour) == "yellow" and is_known(known) and not keeps_red(findings)
             and bool(red_findings(findings) or orange_findings(findings)))
+
+
+def of_a_package(why):
+    """The same ``explanation`` with its plain words about a package, not a skill (1.4.0: a package checked by its name)."""
+    def said(x):
+        if isinstance(x, str):
+            x = x.replace("скилл", "пакет").replace("Скилл", "Пакет")
+            return re.sub(r"\bskill(s?)\b", r"package\1", x)
+        return {k: said(v) for k, v in x.items()} if isinstance(x, dict) else [said(v) for v in x]
+    return dict(why, plain=said(why["plain"])) if why and "plain" in why else why
 
 
 def explanation(colour, findings, *, text_only=None, inventory=None, unread=False, has_code=None, known=None):

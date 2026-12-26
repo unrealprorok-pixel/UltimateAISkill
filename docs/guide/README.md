@@ -1,6 +1,6 @@
 # UltimateAISkill: how to use it
 
-The user guide for version 1.3.0.
+The user guide for version 1.4.0.
 
 UltimateAISkill is a plugin for Claude Code and Codex, and a skill for Kilo Code, DeepSeek Harness and (experimental) Google Antigravity. It knows which app you are talking in and offers what works there. It finds skills and plugins for your task, checks the one you pick for malicious code and dangerous instructions aimed at the AI agent, and installs exactly the copy it checked, only after you say yes. It never runs someone else's code while doing so.
 
@@ -102,6 +102,8 @@ A mark in the list is preliminary: the agent has looked only at the list of file
 
 Give a link to GitHub or skills.sh, a name like `plugin@marketplace`, a folder on your computer, or even an install command from a video: "check github.com/…, I saw it in a reel". The agent does not run the command: it takes the link out of it and checks what the link leads to.
 
+No link in the command, only `npx -y some-mcp` or `uvx some-mcp`? Then the agent checks the package by its name: it downloads the package itself from npm or PyPI into the quarantine, reads it, runs nothing and compares it with [OSV.dev](https://osv.dev). The name alone is enough too: "check the package some-mcp". The author's reputation counts only when the repository that the package names installs this very package; otherwise the answer says that nobody vouches for it. If the registry has no such package, do not run the command: anyone can take a free name.
+
 The agent downloads the skill into a separate quarantine folder, runs nothing from it, and shows:
 
 - the verdict and the findings, each with its file and line;
@@ -109,6 +111,8 @@ The agent downloads the skill into a separate quarantine folder, runs nothing fr
 - for 🟡, 🟠 and 🔴, a "Why" block, a "plain words" letter and a warning.
 
 An MCP server is installed by its author's command, which downloads a package from npm or PyPI, not the files on GitHub. So the full check of an MCP server reads that package too and names the version it has read; the agent then installs exactly that version. The bounds: two packages, up to 20 MB each, about a minute in all. What was not read is said. The code of the packages it depends on is not read, but their names and versions are compared with [OSV.dev](https://osv.dev), a public database of malicious packages and known vulnerabilities: for npm the whole chain as far as 10 seconds allow, for PyPI the direct dependencies. A version recorded there as malicious gives 🔴; an ordinary vulnerability gives 🟡 at most, with the version that fixes it. Nothing found there is no guarantee, and the answer says so.
+
+A plugin can start such a package too, through an MCP server of its own. On the full check of a plugin these packages (up to eight) are compared with OSV.dev as well, but not downloaded or read.
 
 ### 4. Install
 

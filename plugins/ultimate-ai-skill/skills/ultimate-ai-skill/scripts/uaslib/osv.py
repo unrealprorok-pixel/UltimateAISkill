@@ -15,6 +15,7 @@ import time
 import urllib.parse
 
 from . import pinning, versions
+from .versions import valid_name
 
 BATCH_URL = "https://api.osv.dev/v1/querybatch"
 QUERY_URL = "https://api.osv.dev/v1/query"
@@ -58,13 +59,6 @@ def together(jobs, until) -> list:
 
 def name_key(ecosystem, name) -> str:
     return (re.sub(r"[-_.]+", "-", name) if ecosystem == "pypi" else name).lower()
-
-
-def valid_name(ecosystem, name) -> bool:
-    if not isinstance(name, str):
-        return False
-    return (len(name) <= 214 and pinning._NPM_NAME.fullmatch(name) is not None if ecosystem == "npm"
-            else len(name) <= 100 and pinning._PY_NAME.fullmatch(name) is not None)
 
 
 # ---- what a package asks for ---------------------------------------------------------------------

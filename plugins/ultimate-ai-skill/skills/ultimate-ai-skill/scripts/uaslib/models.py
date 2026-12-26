@@ -62,13 +62,27 @@ class RepoRef:
 
 
 @dataclass
+class PackageRef:
+    """1.4.0: a package named by itself ("npm:<name>@<version>"), with no repository."""
+    ecosystem: str | None  # "npm" | "pypi"; None: the user did not say which
+    name: str
+    version: str | None = None  # a version or a tag
+    extras: str = ""  # "[cli]" of a Python package
+
+    @property
+    def full(self) -> str:
+        return "%s:%s%s%s" % (self.ecosystem or "package", self.name, self.extras, "@" + self.version if self.version else "")
+
+
+@dataclass
 class Target:
-    kind: str  # "repo" | "plugin_ref" | "local" | "unknown"
+    kind: str  # "repo" | "plugin_ref" | "package" | "local" | "unknown"
     repo: RepoRef | None = None
     plugin: str | None = None  # for "name@marketplace"
     marketplace: str | None = None
     path: str | None = None  # for "local"
     raw: str = ""
+    package: PackageRef | None = None
 
 
 @dataclass

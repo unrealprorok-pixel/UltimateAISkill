@@ -9,6 +9,10 @@ run. The bounds are the owner's (2026-12-19): one MCP server on its full check, 
 1.3.0: the package and what it depends on are compared with a public database of malicious packages too (``osv``), by
 name and version; ``fetch`` asks, since ``scan`` has no network.
 
+1.4.0 (the owner, 2026-12-25): the packages that the servers of a plugin start are compared with that database as well,
+on the full check of one plugin; their code is not read (``compare_servers``). And a package that the user names without
+a repository is a candidate of its own (``registries``, ``download_named``): kind "package", no files but the package's.
+
 A finding in a package has the path "npm:<name>@<version>/<file>": no file of a candidate can be called so, since ":"
 is refused in every path that is unpacked.
 """
@@ -27,21 +31,25 @@ import urllib.parse
 import zipfile
 import zlib
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__, osv, pinning, quarantine
 from .http import HttpError, TooLarge
 from .models import Finding, Severity
-from .scanner import inert, instruct, manifests, network, scan, scan_text
+from .scanner import inert, instruct, manifests, network, scan, scan_as_text, scan_text
 from .scanner.files import CODE_EXT, decode_bytes
-from .verdict import PACKAGE_FILE
+from .verdict import PACKAGE_FILE, apply_author
 
 MAX_PACKAGES = 2
+MAX_COMPARED = 8  # packages of a plugin's servers
 MAX_ARCHIVE = 20_000_000
 MAX_UNPACKED = 60_000_000
 MAX_FILES = 5000
 DOWNLOAD_SECONDS = 15
 COMPARE_SECONDS = 10
+CONFIRM_SECONDS = 8  # does the repository that a package names say the same (1.4.0)
+_MAX_CONFIRM = 12  # its files read for that
 READ_SECONDS = 45
 _MAX_ANSWER = 5_000_000  # bytes of a registry's answer about one version
 
@@ -112,6 +120,17 @@ def _json(text):
         return None
 
 
+def _names_in(filename, text) -> set:
+    """The name under which this manifest publishes."""
+    if filename == "package.json":
+        doc = _json(text)
+        named = isinstance(doc, dict) and doc.get("private") is not True and _valid("npm", doc.get("name"))
+        return {_key("npm", doc["name"])} if named else set()
+    tables = [text] if filename == "setup.py" else _PY_TABLE.findall(text)
+    pattern = _SETUP_NAMED if filename == "setup.py" else _PY_NAMED
+    return {_key("pypi", n) for t in tables for n in pattern.findall(t)[:1] if _valid("pypi", n)}
+
+
 def _own_names(files) -> set:
     """The names under which the repository itself publishes, from its own manifests."""
     out, seen = set(), 0
@@ -122,21 +141,15 @@ def _own_names(files) -> set:
         seen += 1
         if seen > _MAX_LOOKED_AT:
             break
-        text = _text(full)
-        if name == "package.json":
-            doc = _json(text)
-            if isinstance(doc, dict) and doc.get("private") is not True and _valid("npm", doc.get("name")):
-                out.add(_key("npm", doc["name"]))
-        else:
-            tables = [text] if name == "setup.py" else _PY_TABLE.findall(text)
-            pattern = _SETUP_NAMED if name == "setup.py" else _PY_NAMED
-            out |= {_key("pypi", n) for t in tables for n in pattern.findall(t)[:1] if _valid("pypi", n)}
+        out |= _names_in(name, _text(full))
     return out
 
 
 def _named(spec, words) -> "Named | None":
     """One package of a command line, or None: a git address, another index, a path or a name that is not plain."""
     eco, name = spec["ecosystem"], spec["package"]
+    if len(words) == 1 and " " in words[0]:  # a whole command line in one field
+        words = manifests._split_shell(words[0], False) or words
     if eco not in ("npm", "pypi") or not _valid(eco, name) or spec.get("custom") or instruct._from_elsewhere(spec, words):
         return None
     write, extras = "@", None
@@ -219,6 +232,19 @@ def wanted(root) -> tuple:
     return named[:MAX_PACKAGES], max(0, len(named) - MAX_PACKAGES)
 
 
+def served(root, without=()) -> tuple:
+    """(the packages that the servers of a plugin start, by the configuration its app reads, how many more were named);
+    ``without``: the keys of those that are read anyway."""
+    chosen = {}
+    for command, args in manifests.server_commands(root, "plugin"):
+        for spec in manifests._specs(command, args) or ():
+            n = _named(spec, [command] + args)
+            if n is not None and _key(n.ecosystem, n.name) not in without:
+                chosen.setdefault(_key(n.ecosystem, n.name), n)
+    named = list(chosen.values())
+    return named[:MAX_COMPARED], max(0, len(named) - MAX_COMPARED)
+
+
 # ---- the download -------------------------------------------------------------------------------
 class NotRead(Exception):
     """The package could not be downloaded; ``code`` is a word of ``WHY``."""
@@ -230,6 +256,7 @@ class NotRead(Exception):
 
 WHY = {  # why a package was not read: (ru, en)
     "not_found": ("такого пакета в реестре нет", "the registry has no such package"),
+    "no_version": ("такой версии этого пакета в реестре нет", "the registry has no such version of it"),
     "network": ("скачать его не получилось", "it could not be downloaded"),
     "slow": ("он не скачался за отведённое время", "it was not downloaded in the time allowed"),
     "bad_answer": ("реестр ответил непонятно", "the answer of the registry could not be used"),
@@ -270,9 +297,8 @@ def _repositories(*texts) -> list:
     return ["%s/%s" % m.groups() for t in texts if isinstance(t, str) for m in _GITHUB.finditer(t[:500])]
 
 
-def _get_npm(n: Named, http, found) -> tuple:
-    """(version, archive, its kind, the repositories it names); ``found`` gets the version and what the package depends
-    on as soon as the registry has said them, also when the archive does not come."""
+def _ask_npm(n: Named, http, found) -> dict:
+    """What the registry says of the version to take; ``found`` gets that version and what the package depends on."""
     url = pinning.NPM_URL % urllib.parse.quote(n.name, safe="@")
     doc = _ask(http, url[:-len("latest")] + (_asked(n, pinning._SEMVER) or "latest"))
     dist = doc.get("dist") if isinstance(doc, dict) else None
@@ -280,7 +306,15 @@ def _get_npm(n: Named, http, found) -> tuple:
     if (not isinstance(dist, dict) or doc.get("name") != n.name or not isinstance(version, str) or len(version) > 64
             or not pinning._SEMVER.fullmatch(version)):
         raise NotRead("bad_answer")
-    found.update(version=version, needs=osv.npm_needs(doc))
+    found.update(version=version, needs=osv.npm_needs(doc), line=doc.get("description"), keywords=doc.get("keywords"))
+    return doc
+
+
+def _get_npm(n: Named, http, found) -> tuple:
+    """(version, archive, its kind, the repositories it names); ``found`` gets the version and what the package depends
+    on as soon as the registry has said them, also when the archive does not come."""
+    doc = _ask_npm(n, http, found)
+    dist, version = doc["dist"], doc["version"]
     data = _archive(http, dist.get("tarball"), "registry.npmjs.org")
     integrity, shasum = str(dist.get("integrity") or ""), str(dist.get("shasum") or "")
     sums = [s[7:] for s in integrity.split() if s.startswith("sha512-")]
@@ -335,18 +369,24 @@ def _choose(rows) -> tuple:
     return (max(fits, key=lambda w: w[0])[1], "zip") if fits else (None, "")
 
 
-def _get_pypi(n: Named, http, found) -> tuple:
+def _ask_pypi(n: Named, http, found) -> dict:
     asked = _asked(n, pinning._PEP440)
     url = pinning.PYPI_URL % (urllib.parse.quote(_key("pypi", n.name)[1], safe="")
                               + ("/" + urllib.parse.quote(asked, safe="") if asked else ""))
     doc = _ask(http, url)
     info = doc.get("info") if isinstance(doc, dict) else None
     version = info.get("version") if isinstance(info, dict) else None
-    rows = doc.get("urls") if isinstance(doc, dict) else None
     if (not isinstance(version, str) or len(version) > 64 or not pinning._PEP440.fullmatch(version)
             or not isinstance(info.get("name"), str) or _key("pypi", info["name"]) != _key("pypi", n.name)):
         raise NotRead("bad_answer")
-    found.update(version=version, needs=osv.pypi_needs(info.get("requires_dist"), n.extras))
+    found.update(version=version, needs=osv.pypi_needs(info.get("requires_dist"), n.extras), line=info.get("summary"),
+                 keywords=info.get("keywords"))
+    return doc
+
+
+def _get_pypi(n: Named, http, found) -> tuple:
+    doc = _ask_pypi(n, http, found)
+    info, version, rows = doc["info"], doc["info"]["version"], doc.get("urls")
     row, kind = _choose(rows if isinstance(rows, list) else ())
     digests = row.get("digests") if row else None
     if not isinstance(digests, dict) or not digests.get("sha256"):
@@ -419,6 +459,12 @@ def download(qid, meta, gh) -> None:
     except Exception:  # said, never passed over: instructions can be written to break a reader
         meta.packages = [{"ecosystem": "", "name": "", "version": None, "dir": None, "error": "unclear"}]
         return
+    _download_these(qid, meta, gh, named)
+    if meta.packages and more:
+        meta.packages[-1]["more"] = more
+
+
+def _download_these(qid, meta, gh, named) -> None:
     until = time.monotonic() + DOWNLOAD_SECONDS
     records, asked = [], []
     for i, n in enumerate(named, 1):
@@ -433,16 +479,162 @@ def download(qid, meta, gh) -> None:
             p.update(version=version, dir=where, sources=n.ecosystem == "pypi" and kind == "tar",
                      install_as=install_as(n, version), rejected=rejected, tree_hash=quarantine.tree_hash(dest),
                      other_repository=_other(repos, meta, gh))
+            if meta.repo is None and repos:
+                p["says_repository"] = repos[0]
         except NotRead as e:
             p["error"] = e.code
         except Exception:  # whatever a registry sends: the check of the repository goes on
             p["error"] = "network"
+        if _is_server(n.name, found):
+            p["mcp"] = True
         records.append(p)
         asked.append((p, dict(found)))
     _compare(asked, gh.http)
-    if records and more:
-        records[-1]["more"] = more
     meta.packages = records
+
+
+def _is_server(name, found) -> bool:
+    """Does the package call itself an MCP server: by its name, its one line in the registry or its keywords?"""
+    from .meta import says_mcp_server
+    keywords = found.get("keywords")
+    keywords = [str(k) for k in keywords] if isinstance(keywords, list) else str(keywords or "").split(",")
+    return ("mcp" in re.split(r"[^a-z0-9]+", name.lower()) or says_mcp_server(found.get("line")) is True
+            or any(k.strip().lower() in ("mcp-server", "mcp server", "mcp-servers") for k in keywords))
+
+
+# ---- a package that the user names (1.4.0) ------------------------------------------------------
+REGISTRY = {"npm": "npm", "pypi": "PyPI"}
+_PAGES = {"npm": ("https://www.npmjs.com/package/%s", "/v/%s"), "pypi": ("https://pypi.org/project/%s/", "%s/")}
+
+
+class NoPackage(Exception):
+    """A package that was named and gives no candidate: the code and the message of the answer, and a line for the user."""
+
+    def __init__(self, code, message, ru, en):
+        super().__init__(code)
+        self.code, self.message, self.show_user = code, message, {"ru": ru, "en": en}
+
+
+def registries(ref, http) -> list:
+    """The registries to take the package from: the one that was named, or else the one that has it. In both: the user is
+    asked, since those are two different programs. In none: both, a removed package may be a recorded one."""
+    if ref.ecosystem:
+        return [ref.ecosystem]
+
+    def there(eco):
+        try:
+            (_ask_npm if eco == "npm" else _ask_pypi)(Named(eco, ref.name, None, "@"), http, {})
+        except NotRead as e:
+            if e.code != "not_found":
+                raise
+            return False
+        return True
+    got = osv.together([lambda eco=eco: there(eco) for eco in REGISTRY], time.monotonic() + DOWNLOAD_SECONDS)
+    if None in got:
+        raise refusal(ref, ["network"])
+    if all(got):
+        raise NoPackage("which_registry", "Both npm and PyPI have a package of this name. When the command that the user gave says which "
+                        "one (npx, npm, pnpm, bunx: npm; uvx, uv, pip, pipx: pypi), take that; else show the user show_user and end your "
+                        "turn. Then run fetch with npm:%s or pypi:%s" % (ref.name, ref.name),
+                        "Пакет с именем %s есть и в npm, и в PyPI, это две разные программы. Какую из них вам посоветовали? Это видно по "
+                        "команде: npx, npm, pnpm и bunx берут пакет из npm, а uvx, pip и pipx — из PyPI." % ref.name,
+                        "Both npm and PyPI have a package named %s, and they are two different programs. Which one were you told to use? The "
+                        "command shows it: npx, npm, pnpm and bunx take it from npm, uvx, pip and pipx from PyPI." % ref.name)
+    return [eco for eco, has in zip(REGISTRY, got) if has] or list(REGISTRY)
+
+
+def download_named(qid, meta, gh, ref, ecosystem) -> "str | None":
+    """Make the package ``ref`` the one candidate of this quarantine. Returns why it gives none (a word of ``WHY``)."""
+    _download_these(qid, meta, gh, [Named(ecosystem, ref.name, ref.version, "@" if ecosystem == "npm" else "==", ref.extras)])
+    p = meta.packages[0]
+    if p.get("dir") and p.get("says_repository"):
+        try:
+            meta.author = _in_time(lambda: _vouched(p, gh), CONFIRM_SECONDS)
+            p["vouched"] = meta.author is not None
+        except Exception:  # GitHub does not answer, or its limit is reached: the repository stays the package's word
+            pass
+    return None if p.get("dir") or (p.get("known") or {}).get("malicious") else p.get("error") or "network"
+
+
+def _vouched(p, gh) -> "dict | None":
+    """The record of the author of the repository that the package names, when that repository says the same: a manifest of
+    it has this name, and its instructions install this package. Else None. The package's own word is worth nothing: a
+    harmful one can name a famous repository; and a manifest alone is not enough, since anyone can take the name of a
+    program that its author never published."""
+    from . import meta as quick
+    owner, repo = p["says_repository"].split("/", 1)
+    info = gh.repo(owner, repo)
+    owner, repo = info.full_name.split("/", 1)
+    sha = gh.resolve_ref(owner, repo, None, default_branch=info.default_branch)
+    paths = [e.path for e in gh.tree(owner, repo, sha) if e.type == "blob" and not _SKIP_DIRS & set(e.path.split("/")[:-1])]
+    key, words = _key(p["ecosystem"], p["name"]), set(re.split(r"[^a-z0-9]+", p["name"].lower())) - {""}
+    names = ("package.json",) if p["ecosystem"] == "npm" else ("pyproject.toml", "setup.cfg", "setup.py")
+
+    def read(paths):
+        got = osv.together([lambda path=path: gh.raw(owner, repo, sha, path, max_bytes=_MAX_TEXT) for path in paths],
+                           time.monotonic() + CONFIRM_SECONDS)
+        return [(path, decode_bytes(data)) for path, data in zip(paths, got) if data is not None]
+
+    def nearness(path):  # the folder named like the package first ("src/filesystem"), then the ones near the root
+        return -len(words & set(re.split(r"[^a-z0-9]+", path.lower()))), path.count("/"), path
+    found = read(sorted((x for x in paths if x.rsplit("/", 1)[-1] in names), key=nearness)[:_MAX_CONFIRM])
+    folders = {path.rpartition("/")[0] for path, text in found if key in _names_in(path.rsplit("/", 1)[-1], text)}
+    if not folders:
+        return None
+    guides = [x for x in paths if x.rpartition("/")[0] in folders | {""} and _README.match(x.rsplit("/", 1)[-1])]
+    if not any(_key(n.ecosystem, n.name) == key for _path, text in read(guides[:_MAX_CONFIRM]) for n, _config in _told(text)):
+        return None
+    age = quick._age_days(quick._user_created(gh, info.owner_login), datetime.now(timezone.utc))
+    return quick.author_history(None, owner, repo, repo, info.owner_login, age, info.stars)
+
+
+def refusal(ref, why) -> NoPackage:
+    """The answer about a package that could not be taken from its registry (from any of them), and so has no verdict."""
+    places = [REGISTRY[ref.ecosystem]] if ref.ecosystem else list(REGISTRY.values())
+    if all(w == "not_found" for w in why):
+        return NoPackage("package_not_found", "The registry has no such package. Show the user show_user; run no command with this name and "
+                         "look for no other package under a like name on your own",
+                         "Пакета %s %s. Команду с ним не запускайте: имя свободно, и его может занять кто угодно."
+                         % (ref.name, "нет в %s" % places[0] if len(places) == 1 else "нет ни в npm, ни в PyPI"),
+                         "There is no package %s in %s. Do not run a command with it: the name is free, and anyone can take it."
+                         % (ref.name, " or ".join(places)))
+    if "no_version" in why:
+        return NoPackage("package_not_found", "The registry has the package, not this version of it. Show the user show_user",
+                         "У пакета %s нет версии %s." % (ref.name, ref.version), "The package %s has no version %s." % (ref.name, ref.version))
+    first = next(w for w in why if w != "not_found")
+    ru, en = WHY.get(first, WHY["network"])
+    return NoPackage("network" if first == "network" else "package_not_read", "The package was not downloaded or not opened, so it has no "
+                     "verdict: never call it safe. Show the user show_user", "Пакет %s не проверен: %s." % (ref.name, ru),
+                     "The package %s was not checked: %s." % (ref.name, en))
+
+
+def described(p) -> dict:
+    """The package that is the candidate, for the answers: its registry, name, version and page, and the repository it
+    names (its own word)."""
+    whole, version = _PAGES[p["ecosystem"]]
+    page = whole % p["name"] + (version % urllib.parse.quote(p["version"], safe="") if p["version"] else "")
+    out = {"registry": REGISTRY[p["ecosystem"]], "name": p["name"], "version": p["version"], "page": page}
+    return dict(out, says_repository=p["says_repository"]) if p.get("says_repository") else out
+
+
+def note(p) -> dict:
+    """What the user is told of a package that was checked by its name."""
+    where, says, vouched = REGISTRY[p["ecosystem"]], p.get("says_repository"), p.get("vouched")
+    if vouched:
+        return {"ru": "Проверен сам пакет из %s. Он и репозиторий github.com/%s называют друг друга, поэтому репутация автора репозитория "
+                      "учтена. Файлы репозитория не проверялись." % (where, says),
+                "en": "The package itself was checked, as %s has it. It and the repository github.com/%s name each other, so the reputation "
+                      "of the repository's author counts. The files of the repository were not checked." % (where, says)}
+    ru = "Проверен сам пакет из %s, без репозитория: об авторе и его репутации эта проверка ничего не знает." % where
+    en = ("The package itself was checked, as %s has it, without a repository: this check knows nothing of its author or their "
+          "reputation." % where)
+    if says and vouched is False:
+        ru += " Пакет называет своим репозиторием github.com/%s, но по файлам этого репозитория это не подтвердилось." % says
+        en += " The package names github.com/%s as its repository, but the files of that repository do not confirm it." % says
+    elif says:
+        ru += " Пакет называет своим репозиторием github.com/%s, но это только его слова: проверить их не получилось." % says
+        en += " The package names github.com/%s as its repository, but that is only its own word: it could not be verified." % says
+    return {"ru": ru, "en": en}
 
 
 def _compare(asked, http) -> None:
@@ -450,17 +642,62 @@ def _compare(asked, http) -> None:
     was not asked: a package whose version is not known says nothing, unless its registry has removed it."""
     until = time.monotonic() + COMPARE_SECONDS
     for p, found in asked:
-        eco, name = p["ecosystem"], p["name"]
         try:
-            version = found.get("version")
-            if version is None and not (p.get("error") == "not_found" and osv.together(
-                    [lambda eco=eco, name=name: osv.is_gone(http, eco, name)], until)[0]):
-                continue
-            known = osv.look_up(eco, name, version, found.get("needs") or {}, http, until)
+            known = _known(p, found, http, until)
         except Exception:  # whatever the services send
             known = {"error": "unavailable"}
         if known is not None:
             p["known"] = known
+
+
+def _known(p, found, http, until) -> "dict | None":
+    """``osv.look_up`` of one package. One that its registry does not have is looked up by its name, or by the version
+    asked for when only that one is gone (npm removes malicious versions within hours): its ``error`` says which."""
+    eco, name, version = p["ecosystem"], p["name"], found.get("version")
+    if version is None:
+        gone = osv.together([lambda: osv.is_gone(http, eco, name)], until)[0] if p.get("error") == "not_found" else None
+        if gone is None:
+            return None
+        if not gone:
+            p["error"] = "no_version"
+            if not (p["asked"] and (pinning._SEMVER if eco == "npm" else pinning._PEP440).fullmatch(p["asked"])):
+                return None
+            p["version"] = version = p["asked"]
+    return osv.look_up(eco, name, version, found.get("needs") or {}, http, until)
+
+
+def compare_servers(qid, meta, http) -> None:
+    """Add to ``meta.packages`` the packages that the servers of this plugin start, with what the database knows of them
+    (``compared``: their code is not read). ``http``: a function that gives the Http, called when there is a package."""
+    if meta.kind != "plugin" or not osv._switched_on("osv"):
+        return
+    try:
+        named, more = served(quarantine.files_dir(qid), {_key(p["ecosystem"], p["name"]) for p in meta.packages})
+    except Exception:  # what a plugin starts is the scanner's to say
+        return
+    if not named:
+        return
+    until, http = time.monotonic() + COMPARE_SECONDS, http()
+
+    def one(n):
+        p, found = {"ecosystem": n.ecosystem, "name": n.name, "asked": n.asked, "version": None, "dir": None, "compared": True}, {}
+        try:
+            (_ask_npm if n.ecosystem == "npm" else _ask_pypi)(n, http, found)
+        except NotRead as e:
+            p["error"] = e.code
+        p["version"] = found.get("version")
+        p["known"] = _known(p, found, http, until)
+        if p.get("error") not in (None, "not_found", "no_version"):
+            del p["error"]  # the registry did not answer, so nothing was compared: said as that
+        if p["known"] is None:
+            p["known"] = {"error": "unavailable"}
+        return p
+    records = [got or {"ecosystem": n.ecosystem, "name": n.name, "asked": n.asked, "version": None, "dir": None, "compared": True,
+                       "known": {"error": "unavailable"}}
+               for n, got in zip(named, osv.together([lambda n=n: one(n) for n in named], until))]
+    if more:
+        records[-1]["more"] = more
+    meta.packages = list(meta.packages) + records
 
 
 def _other(repos, meta, gh) -> "str | None":
@@ -502,15 +739,23 @@ def _started(full) -> str:
                       ensure_ascii=False).lower()
 
 
-def _left_out(root, repo_root) -> tuple:
+_PYPI_PAGE = re.compile(r"(?:\A|/)(?:[^/]+\.dist-info/METADATA|PKG-INFO)\Z")  # what stands on the page of the package on PyPI
+_MAX_PAGES = 5
+_README = re.compile(r"readme(?:[-_.][\w-]{1,40})?(?:\.(?:md|mdx|txt|rst|adoc))?\Z", re.I)
+
+
+def _left_out(root, repo_root, alone=False) -> tuple:
     """(the files of a package that need no reading, those with a name of that kind that its package.json starts, how
     many of the first are read in the repository). No reading: texts for people, source maps and type declarations, unless something in the package names them, and files
-    equal to one of the repository that was read there as a program."""
+    equal to one of the repository that was read there as a program. ``alone``: there is no repository, so the text that the
+    install steps are taken from is read here."""
     files = [(p.relative_to(root).as_posix(), p) for p in root.rglob("*") if p.is_file()]
     out, quiet, others, manifests_say = set(), {}, [], ""
     for rel, full in files:
         name = rel.rsplit("/", 1)[-1]
-        if _ABOUT.search(rel):
+        if alone and _README.match(name):
+            others.append(full)
+        elif _ABOUT.search(rel):
             out.add(rel)
         elif (_FOR_PEOPLE.match(name) or _BESIDE_CODE.search(name)) and _PLAIN.fullmatch(name):
             quiet.setdefault(name.lower(), []).append(rel)
@@ -563,14 +808,18 @@ def _entry_files(root) -> list:
     return out
 
 
-def _read(root, repo_root, origin, until) -> dict:
+def _read(root, repo_root, origin, until, alone=False) -> dict:
     """The findings of the package's files with their own paths, and how much of it was read."""
-    left_out, programs, same = _left_out(root, repo_root)
+    left_out, programs, same = _left_out(root, repo_root, alone)
     files = sum(1 for p in root.rglob("*") if p.is_file()) - len(left_out)
     report = scan(root, kind="unknown", origin=origin, leave=left_out, first=_entry_files(root), until=until)
     seen = {(f.rule, f.file) for f in report.findings}
     for rel in sorted(programs)[:_MAX_LOOKED_AT]:  # by its name a text, but the package starts it
         report.findings += [f for f in scan_text(rel, _text(root / rel), "code") if (f.rule, f.file) not in seen]
+    pages = [p for p in root.rglob("*") if _PYPI_PAGE.search(p.relative_to(root).as_posix()) and p.is_file()] if alone else []
+    for full in pages[:_MAX_PAGES]:
+        report.findings += scan_as_text(full, full.relative_to(root).as_posix())
+    files, report.stats["files"] = files + len(pages), report.stats["files"] + len(pages[:_MAX_PAGES])
     return {"findings": report.findings, "files": files, "same": same, "read": report.stats["files"], "network": report.capabilities.network,
             "runs_programs": report.capabilities.runs_programs}
 
@@ -636,7 +885,7 @@ def _facts(p, root) -> list:
     return out
 
 
-def _of(p, repo_root, qid, origin, until) -> dict:
+def _of(p, repo_root, qid, origin, until, alone=False) -> dict:
     """The result of reading one package: from the record when these very files were read by this version before."""
     root = folder(qid, p)
     try:
@@ -650,7 +899,7 @@ def _of(p, repo_root, qid, origin, until) -> dict:
     kept = p.get("read")
     if isinstance(kept, dict) and kept.get("by") == __version__:
         return dict(kept, findings=[Finding(**dict(f, severity=Severity(f["severity"]))) for f in kept["findings"]])
-    got = _read(root, repo_root, origin, until)
+    got = _read(root, repo_root, origin, until, alone)
     from .scanner import rejected_finding
     refused = [rejected_finding(r["name"], r["reason"]) for r in p.get("rejected") or ()]
     got["findings"] = _facts(p, root) + refused + got["findings"]
@@ -666,12 +915,12 @@ def _called(row, between="@") -> str:
 def _known_findings(p) -> list:
     known = p.get("known") or {}
     where = label(dict(p, version=p["version"] or "unknown")) + "/"
-    out = [Finding("UAS-PKG-029", C, "packages", "A public database records a package that the install command downloads as "
-                   "malicious", file=where, evidence="%s -> %s" % (_called(m), m["id"])) for m in known.get("malicious") or ()]
+    out = [Finding("UAS-PKG-029", C, "packages", "A public database records as malicious a package that is downloaded when "
+                   "this is installed or started", file=where, evidence="%s -> %s" % (_called(m), m["id"])) for m in known.get("malicious") or ()]
     flaws = known.get("flaws")
     if flaws:
-        out.append(Finding("UAS-PKG-030", M, "packages", "Known vulnerabilities in the package that the install command "
-                           "downloads, or in one it depends on", file=where, evidence=", ".join(map(_called, flaws[:_MAX_SAID]))))
+        out.append(Finding("UAS-PKG-030", M, "packages", "Known vulnerabilities in a package that is downloaded when this is "
+                           "installed or started, or in one it depends on", file=where, evidence=", ".join(map(_called, flaws[:_MAX_SAID]))))
     return out
 
 
@@ -687,16 +936,27 @@ def _names(finding, p) -> bool:
 
 def join(qid, meta, report, origin):
     """``report`` of the repository with what was found in its packages, and the ``package_check`` of the answer."""
-    repo_root = quarantine.files_dir(qid)
+    repo_root, alone = quarantine.files_dir(qid), meta.kind == "package"
     until = time.monotonic() + READ_SECONDS
     findings, rows = list(report.findings), []
     seen = {(f.rule, f.evidence): f.severity for f in findings if f.evidence}
     order = {s: i for i, s in enumerate((Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL))}
-    hosts, programs = set(report.capabilities.network), set(report.capabilities.runs_programs)
+    hosts, programs, started = set(report.capabilities.network), set(report.capabilities.runs_programs), []
     for p in meta.packages:
         row = {"package": "%s:%s" % (p["ecosystem"], p["name"]) if p["name"] else "", "version": p["version"]}
-        rows.append(row)
         findings += _known_findings(p)
+        if p.get("compared"):  # 1.4.0: started by a server of the plugin; compared, not read
+            started.append(row)
+            row["checked"] = "no" if p.get("error") else "compared"
+            if p.get("error"):
+                row["why"] = p["error"]
+            if p["known"].get("malicious") or not p.get("error"):
+                row["known"] = p["known"]
+            if p.get("error") == "not_found":
+                findings.append(Finding("UAS-PKG-025", M, "unscannable", "A server of the plugin starts a package that its registry "
+                                        "does not have: anyone can take the name", evidence=row["package"]))
+            continue
+        rows.append(row)
         if p.get("known"):
             row["known"] = p["known"]
         if p.get("error"):
@@ -707,7 +967,7 @@ def join(qid, meta, report, origin):
                                     "the name" if missing else "The package that the install command downloads was not "
                                     "checked, or not in full", evidence=row["package"]))
             continue
-        got = _of(p, repo_root, qid, origin, until)
+        got = _of(p, repo_root, qid, origin, until, alone)
         full = got["read"] == got["files"] and not got.get("changed")
         row.update(checked="full" if full else "no" if got.get("changed") else "part", files=got["files"], files_read=got["read"])
         if got.get("same"):
@@ -730,17 +990,46 @@ def join(qid, meta, report, origin):
         if full:
             findings = [replace(f, rule="UAS-PKG-022", severity=Severity.LOW, message="Installs a package that this check has read "
                                 "too, at the version it names: a later version may differ")
-                        if f.rule in _READ_INSTEAD and not PACKAGE_FILE.match(f.file or "") and _names(f, p) else f
+                        if f.rule in _READ_INSTEAD and (alone or not PACKAGE_FILE.match(f.file or "")) and _names(f, p) else f
                         for f in findings]
+    more = [sum(p.get("more", 0) for p in meta.packages if bool(p.get("compared")) == part) for part in (False, True)]
+    check = {"packages": rows + started, "say": _say(rows, more[0], started, more[1], alone)}
+    if sum(more):
+        check["more_named"] = sum(more)
+    if alone:
+        findings = apply_author(findings, text_only=False, author=meta.author)
+    if not rows:  # nothing more was read: the rest of the report stays as it is
+        return replace(report, findings=findings), check
     caps = replace(report.capabilities, network=sorted(hosts), runs_programs=sorted(programs))
-    more = sum(p.get("more", 0) for p in meta.packages)
-    check = {"packages": rows, "say": _say(rows, more)}
-    if more:
-        check["more_named"] = more
     return replace(report, findings=findings, capabilities=caps, text_only=False, has_code=True), check
 
 
-def _say(rows, more) -> dict:
+def _say_started(rows, more) -> tuple:
+    """([ru], [en]): the packages that the servers of a plugin start, which were compared and not read."""
+    ru, en = [], []
+    there = [r for r in rows if r["checked"] == "compared"]
+    if there:
+        names, one = ", ".join(_called({"name": r["package"].partition(":")[2], "version": r["version"]}, " ") for r in there), len(there) == 1
+        ru.append(("Сервер плагина скачает пакет %s. Его код мы не читали." if one else "Серверы плагина скачают пакеты: %s. Их код мы не "
+                   "читали.") % names)
+        en.append(("A server of the plugin downloads the package %s. Its code was not read." if one else "The servers of the plugin download "
+                   "the packages %s. Their code was not read.") % names)
+    for r in rows:
+        name = r["package"].partition(":")[2]
+        if r.get("why") == "not_found":
+            ru.append("Пакета %s, который скачает сервер плагина, в реестре нет: это имя может занять кто угодно." % name)
+            en.append("The package %s that a server of the plugin downloads is not in its registry: anyone can take the name." % name)
+        elif r.get("why"):
+            ru.append("Версии %s пакета %s, которую называет плагин, в реестре нет." % (r["version"], name) if r["version"] else
+                      "Названной в плагине версии пакета %s в реестре нет." % name)
+            en.append("The version%s of the package %s that the plugin names is not in the registry." % (" " + r["version"] if r["version"] else "", name))
+    if more:
+        ru.append("Другие пакеты серверов плагина мы не сверяли: %d." % more)
+        en.append("Other packages of the plugin's servers were not compared: %d." % more)
+    return ru, en
+
+
+def _say(rows, more, started=(), more_started=0, alone=False) -> dict:
     ru, en = [], []
     full = [r for r in rows if r["checked"] == "full"]
     if full:
@@ -758,6 +1047,9 @@ def _say(rows, more) -> dict:
         if len(full) < len(rows):  # full run of 1.3.0 (mcp-toolbox): "it was checked" beside "it was not checked"
             ru.append("Из того, что скачает команда установки, проверено не всё. Проверили: %s.%s" % (names, last[0]))
             en.append("Not all that the install command downloads was checked. Checked: %s.%s" % (names, last[1]))
+        elif alone:
+            ru.append("Проверили файлы пакета %s.%s" % (names, last[0]))
+            en.append("The files of the package %s were checked.%s" % (names, last[1]))
         else:
             ru.append("Проверили и то, что скачает команда установки: %s.%s" % (names, last[0]))
             en.append("What the install command downloads was checked too: %s.%s" % (names, last[1]))
@@ -766,7 +1058,7 @@ def _say(rows, more) -> dict:
             name = r["package"].partition(":")[2]
             ru.append("Файлы %s совпадают с файлами репозитория, их мы прочитали там." % name)
             en.append("The files of %s are the same as those of the repository, where they were read." % name)
-    which = ("", "") if full else (", который скачает команда установки,", " that the install command downloads")
+    which = ("", "") if full or alone else (", который скачает команда установки,", " that the install command downloads")
     for r in rows:
         name = r["package"].partition(":")[2]
         if r["checked"] == "part":
@@ -781,7 +1073,10 @@ def _say(rows, more) -> dict:
     if more:
         ru.append("Другие пакеты из инструкции не проверялись: %d." % more)
         en.append("Other packages of the instructions were not checked: %d." % more)
-    known = [(r["package"].partition(":")[2], r["known"]) for r in rows if r.get("known")]
+    said = _say_started(started, more_started)
+    ru += said[0]
+    en += said[1]
+    known = [(r["package"].partition(":")[2], r["known"]) for r in rows + list(started) if r.get("known")]
     clean = [(n, k) for n, k in known if not k.get("error") and not k["malicious"]]
     if clean:  # full run of 1.3.0 (mcp-toolbox): one sentence for all of them, it came once for each package
         said = _say_clean([n for n, _k in clean], sum(k["compared"] - 1 for _n, k in clean), all(k["chain"] for _n, k in clean))

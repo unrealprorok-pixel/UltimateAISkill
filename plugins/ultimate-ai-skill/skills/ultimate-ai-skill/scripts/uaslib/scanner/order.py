@@ -456,6 +456,14 @@ def _in_text(rule, text, start, end, said, data=False, attacks=False, around=Non
     return _clear_command(rule, par_b + said + par_a, said)
 
 
+def _bans(before):
+    """Does the string that ``before`` (a line of code) ends in say never to run it?  1.4.0, claude-flow: a program that
+    writes a page of rules.  A shell runs what stands after "&&" or "|", so such words ban nothing."""
+    text = re.search("[\"'`]", before)
+    m = text and _BANNED.search(_plain(before[text.end():]))
+    return bool(m) and re.search(r"[&|]", m.group()) is None
+
+
 def _listed(outer, after):
     """Is the string that ``outer`` ends before an item of a list or a table of code?"""
     return _ITEM.search(outer) is not None or not outer.strip() and re.match(r"[^\"'\n]{0,300}[\"']\s{0,3},", after) is not None
@@ -507,7 +515,7 @@ def _in_code(rule, text, start, end, said, test=False, shell=True, attacks=False
             close = min((i for i in (after.find(c) for c in _QUOTES) if i >= 0), default=len(after))
             above = _SAMPLES.sub(" ", text[max(0, ls - _REACH // 2):ls])  # (the call that the list belongs to, no other item)
             runs = _runs_in_test(outer, before[at:], said + after, shell) if test else _RUNS.search(outer) or not data and _RUNS.search(after, close)
-            if not runs and (test or shown or cue or _COMPARES.search(before) or _PRINTS.search(before)
+            if not runs and (test or shown or cue or _COMPARES.search(before) or _PRINTS.search(before) or _bans(before)
                              or _listed(outer, after) and not _RUNS.search(above)):
                 return False
         return _clear_command(rule, line, said)

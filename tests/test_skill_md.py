@@ -30,7 +30,7 @@ LAUNCHERS = ("python", "python3", "py -3")
 # GitHub CLI (references/search-guide.md)
 OTHER_FLAGS = {"--format", "--no-llm", "--help", "--skill", "--exact", "--id", "--source", "--version",
                "--accept-package-agreements", "--accept-source-agreements", "--web", "--proto", "--check-signature",
-               "--hostname", "--git-protocol"}
+               "--hostname", "--git-protocol", "--registry", "--index-url", "--from"}  # (the last three: of npm, pip and uvx)
 TYPOGRAPHIC_SINGLE_QUOTES = ("‘", "’", "‚", "‛")  # PowerShell ends '...' at any of them
 
 
@@ -341,6 +341,14 @@ class SkillMdTest(unittest.TestCase):
         # the text the agent works by; the list of approved commands above it has its own exact test
         _meta_part, body = parse(SKILL_MD.read_text("utf-8"))
         self.assertLessEqual(len(body.splitlines()), 430)
+
+    def test_the_length_of_an_answer_is_told_the_same_in_both_places(self):
+        """Full run of 1.3.0: how_to_show asked for a line per finding, this text for the worst 8 rules."""
+        from uaslib.explain import SHOW_VERDICT
+        body = " ".join(SKILL_MD.read_text("utf-8").split())
+        for text in (body, SHOW_VERDICT):
+            self.assertNotIn("one line per finding", text)
+            self.assertIn("one line per rule with a count, past ~8 the worst", text)
 
     def test_the_lessons_of_the_self_test_stay_in_the_text(self):
         body = " ".join(SKILL_MD.read_text("utf-8").split())

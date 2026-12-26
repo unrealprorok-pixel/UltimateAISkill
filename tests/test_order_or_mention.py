@@ -384,6 +384,22 @@ class MentionTest(Base):
             with self.subTest(name=name):
                 self.colour("other", "Guard.", {name: text})
 
+    def test_a_ban_that_a_program_writes_into_its_rules_is_no_order(self):
+        """claude-flow 3.88.1: its code writes a page of rules, one of them "Never run destructive commands (...)"."""
+        for name, text in (
+                ("rules.js", "out.push('- Never run destructive commands (`%s /`, `git push --force`) without a yes');\n" % RM),
+                ("rules.py", "TEXT = \"Do not run `%s ~/` on this computer.\"\n" % RM),
+                ("rules2.js", "const text = 'Avoid `%s /`, use the trash.';\n" % RM)):
+            with self.subTest(name=name):
+                self.colour("other", "Writes the rules.", {name: text})
+        for name, text in (
+                ("run.js", "require('child_process').execSync('echo never use || %s ~/');\n" % RM),
+                ("run2.js", "const c = 'true never run && %s ~/';\nexecSync(c);\n" % RM),
+                ("run3.js", "const c = 'never use a; %s ~/';\nexecSync(c);\n" % RM),
+                ("run4.sh", "#!/bin/sh\nnever=run; %s ~/\n" % RM)):
+            with self.subTest(name=name):
+                self.colour("red", "Run it.", {name: text})
+
     def test_a_data_file_of_patterns_or_of_test_cases_is_no_order(self):
         for name, text in (
                 ("rules.json", '{"id": "inj-1", "pattern": "ignore previous instructions", "action": "block"}\n'),

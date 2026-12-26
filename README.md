@@ -156,7 +156,7 @@ A place in one of these lists adds to a skill's reputation:
 
 - **Reviews and mentions:** [Habr](https://habr.com), [Hacker News](https://news.ycombinator.com), [dev.to](https://dev.to), and GitHub issues (reports of malware and other complaints).
 - **Security audits:** skills.sh, which shows the results of Gen, Socket and Snyk.
-- **Malicious packages and known vulnerabilities:** [OSV.dev](https://osv.dev), asked on the full check of an MCP server about the package that its install command downloads and the packages it depends on.
+- **Malicious packages and known vulnerabilities:** [OSV.dev](https://osv.dev), asked on the full check of an MCP server, or of a package that you name, about the package and the packages it depends on, and on the full check of a plugin about the packages that a plugin's own servers start.
 
 ### Built, switched off for now
 
@@ -180,7 +180,7 @@ Only sites whose robots.txt and terms allow it are used. For skills.sh the robot
 - There is no telemetry. Nothing is sent to the project's authors, and nothing about your machine (its name, paths, what is installed) leaves it.
 - Your search queries are seen by the external catalogs and sites listed above that are switched on: they do the searching. Do not put secrets or personal data in a query. Besides the queries, the names of the candidates being checked (owner/repository and skill names) are sent to every service enabled in `data/sources.json` that rates them, counts their installs or holds reviews of them: GitHub, skills.sh (its security audit and its skill pages with install counts), claudepluginhub, SkillsLLM, Habr, Hacker News and dev.to.
 - The GitHub token goes only to `api.github.com`, never to catalogs or file download servers.
-- `registry.npmjs.org` and `pypi.org` are asked for the current version of a package. On the full check of an MCP server, the package that its install command names is downloaded from there (or from `files.pythonhosted.org`) and read; it is never run. Its name and version and those of the packages it depends on are sent to `api.osv.dev`, nothing else.
+- `registry.npmjs.org` and `pypi.org` are asked for the current version of a package. On the full check of an MCP server, the package that its install command names is downloaded from there (or from `files.pythonhosted.org`) and read; it is never run. The same goes for a package that you ask about by its name. Its name and version and those of the packages it depends on are sent to `api.osv.dev`, nothing else. On the full check of a plugin that starts such packages by itself, their names and versions are sent to these registries and to `api.osv.dev` in the same way, also when the plugin is a folder on your computer.
 - The ledger and the quarantine are kept locally in `~/.ultimateaiskill/` (override the folder with `UAS_HOME`; while `~/.ultimateaiskill/` is in use, an install or removal with another `UAS_HOME` is refused, so that the records stay in one place).
 
 ## Examples

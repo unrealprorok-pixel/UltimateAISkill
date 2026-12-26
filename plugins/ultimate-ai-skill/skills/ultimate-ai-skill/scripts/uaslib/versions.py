@@ -6,6 +6,17 @@ from functools import lru_cache
 
 _MAX_WANTED = 300  # characters of a range
 
+# ---- names (this module loads no other one, so that any module can ask it) -------------------------
+NPM_NAME = re.compile(r"(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*", re.ASCII)
+PY_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", re.ASCII)
+
+
+def valid_name(ecosystem, name) -> bool:
+    if not isinstance(name, str):
+        return False
+    return (len(name) <= 214 and NPM_NAME.fullmatch(name) is not None if ecosystem == "npm"
+            else len(name) <= 100 and PY_NAME.fullmatch(name) is not None)
+
 
 # ---- npm (semver) --------------------------------------------------------------------------------
 _SEMVER = re.compile(r"v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z.-]{1,80}))?(?:\+[0-9A-Za-z.-]{1,80})?", re.ASCII)

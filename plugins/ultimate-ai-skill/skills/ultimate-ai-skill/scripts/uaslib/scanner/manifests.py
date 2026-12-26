@@ -749,6 +749,7 @@ class _Inventory:
         self.hosts, self.progs, self.commands, self.done, self.md_refs = {}, set(), {}, set(), set()
         self.shell_left = _SHELL_BUDGET
         self.preapproved, self.shell_grant = set(), False  # allowed-tools (R35)
+        self.served = []  # 1.4.0: (command, arguments) of the MCP and LSP servers that the app starts
         self.command_refs, self.agent_refs = set(), set()  # Markdown files a manifest names, by the field
 
     def find(self, rel):
@@ -998,6 +999,7 @@ def _server(inv, rel, loc, kind, name, cfg):
         inv.progs.add(re.sub(r"(?i)\.exe$", "", cmd.replace("\\", "/").rsplit("/", 1)[-1]))
         inv.command(rel, text, line)
         inv.packages(rel, line, _specs(cmd, args or []))
+        inv.served.append((cmd, list(args or [])))
         known = True
     for url in urls if kind == "mcp" else ():
         line = loc.line(url)
@@ -2096,9 +2098,18 @@ def _component_markdown(low, refs):
     return any(low == r or low.startswith(r + "/") or (r == "" and "/" not in low) for r in refs)
 
 
+def server_commands(root, kind):
+    """[(command, arguments)] of the MCP and LSP servers that the app starts, by the candidate's configuration (1.4.0)."""
+    return _inventory(root, kind).served
+
+
 def inspect(root, kind):
     """(findings, Capabilities) of the automatic components of a candidate: autorun entries, packages
     fetched at start, remote servers and the network hosts and programs they name."""
+    return _inventory(root, kind).result()
+
+
+def _inventory(root, kind):
     root = Path(root)
     files = _walk(root)
     inv = _Inventory(root, files)
@@ -2124,4 +2135,4 @@ def inspect(root, kind):
             _toml_file(inv, rel)
         elif _ends_with(rel, "agents/openai.yaml"):
             _openai_yaml(inv, rel)
-    return inv.result()
+    return inv

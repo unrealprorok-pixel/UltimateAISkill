@@ -505,6 +505,23 @@ could not be compared, `elsewhere`: names taken from another address than the re
 `https://osv.dev/vulnerability/<id>`, and say which of them a server used on one's own computer can meet). `error`: the database did not answer, which changes no colour. Nothing found is
 no proof of safety: never call it one.
 
+A plugin whose own MCP or LSP server starts a package (1.4.0): the package is not downloaded or read, only compared with
+OSV.dev, up to 8 of them (`compared` of `fetch`; `checked` is `compared` there). `say` tells it; a recorded one is red.
+
+### A package by its name
+
+1.4.0: a command from a video that downloads a package (`npx`, `uvx` and the like), or only the name of a package, with no link to a repository.
+`fetch 'npm:<name>'`, `fetch 'pypi:<name>'` or, when nothing tells the registry, `fetch 'package:<name>'` downloads the package
+itself into the quarantine, within the bounds of a server's package, and `scan` reads it; nothing of it runs. Then show the
+verdict: the name, the registry and the version of `package` with its `page`, the findings, `package_check.say`, and `package_note` word
+for word. The note says what the colour rests on: with a repository that names this package as its own, the reputation of
+that repository's author counts; without one nobody vouches for the package, and what it says of itself is only its own word.
+
+`mcp_install` or `package_install` says how to go on: `uas.py install` takes no package, you run the command the user gave (or the
+one of its README) after their yes, with `install_as` in place of the bare name, since that version was read. A 🔴 one that
+its registry has removed was not read, so nothing is offered: do not run the command, the name can be taken by anyone.
+RU: «Пакет <name> <версия> из npm — 🟡 Осторожно …» EN: "Package <name> <version> from npm — 🟡 Caution …".
+
 ### A set of skills
 
 `scan` of a repository that is no single skill, plugin or MCP server but holds skills in its folders gives
@@ -730,6 +747,11 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `bad_path` | `show` got a path outside the quarantine or not a file, or `fetch` got a file instead of a folder. Use a relative path from the scan, or ask for the folder. |
 | `local_folder_refused` | `fetch` does not copy this local folder: it is a network or device path (it starts with two backslashes: ask the user to copy the skill to an ordinary local folder first); it is the home folder, a folder above it or a disk root (in any spelling); it is, is inside or holds a place of keys, passwords, tokens or browser profiles (`.ssh`, cloud credentials, the system's password store and the like); it is or holds a coding agent's own folder (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini` and the like; a skill folder inside one is fine); or nothing in it is a skill, a plugin or a marketplace (no SKILL.md, plugin manifest or marketplace file within four folder levels, as in `plugins/<plugin>/skills/<skill>/SKILL.md`); or it holds more than 5000 files and folders, too big to check here (a project with `node_modules` or a large `.git`: ask for the skill's own folder inside it). Nothing was copied. Ask the user for the folder of the skill or plugin itself. Never read that folder another way: no copying, listing or opening its files, no shell commands. |
 | `bad_id` | Not a quarantine id. Use `quarantine_id` from `fetch` exactly. |
+| `package_not_found` | Neither the registry nor OSV.dev knows such a package (or this version of it). Show `show_user` (`ru` or `en`). Do not run a command with that name, and look for no similar name on your own: ask where the user has it from. |
+| `package_not_read` | The package is there, but it could not be downloaded or opened within the bounds, so there is no verdict: ⚪, `show_user` word for word. Offer to check its repository instead. |
+| `which_registry` | npm and PyPI both have a package of this name, and they are different ones. Show `show_user`, take the answer (or the command the user saw) and run `fetch 'npm:<name>'` or `fetch 'pypi:<name>'`. |
+| `use_fetch` | `meta` and `reviews` know nothing of a package by its name. Run the `fetch` that the message names. |
+| `is_a_package` | `uas.py install` puts in skills and plugins only. Do what `mcp_install` or `package_install` of its `scan` says. |
 | `marketplace_unknown` | `name@marketplace` with a marketplace that is not official. Ask for the GitHub link of that marketplace, then check the plugin's folder. |
 | `official_plugin` | An official plugin: it is not fetched or checked. Offer the app's own install command (SKILL.md, "Installing"). What it does is in `description` (and in `about` of `meta '<name>@<marketplace>'`); never download the catalog for that. |
 | `empty` | The repository has no files. Nothing to install. |

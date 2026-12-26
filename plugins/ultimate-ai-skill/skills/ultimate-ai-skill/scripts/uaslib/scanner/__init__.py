@@ -630,6 +630,12 @@ def _scan_file(full, rel, ftype, size, state, hosts=None):
     return findings + found, progs, outs, False
 
 
+def scan_as_text(full, rel) -> list:
+    """The findings of one file read as a text with instructions, whatever its name says (1.4.0: the page of a package on
+    PyPI is in its METADATA)."""
+    return _scan_file(full, rel, "instructions", os.path.getsize(full), archives.ScanState())[0]
+
+
 _PATH_SHOWN = 200  # characters of a path shown in the capabilities
 
 

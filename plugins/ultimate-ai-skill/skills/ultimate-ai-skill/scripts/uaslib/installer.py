@@ -530,6 +530,9 @@ def _install(qid, targets, *, runner, second_copy, **how) -> dict:
     if kind == "marketplace":
         raise InstallError("pick_a_plugin", "This is a marketplace, a list of plugins, not one plugin: "
                            "choose a plugin from it, then fetch, scan and install that plugin's folder")
+    if kind == "package":
+        raise InstallError("is_a_package", "This is a package, not a skill or a plugin: uas.py does not install it. The answer of scan "
+                           "says how it is installed after the user's yes (mcp_install or package_install)")
     raise InstallError("not_installable", "This is neither a skill nor a plugin, so it cannot be installed")
 
 

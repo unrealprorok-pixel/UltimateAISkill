@@ -3,7 +3,8 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from .models import RepoRef, Target
+from .models import PackageRef, RepoRef, Target
+from .versions import valid_name
 
 _OWNER = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
 _REPO = r"[A-Za-z0-9._-]+"
@@ -86,6 +87,31 @@ def parse_target(text: str) -> Target:
         return Target(kind="unknown", raw=text if isinstance(text, str) else "")
 
 
+_PACKAGE = re.compile(r"(npm|pypi|package):([^\s=]+?)(\[[A-Za-z0-9._,-]{1,100}\])?(?:(?:@|==)([0-9A-Za-z][0-9A-Za-z.!+_-]{0,63}))?", re.I | re.ASCII)
+_PAGE = re.compile(r"(?:https?://)?(?:(?:www\.)?npmjs\.com/package/(?P<npm>(?:@[^/?#\s]+/)?[^/?#\s]+)(?:/v/(?P<npm_v>[^/?#\s]+))?"
+                   r"|pypi\.org/project/(?P<pypi>[^/?#\s]+)(?:/(?P<pypi_v>\d[^/?#\s]*))?)/?(?:[?#]\S*)?", re.I | re.ASCII)
+_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.!+_-]{0,63}", re.ASCII)
+
+
+def _package(text: str) -> Optional[PackageRef]:
+    """1.4.0: "npm:<name>[@<version>]", "pypi:<name>[==<version>]", "package:<name>" (its registry is not known), or a
+    link to the page of a package on npmjs.com or pypi.org."""
+    m, page = _PACKAGE.fullmatch(text), _PAGE.fullmatch(text)
+    if m:
+        eco, name, extras, version = m[1].lower(), m[2], m[3] or "", m[4]
+        eco = eco if eco != "package" else "npm" if name.startswith("@") else None
+    elif page:
+        eco = "npm" if page["npm"] else "pypi"
+        name, extras, version = page[eco], "", page[eco + "_v"]
+        if version and not _VERSION.fullmatch(version):
+            return None
+    else:
+        return None
+    if extras and eco != "pypi" or not all(valid_name(e, name) for e in ((eco,) if eco else ("npm", "pypi"))):
+        return None
+    return PackageRef(eco, name, version, extras)
+
+
 def _parse(text: str) -> Target:
     if not isinstance(text, str):
         return Target(kind="unknown", raw="")
@@ -93,6 +119,9 @@ def _parse(text: str) -> Target:
     if not s or len(s) > _MAX_LEN or "\x00" in s:
         return Target(kind="unknown", raw=text)
 
+    package = _package(s.strip("\"'"))
+    if package:
+        return Target(kind="package", package=package, raw=text)
     path = _local(s)
     if path:
         return Target(kind="local", path=path, raw=text)

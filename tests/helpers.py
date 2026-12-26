@@ -39,7 +39,8 @@ ALLOWED_HOSTS = frozenset({
     "skills.sh", "www.skills.sh", "skillselion.com", "claudeskills.info", "www.aitmpl.com", "skillsmp.com",
     "api.claude-plugins.dev", "claudepluginhub.com", "skillsllm.com", "discover.skillsllm.com", "hol.org",
     "geminicli.com", "awesome-dsh-plugin.com",
-    "habr.com", "api.vc.ru", "hn.algolia.com", "news.ycombinator.com", "dev.to"})
+    "habr.com", "api.vc.ru", "hn.algolia.com", "news.ycombinator.com", "dev.to",
+    "www.npmjs.com"})  # (1.4.0: only a link in an answer, the page of a package; nothing is asked there)
 
 
 # Dangerous samples are assembled at runtime from fragments so that the test

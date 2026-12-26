@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.4.0 (2026-12-25)
+
+- **A package can be checked by its name.** Many videos and posts give only a command, `npx -y some-mcp`, with no link to
+  a repository. `fetch 'npm:<name>'`, `fetch 'pypi:<name>'`, `fetch 'package:<name>'` (when the registry is not known) and
+  links to npmjs.com and pypi.org now download the package itself into the quarantine, `scan` reads it with its README
+  and compares it with [OSV.dev](https://osv.dev). Nothing of it is run, and the command is never passed on.
+- The author's reputation counts for such a package only when both name each other: the package names a repository, and
+  that repository holds a manifest with this name and a README that installs it. A package that names a famous repository
+  as its own gets nothing for it, and the answer (`package_note`) says which of the two it was.
+- A name that no registry has gets no verdict and a warning: anyone can take it. A name that both npm and PyPI have is asked
+  about, never guessed.
+- **The packages that a plugin's own servers start are compared with OSV.dev.** On the full check of a plugin its MCP and
+  LSP servers are looked through, and up to eight packages they download are compared by name and version, without
+  downloading them. A plugin that starts a package recorded as malicious is red.
+- A sentence of a program that forbids a command ("Never run destructive commands", written into a page of rules) no
+  longer counts as that command. It made a well-known package red.
+- The answer to `scan` and the skill's text now say the same about its length: one line per rule with a count, the worst eight.
+- A command of an MCP server written in one line with `--registry` is no longer taken for an ordinary npm package.
+
 ## 1.3.0 (2026-12-25)
 
 - **The package of an MCP server is compared with a database of malicious packages.** On the full check of one MCP

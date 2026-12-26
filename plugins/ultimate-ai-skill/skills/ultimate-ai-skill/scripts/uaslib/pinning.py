@@ -25,12 +25,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .scanner import manifests
+from .versions import NPM_NAME as _NPM_NAME, PY_NAME as _PY_NAME
 
 MAX_MANIFEST = manifests.MAX_MANIFEST
 _MAX_SHOWN = 100
 
-_NPM_NAME = re.compile(r"(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*", re.ASCII)
-_PY_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", re.ASCII)
 _SEMVER = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?",
                      re.ASCII)
 _PEP440 = re.compile(r"(?:\d+!)?\d+(?:\.\d+)*(?:[-._]?(?:a|b|c|rc|alpha|beta|pre|preview|post|rev|r|dev)[-._]?\d*)*"
