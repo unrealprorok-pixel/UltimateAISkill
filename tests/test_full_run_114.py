@@ -227,7 +227,7 @@ class WarningAndReasonsAgreeTest(unittest.TestCase):
         self.assertEqual(alone["why"], ["Connects to a private address (tests/skills/test_api.py)"])
         # a skill in a folder of tests is none, and what is serious in a test is told
         self.assertFalse(in_tests("tests/skills/deploy/SKILL.md") or in_tests("tests/skills/deploy/run.py"))
-        serious = explain.explanation("orange", [f("UAS-EXFIL-008", H, "exfiltration", "tests/skills/test_api.py"),
+        serious = explain.explanation("orange", [f("UAS-EXFIL-001", H, "exfiltration", "tests/skills/test_api.py"),
                                                  f("UAS-PKG-018", M, "packages", "pages.yml")], text_only=True)
         self.assertEqual(serious["categories"][0], "data_exfiltration")
         # in code it is told

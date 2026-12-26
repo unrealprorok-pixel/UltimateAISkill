@@ -56,6 +56,12 @@ class SignsTest(unittest.TestCase):
 
 
 class QuickCheckTest(unittest.TestCase):
+    def test_a_server_is_not_called_a_skill(self):  # full run of 1.4.1 (4.13): «Во время работы скилл скачивает…»
+        res = self.check("acme", "files-mcp", {"server.py": SERVER, ".mcp.json": '{"mcpServers": {"a": {"command": "npx", "args": ["-y", "b"]}}}'})
+        self.assertIs(res["mcp_server"], True)
+        said = " ".join(res["explanation"]["plain"]["letter"]["ru"])
+        self.assertIn("сервер", said)
+        self.assertNotIn("скилл", said)
     def check(self, owner, repo, files):
         gh = GitHub(FakeHttp(github_routes(owner, repo, {"README.md": "# x\n", **files})))
         return quick_check(parse_target("github.com/%s/%s" % (owner, repo)), gh)

@@ -1,6 +1,6 @@
 """The answers of ``search`` and of ``meta`` for a page of links as the agent reads them: what says something, short enough to come in one piece.
 
-Claude Code puts an answer of more than 30,000 characters into a file and shows only its start; the agent then
+Claude Code puts an answer of more than 30,000 bytes into a file and shows only its start; the agent then
 writes programs to read the rest, and each of them asks the user for permission (the self-test of 0.3.0).  So the
 texts are shortened, in steps, until the whole answer fits; a candidate of the list is never dropped for that
 (only fewer of the hidden ones are named: they are counted, and a search with other words finds them).
@@ -14,13 +14,14 @@ from ..targets import parse_target
 from . import RELEVANCE, TIERS, SearchResult, card
 from .registry import valid_repo
 
-MAX_CHARS = 28000
+MAX_BYTES = jsonout.MAX_BYTES
 PAGE = 5  # the first page: its descriptions are the last ones to be shortened
 # each step: the longest description of the rest of the list, of the hidden ones, and of the candidate's own
 # description and readme (a quick-checked one), and how many hidden ones are named in each list
 STEPS = ((300, 160, 1024, 1500, 20), (300, 120, 700, 500, 20), (200, 100, 600, 400, 15), (140, 80, 500, 300, 10),
          (100, 80, 400, 200, 8), (80, 60, 300, 100, 5), (60, 40, 200, 0, 3),
-         (40, 30, 150, 0, 3), (30, 20, 100, 0, 3))  # 1.0.2: the last one for the cards
+         (40, 30, 150, 0, 3), (30, 20, 100, 0, 3),  # 1.0.2: for the cards
+         (20, 10, 50, 0, 3))  # 1.4.2: for texts in Russian
 
 
 # The last field of a list: agents do what an answer itself says, and a rule read long before it less (Codex showed
@@ -219,11 +220,13 @@ def _checked(result: dict, own: "tuple[int, int]") -> dict:
 
 
 def page(results: list) -> list:
-    """The results of ``meta`` for several targets, the longest texts that keep the whole within ``MAX_CHARS``."""
+    """The results of ``meta`` for several targets, the longest texts that keep the whole within ``MAX_BYTES``,
+    with all that ``meta`` says after them."""
     out: list = []
+    said = {"mcp_note": MCP_NOTE, "ratings_note": ratings_note(results), "how_to_show": HOW_TO_SHOW + SAY_RATINGS}
     for own in PAGE_STEPS:
         out = [_checked(r, own) for r in results]
-        if len(jsonout.dumps({"ok": True, "results": out, "how_to_show": HOW_TO_SHOW})) <= MAX_CHARS:
+        if jsonout.size({"ok": True, "results": out, **said}) <= MAX_BYTES:
             break
     return out
 
@@ -280,7 +283,7 @@ def closing(result: SearchResult, shown=(), named=None) -> dict | None:
 
 
 def answer(result: SearchResult, for_apps) -> dict:
-    """The fields ``search`` prints, the longest texts that keep the whole within ``MAX_CHARS``."""
+    """The fields ``search`` prints, the longest texts that keep the whole within ``MAX_BYTES``."""
     out: dict = {}
     for rest, hidden, own_description, own_readme, named in STEPS:
         own = (own_description, own_readme)
@@ -306,7 +309,7 @@ def answer(result: SearchResult, for_apps) -> dict:
             out["closing_after"] = more  # after this loop and dropped from a big list, so the descriptions go first
         if result.candidates or result.mcp_servers:
             out["how_to_show"] = HOW_TO_SHOW
-        if len(jsonout.dumps(dict(out, ok=True))) <= MAX_CHARS:
+        if jsonout.size(dict(out, ok=True)) <= MAX_BYTES:
             break
     else:  # even the shortest texts do not fit: closing is said under those lists too
         out.pop("closing_after", None)

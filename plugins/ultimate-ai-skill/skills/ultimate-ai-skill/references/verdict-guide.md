@@ -138,6 +138,7 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `agent_instructions` | «неподобающие инструкции для вашего агента» | "inappropriate instructions for your agent" |
 | `autostart` | «просит агента настроить то, что потом запускается само» | "asks your agent to set up something that then starts by itself" |
 | `swappable_installer` | «скачивает и запускает код, который автор может подменить в любой момент» | "downloads and runs code that its author can swap at any time" |
+| `installer_in_docs` | «в его инструкциях для людей есть команды, которые скачивают и запускают программы» | "its instructions for people have commands that download and run programs" |
 | `secrets` | «обращается к паролям и ключам» | "reaches for passwords and keys" |
 | `data_exfiltration` | «может отправлять ваши данные на сторонние адреса» | "may send your data to outside addresses" |
 | `runs_commands` | «позволяет агенту запускать команды без вашего вопроса» | "lets the agent run commands without asking you" |
@@ -149,7 +150,9 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `unclear_permissions` | «неясно, какие команды он может запускать без вашего вопроса» | "it is unclear which commands it may run without asking you" |
 | `lookalike_name` | «имя похоже на известный скилл другого автора — возможная подделка» | "its name imitates a known skill by another author" |
 | `third_party_rating` | «чужая проверка безопасности отметила его как рискованный» | "another service's security check marked it as risky" |
-| `popular_but_updates` | «популярный, от проверенного автора, но его инструмент скачивается заново при каждом запуске» | "popular, from an established author, but its tool is downloaded fresh on every launch" |
+| `listing_mismatch` | «каталог сообщает, что репозиторий не совпадает с его карточкой» | "a catalog says that its repository is not the one of its listing" |
+| `popular_but_updates` | «популярный, от известного автора, но его инструмент скачивается заново при каждом запуске» | "popular, from a well-known author, but its tool is downloaded fresh on every launch" |
+| `unencrypted` | «обращается к адресу без шифрования» | "connects to an address without encryption" |
 | `network` | «обращается к сторонним адресам» | "connects to outside addresses" |
 | `unchecked` | «часть содержимого не удалось проверить» | "part of it could not be checked" |
 | `too_big` | «слишком большой для полной проверки; непроверенные файлы не будут установлены» | "it is too big to check in full; the unchecked files will not be installed" |
@@ -157,7 +160,7 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `agent_memory` | «вписывает постоянные инструкции в файлы памяти вашего агента» | "it writes permanent instructions into your agent's memory files" |
 | `moved_repository` | «репозиторий переехал на новый адрес, надёжнее брать его оттуда» | "its repository has moved to a new address; it is safer to take it from there" |
 | `foreign_commit` | «эта версия может быть из чужой копии репозитория» | "this version may come from someone else's copy of the repository" |
-| `not_read_yet` | «быстрая проверка прочитала ещё не всё» | "the quick check did not read all of it yet" |
+| `not_read_yet` | «быстрая проверка открыла не все его файлы» | "the quick check did not open all of its files" |
 | `package_source` | «берёт пакеты не из официального реестра» | "takes packages from somewhere else than the official registry" |
 | `known_malicious` | «ставит пакет, который открытая база числит вредоносным» | "installs a package that a public database records as malicious" |
 | `known_flaws` | «ставит пакеты с известными уязвимостями» | "installs packages with known vulnerabilities" |
@@ -567,10 +570,10 @@ catalog's count (downloads, stars) never stands in for it, so a list's `installs
 | state | when | effect |
 |---|---|---|
 | `new` / новый автор | account younger than 90 days, fewer than 10 stars, no skills.sh installs | alone: 🟡 («аккаунту автора N дней, истории нет»); with anything that runs (code, installs, package runners, permissions, autorun): 🟠 |
-| `established` / проверенный автор | account older than 365 days and more than 500 stars or more than 10,000 installs | an unpinned runner of the author's own tool is 🟡 instead of 🟠; nothing else changes |
+| `established` / известный автор | account older than 365 days and more than 500 stars or more than 10,000 installs | an unpinned runner of the author's own tool is 🟡 instead of 🟠; nothing else changes |
 | `neither` | everything else | no effect |
 
-RU for the established case: «популярный скилл от проверенного автора, но технически может быть
+RU for the established case: «популярный скилл от известного автора, но технически может быть
 небезопасен: его инструмент скачивается заново при каждом запуске, и автор может изменить код в
 любой момент». An established author alone never makes a 🟠 or 🔴 from other findings milder; a well-known
 project does (below).
@@ -796,7 +799,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `red_requires_override` | The verdict is 🔴. Refuse and never propose an override; only if the user asks to install it anyway, follow "Overriding 🔴": their reply counts once the explanation of the `scan` verdict was shown, not after a quick mark in a list. |
 | `name_conflict` | A folder with this name exists and was not installed by UltimateAISkill (or the name is recorded for another kind). Nothing was overwritten. Tell the user; they may rename or remove their folder themselves. Never delete it yourself. |
 | `not_confirmed` | The `--confirm` code is not the one `uninstall <name>` gives now (another install, or a code from memory), or not the one the refused install of this copy gave, or it is older than 10 minutes, or a new check or search started after it (a code answers one question). Nothing was changed. Run `uninstall <name>` without `--confirm` (or the same install without `--replace`), name what it lists and ask again. |
-| `too_soon` | The `--confirm` code was used before the user could answer, in the same script or step as the answer that gave it. Nothing was changed and the code works no more. Run the step that gives it again, show the user what it lists, ask in the chat and end your turn; use the new code only after their yes. |
+| `too_soon` | The `--confirm` code was used within seconds of the answer that gave it: in the same script or step, or before the user could read the question. Nothing was changed and the code works no more. Run the step that gives it again, show the user what it lists, ask in the chat and end your turn; use the new code only after their yes. |
 | `no_reply` | An install, or a `--confirm`, came without the user's words (or with a pattern left unfilled), or an install came with a request to find something, or to take the best one, instead of an answer. Nothing was changed, a code still works. If they have answered your question in the chat, run the same command again with `--reply '<their words>'`: the reply they wrote after the question, never words of yours, never a retelling ("the user confirmed" is refused) and never the request itself. For a first install their request counts too when it named this very link or folder («проверь и установи <ссылка>»); "find one and install it", said before they saw the verdict, does not, and neither does a task another agent gave you. If not, show the verdict, ask in the chat and end your turn. |
 | `installed_for_all_projects` | The app has this very version for all projects already (its own copy, or one in a folder it reads), so a copy in the project would show it twice. Nothing was installed. Say so. Only when the user wants a copy inside the project itself (to keep it with the project's files, say), run the same install again with `--second-copy`. |
 | `confirm_failed` | The confirm code could not be recorded (a disk or permission problem in the UltimateAISkill folder). Nothing was changed. Tell the user the message. |

@@ -134,7 +134,7 @@ def _malicious(findings) -> bool:
 NON_CORROBORATING = frozenset({"UAS-NET-001", "UAS-PKG-018", "UAS-PKG-016", "UAS-SCAN-010", "UAS-SCAN-011",
                                "UAS-PERSIST-010", "UAS-REPO-001",
                                "UAS-PERSIST-011", "UAS-EXEC-010", "UAS-PKG-021", "UAS-PERSIST-012",
-                               "UAS-PKG-022", "UAS-PKG-025", "UAS-PKG-027",
+                               "UAS-PKG-022", "UAS-PKG-032", "UAS-PKG-025", "UAS-PKG-027",
                                "UAS-PKG-030"})  # 1.3.0: a known vulnerability is yellow by itself, no sign of harm
 
 

@@ -35,6 +35,11 @@ def checked(i=0, **kw):
         about={"description": "a" * 1024, "readme": "b" * 1500}, **kw)
 
 
+def size(payload):
+    """What an answer takes on its way to the agent: bytes, a Russian letter is two of them."""
+    return len(jsonout.dumps(payload).encode("utf-8"))
+
+
 def one(c):
     return listing.answer(SearchResult([c]), None)["candidates"][0]
 
@@ -154,11 +159,24 @@ class SizeTest(unittest.TestCase):
                 self.assertEqual(len(out["candidates"]), shown)  # shortened, never dropped
                 self.assertGreaterEqual(min(len(out["unproven"]), len(out["other_app"])), 3)
                 if shown == 30:
-                    self.assertLessEqual(len(jsonout.dumps(dict(out, ok=True))), listing.MAX_CHARS)
+                    self.assertLessEqual(size(dict(out, ok=True)), listing.MAX_BYTES)
                 self.assertTrue(all(c.get("quick_check") for c in out["candidates"][:marked]))
 
     def test_the_limit_is_below_what_claude_code_shows_of_one_command(self):
-        self.assertLess(listing.MAX_CHARS, 30000)
+        self.assertLess(listing.MAX_BYTES, 30000)
+
+    def test_an_answer_with_russian_words_fits_as_well(self):
+        # full run of 1.4.1: Claude Code counts bytes, a Russian letter is two of them, and five answers of 26-28
+        # thousand characters went into a file, which the agent then read in parts
+        russian = dict(description="ж" * 299 + "…")
+        for shown in (15, 30):
+            result = SearchResult([checked(i, **russian) if i < 5 else cand(i, **russian) for i in range(shown)],
+                                  hidden_unproven=40, unproven=[cand(100 + i, **russian) for i in range(20)],
+                                  mcp_servers=[checked(200 + i, **russian) for i in range(3)])
+            with self.subTest(shown=shown):
+                out = listing.answer(result, ["claude"])
+                self.assertEqual(len(out["candidates"]), shown)
+                self.assertLessEqual(size(dict(out, ok=True)), listing.MAX_BYTES)
 
     def test_a_short_answer_is_not_shortened(self):
         out = listing.answer(SearchResult([cand(i) for i in range(8)]), None)
@@ -205,8 +223,16 @@ class PageTest(unittest.TestCase):
     def test_a_page_of_results_fits_in_one_piece(self):
         rows = [dict(self.result(i), asked="github.com/a/r%d" % i) for i in range(5)]
         out = listing.page(rows)
-        self.assertLessEqual(len(jsonout.dumps({"ok": True, "results": out})), listing.MAX_CHARS)
+        self.assertLessEqual(size({"ok": True, "results": out}), listing.MAX_BYTES)
         self.assertEqual([r["asked"] for r in out], [r["asked"] for r in rows])
+
+    def test_a_page_of_russian_results_fits_with_all_that_is_said_after_it(self):
+        rows = [dict(self.result(i, about={"description": "ж" * 1024, "readme": "щ" * 1500}), asked="github.com/a/r%d" % i,
+                     mcp_server=True) for i in range(5)]
+        out = listing.page(rows)
+        self.assertLessEqual(size({"ok": True, "results": out, "mcp_note": listing.MCP_NOTE, "ratings_note": listing.ratings_note(
+                [{"warnings": [{"code": "third_party_lookup_failed", "source": s} for s in listing.RATING_NAMES]}]),
+                                   "how_to_show": listing.HOW_TO_SHOW + listing.SAY_RATINGS}), 30000)
 
     def test_what_a_list_needs_is_there(self):
         got = listing.page([dict(self.result(1), asked="a/r1")])[0]

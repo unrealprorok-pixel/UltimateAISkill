@@ -172,6 +172,18 @@ class Check(Base):
         self.assertIn("package_check", out["mcp_install"])
         self.assertEqual(self.fetched["packages"], ["npm:@acme/files-mcp@1.2.3"])
 
+    def test_a_server_of_the_plugin_that_takes_the_newest_version_is_said(self):
+        # 1.4.2 (full run of 1.4.1; code-review-graph, arxiv-mcp-server): the quick check said it, and the full one did not
+        starts = {".mcp.json": json.dumps({"mcpServers": {"files": {"command": "npx", "args": ["-y", "@acme/files-mcp"]}}})}
+        for extra in ({}, {".claude-plugin/plugin.json": '{"name": "files", "version": "1.0.0"}'}):
+            with self.subTest(extra=list(extra)):
+                out = self.check({**OWN, **starts, **extra}, npm_routes("@acme/files-mcp", manifest=REPOSITORY))
+                self.assertEqual(out["verdict"], "yellow" if extra else "orange")  # the version of today was read; a file of settings alone
+                self.assertIn(("UAS-PKG-032", "medium", ".mcp.json"), {(f["rule"], f["severity"], f.get("file")) for f in out["findings"]})
+                self.assertNotIn("UAS-PKG-001", self.rules(out))
+                self.assertIn("При каждом запуске берёт самую новую версию пакета, а мы прочитали только нынешнюю (.mcp.json)", out["explanation"]["why_ru"])
+                self.assertIn("swappable_installer", out["explanation"]["categories"])
+
     def test_harm_only_in_the_package_is_red(self):
         out = self.check(OWN, npm_routes("@acme/files-mcp", files={"dist/index.js": BAD}, manifest=REPOSITORY))
         self.assertEqual(out["verdict"], "red")

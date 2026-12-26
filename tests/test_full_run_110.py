@@ -246,7 +246,7 @@ class ClosingAfterFitsTest(unittest.TestCase):
                 self.assertIn("closing_after", out)
                 self.assertEqual(set(out["closing_after"]), {"hidden", "risky"})
                 self.assertEqual(list(out)[-1], "how_to_show")
-                self.assertLessEqual(len(json.dumps(dict(out, ok=True), ensure_ascii=False)), listing.MAX_CHARS)
+                self.assertLessEqual(len(json.dumps(dict(out, ok=True), ensure_ascii=False).encode("utf-8")), listing.MAX_BYTES)
 
 
 class LongScanTest(unittest.TestCase):

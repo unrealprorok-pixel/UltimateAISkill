@@ -287,6 +287,33 @@ def _gated(patterns, gates, text):
             yield pat
 
 
+# 1.4.2 (arxiv-mcp-server): `python3 - <<'PYEOF'`: the lines of that text are no commands, except for a shell
+_HEREDOC = re.compile(r"<<-?[ \t]*([\"']?)([A-Za-z_]\w*)\1")
+_FOR_SHELL = re.compile(r"(?:^|[\s;|&(])(?:ba|z|k|da)?sh\b[^|;&\n]*<<|\bssh\b")
+
+
+def _commands(text):
+    """A shell script without the texts it hands to other programs."""
+    out, end, skip = [], None, False
+    for line in text.split("\n"):
+        if end is not None:
+            if line.strip() == end:
+                end = None
+            elif not skip:
+                out.append(line)
+            continue
+        out.append(line)
+        m = _HEREDOC.search(line)
+        if m:
+            end, skip = m.group(2), _FOR_SHELL.search(line) is None
+    return "\n".join(out)
+
+
+def _is_address(host) -> bool:
+    """1.4.2: "x" of a test and "kiro" of a link of an app are no places on the network."""
+    return "." in host or ":" in host or host == "localhost"
+
+
 def _capabilities_of(rel, text, kind):
     progs, outside = set(), set()
     if kind == "code":
@@ -296,7 +323,7 @@ def _capabilities_of(rel, text, kind):
                 if name:
                     progs.add(name)
         if rel.lower().endswith((".sh", ".bash", ".zsh")):
-            for m in _SHELL_LINE.finditer(text):
+            for m in _SHELL_LINE.finditer(_commands(text)):
                 progs.add(_prog_name(m.group(1)))
     if kind in ("code", "config", "other"):
         for pat in _gated(_OUTSIDE_PATTERNS, _OUTSIDE_GATES, text):
@@ -781,6 +808,11 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
     findings = inert.samples(findings, inert.readers(entries, MAX_READ))
     # 1.4.1: a command that a program only names in the text of an error (inert.py)
     findings = inert.errors(findings, inert.readers(entries, MAX_READ))
+    # 1.4.2: a command that only the project's developers start (inert.py)
+    findings = inert.developers(findings, inert.readers(entries, MAX_READ))
+    # 1.4.2 (claude-guard): the grant in its frontmatter is for the time it runs, said once and not as a setting
+    granted = {(f.file, f.line) for f in findings if f.rule == "UAS-PERM-001"}
+    findings = [f for f in findings if f.rule != "UAS-PERSIST-007" or (f.file, f.line) not in granted]
     # R40; always, also with no author.  A collection of other people's skills never has an established author.
     aggregator = bool(origin) and is_aggregator(origin[0], origin[1])
     findings = apply_author(findings, text_only=text_only, author=author, aggregator=aggregator)
@@ -790,7 +822,7 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
     return ScanReport(
         verdict=compute_verdict(findings, official=False, text_only=text_only, author=author),
         findings=findings,
-        capabilities=Capabilities(network=sorted(hosts), runs_programs=sorted(runs),
+        capabilities=Capabilities(network=sorted(h for h in hosts if _is_address(h)), runs_programs=sorted(runs),
                                   reads_outside_project=sorted(_printable_paths(outside)), autorun=caps.autorun,
                                   pre_approved_tools=pre_approved),
         text_only=text_only,

@@ -22,7 +22,7 @@ from . import safefs
 from .ledger import InstallError, Ledger, no_write_access
 from .safefs import is_link
 
-WAIT = 5.0  # seconds; both steps in one script take less than two
+WAIT = 3.0  # seconds; both steps in one script take less than two. 1.4.2: five were more than a quick "yes" in a window
 KEEP = 600  # ten minutes: the time to read a question and answer it, not to come back to it another day
 FILE = "confirmations.json"
 _MAX_BYTES = 1024 * 1024

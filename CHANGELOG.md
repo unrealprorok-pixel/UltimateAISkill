@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.4.2 (unreleased)
+
+What the full test run of 1.4.1 in Claude Code, Codex and Kilo Code found:
+
+- **Long answers in Russian are no longer cut.** Claude Code shows 30,000 bytes of one command and puts anything longer into a
+  file; the plugin counted characters, and a Cyrillic letter takes two bytes. Lists, checks and `show` now count bytes. The full
+  check of `mcp-toolbox` went from 41 KB to 28 KB.
+- **"While working it downloads a program and runs it" is said only of what works on your computer.** Commands in a README, a page
+  of documentation, a guide for contributors or a test have words of their own. A script of `package.json` that only the
+  project's developers start (`inspect`, `lint`, `dev` ...) no longer makes a verdict orange, when nothing else starts it.
+- An address without encryption is said as that, not as "may send your data to outside addresses".
+- **A high rating of a catalog is told in "Why" and in the warning beside the other reasons.** It stood in the card alone. A
+  catalog that says "the repository is not the one of the listing" is no longer "another service's security check".
+- **What starts by itself is told first**, and a server of a plugin that takes the newest version of its package at each start is
+  said even when today's version was read: the quick check said it, and the full check did not (`code-review-graph`).
+- When a repository moved to an account that is a few days old, the age of the account is a reason.
+- The place named with a reason is the README itself, not its translation, and `.mcp.json` rather than its copy for Codex.
+- "From an established author" is "from a well-known author": nobody checked the author. "Our own check found something that
+  backs it" is no longer said of a name that only resembles another one. A package recorded as malicious is not "harmless today".
+- A hint inside a form of the project (`e.g. Claude Code, Cursor`) is no hidden order, and the right of a command to run
+  anything in the shell is said once. The abilities no longer list words of a program inside a shell script or names that are no addresses.
+- The quick check calls a server and a plugin that, not "the skill", and says that it did not open all of the files.
+- `list` gives the time of an install in the time of your computer. A quick "yes" is no longer refused as "too soon".
+- The skill also answers to "check the package" in Russian.
+
 ## 1.4.1 (2026-12-26)
 
 What the full test run of 1.4.0 in Claude Code, Codex and Kilo Code found in the plugin's own words:

@@ -1,15 +1,15 @@
 ---
 name: ultimate-ai-skill
 description: >
-  Finds, security-checks and installs skills and plugins; checks MCP servers. Use it for every request
+  Finds, security-checks and installs skills and plugins; checks MCP servers. Use it for requests
   like «найди скилл для…», «подбери плагин», «найди MCP-сервер», "find a skill for…", "what should I
   install for…" («что установить для…»), even when an installed skill already covers the task: they want
-  what catalogs offer. Use it first for any request to check, install or remove a skill or
-  plugin, or to run its script («проверь скилл», «безопасен ли плагин», «установи скилл», «удали скилл»,
+  what catalogs offer. Use it first for a request to check, install or remove a skill or
+  plugin, or to run its script («проверь скилл», «проверь пакет», «безопасен ли плагин», «установи скилл», «удали скилл»,
   «запусти его скрипт», "check this skill", "is this safe"), even without a check («поставь без проверки»,
-  «я доверяю автору», "install without a check"), be it a folder, a link, a package name or an install command: the
+  «я доверяю автору», "install without a check"), be it a folder, link, a package name or install command: the
   question is whether it is safe, not how well it is written, so it is scanned here before another skill
-  opens, tries or copies it. Also for skill categories («категории скиллов») and installed ones. For
+  opens or copies it. Also for skill categories («категории скиллов») and installed ones. For
   Claude Code, Codex, Kilo Code, DeepSeek Harness, Antigravity. Installs only what the user saw and confirmed.
 allowed-tools:
   - Read(${CLAUDE_SKILL_DIR}/**)

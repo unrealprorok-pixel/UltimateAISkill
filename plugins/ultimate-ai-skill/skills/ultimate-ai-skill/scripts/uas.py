@@ -868,6 +868,8 @@ def cmd_scan(args) -> None:
         if several:
             out.update(set_of_skills=several, before_install=explain.SET_INSTALL)
     out.update(_how_to_show(verdict))
+    if report is not None and not args.full:
+        out = fold.fitted(out, report.findings, report.capabilities)
     jsonout.emit(out)
 
 
@@ -1000,6 +1002,17 @@ def _next_line(target: Path, start: int, line: int, shown: str):
         return line + 1 if fh.readline().endswith(b"\n") and fh.read(1) else None
 
 
+def _one_piece(text: str) -> str:
+    """The start of ``text`` that one answer holds: ``SHOW_LIMIT`` characters, fewer when they are longer than one byte
+    (full run of 1.4.1: 20,000 characters in Russian are more than Claude Code shows of one command)."""
+    room, text = jsonout.MAX_BYTES - 1500, text[:SHOW_LIMIT]  # 1500: the frame, the path and the other fields
+    size = jsonout.size({"content": text})
+    while size > room:
+        text = text[:len(text) * room // size]
+        size = jsonout.size({"content": text})
+    return text
+
+
 def cmd_show(args) -> None:
     """1.1.4 (live check in Claude Code): a part of a long file from any line on, so what the scanner found far down
     can be looked at, and nothing hides behind the end of the first part."""
@@ -1036,10 +1049,11 @@ def cmd_show(args) -> None:
         raw = fh.read(SHOW_LIMIT * 4 + 1)  # a character takes up to 4 bytes
     text = evasion.reveal(raw.decode("utf-8", errors="replace"))
     text = _MARK_RE.sub(lambda m: m.group().replace("=", "\\="), text)
-    truncated = size - start > len(raw) or len(text) > SHOW_LIMIT
+    part = _one_piece(text)
+    truncated = size - start > len(raw) or len(part) < len(text)
     more = {} if args.line is None else {"from_line": line}
     if truncated:
-        text = text[:SHOW_LIMIT]
+        text = part
         # Do not leave half of a revealed \u{XXXX} sequence (at most 10 characters) at the cut.
         # Only the last 12 characters are looked at, so a stray "\u{" earlier hides nothing.
         cut = text.rfind("\\u{", max(0, len(text) - 12))

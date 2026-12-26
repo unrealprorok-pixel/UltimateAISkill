@@ -24,6 +24,16 @@ def dumps(payload: dict) -> str:
     return "{%s}" % ",\n ".join(rows)
 
 
+# Claude Code puts an answer of more than 30,000 bytes into a file and shows only its start. Full run of 1.4.1: bytes,
+# not characters, and a Russian letter is two of them.
+MAX_BYTES = 29500
+
+
+def size(payload: dict) -> int:
+    """The bytes this answer takes when it is printed."""
+    return len(dumps(payload).encode("utf-8"))
+
+
 def _write(payload: dict) -> None:
     from .http import signed_in_hints  # GitHub's limit reached by a signed-in user: no "sign in" in the answer
     data = dumps(signed_in_hints(to_jsonable(payload)))

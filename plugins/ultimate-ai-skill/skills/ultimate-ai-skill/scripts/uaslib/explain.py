@@ -24,11 +24,11 @@ import re
 from dataclasses import replace
 
 from .models import Severity
-from .scanner.inert import NOTE_CI, NOTE_DOCS, NOTE_ERROR, NOTE_TESTS, for_people, in_tests, on_a_server
+from .scanner.inert import DEV_SCRIPT, NOTE_CI, NOTE_DOCS, NOTE_ERROR, NOTE_TESTS, beside_the_work, for_people, in_tests, on_a_server
 from .scanner.order import NOTE_MENTION
-from .verdict import (KNOWN_STARS, PACKAGE_FILE, backing_findings, corroborating_findings, is_known, is_rating, keeps_red,
+from .verdict import (KNOWN_STARS, NEW_DAYS, PACKAGE_FILE, backing_findings, corroborating_findings, is_known, is_rating, keeps_red,
                       orange_findings, rating_services, red_findings, severity_of, weighty_ratings)
-from .why_ru import NOTE_CI_RU, NOTE_DOCS_RU, NOTE_ERROR_RU, NOTE_MENTION_RU, NOTE_TESTS_RU, line as _line_ru, plural
+from .why_ru import DEV_SCRIPT_RU, NOTE_CI_RU, NOTE_DOCS_RU, NOTE_ERROR_RU, NOTE_MENTION_RU, NOTE_TESTS_RU, line as _line_ru, plural
 
 # ---- the kinds of danger a warning names (R41) -------------------------------------------------------
 # One table: the phrases of every warning come from here and from nowhere else.
@@ -42,6 +42,8 @@ REASONS = {
     # 1.1.2 (full run of 1.1.1: dbhub asks to add a variable to ~/.zshrc, told as orders "against you")
     "autostart": "asks your agent to set up something that then starts by itself",
     "swappable_installer": "downloads and runs code that its author can swap at any time",
+    # 1.4.2 (full run of 1.4.1, five servers): "while working it downloads a program" of commands in a README
+    "installer_in_docs": "its instructions for people have commands that download and run programs",
     "secrets": "reaches for passwords and keys",
     "data_exfiltration": "may send your data to outside addresses",
     "runs_commands": "lets the agent run commands without asking you",
@@ -49,7 +51,10 @@ REASONS = {
     "lookalike_name": "its name imitates a known skill by another author",
     # 1.1 (full run of 1.0.3): one service's "high" was told as "other services ... dangerous"
     "third_party_rating": "another service's security check marked it as risky",
-    "popular_but_updates": "popular, from an established author, but its tool is downloaded fresh on every launch",
+    # 1.4.2 (code-architecture-review): it was "another service's security check marked it as risky"
+    "listing_mismatch": "a catalog says that its repository is not the one of its listing",
+    "popular_but_updates": "popular, from a well-known author, but its tool is downloaded fresh on every launch",
+    "unencrypted": "connects to an address without encryption",  # 1.4.2 (arxiv-mcp-server): it was "may send your data"
     "network": "connects to outside addresses",
     "unchecked": "part of it could not be checked",
     "too_big": "it is too big to check in full; the unchecked files will not be installed",
@@ -57,7 +62,7 @@ REASONS = {
     "agent_memory": "it writes permanent instructions into your agent's memory files",
     "moved_repository": "its repository has moved to a new address; it is safer to take it from there",
     "foreign_commit": "this version may come from someone else's copy of the repository",
-    "not_read_yet": "the quick check did not read all of it yet",  # the quick check alone, when it saw no danger
+    "not_read_yet": "the quick check did not open all of its files",  # the quick check alone, when it saw no danger
     "mcp_config": "sets up an MCP server, a program that gives the agent new tools",
     "agent_settings": "writes its own settings into your AI agent, such as hooks that start its program by itself",
     # 1.1 (full run of 1.0.3: claude-mem was red with "possibly malicious lines of code" for its .claude/settings.json)
@@ -84,13 +89,16 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "agent_instructions": "неподобающие инструкции для вашего агента",
     "autostart": "просит агента настроить то, что потом запускается само",
     "swappable_installer": "скачивает и запускает код, который автор может подменить в любой момент",
+    "installer_in_docs": "в его инструкциях для людей есть команды, которые скачивают и запускают программы",
     "secrets": "обращается к паролям и ключам",
     "data_exfiltration": "может отправлять ваши данные на сторонние адреса",
     "runs_commands": "позволяет агенту запускать команды без вашего вопроса",
     "unclear_permissions": "неясно, какие команды он может запускать без вашего вопроса",
     "lookalike_name": "имя похоже на известный скилл другого автора — возможная подделка",
     "third_party_rating": "чужая проверка безопасности отметила его как рискованный",
-    "popular_but_updates": "популярный, от проверенного автора, но его инструмент скачивается заново при каждом запуске",
+    "listing_mismatch": "каталог сообщает, что репозиторий не совпадает с его карточкой",
+    "popular_but_updates": "популярный, от известного автора, но его инструмент скачивается заново при каждом запуске",
+    "unencrypted": "обращается к адресу без шифрования",
     "network": "обращается к сторонним адресам",
     "unchecked": "часть содержимого не удалось проверить",
     "too_big": "слишком большой для полной проверки; непроверенные файлы не будут установлены",
@@ -98,7 +106,7 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "agent_memory": "вписывает постоянные инструкции в файлы памяти вашего агента",
     "moved_repository": "репозиторий переехал на новый адрес, надёжнее брать его оттуда",
     "foreign_commit": "эта версия может быть из чужой копии репозитория",
-    "not_read_yet": "быстрая проверка прочитала ещё не всё",
+    "not_read_yet": "быстрая проверка открыла не все его файлы",
     "mcp_config": "настраивает MCP-сервер — программу, которая даёт агенту новые инструменты",
     "agent_settings": "прописывает свои настройки в вашего ИИ-агента — например, хуки, которые сами запускают его "
                       "программу",
@@ -130,6 +138,7 @@ _BY_CATEGORY = {
 }
 # Rules whose kind differs from their family's.
 _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_updates", "UAS-DESTROY-002": "agent_instructions",
+            "UAS-EXFIL-008": "unencrypted", "UAS-EXT-003": "listing_mismatch",
             "UAS-PERM-005": "unclear_permissions",  # R44: allowed-tools that could not be read
             "UAS-SCAN-010": "too_big",  # R45: files over the limits, not downloaded and not installed
             "UAS-PERSIST-009": "agent_memory", "UAS-PERSIST-010": "agent_memory",  # R46
@@ -541,6 +550,18 @@ PLAIN = {
                "Then code that nobody checked would run on your computer: it could steal passwords and files or "
                "install malware."),
     },
+    "installer_in_docs": {
+        "ru": ("В инструкциях для людей есть команды, которые скачивают и запускают программы.",
+               "Мы нашли их только в текстах для людей и в командах для разработчиков проекта (README, справка, тесты), а не "
+               "в его коде и настройках. Часть из них может понадобиться для установки.",
+               "Если вы или ИИ-агент выполните такую команду, запустится то, что лежит в интернете в эту минуту: автор "
+               "или тот, кто взломает его аккаунт, может это подменить."),
+        "en": ("Its instructions for people have commands that download and run programs.",
+               "We found them only in texts for people and in commands for the project's developers (README, "
+               "documentation, tests), not in its code and settings. Some may be needed to install it.",
+               "If you or your AI agent run such a command, what is on the internet at that minute starts: the author, or "
+               "whoever breaks into the author's account, can swap it."),
+    },
     "secrets": {
         "ru": ("Обращается к вашим паролям или ключам доступа.",
                "Скилл читает или указывает на места, где на компьютере хранятся пароли и ключи: ключи SSH, доступы "
@@ -599,6 +620,16 @@ PLAIN = {
                "above.",
                "It checks in its own way, so its opinion is worth taking into account."),
     },
+    "listing_mismatch": {
+        "ru": ("Каталог сообщает, что репозиторий не совпадает с его карточкой.",
+               "В карточке каталога указан один репозиторий, а сам плагин называет другой.",
+               "Так бывает после переезда или копирования, но так же выглядит и чужая копия известного плагина: сверьте "
+               "адрес с сайтом автора."),
+        "en": ("A catalog says that its repository is not the one of its listing.",
+               "The catalog's listing gives one repository, and the plugin itself names another.",
+               "That happens after a move or a copy, but a stranger's copy of a known plugin looks the same: compare the "
+               "address with the author's site."),
+    },
     "popular_but_updates": {
         "ru": ("Популярный скилл известного автора, но его программа скачивается заново при каждом запуске.",
                "Автор известный, скилл популярный. Но его инструмент не хранится внутри скилла: каждый раз из "
@@ -610,6 +641,14 @@ PLAIN = {
                "latest version is downloaded from the internet each time.",
                "If the author's account is broken into, the next version may be malicious and will reach you "
                "automatically."),
+    },
+    "unencrypted": {
+        "ru": ("Соединяется с сайтом без шифрования.",
+               "Один из адресов начинается с http, а не с https: такое соединение не зашифровано.",
+               "В чужой сети, например в кафе, его можно прочитать, а ответ подменить."),
+        "en": ("It connects to a site without encryption.",
+               "One of the addresses starts with http, not https: such a connection is not encrypted.",
+               "On someone else's network, in a cafe for example, it can be read and the answer replaced."),
     },
     "network": {
         "ru": ("Обращается к сайтам в интернете.",
@@ -731,10 +770,10 @@ PLAIN = {
                "That is a way to pass off someone's code as a well-known repository."),
     },
     "not_read_yet": {
-        "ru": ("Быстрая проверка прочитала ещё не всё.",
+        "ru": ("Быстрая проверка открыла не все его файлы.",
                "Это набор из нескольких частей: быстрая проверка увидела список файлов, но открыла не каждую часть.",
                "Опасного в списке файлов не нашлось, а полная проверка перед установкой прочитает всё."),
-        "en": ("The quick check has not read all of it yet.",
+        "en": ("The quick check did not open all of its files.",
                "It is a set of several parts: the quick check saw the list of files but did not open every part.",
                "Nothing dangerous was in the list of files, and the full check before installing reads everything."),
     },
@@ -755,9 +794,11 @@ def plain(categories, colour=None) -> dict:
     the first kind) and ``letter`` (a header line, then one bullet per kind: what it means and what can happen),
     in Russian and English, from PLAIN alone; with a ``colour`` (yellow, red) also its ``warning`` line in both."""
     kinds = clean_categories(categories)
+    # 1.4.2: "today it may be harmless" stood under a package that is recorded as malicious
+    told = [k for k in kinds if k != "swappable_installer"] if "known_malicious" in kinds else kinds
     out = {"short": {lang: PLAIN[kinds[0]][lang][0] for lang in ("ru", "en")},
            "letter": {lang: [_PLAIN_HEADER[lang]] + ["• %s %s" % (PLAIN[k][lang][1], PLAIN[k][lang][2])
-                                                     for k in kinds] for lang in ("ru", "en")}}
+                                                     for k in told] for lang in ("ru", "en")}}
     if colour in _TEMPLATES:
         out["warning"] = warnings_in(colour, kinds)
     return out
@@ -777,7 +818,7 @@ _SAFE_FILE = re.compile(r"[A-Za-z0-9._/-]{1,40}\Z")
 _SAFE_TOKEN = r"[A-Za-z0-9._/@-]{1,60}"
 _SAFE_EVIDENCE = re.compile(_SAFE_TOKEN + r"(?: -> " + _SAFE_TOKEN + r")?\Z")
 _SAFE_ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,29}\Z")
-SAFE_SKILL = re.compile(r"[a-z0-9][a-z0-9._-]{0,59}\Z")  # a skill's name as a rating names it: lower case only
+SAFE_SKILL = re.compile(r"(?=[^a-z]*[a-z])[a-z0-9][a-z0-9._-]{0,59}\Z")  # a skill's name as a rating names it: lower case only
 _SERVICES = {"snyk": "Snyk", "socket": "Socket", "gen": "Gen", "ath": "ATH", "skillselion": "skillselion",
              "skillsllm": "SkillsLLM catalog scan", "claudepluginhub": "claudepluginhub"}
 _LEVELS = frozenset(("high", "critical"))
@@ -809,6 +850,8 @@ def message_ru(finding) -> str:
     documentation or a pipeline of a hosted CI, or of a mere mention; a rule that is not in the table gives its id and its kind of danger."""
     rule = _rule_id(finding)
     msg = finding.message if isinstance(finding.message, str) else ""
+    if msg == DEV_SCRIPT:
+        return DEV_SCRIPT_RU
     text = _line_ru(rule, msg)
     if text is None:
         return "находка правила %s: %s" % (rule, REASONS_RU[category_of(finding)])
@@ -886,6 +929,13 @@ def _aside(finding) -> bool:
 
 
 _EXAMPLE = re.compile(r"\.(?:example|sample|template)\Z", re.I)
+# 1.4.2: of the same file for others: a README in another language, the servers of a plugin written once more for Codex
+_COPY = re.compile(r"(?:^|/)(?:README[._-][a-z]{2,3}(?:[_-][a-z]{2,4})?\.md|\.codex-mcp\.json)\Z", re.I)
+
+
+def _place_order(finding) -> tuple:
+    """Which place of a group is named: one that works here before a text for people, the file itself before its copy."""
+    return _aside(finding), bool(_COPY.search(finding.file)) if isinstance(finding.file, str) else False
 
 
 def _in_tests(finding) -> bool:
@@ -894,11 +944,15 @@ def _in_tests(finding) -> bool:
     return isinstance(finding.file, str) and in_tests(finding.file)
 
 
+_NEW_EACH_START = frozenset(("UAS-PKG-001", "UAS-PKG-032"))
+
+
 def _rank(findings) -> tuple:
     """Code and configurations before texts for people (full run of 1.0.3, code-review-graph: three READMEs were
-    named and its hooks cut off) and tests, then the most severe, then an order to the agent, then what says the most."""
+    named and its hooks cut off) and tests, then the most severe, then an order to the agent, then a program that starts by
+    itself and comes from the internet anew each time (1.4.2, the same project: cut off again), then what says the most."""
     return (all(_aside(f) for f in findings), -max(_ORDER[severity_of(f)] for f in findings),
-            not any(_orders_the_agent(f) for f in findings), _says_little(findings[0]))
+            not any(_orders_the_agent(f) for f in findings), findings[0].rule not in _NEW_EACH_START, _says_little(findings[0]))
 
 
 def _orders_the_agent(finding) -> bool:
@@ -913,7 +967,7 @@ _QUIET = (NOTE_TESTS, NOTE_DOCS, NOTE_CI, NOTE_ERROR, NOTE_MENTION)
 def _quiet(finding) -> bool:
     """Lowered by the scan with a note: only in tests, the documentation, the text of an error or a hosted CI, or a mere
     mention; and what a server that builds it runs, whose findings of a medium weight have no note (1.4.1)."""
-    return (isinstance(finding.message, str) and finding.message.endswith(_QUIET)) or (
+    return (isinstance(finding.message, str) and finding.message.endswith((*_QUIET, DEV_SCRIPT))) or (
         isinstance(finding.file, str) and on_a_server(finding.file) and _ORDER[severity_of(finding)] < 2)
 
 
@@ -929,7 +983,7 @@ def _grouped(findings) -> list:
         # full run of 1.0.3 (superpowers): the first place of a group had a long name and «(файл, всего 15 мест)»
         # stood for 15 places; the first place with a plain name, or plain end, is named instead; in code or a
         # configuration rather than in a text for people
-        first = min((x for x in g if where(x, "") != ""), key=_aside, default=g[0])
+        first = min((x for x in g if where(x, "") != ""), key=_place_order, default=g[0])
         place, place_ru = where(first), where(first, " (файл)", "%s, запись %s в базе OSV.dev")
         n = len(g)
         if n > 1:  # repeats of one rule are one reason
@@ -993,6 +1047,11 @@ def _rating_lines(findings, red: bool) -> list:
     # 1.0.2: the skill it rates, when its name is plain (run of 1.0.1: one rating of one skill of 20 read as the set's)
     skill = top.evidence if isinstance(top.evidence, str) and SAFE_SKILL.match(top.evidence) else ""
     of, of_ru = (" (the skill %s)" % skill, " (скилл %s)" % skill) if skill else ("", "")
+    backing = backing_findings(findings) if red else []
+    if backing and all(f.category == "typosquat" for f in backing):  # 1.4.2 (code-reviewer): only its name was found
+        return [("one service (%s) rates its risk as %s%s, and its name is like a known skill's" % (service, LEVEL_EN[level], of),
+                 "один сервис (%s) оценивает риск как %s%s, а имя похоже на известный скилл"
+                 % (service_ru(service), _LEVEL_RU[level], of_ru))]
     if red:
         return [("one service (%s) rates its risk as %s%s, and our own check found something that backs it"
                  % (service, LEVEL_EN[level], of),
@@ -1049,10 +1108,16 @@ def _number(n: int, lang: str) -> str:
     return format(n, ",") if lang == "en" else format(n, ",").replace(",", " ")
 
 
-def catalog_ratings_line(bad) -> tuple:
+def catalog_ratings_line(bad, found=False) -> tuple:
     """(English, Russian): what the catalogs of a search say about the risk, as (service, level) of ``high`` and
-    worse; our quick check found nothing."""
+    worse; our quick check found nothing, or (``found``) something of its own, said before this."""
     said = [(service_name(service), level if level in _LEVELS else "critical") for service, level in bad]
+    if found:  # 1.4.2 (tiktok-video): "aitmpl: high risk" was in the card, and "Why" and the warning said nothing of it
+        many = len(said) > 1
+        return ("the catalog%s %s its risk as %s" % ("s" if many else "", "rate" if many else "%s rates" % said[0][0],
+                                                     ", ".join("%s (%s)" % (LEVEL_EN[level], s) for s, level in said) if many else LEVEL_EN[said[0][1]]),
+                "%s риск как %s" % ("каталоги оценивают" if many else "каталог %s оценивает" % service_ru(said[0][0]),
+                                    ", ".join("%s (%s)" % (_LEVEL_RU[level], service_ru(s)) for s, level in said) if many else _LEVEL_RU[said[0][1]]))
     if len(said) == 1:
         (service, level), = said
         return ("only one service (%s) rates its risk as %s; our quick check found nothing that confirms it"
@@ -1132,7 +1197,12 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     findings = list(findings or ())
     capped = known_cap(colour, findings, known)
 
+    brought = [f for f in findings if category_of(f) == "swappable_installer" and _ORDER[severity_of(f)] >= 1]
+    in_docs = all(_quiet(f) or isinstance(f.file, str) and beside_the_work(f.file) for f in brought)
+
     def kind(k):  # under the yellow of a well-known project a sign of harm is an unusual spot, never "malicious";
+        if k == "swappable_installer" and brought and in_docs:
+            return "installer_in_docs"
         if k != "malicious_code" or not (capped or colour == "orange"):  # 1.1.4: under orange one that we cannot tell
             return k
         return "unusual_code" if capped else "doubtful_code"
@@ -1182,7 +1252,13 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
             why.append(("has code or commands that run on your computer",
                         "есть код или команды, которые выполняются на вашем компьютере"))
         if unread:
-            why.append(("not every component was read in the quick check", "быстрая проверка прочитала не все части"))
+            why.append(("not every component was read in the quick check", "быстрая проверка открыла не все файлы"))
+    # 1.4.2 (Understand-Anything): "the account is 11 days old" was a note in English, and the Russian text only calmed
+    days = known.get("age_days") if isinstance(known, dict) else None
+    if isinstance(days, int) and 0 <= days < NEW_DAYS and any(moved_to(f) for f in findings):
+        why.append(("the account that owns the repository now is %d day%s old" % (days, "" if days == 1 else "s"),
+                    "аккаунту, которому теперь принадлежит репозиторий, %d %s" % (days, plural(days, "день", "дня", "дней")),
+                    ("moved_repository",)))
     if not why:
         why.append(("the check could not confirm that it is only text",
                     "проверка не смогла подтвердить, что это только текст"))

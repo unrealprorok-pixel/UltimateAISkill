@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 from .. import about, apps, popularity
-from ..explain import MAX_WHY, MAX_WHY_ALL, WARNINGS, catalog_ratings_line, clean_categories, plain, warning
+from ..explain import MAX_CATEGORIES, MAX_WHY, MAX_WHY_ALL, WARNINGS, catalog_ratings_line, clean_categories, plain, warning
 from ..http import HttpError, LimitReserved, RateLimited
 from ..models import Candidate, RepoRef
 from ..official import OFFICIAL_REASON, is_official_repo, load_official
@@ -467,11 +467,21 @@ def _check_result(result) -> dict | None:
 
 def _other_services(c) -> None:
     """A green quick mark becomes yellow when a catalog of the search rates the candidate high or critical: a list
-    never shows "rated critical" next to a green mark (self-test of 0.3.0). It only raises a mark."""
+    never shows "rated critical" next to a green mark (self-test of 0.3.0). It only raises a mark; under another colour
+    the rating is told after its reasons and named in the warning (1.4.2)."""
     ratings = c.flags.get("third_party_risk") if isinstance(c.flags, dict) else None
     bad = [r.partition(":") for r in (ratings if isinstance(ratings, list) else [])
            if isinstance(r, str) and r.rpartition(":")[2] in ("high", "critical", "malicious")]
-    if not bad or c.quick_check["mark"] != "green":
+    if not bad:
+        return
+    if c.quick_check["mark"] != "green":
+        said = c.quick_check.get("explanation")
+        if said and "third_party_rating" not in said["categories"]:
+            en, ru = catalog_ratings_line([(source, level) for source, _sep, level in bad[:MAX_WHY]], found=True)
+            most = MAX_WHY_ALL - 1
+            c.quick_check = dict(c.quick_check, explanation=_check_result(dict(c.quick_check, explanation=dict(
+                said, why=said["why"][:most] + [en], why_ru=said["why_ru"][:most] + [ru],
+                categories=said["categories"][:MAX_CATEGORIES - 1] + ["third_party_rating"])))["explanation"])
         return
     en, ru = catalog_ratings_line([(source, level) for source, _sep, level in bad[:MAX_WHY]])
     c.quick_check = _check_result({"mark": "yellow", "reason": en[:1].upper() + en[1:], "explanation": {

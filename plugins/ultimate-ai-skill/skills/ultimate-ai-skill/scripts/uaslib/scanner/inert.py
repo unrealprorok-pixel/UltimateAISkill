@@ -71,6 +71,9 @@ NOTE_TESTS = " (only in tests, which nothing runs on install or use)"
 NOTE_DOCS = " (only in the documentation, which nothing runs)"
 NOTE_CI = " (only in the pipeline of a hosted CI, which runs on its servers, not here)"
 NOTE_ERROR = " (only in the text of an error, which runs nothing)"
+# 1.4.2: in place of the rule's own message, which speaks of an order to the agent
+DEV_SCRIPT = ("Has a command only for its developers (a script of package.json) that downloads and runs a program; nothing "
+              "runs it on install or use")
 _URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,20}://[^\s\"'<>()\]]+", re.I)
 MAX_MESSAGE = 200  # explain.message shows a longer message as the rule id
 
@@ -194,6 +197,14 @@ def on_a_server(rel: str) -> bool:
     """What a hosted CI runs, or what builds a container image: it works there, not on the computer of whoever installs the
     candidate. Only for the order and choice of the reasons shown, like ``in_tests``."""
     return kind_of(rel) == "ci" or _BUILDS.search(rel) is not None
+
+
+def beside_the_work(rel: str) -> bool:
+    """A README, a page of documentation, a guide for contributors, a test or what a server runs: not code, a configuration
+    or a text the agent works by. Fail closed: another page of a skill (references/setup.md, AGENTS.md) is no such place."""
+    name = rel.lower().rsplit("/", 1)[-1]
+    return kind_of(rel) is not None or in_tests(rel) or on_a_server(rel) or (
+        not _agent_text(rel) and name.endswith(_TEXT_EXT) and (_readme(rel) or _is_doc_for_people(name)))
 
 
 def _forms(path: str, text_doc: bool) -> set:
@@ -531,6 +542,46 @@ def errors(findings: list, texts) -> list:
 # a mention, orange and never red, unless a text that the agent loads from elsewhere in the candidate names that folder.
 _SAMPLES = re.compile(r"(?:[^/]+/)*?(?:tests?|__tests__|specs?)/(?:[^/]+/)*?(fixtures?|__fixtures__|test[-_]?data|samples?)/",
                       re.I)
+
+
+# 1.4.2 (ActiveCampaign/postmark-mcp): "inspector": "npx @modelcontextprotocol/inspector index.js" was the first reason of
+# an orange verdict, as an order to the agent.  A script that its developers start by hand; one that anything else names
+# (another script, a README, a text the agent reads) stays as it is, and so does any other name of a script.
+_DEV_SCRIPT = re.compile(r"(?:pre|post)?(?:test|lint|format|fmt|type-?check|check|inspect(?:or)?|coverage|watch|debug|bench(?:mark)?"
+                         r"|storybook|dev|e2e)(?:[:._-].*)?\Z", re.I)
+_KEY_OF_LINE = re.compile(r'\s*"([\w:.-]{1,60})"\s*:\s*(".*")\s*,?\s*\Z')
+
+
+def _dev_script(text: str, line: int, others) -> bool:
+    """Is line ``line`` of a package.json such a script, and named by nothing?  ``others``: the other files' text."""
+    lines = text.split("\n")
+    m = _KEY_OF_LINE.match(lines[line - 1]) if 0 < line <= len(lines) else None
+    if m is None or not _DEV_SCRIPT.fullmatch(m.group(1)):
+        return False
+    try:
+        scripts = json.loads(text).get("scripts")
+        if not isinstance(scripts, dict) or scripts.get(m.group(1)) != json.loads(m.group(2)):
+            return False
+    except (ValueError, AttributeError, RecursionError):
+        return False
+    called = re.compile(r"\b(?:npm|pnpm|yarn|bun|node)\b[^\n]{0,80}?(?<![\w:.-])%s(?![\w:.-])" % re.escape(m.group(1)), re.I)
+    return not any(called.search(str(v)) for k, v in scripts.items() if not _DEV_SCRIPT.fullmatch(k) and k != "prepublishOnly") \
+        and not any(called.search(read()) for read in others)
+
+
+def developers(findings: list, texts) -> list:
+    """``findings`` with the downloads in such scripts lowered to medium, in words of their own.  ``texts``: as for ``samples``."""
+    def asked(f):
+        return (f.category in ("packages", "remote_exec") and f.severity in (Severity.HIGH, Severity.CRITICAL) and f.line
+                and isinstance(f.file, str) and f.file.rsplit("/", 1)[-1].lower() == "package.json")
+    files = {f.file for f in findings if asked(f)}
+    if not files:
+        return findings
+    texts = list(texts)
+    own = {rel: read() for rel, read in texts if rel in files}
+    others = [read for rel, read in texts if rel not in files and not _silent(rel)]
+    return [replace(f, severity=Severity.MEDIUM, message=DEV_SCRIPT)
+            if asked(f) and f.file in own and _dev_script(own[f.file], f.line, others) else f for f in findings]
 
 
 def readers(entries: list, limit: int) -> list:

@@ -1023,6 +1023,11 @@ def join(qid, meta, report, origin):
                                     "not checked, or not in full", file=prefix,
                                     evidence="%d of %d files read" % (got["read"], got["files"])))
         if full:
+            # 1.4.2: a server of the plugin starts what is newest on that day, whatever version is installed by hand
+            findings = [replace(f, rule="UAS-PKG-032", severity=M, message="Takes the newest version of a package at each start, and "
+                                "this check has read only the one of today")
+                        if f.rule == "UAS-PKG-001" and not alone and not PACKAGE_FILE.match(f.file or "") and _names(f, p) else f
+                        for f in findings]
             findings = [replace(f, rule="UAS-PKG-022", severity=Severity.LOW, message="Installs a package that this check has read "
                                 "too, at the version it names: a later version may differ")
                         if f.rule in _READ_INSTEAD and (alone or not PACKAGE_FILE.match(f.file or "")) and _names(f, p) else f

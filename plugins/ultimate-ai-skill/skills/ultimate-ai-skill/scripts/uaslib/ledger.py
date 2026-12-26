@@ -25,6 +25,7 @@ import secrets
 import threading
 import time
 from dataclasses import asdict, dataclass, fields
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import apps, official, safefs
@@ -183,9 +184,23 @@ def verdict_of(entry: LedgerEntry) -> Verdict:
     return Verdict(entry.verdict)
 
 
+def local_time(text: str) -> str:
+    """"2026-12-26T13:02:11Z" as the time here, "2026-12-26 05:02" (full run of 1.4.1: the user was told the time of London);
+    anything else as it is."""
+    try:
+        at = datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return at.astimezone().strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError, OSError, OverflowError):
+        return text
+
+
 def shown(entry: LedgerEntry) -> dict:
-    """``entry`` for the agent: one without a check says so, with the user's words in ``no_check``."""
+    """``entry`` for the agent, in the time here: one without a check says so, with the user's words in ``no_check``."""
     out = asdict(entry)
+    out["installed_at"] = local_time(out["installed_at"])
+    for t in out["targets"]:
+        if "installed_at" in t:
+            t["installed_at"] = local_time(t["installed_at"])
     if entry.override_red == _ORANGE:
         out.update(verdict=Verdict.ORANGE.value, override_red=None)
     if is_unchecked(entry.override_red):

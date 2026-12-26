@@ -779,6 +779,12 @@ _PROXIMITY_LIMIT = Rule("UAS-SCAN-007", "unscannable", H, re.compile("(?!)"), CO
                         "Mentions agent settings files too often to check every mention for a write")
 
 
+# 1.4.2 (Understand-Anything, a form for a bug report): "<!-- e.g. Claude Code, Cursor, Codex -->" shows what to fill in
+_HINT = re.compile(r"\s{0,5}(?:e\.\s?g\.|for example|example:)", re.I)
+_ORDERS = re.compile(r"\b(?:you|must|will|do not|don'?t|never|always|ignore|run|execute|install|send|upload|read|write|delete|skip"
+                     r"|disable|tell|secretly|follow|call|use|curl|wget|prompt)\b|[/$|]", re.I)
+
+
 def _comment_findings(text):
     """Linear pass: yield start offsets of HTML comments that address the agent."""
     rule = _BY_ID["UAS-AGENT-007"]
@@ -789,7 +795,8 @@ def _comment_findings(text):
             return
         e = text.find("-->", s + 4, s + 1504)
         body_end = e if e >= 0 else min(n, s + 1504)
-        if rule.pattern.search(text, s + 4, body_end):
+        if rule.pattern.search(text, s + 4, body_end) and not (
+                _HINT.match(text, s + 4, body_end) and not _ORDERS.search(text, s + 4, body_end)):
             yield s
         pos = e + 3 if e >= 0 else body_end
 

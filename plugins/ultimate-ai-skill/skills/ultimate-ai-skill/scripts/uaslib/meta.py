@@ -41,7 +41,7 @@ from .safefs import scratch_dir
 from .scanner import (MEDIUM_REASONS, inert, instruct, instruction_findings, manifests, name_findings,
                       rejected_finding, typosquat)
 from .scanner.evasion import reveal
-from .explain import explanation, inventory_runs, known_line, message, moved_to, plain_evidence, where
+from .explain import explanation, inventory_runs, known_line, message, moved_to, plain_evidence, said_of, where
 from .scanner.files import INERT_MEDIA_EXT, decode_bytes, extensionless_kind, kind_by_name
 from .targets import _OWNER, _REPO
 from .verdict import (ESTABLISHED_DAYS, ESTABLISHED_STARS, KNOWN_DAYS, KNOWN_STARS, NEW_DAYS, NEW_STARS, apply_author,
@@ -1200,6 +1200,6 @@ def quick_check(target, gh, *, official_list=None, popular=None, official_market
     out["mark"], out["reason"] = _mark(findings, inv, age, alternative, author)
     why = explanation(out["mark"], findings, inventory=inv, unread=inv is not None and not inv["components_read"],
                       known=author)
-    if why:  # yellow and red only (R39)
-        out["explanation"] = why
+    if why:  # yellow and red only (R39); 1.4.2: a server and a plugin are called that here too, as in the full check
+        out["explanation"] = said_of(why, "server" if out.get("mcp_server") else (inv or {}).get("kind"))
     return out
