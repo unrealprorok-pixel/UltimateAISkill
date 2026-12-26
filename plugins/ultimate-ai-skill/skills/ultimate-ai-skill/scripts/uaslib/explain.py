@@ -929,7 +929,7 @@ def _aside(finding) -> bool:
     return isinstance(name, str) and (for_people(name) or in_tests(name) or on_a_server(name) or bool(_EXAMPLE.search(name)))
 
 
-_EXAMPLE = re.compile(r"\.(?:example|sample|template)\Z", re.I)
+_EXAMPLE = re.compile(r"\.(?:example|sample|template)\Z|(?:^|/)(?:__)?snapshots?(?:__)?/", re.I)  # 1.4.2: or a snapshot (dbhub)
 # 1.4.2: of the same file for others: a README in another language, the servers of a plugin written once more for Codex
 _COPY = re.compile(r"(?:^|/)(?:README[._-][a-z]{2,3}(?:[_-][a-z]{2,4})?\.md|\.codex-mcp\.json)\Z", re.I)
 

@@ -258,6 +258,9 @@ class WordsTest(unittest.TestCase):
     def test_the_place_is_the_text_itself_not_its_translation(self):
         clone = [f("UAS-EXEC-008", C, "remote_exec", name) for name in ("README.hi-IN.md", "README.md", "README.zh-CN.md")]
         starts = [f("UAS-PKG-001", H, "packages", name) for name in (".codex-mcp.json", ".mcp.json")]
+        # dbhub: a snapshot of the tools of another product was named, not the skill of its own plugin
+        told = explain.explanation("orange", [f("UAS-PKG-011", H, "packages", name) for name in ("bench/snapshots/other.json", "plugin/skills/setup/SKILL.md")])
+        self.assertIn("(plugin/skills/setup/SKILL.md, ", " ".join(told["why"]))
         told = " ".join(explain.explanation("orange", clone + starts)["why_ru"])
         self.assertIn("(README.md, всего 3 места)", told)
         self.assertIn("(.mcp.json, всего 2 места)", told)
