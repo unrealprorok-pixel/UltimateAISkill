@@ -16,6 +16,7 @@ SKILL_DIR = PLUGIN / "skills" / "ultimate-ai-skill"
 SKILL_MD = SKILL_DIR / "SKILL.md"
 SCRIPTS = SKILL_DIR / "scripts"
 UAS = SCRIPTS / "uas.py"
+OFFLINE = ROOT / "tests" / "offline.py"
 
 # The published README is English (README.md). The Russian one is kept on the owner's computer as README.ru.md
 # and is not published for now (owner decision 2026-12-05); where that copy exists, it keeps the same promises.
@@ -284,10 +285,11 @@ def run_cli_raw(*args, env=None):
         full_env.update(env)
     full_env.setdefault("UAS_HOME", spare_home())
     proc = subprocess.run(
-        [sys.executable, str(UAS), *args],
+        [sys.executable, str(OFFLINE), str(UAS), *args],
         capture_output=True,
         env=full_env,
         shell=False,
+        timeout=600,  # one that never ends is a failed test with a name, not a run of CI without a result
     )
     return proc.returncode, proc.stdout
 

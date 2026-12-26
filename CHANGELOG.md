@@ -20,6 +20,7 @@
   order to the agent. The file server of MCP itself was said to give one.
 - The answer to `scan` and the skill's text now say the same about its length: one line per rule with a count, the worst eight.
 - A command of an MCP server written in one line with `--registry` is no longer taken for an ordinary npm package.
+- A command ends as soon as its answer is ready, also when a registry has not answered yet. The tests ask no real registry.
 
 ## 1.3.0 (2026-12-25)
 

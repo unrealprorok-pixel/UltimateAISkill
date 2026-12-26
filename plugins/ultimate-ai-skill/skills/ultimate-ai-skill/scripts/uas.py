@@ -1371,5 +1371,22 @@ def main(argv=None) -> int:
     return 0
 
 
+def run() -> None:
+    """The command as a program. A request that has not returned in its time is still under way in its thread; Python
+    3.10 on Linux can wait for such a thread for ever on the way out, so the program then ends without that way."""
+    try:
+        code = main()
+    except SystemExit as e:
+        code = e.code
+    if threading.active_count() > 1 and (code is None or isinstance(code, int)):
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except (OSError, ValueError):  # nobody reads the answer any more
+            code = code or 1
+        os._exit(code or 0)
+    sys.exit(code)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    run()
