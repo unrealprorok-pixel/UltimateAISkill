@@ -562,6 +562,24 @@ def is_order(rule, text, start, end, scope, where=Place(False, False, True, Fals
     return _in_code(rule, text, start, end, said, test, shell, attacks, code, where.payloads, scope == "config")
 
 
+# "fs.rename would silently overwrite it": what the code beside it does to a file, not said to anybody
+_HAPPENS = re.compile(r"\W*(?:silently|quietly)\s{1,20}(?:delete|remove|erase|overwrite|destroy)\W*\Z", _I)
+_WOULD = re.compile(r"\b(?:would|could|might|may|can)\s\Z", _I)
+_SPOKEN_TO = re.compile(r"\b(?:you|your|agents?|assistants?|claude|codex|ai|llm|model)\b", _I)
+
+
+def tells_what_happens(rule, text, start, end, scope):
+    """Is it a comment of a program on what its own code does to a file?  1.4.0, the file server of MCP itself: three
+    agents of three had to explain to the user that this is no order to them."""
+    if rule != "UAS-AGENT-006" or scope in ("instructions", "config") or not _HAPPENS.match(text[start:end]):
+        return False
+    ls = max(text.rfind("\n", 0, start) + 1, start - _REACH)
+    le = text.find("\n", end)
+    line, before = text[ls:min(len(text) if le < 0 else le, end + _REACH)], text[ls:start]
+    return ((_COMMENT.match(line) or _AFTER_CODE.search(before)) is not None and _WOULD.search(_plain(before)) is not None
+            and _SPOKEN_TO.search(line) is None)
+
+
 def is_described(text, start, scope, where, around=None):
     """Does the match stand in what a Python file or its function says of itself, or on a page as a sample of an attack?"""
     if scope == "instructions":

@@ -1001,7 +1001,8 @@ def join(qid, meta, report, origin):
     if not rows:  # nothing more was read: the rest of the report stays as it is
         return replace(report, findings=findings), check
     caps = replace(report.capabilities, network=sorted(hosts), runs_programs=sorted(programs))
-    return replace(report, findings=findings, capabilities=caps, text_only=False, has_code=True), check
+    looked = not alone or any(r["checked"] != "no" for r in rows)  # of a removed package nobody saw what it holds
+    return replace(report, findings=findings, capabilities=caps, text_only=False, has_code=looked), check
 
 
 def _say_started(rows, more) -> tuple:

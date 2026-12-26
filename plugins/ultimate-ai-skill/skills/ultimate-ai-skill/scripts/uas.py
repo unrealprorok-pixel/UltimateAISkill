@@ -1010,6 +1010,9 @@ def cmd_show(args) -> None:
         if rel.startswith(prefix):
             base, rel = mcp_package.folder(args.qid, p), rel[len(prefix):]
             break
+    else:
+        if meta.kind == "package" and packages:  # its own files are all there is
+            base = mcp_package.folder(args.qid, meta.packages[0])
     target = _safe_target(base, rel)
     if not target.exists():
         jsonout.fail("not_found", "No such file in the quarantine: %s" % args.relpath)

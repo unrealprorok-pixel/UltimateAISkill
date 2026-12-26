@@ -16,6 +16,8 @@
   downloading them. A plugin that starts a package recorded as malicious is red.
 - A sentence of a program that forbids a command ("Never run destructive commands", written into a page of rules) no
   longer counts as that command. It made a well-known package red.
+- A comment on what the code beside it does to a file ("rename would silently overwrite it") is no longer reported as an
+  order to the agent. The file server of MCP itself was said to give one.
 - The answer to `scan` and the skill's text now say the same about its length: one line per rule with a count, the worst eight.
 - A command of an MCP server written in one line with `--registry` is no longer taken for an ordinary npm package.
 

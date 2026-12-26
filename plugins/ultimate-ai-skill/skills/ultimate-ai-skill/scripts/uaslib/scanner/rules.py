@@ -38,7 +38,7 @@ from .evasion import (  # noqa: F401 (EVIDENCE_MAX, make_evidence and reveal are
     EVIDENCE_MAX, MAX_PER_RULE, clean, compose_maps, extra_views, invert_map, join_stops, line_goes_on, make_evidence,
     reveal, shell_view)
 from .network import _Regions
-from .order import CHECKED, DESCRIBED, NOTE_MENTION, is_described, is_order, place, wipes_all
+from .order import CHECKED, DESCRIBED, NOTE_MENTION, is_described, is_order, place, tells_what_happens, wipes_all
 
 SCOPES = ("instructions", "code", "config", "other")
 ANY = frozenset({"any"})
@@ -3160,6 +3160,8 @@ def scan_text(rel, text, scope):
         for rule, s, e in _rule_hits(norm, scope, markup, rel, view, getattr(nmap, "inverse", None), where, only):
             if rule.id == "UAS-DESTROY-002" and wipes_all(norm, s, e):  # 1.1.3: the whole home folder or disk, in words
                 rule = _BY_ID["UAS-DESTROY-001"]
+            if tells_what_happens(rule.id, norm, s, e, scope):
+                continue
             around = (where[0], where[1](s)) if where else None
             mention = (not is_order(rule.id, norm, s, e, scope, said_of, around) if rule.id in CHECKED
                        else rule.id in DESCRIBED and is_described(norm, s, scope, said_of, around))

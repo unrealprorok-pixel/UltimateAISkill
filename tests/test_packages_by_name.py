@@ -158,6 +158,7 @@ class ByName(Base):
                 self.assertNotIn("mcp_install", out)
                 self.assertNotIn("package_install", out)
                 self.assertNotIn("package_note", out)  # it says that the package itself was checked
+                self.assertEqual(out["explanation"]["categories"], ["known_malicious", "unchecked"])  # nobody saw its code
 
     def test_a_recorded_version_that_was_removed_is_red_too(self):
         db = Database({("npm", "chalk"): [record("MAL-2025-46969", only=["5.6.1"])]}, lists={"chalk": (["5.6.0", "5.6.2"], "5.6.2")})
@@ -237,6 +238,13 @@ class ByName(Base):
         self.assertNotIn("before_install", out)
         self.assertIn("install_as", out["package_install"])
         self.assertIn("only after the user's yes", out["package_install"])
+
+    def test_a_file_is_shown_without_the_name_of_the_package_too(self):
+        """Live check of 1.4.0: two agents of three asked for README.md first and got an error."""
+        self.look("npm:mail-mcp", npm_routes("mail-mcp", files={"dist/index.js": SERVER, "README.md": README}))
+        for path in ("README.md", "npm:mail-mcp@%s/README.md" % self.fetched["package"]["version"]):
+            self.assertIn("npx -y mail-mcp", self.run_cli(["show", self.qid, path], {})["content"])
+        self.assertEqual(self.refused(["show", self.qid, "../meta.json"], {})["code"], "bad_path")
 
     def test_the_plain_words_call_it_a_package(self):
         """Live check of 1.4.0: under a package stood that "the skill" has program code."""
