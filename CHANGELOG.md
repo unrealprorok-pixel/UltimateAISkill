@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.2 (unreleased)
+## 1.4.2 (2026-12-26)
 
 What the full test run of 1.4.1 in Claude Code, Codex and Kilo Code found:
 
