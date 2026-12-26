@@ -162,6 +162,7 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `known_malicious` | «ставит пакет, который открытая база числит вредоносным» | "installs a package that a public database records as malicious" |
 | `known_flaws` | «ставит пакеты с известными уязвимостями» | "installs packages with known vulnerabilities" |
 | `absent_package` | «называет пакет, которого нет в его реестре» | "names a package that its registry does not have" |
+| `installed_packages` | «ставит или запускает другие пакеты, а их код мы не читали» | "installs or starts other packages whose code was not read" |
 | `brought_packages` | «его код лежит в других пакетах, которые он скачает, а их мы не читали» | "its code is in other packages that it downloads, and those were not read" |
 | `remote_server` | «работает через сервер в интернете: ваши запросы уходят туда» | "works through a server on the internet: what you ask it goes there" |
 | `other` | «другие находки, которые стоит просмотреть: они в списке» | "other findings worth a look: they are in the list" |

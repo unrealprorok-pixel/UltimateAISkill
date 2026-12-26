@@ -33,7 +33,7 @@ class RegistryInstallDoesNotBackARating(unittest.TestCase):
         self.assertEqual(corroborating_findings(fs), [])
         self.assertEqual(compute_verdict(fs, official=False, text_only=False).value, "yellow")
         e = explain.explanation("yellow", fs, text_only=False)
-        self.assertEqual(e["categories"][:2], ["third_party_rating", "swappable_installer"])
+        self.assertEqual(e["categories"][:2], ["third_party_rating", "installed_packages"])  # 1.4.1: a kind of its own
         self.assertIn("only one service (Socket)", e["why"][0])
         self.assertIn("install a package by name", " ".join(e["why"]))
 

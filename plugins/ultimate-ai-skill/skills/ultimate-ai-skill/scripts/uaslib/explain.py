@@ -70,6 +70,7 @@ REASONS = {
     "known_flaws": "installs packages with known vulnerabilities",
     # 1.4.1 (full run of 1.4.0): it was "part of it could not be checked", as of files that were not read
     "absent_package": "names a package that its registry does not have",
+    "installed_packages": "installs or starts other packages whose code was not read",
     "brought_packages": "its code is in other packages that it downloads, and those were not read",
     # 1.4.1 (seoskill.dev): it was "downloads and runs code that its author can swap at any time"
     "remote_server": "works through a server on the internet: what you ask it goes there",
@@ -108,6 +109,7 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "known_malicious": "ставит пакет, который открытая база числит вредоносным",
     "known_flaws": "ставит пакеты с известными уязвимостями",
     "absent_package": "называет пакет, которого нет в его реестре",
+    "installed_packages": "ставит или запускает другие пакеты, а их код мы не читали",
     "brought_packages": "его код лежит в других пакетах, которые он скачает, а их мы не читали",
     "remote_server": "работает через сервер в интернете: ваши запросы уходят туда",
     "other": "другие находки, которые стоит просмотреть: они в списке",
@@ -138,6 +140,10 @@ _BY_RULE = {"UAS-REPO-001": "moved_repository", "UAS-PKG-018": "popular_but_upda
             # 1.2.0: the package that an MCP server's install command downloads
             "UAS-PKG-022": "has_code", "UAS-PKG-023": "has_code", "UAS-PKG-024": "package_source",
             "UAS-PKG-025": "absent_package", "UAS-PKG-031": "brought_packages",  # 1.4.1
+            # 1.4.1 (full run of 1.4.0): "pip install -r requirements.txt" of a README was "downloads a program and runs it
+            # right away"; a fixed version is one that its author cannot swap
+            "UAS-PKG-002": "installed_packages", "UAS-PKG-012": "installed_packages", "UAS-PKG-013": "installed_packages",
+            "UAS-PKG-016": "installed_packages",
             "UAS-PKG-026": "unchecked", "UAS-PKG-028": "has_code",
             "UAS-PKG-029": "known_malicious", "UAS-PKG-030": "known_flaws",
             "UAS-PERSIST-012": "autostart",  # A-fix2: a crontab install named in a sentence
@@ -463,6 +469,14 @@ PLAIN = {
                "Installing or starting it should download a package, but npm or PyPI does not have it now: it was removed or never "
                "published.",
                "Anyone can take a free name, and then a stranger's program gets onto your computer."),
+    },
+    "installed_packages": {
+        "ru": ("Ставит или запускает другие пакеты, которые мы не читали.",
+               "Они скачиваются из интернета по имени и работают с вашими правами: могут читать и менять ваши файлы.",
+               "Чаще всего это обычные библиотеки, но их код эта проверка не видела."),
+        "en": ("It installs or starts other packages that we did not read.",
+               "They are downloaded from the internet by name and work with your rights: they can read and change your files.",
+               "Most often they are ordinary libraries, but this check did not see their code."),
     },
     "brought_packages": {
         "ru": ("Его код лежит в других пакетах, которые он скачает.",

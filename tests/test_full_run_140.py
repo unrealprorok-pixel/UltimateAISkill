@@ -17,7 +17,9 @@
 12. A search asks other services about its first ten checks; the eleventh, rated "very high risk" by Snyk a minute before,
     came out green and nothing said that nobody had looked (Kilo Code, 3.4).
 13. "Install color-palette-extractor" was taken for the name of a package: "is it from npm or PyPI?" (8.11).
-14. A card of `meta 'owner/repo --skill name'` had no link."""
+14. A card of `meta 'owner/repo --skill name'` had no link.
+15. "Downloads a program from the internet and runs it right away" was said of `pip install -r requirements.txt` in a README and
+    of the page of a package on PyPI that names another package."""
 import json
 import sys
 import tempfile
@@ -100,6 +102,14 @@ class Packages(Base):
         self.assertIn("has_code", out["explanation"]["categories"])
         self.assertNotIn("своего кода", out["package_check"]["say"]["ru"].lower())
 
+    def test_the_page_of_a_package_is_no_order_to_the_agent(self):
+        """fastmcp: "npm install @prefecthq/fastmcp-ts" in its description became "downloads a program and runs it"."""
+        about = "Name: wrap\nVersion: 0.4.0\nRequires-Dist: wrap-slim==0.4.0\n\nFor TypeScript:\n\n```\nnpm install @someone/wrap-ts\n```\n"
+        out = self.named("pypi:wrap", pypi_routes("wrap", files={"wrap-0.4.0.dist-info/METADATA": about}, requires_dist=["wrap-slim==0.4.0"]))
+        self.assertEqual(out["explanation"]["categories"], ["brought_packages"])
+        self.assertFalse([line for line in out["explanation"]["why_ru"] if "Велит агенту" in line])
+        self.assertEqual(out["verdict"], "yellow")
+
     def test_an_empty_package_that_installs_nothing_else(self):
         out = self.named("pypi:wrap", pypi_routes("wrap", files={"wrap-0.4.0.dist-info/METADATA": "Name: wrap\nVersion: 0.4.0\n"}))
         self.assertIn("своего кода в пакете wrap нет", out["package_check"]["say"]["ru"].lower())
@@ -166,6 +176,17 @@ class Reasons(unittest.TestCase):
         line = self.why("yellow", found)["why"][0]
         self.assertIn("(bin/start.sh, 2 places in all)", line)
         self.assertNotIn("hosted CI", line)
+
+    def test_packages_installed_by_name_are_not_a_program_that_runs_at_once(self):
+        """10.1: `pip install -r requirements.txt` (pandas, matplotlib, seaborn) in a README."""
+        for rule in ("UAS-PKG-002", "UAS-PKG-012", "UAS-PKG-013", "UAS-PKG-016"):
+            with self.subTest(rule):
+                e = self.why("yellow", [f(rule, M, "packages", "README.md", "Tells the agent to install packages")])
+                self.assertIn("installed_packages", e["categories"])
+                self.assertNotIn("сразу её запускает", " ".join(e["plain"]["letter"]["ru"]))
+                self.assertNotIn("подменить", e["plain"]["warning"]["ru"])
+        for rule in ("UAS-PKG-001", "UAS-PKG-011"):  # no fixed version, started at once: this stays
+            self.assertIn("swappable_installer", self.why("orange", [f(rule, H, "packages", "SKILL.md", "Runs a package")])["categories"])
 
     def test_a_pipeline_is_told_after_what_starts_here(self):
         """arxiv-mcp-server: "downloads and runs code" stood on its publish.yml."""
@@ -315,7 +336,7 @@ class Tables(unittest.TestCase):
         self.assertEqual(set(explain.REASONS), set(explain.REASONS_RU))
         self.assertEqual(set(explain.REASONS), set(explain.PLAIN))
         guide = (SCRIPTS.parent / "references" / "verdict-guide.md").read_text(encoding="utf-8")
-        for kind in ("absent_package", "brought_packages", "remote_server"):
+        for kind in ("absent_package", "brought_packages", "installed_packages", "remote_server"):
             self.assertIn("| `%s` | «%s» | \"%s\" |" % (kind, explain.REASONS_RU[kind], explain.REASONS[kind]), guide)
 
     def test_a_plugin_of_texts_is_not_said_to_have_program_code(self):

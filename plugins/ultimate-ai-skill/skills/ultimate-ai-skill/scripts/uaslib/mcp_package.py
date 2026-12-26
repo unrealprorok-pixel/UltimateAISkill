@@ -946,6 +946,16 @@ _READ_INSTEAD = frozenset(("UAS-PKG-001", "UAS-PKG-002", "UAS-PKG-011", "UAS-PKG
                            "UAS-PKG-019"))
 
 
+# 1.4.1 (full run of 1.4.0, fastmcp): the page of a package on its registry is for people; no agent loads it. The name of
+# another package in its install examples is a remark, not a reason
+_EXAMPLE = frozenset(("UAS-PKG-013", "UAS-PKG-016"))
+
+
+def _on_its_page(finding) -> bool:
+    name = finding.file or ""
+    return finding.rule in _EXAMPLE and (bool(_PYPI_PAGE.search(name)) or "/" not in name and bool(_README.match(name)))
+
+
 def _names(finding, p) -> bool:
     """Does the evidence of ``finding`` name this package, and no other one?"""
     name = re.escape(p["name"]) if p["ecosystem"] == "npm" else re.sub(r"[-_.]+", "[-_.]+", p["name"])
@@ -1001,6 +1011,8 @@ def join(qid, meta, report, origin):
                 findings.append(Finding("UAS-PKG-031", M, "packages", "The package has no code of its own: it installs other packages, which "
                                         "this check did not read", file=prefix, evidence=", ".join(row["brings"])))
         for f in got["findings"]:
+            if _on_its_page(f):
+                f = replace(f, severity=Severity.LOW)
             if f.evidence and order.get(seen.get((f.rule, f.evidence)), -1) >= order.get(f.severity, 0):
                 continue  # the same words were found in the repository
             findings.append(replace(f, file=prefix + (f.file or "")))

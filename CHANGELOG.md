@@ -29,6 +29,9 @@ What the full test run of 1.4.0 in Claude Code, Codex and Kilo Code found in the
   other audits are read in the full check.
 - **"Install <name>" looks for a skill or a plugin of that name first.** 1.4.0 took a bare name for a package and asked
   whether npm or PyPI was meant.
+- **Packages installed by name have a reason of their own**: they are other packages whose code was not read. A line such as
+  `pip install -r requirements.txt` was "downloads a program from the internet and runs it right away". Another package
+  named in the install examples on a package's own page is no reason at all.
 - The card of a skill given as `owner/repo --skill name` has a link again. After a red verdict a less risky replacement is
   offered, not a "safe" one. The notes on the apps say how Kilo Code writes an MCP server in its settings.
 
