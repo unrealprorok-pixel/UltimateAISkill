@@ -21,7 +21,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from tests.helpers import GH_SHA, SCRIPTS, SKILL_DIR, FakeHttp, github_routes, load_cli, run_cli_inproc, temp_uas_home
+from tests.helpers import GH_SHA, SCRIPTS, SKILL_DIR, FakeHttp, github_routes, load_cli, run_cli_inproc, temp_uas_home, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import explain, moves, reviews, scanner, shown_marks  # noqa: E402
@@ -55,7 +55,7 @@ class PicturesAreQuickTest(unittest.TestCase):
     def test_a_big_picture_takes_seconds(self):
         raw, start = picture(3_000_000), time.perf_counter()
         rules(raw)
-        self.assertLess(time.perf_counter() - start, 8)  # it was 25 s and more
+        self.assertLess(time.perf_counter() - start, time_limit(8))  # it was 25 s and more
 
     def test_a_command_in_the_noise_is_still_found(self):
         for at in (0, 100_000, 200_000):

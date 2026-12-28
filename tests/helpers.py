@@ -1,4 +1,5 @@
 import contextlib
+import functools
 import io
 import json
 import os
@@ -105,16 +106,49 @@ def benign_megabyte():
 
 # Performance rule (controller ruling R20): an adversarial 1 MB input may take at most
 # PERF_FACTOR times the baseline above, measured in the same run, and never more than
-# PERF_CEILING seconds (a guard against catastrophic regressions on any machine).
+# time_limit() (a guard against catastrophic regressions on any machine).
 PERF_FACTOR = 8
-PERF_CEILING = 15.0
+
+# The time limits of the tests were set on a computer that does _fixed_work() in FIXED_WORK_SECONDS. A slower one gets
+# time in proportion, up to MAX_SLOWNESS times: GitHub's Macs with Intel took 2.5-3.5 times as long for the same
+# texts, and now and then as long again.
+FIXED_WORK_SECONDS = 0.15
+MAX_SLOWNESS = 4.0
+
+
+def _fixed_work():
+    """Work that the scanner has no part in, so a scanner that got slower does not get more time for it."""
+    import re
+    text, seen, n = "".join("word%d = 'value %d'  # note\n" % (i, i * 7) for i in range(80_000)), {}, 0
+    for m in re.finditer(r"(\w+)\s*=\s*'([^']*)'", text):
+        n += len(m[1]) + len(m[2].lower().split())
+    for i, line in enumerate(text.splitlines()):
+        seen[line[:12]] = i
+        n += line.count("e")
+    return n
+
+
+def slower_by(seconds):
+    """How many times slower than the computer of the limits is one that does the fixed work in ``seconds``."""
+    return min(max(seconds / FIXED_WORK_SECONDS, 1.0), MAX_SLOWNESS)
+
+
+@functools.lru_cache(maxsize=None)
+def slowness():
+    """``slower_by`` of this computer, measured once."""
+    return slower_by(best_time(_fixed_work))
+
+
+def time_limit(seconds=15.0):
+    """The limit ``seconds`` of a hostile-input test, on this computer."""
+    return seconds * slowness()
 
 
 def check_fast(testcase, fn, baseline, label=""):
-    """Assert that ``fn()`` stays within PERF_FACTOR x ``baseline`` and PERF_CEILING seconds.
+    """Assert that ``fn()`` stays within PERF_FACTOR x ``baseline`` and time_limit().
 
     One run; only a run over the limit is repeated (twice) to rule out a scheduling hiccup."""
-    limit = min(PERF_FACTOR * baseline, PERF_CEILING)
+    limit = min(PERF_FACTOR * baseline, time_limit())
     elapsed = best_time(fn, runs=1)
     if elapsed >= limit:
         elapsed = min(elapsed, best_time(fn, runs=2))

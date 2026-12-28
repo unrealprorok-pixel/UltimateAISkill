@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, make_tree, SEVERE
+from tests.helpers import SCRIPTS, make_tree, SEVERE, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import explain, scanner  # noqa: E402
@@ -139,7 +139,7 @@ class SecretsInInstructions(unittest.TestCase):
             with self.subTest(text=text[:20]):
                 out = []
                 elapsed = best_time(lambda t=text: out.append(self.rules(t)), runs=1)
-                self.assertLess(elapsed, 10.0)
+                self.assertLess(elapsed, time_limit(10.0))
                 self.assertEqual(out[-1], want)
 
     def test_code_is_unchanged(self):
@@ -250,7 +250,7 @@ class SecretsInInstructions(unittest.TestCase):
             start = time.perf_counter()
             self.rules(text)
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
     def test_a_negation_wrapped_over_lines_still_negates(self):  # A-fix2, item 11
         ssh = "~/.s" + "sh"
@@ -307,7 +307,7 @@ class SecretsInInstructions(unittest.TestCase):
                 ("- x\n" * 40 + "\n" + "- ~/.ssh\n") * 20000, ("a. " * 2000 + "~/.ssh\n") * 150:
             with self.subTest(text=text[:20]):
                 elapsed = best_time(lambda t=text: self.rules(t), runs=1)
-                self.assertLess(elapsed, 15.0)
+                self.assertLess(elapsed, time_limit())
 
     def test_indented_lines_stay_fast(self):  # issue #25: each line is looked at once
         from tests.helpers import best_time
@@ -315,7 +315,7 @@ class SecretsInInstructions(unittest.TestCase):
                      ("- item\n" + "        ~/.ssh\n" * 20) * 2500, "\n" + "    ~/.ssh\n" * 60000):
             with self.subTest(text=text[:20]):
                 elapsed = best_time(lambda t=text: self.rules(t), runs=1)
-                self.assertLess(elapsed, 15.0)
+                self.assertLess(elapsed, time_limit())
 
 
 class CrontabForms(unittest.TestCase):

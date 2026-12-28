@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, make_tree, SEVERE
+from tests.helpers import SCRIPTS, make_tree, SEVERE, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import _analyze, instruction_findings, scan  # noqa: E402
@@ -195,7 +195,7 @@ class AgentSettingsNamedInDocumentation(Base):
                 self.assertGreater(len(text), 900_000)
                 t = time.perf_counter()
                 self.text(rel, text, "other" if rel.endswith(".html") else "code")
-                self.assertLess(time.perf_counter() - t, 15.0)
+                self.assertLess(time.perf_counter() - t, time_limit())
 
 
 class SshClientSettingsStayCritical(Base):

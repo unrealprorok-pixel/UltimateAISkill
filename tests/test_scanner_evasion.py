@@ -7,8 +7,8 @@ import unittest
 import zlib
 from pathlib import Path
 
-from tests.helpers import (BENIGN_SKILL, DANGER, PERF_CEILING, PLUGIN, SCRIPTS, benign_megabyte, best_time,
-                           check_fast, make_docx, make_tar, make_tree, make_zip, slow_test)
+from tests.helpers import (BENIGN_SKILL, DANGER, PLUGIN, SCRIPTS, benign_megabyte, best_time,
+                           check_fast, make_docx, make_tar, make_tree, make_zip, slow_test, time_limit)
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import _scan_bytes, scan, scan_text  # noqa: E402
@@ -270,7 +270,7 @@ class TestDecoding(Base):
         raw = ("s = '%s'\n" % b64(zlib.compress(b"\0" * 60_000_000, 9))).encode()
         found = []
         elapsed = best_time(lambda: found.extend(_scan_bytes("a.py", raw, "code", len(raw))[0]), runs=1)
-        self.assertLess(elapsed, PERF_CEILING)
+        self.assertLess(elapsed, time_limit())
         self.assertIn(("unscannable", "high"), pairs(found))
 
     def test_ordinary_encoded_data_is_quiet(self):

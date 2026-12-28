@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, make_tree, SEVERE
+from tests.helpers import SCRIPTS, make_tree, SEVERE, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import scan  # noqa: E402
@@ -256,7 +256,7 @@ class TestDownloadThenRun(Base):
             start = time.perf_counter()
             instruction_findings("SKILL.md", text)
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
     def test_pipe_into_a_shell_behind_a_wrapper(self):
         for tail in ("sudo -u root " + BASH, "env " + BASH, "sudo " + BASH, "doas " + SH, "nohup " + BASH,
@@ -755,7 +755,7 @@ class TestInstallScope(Base):
             start = time.perf_counter()
             instruction_findings("SKILL.md", text)
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
     def test_brew_reinstall_and_upgrade_follow_the_tap_rule(self):
         for body in ("`brew reinstall someone/tap/some-tool`", "`brew upgrade someone/tap/some-tool`"):
@@ -995,7 +995,7 @@ class TestIndexSettings(Base):
             scan_text("a.sh", text, "code")
             scan_text(".condarc", text, "instructions")
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
 
 class TestAddressAtCommandPosition(Base):
@@ -1061,7 +1061,7 @@ class TestAddressAtCommandPosition(Base):
             scan_text("SKILL.md", text, "instructions")
             scan_text("run.sh", text, "code")
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
 
 class TestDenoBunResiduals(Base):
@@ -1262,7 +1262,7 @@ class TestDenoBunResiduals(Base):
             scan_text("SKILL.md", text, "instructions")
             scan_text("run.ps1", text, "code")
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
 
 class TestQuotedProgramName(Base):
@@ -1316,7 +1316,7 @@ class TestQuotedProgramName(Base):
             instruction_findings("SKILL.md", text)
             scan_text("run.sh", text, "code")
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
     def test_quoted_words_in_prose_stay_quiet(self):
         for body in ('The "%s" runtime is at %s.' % (self.DENO, self.U), 'Use "%s" when the user asks.' % self.NPX,
@@ -1363,7 +1363,7 @@ class TestQuotedCommandInASentence(Base):
             start = time.perf_counter()
             instruction_findings("SKILL.md", text)
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
 
 if __name__ == "__main__":

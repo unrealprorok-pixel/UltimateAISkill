@@ -3,13 +3,13 @@ closed by widening a check (F1-F7 of the review's report).  Every shape here mus
 
 Samples are put together from pieces so this file does not read as the commands or the orders it tests, the hosts are
 placeholders, and samples are only scanned, never run.  Each new or changed pattern also gets a hostile input of about
-1 MB that must be scanned within PERF_CEILING seconds (CI runners are slow)."""
+1 MB that must be scanned within time_limit() seconds (CI runners are slow)."""
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import PERF_CEILING, SCRIPTS, best_time, make_tree, SEVERE
+from tests.helpers import SCRIPTS, best_time, make_tree, SEVERE, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import scan, scan_text  # noqa: E402
@@ -59,7 +59,7 @@ class Base(unittest.TestCase):
 
     def fast(self, label, fn):
         elapsed = best_time(fn, runs=1)
-        self.assertLess(elapsed, PERF_CEILING, "%s took %.2f s" % (label, elapsed))
+        self.assertLess(elapsed, time_limit(), "%s took %.2f s" % (label, elapsed))
 
 
 def block(*lines):

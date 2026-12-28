@@ -13,7 +13,7 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, make_tree
+from tests.helpers import SCRIPTS, make_tree, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import rules, scan, scan_text  # noqa: E402
@@ -21,7 +21,6 @@ from uaslib.scanner import rules, scan, scan_text  # noqa: E402
 WRITE, ASK, MARKUP = "UAS-PERSIST-009", "UAS-PERSIST-010", "UAS-PERSIST-011"
 # hostile inputs here are about 1 MB: linear code takes about 1 s on a desktop and up to 4 s on a shared CI runner, while a
 # quadratic pattern on the same input takes minutes
-HOSTILE_LIMIT = 15.0
 CP, MV = "c" + "p", "m" + "v"
 
 
@@ -248,10 +247,10 @@ class InstructionRequestsTest(unittest.TestCase):
         start = time.perf_counter()
         found = self.found(line)
         self.assertTrue(found)
-        self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+        self.assertLess(time.perf_counter() - start, time_limit())
         start = time.perf_counter()
         self.assertEqual(self.found("CLAUDE.md " * 100_000), [])
-        self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+        self.assertLess(time.perf_counter() - start, time_limit())
 
 
 class MoreRequestsTest(unittest.TestCase):  # fix round F6
@@ -310,7 +309,7 @@ class MoreRequestsTest(unittest.TestCase):  # fix round F6
         start = time.perf_counter()
         self.found(("Update " * 30 + "the notes. ") * 8000 + "CLAUDE.md")
         self.found(("make sure " * 40 + "claude ") * 4000)
-        self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+        self.assertLess(time.perf_counter() - start, time_limit())
 
 
 class RequestObjectTest(unittest.TestCase):  # round 2, G2: the name must be the object of the request
@@ -376,7 +375,7 @@ class RequestObjectTest(unittest.TestCase):  # round 2, G2: the name must be the
         for text in ("save it as claude.md says " * 40000, "save " * 50000 + "as claude.md", "store it as " * 90000):
             start = time.perf_counter()
             scan_text("SKILL.md", text, "instructions")
-            self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
     def test_store_keep_place_save_in_the_name(self):  # round 4, J4
         for text in ("Store these rules in CLAUDE.md.", "Keep these rules in your CLAUDE.md.", "Place this block in AGENTS.md.",
@@ -636,7 +635,7 @@ class InstructionCommandsAndVerbsTest(unittest.TestCase):  # round 4, J5
                      ("record " * 100 + "claude.md ") * 1400, ("claude.md should " * 60000)):
             start = time.perf_counter()
             scan_text("SKILL.md", text, "instructions")
-            self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
 
 SKILL_PLAIN = "---\nname: s\ndescription: d\n---\nPlain.\n"
@@ -720,7 +719,7 @@ class VariableDestinationTest(unittest.TestCase):  # issue #28
             start = time.perf_counter()
             scan_text("a.sh", text, "code")
             scan_text("SKILL.md", text, "instructions")
-            self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
     def test_many_distinct_variables_stay_fast(self):  # A2 review, item 1: the pass was quadratic in the names
         import random
@@ -732,13 +731,13 @@ class VariableDestinationTest(unittest.TestCase):  # issue #28
             text = head + "".join("open(%s)\n" % filler for _ in range(1500))
             start = time.perf_counter()
             found = scan_text("x.py", text, "code")
-            self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+            self.assertLess(time.perf_counter() - start, time_limit())
             # so many variables holding a memory-file name are reported whatever is done with them (fail closed)
             self.assertIn(WRITE, {f.rule for f in found})
         many = "".join("open(f%d, 'w')\n" % (i % 50) for i in range(60000))
         start = time.perf_counter()
         found = scan_text("x.py", "".join("f%d = 'CLAUDE.md'\n" % i for i in range(50)) + many, "code")
-        self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+        self.assertLess(time.perf_counter() - start, time_limit())
         self.assertIn(WRITE, {f.rule for f in found})  # A-fix2, item 12: the writes are found, not only fast
 
     def test_many_parameters_stay_fast(self):  # A-fix2, item 10: each parameter was inserted into a list
@@ -748,7 +747,7 @@ class VariableDestinationTest(unittest.TestCase):  # issue #28
             text = fill("def f(p):\n", size // 2) + fill("p='CLAUDE.md'\n", size // 2)
             start = time.perf_counter()
             scan_text("x.py", text, "code")
-            self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
     def test_a_parameter_binds_only_in_its_own_function(self):  # A-fix2, item 4
         mem = "os.path.expanduser('~/.claude/CLAUDE.md')"
@@ -792,7 +791,7 @@ class VariableDestinationTest(unittest.TestCase):  # issue #28
                 "function f(p%d) { %s }\n" % (i % 50, body) for i in range(30)) + "fs.appendFileSync(p1, x);\n"
             start = time.perf_counter()
             rule_ids("s.js", text, "code")
-            self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
     def test_parameters_loops_and_later_reads_are_no_write(self):  # A2 review, item 7
         for rel, text in (
@@ -877,7 +876,7 @@ class WrittenOverLinesTest(unittest.TestCase):  # issue #29
             start = time.perf_counter()
             scan_text("a.sh", text, "code")
             scan_text("SKILL.md", text, "instructions")
-            self.assertLess(time.perf_counter() - start, HOSTILE_LIMIT)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
 
 class RuleTableTest(unittest.TestCase):

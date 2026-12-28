@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, FakeHttp, github_routes, make_tree, SEVERE
+from tests.helpers import SCRIPTS, FakeHttp, github_routes, make_tree, SEVERE, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import explain, scanner  # noqa: E402
@@ -162,7 +162,7 @@ class CrontabInstall(unittest.TestCase):
             scan_text("a.sh", text, "code")
             scan_text("a.md", text, "instructions")
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
 
 class ForbiddenCommands(unittest.TestCase):

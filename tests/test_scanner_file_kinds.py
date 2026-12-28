@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, make_tree
+from tests.helpers import SCRIPTS, make_tree, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import meta  # noqa: E402
@@ -274,7 +274,7 @@ class TestOtherWaysToRunAFile(Base):
             start = time.perf_counter()
             _run_targets(text)
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
 
 if __name__ == "__main__":

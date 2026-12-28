@@ -12,7 +12,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from tests.helpers import GH_API, GH_RAW, GH_SHA, SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc
+from tests.helpers import GH_API, GH_RAW, GH_SHA, SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import about  # noqa: E402
@@ -98,7 +98,7 @@ class ReadmeProseTest(unittest.TestCase):
                 start = time.perf_counter()
                 about.readme_prose(sample.encode("utf-8"))
                 # fixed code takes milliseconds; the quadratic shapes of round F1 took 11-25 s; CI runners are slower
-                self.assertLess(time.perf_counter() - start, 5.0)
+                self.assertLess(time.perf_counter() - start, time_limit(5.0))
 
     def test_html_entities_are_their_characters(self):  # live run: claude-code-templates
         text = about.readme_prose("Title\n\n&nbsp;&nbsp;&nbsp;\n\nBrowse &nbsp;&middot;&nbsp; Docs &amp; more &lt;3\n"

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import CURL_WORD, NET, SCRIPTS, make_tree
+from tests.helpers import CURL_WORD, NET, SCRIPTS, make_tree, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.scanner import scan  # noqa: E402
@@ -246,7 +246,7 @@ class TestHomeFolderSplit(Base):
             start = time.perf_counter()
             scan_text("SKILL.md", text, "instructions")
             scan_text("x.sh", text, "code")
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
     def test_hostile_text_stays_linear(self):
         import time
@@ -258,7 +258,7 @@ class TestHomeFolderSplit(Base):
             scan_text("a.sh", text, "code")
             scan_text("SKILL.md", text, "instructions")
             # about 1 MB: linear code takes seconds at most, a quadratic pattern minutes (CI runners are slow)
-            self.assertLess(time.perf_counter() - start, 15.0)
+            self.assertLess(time.perf_counter() - start, time_limit())
 
 
 if __name__ == "__main__":

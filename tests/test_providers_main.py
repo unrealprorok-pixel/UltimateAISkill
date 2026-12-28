@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, FakeHttp
+from tests.helpers import SCRIPTS, FakeHttp, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib.github import GitHub  # noqa: E402
@@ -616,7 +616,7 @@ class AitmplTest(unittest.TestCase):
         got = p.search("excel", 20)
         elapsed = time.monotonic() - t
         self.assertEqual(len(got), 20)
-        self.assertLess(elapsed, 10)
+        self.assertLess(elapsed, time_limit(10))
         self.assertNotIn("zzlast", [c.name for c in got])
         self.assertEqual(parse_aitmpl(json.loads(text), "zzlast", 5), [])  # beyond the cap: never looked at
 
