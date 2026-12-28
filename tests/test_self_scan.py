@@ -248,7 +248,7 @@ class TestCiWorkflow(unittest.TestCase):
         self.t = (ROOT / ".github" / "workflows" / "test.yml").read_text("utf-8")
 
     def test_matrix_and_command(self):
-        for w in ("ubuntu-latest", "macos-latest", "windows-latest", "'3.10'", "'3.14'", "fail-fast: false",
+        for w in ("ubuntu-latest", "macos-latest", "macos-26-intel", "windows-latest", "'3.10'", "'3.14'", "fail-fast: false",
                   "python -B -W error -m unittest discover -s tests -t . -v", "contents: read", "timeout-minutes",
                   "PYTHONDONTWRITEBYTECODE"):
             self.assertIn(w, self.t, w)
