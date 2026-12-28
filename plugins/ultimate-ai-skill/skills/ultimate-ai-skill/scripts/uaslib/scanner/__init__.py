@@ -237,7 +237,8 @@ _SHELL_LINE = re.compile(
     r"^[^\S\n]*(?:sudo[^\S\n]+)?(?!(?:" + "|".join(sorted((re.escape(w) for w in _SHELL_SKIP), key=len, reverse=True))
     + r")(?=\s|$))([A-Za-z0-9_][\w.+-]*(?:/[\w.+-]+)*)(?=\s|$)", re.MULTILINE)
 _OUTSIDE_PATTERNS = (
-    re.compile(r"~[/\\][^\s\"'`)\]]*"),
+    # 1.5.2 (a skill for theses): "~\cite{...}", "~\ref{...}", "~\," of LaTeX are a space that does not break
+    re.compile(r"~(?!\\(?:[a-zA-Z]+\*?(?:\[[^\]\n]{0,80}\])?\{|[,;:!]))[/\\][^\s\"'`)\]]*"),
     re.compile(r"\$\{?HOME\}?"),
     re.compile(r"%USERPROFILE%"),
     re.compile(r"\$env:USERPROFILE", re.IGNORECASE),

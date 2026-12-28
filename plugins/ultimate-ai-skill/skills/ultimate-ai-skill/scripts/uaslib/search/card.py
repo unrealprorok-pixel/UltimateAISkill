@@ -221,7 +221,7 @@ def of_meta(result: dict) -> "dict | None":
     target = result.get("target") if isinstance(result.get("target"), dict) else {}
     if "://" not in url and target.get("repo") and url.partition(" ")[0] == target["repo"]:
         # full run of 1.4.0 (8.2, 8.3): of "owner/repo --skill name" the card gave these words in place of a link
-        url = tree_link(target["repo"], target.get("subpath") or "")
+        url = tree_link(target["repo"], target.get("subpath") or "", target.get("ref") or "")  # 1.5.2: of that version
     return _lines(_meta_name(result), reputation, result["mark"], url, {},
                   {"moved_to": result.get("moved_to")}, result.get("explanation"),
                   result.get("proven") is False, rated(result.get("findings")), result.get("official_catalog"))

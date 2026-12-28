@@ -269,8 +269,8 @@ class WordsTest(unittest.TestCase):
         moved = f("UAS-REPO-001", M, "repojacking", evidence="old/name -> new-owner/name")
         young = {"login": "new-owner", "age_days": 11, "stars": 90000, "installs": None}
         e = explain.explanation("yellow", [moved], known=young)
-        self.assertIn("аккаунту, которому теперь принадлежит репозиторий, 11 дней", " ".join(e["why_ru"]))
-        self.assertIn("the account that owns the repository now is 11 days old", " ".join(e["why"]))
+        self.assertIn("аккаунту нового владельца 11 дней", " ".join(e["why_ru"]))
+        self.assertIn("the account of the new owner is 11 days old", " ".join(e["why"]))
         self.assertNotIn("дней", " ".join(explain.explanation("yellow", [moved], known=KNOWN)["why_ru"]))
 
 

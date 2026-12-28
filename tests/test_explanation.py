@@ -298,7 +298,8 @@ class CandidateTextStaysOutOfTheExplanation(unittest.TestCase):
         f = lambda name: Finding("UAS-EXEC-001", C, "remote_exec", "Runs a downloaded script", file=name)  # noqa: E731
         for name, shown in (("SKILL.md", "SKILL.md"), ("references/set-up_v2.md", "references/set-up_v2.md"),
                             ("a b.md", "a file"), ("x" * 41, "a file"), ("x" * 40, "x" * 40), ("a/../b.md", "a file"),
-                            ("pkg.zip!inner.md", "a file"), ("note@v2.md", "a file"), ("файл.md", "a file"),
+                            ("pkg.zip!inner.md", "a file"), ("note@v2.md", "a file"),
+                            ("файл.md", "файл.md"), ("мой файл.md", "a file"), ("фа\u202eйл.md", "a file"),  # 1.5.2
                             ("a\nb.md", "a file"), ("", None), (None, None),
                             # full run of 1.0.2: «(файл)» for a long path; its plain end is named
                             ("skills/xbsl-playwright/references/authoring.md", "…/references/authoring.md"),

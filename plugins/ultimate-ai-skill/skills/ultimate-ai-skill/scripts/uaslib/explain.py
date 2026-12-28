@@ -22,10 +22,12 @@ The red one says the decision is the user's and offers no way around it.
 """
 import re
 from dataclasses import replace
+from functools import partial
 
 from .models import Severity
 from .scanner.inert import DEV_SCRIPT, NOTE_CI, NOTE_DOCS, NOTE_ERROR, NOTE_TESTS, beside_the_work, for_people, in_tests, on_a_server
 from .scanner.order import NOTE_MENTION
+from .targets import sub_ok
 from .verdict import (KNOWN_STARS, NEW_DAYS, PACKAGE_FILE, backing_findings, corroborating_findings, is_known, is_rating, keeps_red,
                       orange_findings, rating_services, red_findings, severity_of, weighty_ratings)
 from .why_ru import DEV_SCRIPT_RU, NOTE_CI_RU, NOTE_DOCS_RU, NOTE_ERROR_RU, NOTE_MENTION_RU, NOTE_TESTS_RU, line as _line_ru, plural
@@ -482,10 +484,10 @@ PLAIN = {
     },
     "installed_packages": {
         "ru": ("Ставит или запускает другие пакеты, которые мы не читали.",
-               "Они скачиваются из интернета по имени и работают с вашими правами: могут читать и менять ваши файлы.",
+               "Эти пакеты скачиваются из интернета по имени и работают с вашими правами: могут читать и менять ваши файлы.",
                "Чаще всего это обычные библиотеки, но их код эта проверка не видела."),
         "en": ("It installs or starts other packages that we did not read.",
-               "They are downloaded from the internet by name and work with your rights: they can read and change your files.",
+               "Those packages are downloaded from the internet by name and work with your rights: they can read and change your files.",
                "Most often they are ordinary libraries, but this check did not see their code."),
     },
     "brought_packages": {
@@ -553,12 +555,12 @@ PLAIN = {
     },
     "installer_in_docs": {
         "ru": ("В инструкциях для людей есть команды, которые скачивают и запускают программы.",
-               "Мы нашли их только в текстах для людей и в командах для разработчиков проекта (README, справка, тесты), а не "
+               "Такие команды мы нашли только в текстах для людей и в командах для разработчиков проекта (README, справка, тесты), а не "
                "в его коде и настройках. Часть из них может понадобиться для установки.",
                "Если вы или ИИ-агент выполните такую команду, запустится то, что лежит в интернете в эту минуту: автор "
                "или тот, кто взломает его аккаунт, может это подменить."),
         "en": ("Its instructions for people have commands that download and run programs.",
-               "We found them only in texts for people and in commands for the project's developers (README, "
+               "We found such commands only in texts for people and in commands for the project's developers (README, "
                "documentation, tests), not in its code and settings. Some may be needed to install it.",
                "If you or your AI agent run such a command, what is on the internet at that minute starts: the author, or "
                "whoever breaks into the author's account, can swap it."),
@@ -816,6 +818,7 @@ _ORDER = {Severity.LOW: 0, Severity.MEDIUM: 1, Severity.HIGH: 2, Severity.CRITIC
 # A file is named only when its path is short and plain (letters, digits, ". _ - /", no spaces): a longer or
 # freer name is a place where a candidate can write a sentence of its own into our explanation.
 _SAFE_FILE = re.compile(r"[A-Za-z0-9._/-]{1,40}\Z")
+_ASCII_NAME = re.compile(r"[A-Za-z0-9._/-]*\Z")
 _SAFE_TOKEN = r"[A-Za-z0-9._/@-]{1,60}"
 _SAFE_EVIDENCE = re.compile(_SAFE_TOKEN + r"(?: -> " + _SAFE_TOKEN + r")?\Z")
 _SAFE_ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,29}\Z")
@@ -867,6 +870,13 @@ _CALLED = r"@?[A-Za-z0-9][A-Za-z0-9._~/-]{0,100}(?:@[A-Za-z0-9.+!_-]{1,60})?"
 _NAMED_PACKAGES = re.compile(_CALLED + r"(?: -> [A-Z]{2,12}-[A-Za-z0-9-]{1,40}|(?:, " + _CALLED + r"){0,3})\Z")
 
 
+def plain_file(name) -> bool:
+    """May a file be named: ``_SAFE_FILE``, with the letters of any language that can be seen (1.5.2, full run of 1.5.1:
+    «(файл)» stood for docs/Обмен.md). A space is let through in neither."""
+    return bool(_SAFE_FILE.match(name)) or (0 < len(name) <= 40 and " " not in name and sub_ok(name) and bool(
+        _ASCII_NAME.match("".join(ch for ch in name if ch.isascii()))))
+
+
 def where(finding, other=" (a file)", recorded="%s, record %s of OSV.dev") -> str:
     """" (<file>)" for a short plain path, " (…/<end>)" for the plain end of a longer one (its last two parts or its
     last one), ``other`` for any other name, "" when the finding has no file; ``recorded``: the words for a package and its
@@ -887,12 +897,12 @@ def where(finding, other=" (a file)", recorded="%s, record %s of OSV.dev") -> st
     parts = name.split("/")
     if ".." in parts:
         return other
-    if _SAFE_FILE.match(name):
+    if plain_file(name):
         return " (%s)" % name
     # full run of 1.0.2: «(файл)» stood for skills/xbsl-playwright/references/authoring.md; the end of a path obeys
     # the same rule as a whole one, so no sentence of the candidate gets in
     for k in (2, 1):
-        if len(parts) > k and _SAFE_FILE.match("/".join(parts[-k:])):
+        if len(parts) > k and plain_file("/".join(parts[-k:])):
             return " (…/%s)" % "/".join(parts[-k:])
     return other
 
@@ -972,9 +982,10 @@ def _quiet(finding) -> bool:
         isinstance(finding.file, str) and on_a_server(finding.file) and _ORDER[severity_of(finding)] < 2)
 
 
-def _grouped(findings) -> list:
+def _grouped(findings, days=None) -> list:
     """One line per rule, code and configurations first, then the most severe rule: its message, the first file,
-    how many places; each as (English, Russian, the kind of danger it tells of)."""
+    how many places; each as (English, Russian, the kind of danger it tells of). ``days``: the age of a new account
+    that a repository moved to."""
     groups = {}
     for f in findings:
         groups.setdefault(f.rule, []).append(f)
@@ -993,7 +1004,12 @@ def _grouped(findings) -> list:
             place_ru = (place_ru[:-1] + ", всего %d %s)" % (n, word)) if place_ru else " (%d %s)" % (n, word)
         new = moved_to(g[0])
         if new:  # 1.1.3: where the repository is now
-            place, place_ru = " (new address: github.com/%s)" % new, " (новый адрес: github.com/%s)" % new
+            # 1.4.2 (Understand-Anything): "the account is 11 days old" was a note in English; 1.5.2: as a reason of its own
+            # it was cut off by three heavier ones, and only "no danger by itself" was left
+            age = ("", "") if days is None else (
+                "the account of the new owner is %d day%s old; " % (days, "" if days == 1 else "s"),
+                "аккаунту нового владельца %d %s; " % (days, plural(days, "день", "дня", "дней")))
+            place, place_ru = " (%snew address: github.com/%s)" % (age[0], new), " (%sновый адрес: github.com/%s)" % (age[1], new)
         # 1.3.0 (Understand-Anything): the kind of the place it names; one of another place gets a line of its own
         # 1.4.1: its words too («только в конвейере облачной сборки» stood beside a place that runs here)
         out.append((message(first) + place, message_ru(first) + place_ru, (category_of(first),)))
@@ -1197,6 +1213,8 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         return None
     findings = list(findings or ())
     capped = known_cap(colour, findings, known)
+    days = known.get("age_days") if isinstance(known, dict) else None
+    grouped = partial(_grouped, days=days if isinstance(days, int) and 0 <= days < NEW_DAYS else None)
 
     brought = [f for f in findings if category_of(f) == "swappable_installer" and _ORDER[severity_of(f)] >= 1]
     in_docs = all(_quiet(f) or isinstance(f.file, str) and beside_the_work(f.file) for f in brought)
@@ -1213,7 +1231,7 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
 
     def medium():  # what is only in tests has no line of its own beside others: the warning does not tell of it
         found = [f for f in findings if not is_rating(f) and severity_of(f) == Severity.MEDIUM]
-        return _grouped([f for f in found if _quiet(f) or not _in_tests(f)] or ([] if why else found))
+        return grouped([f for f in found if _quiet(f) or not _in_tests(f)] or ([] if why else found))
     why = []  # (English, Russian[, the kinds it tells of])
     if capped:  # the reputation first, then what makes it red or orange, as those colours say it
         severe = red_findings(findings) or orange_findings(findings)
@@ -1223,27 +1241,27 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
             own += [f for f in orange_findings([f for f in findings if f not in last]) if not is_rating(f)]
             last = last if len(own) > len(last) else []
         why.append(known_line(known))
-        why += _grouped([f for f in own if f not in last])
+        why += grouped([f for f in own if f not in last])
         why += rated(weighty_ratings(findings))
         why += medium()
-        why += _grouped(last)
+        why += grouped(last)
     elif colour == "orange":
-        why += _grouped([f for f in orange_findings(findings) if not is_rating(f)])
+        why += grouped([f for f in orange_findings(findings) if not is_rating(f)])
         why += rated(weighty_ratings(findings))  # 1.0.2: a rating is said under orange too
         why += medium()
     elif colour == "red":
         severe = red_findings(findings)
         own = [f for f in severe if not is_rating(f)]
-        why += _grouped(own)
+        why += grouped(own)
         # 1.1.3: the clear harm first, then what would be orange by itself
         own += [f for f in findings if f not in own and not is_rating(f) and _ORDER[severity_of(f)] >= 2]
         told = {f.rule for f in severe}  # 1.1.4: an order was said once more as "maybe only quoted"
-        why += _grouped([f for f in own if f not in severe and f.rule not in told])
+        why += grouped([f for f in own if f not in severe and f.rule not in told])
         if weighty_ratings(findings):
             why += rated(True)
             if len(rating_services(findings)) < 2:
                 backing = [f for f in backing_findings(findings) if f not in own]
-                why += _grouped(backing)
+                why += grouped(backing)
     else:
         why += rated(False)
         why += medium()
@@ -1254,12 +1272,6 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
                         "есть код или команды, которые выполняются на вашем компьютере"))
         if unread:
             why.append(("not every component was read in the quick check", "быстрая проверка открыла не все файлы"))
-    # 1.4.2 (Understand-Anything): "the account is 11 days old" was a note in English, and the Russian text only calmed
-    days = known.get("age_days") if isinstance(known, dict) else None
-    if isinstance(days, int) and 0 <= days < NEW_DAYS and any(moved_to(f) for f in findings):
-        why.append(("the account that owns the repository now is %d day%s old" % (days, "" if days == 1 else "s"),
-                    "аккаунту, которому теперь принадлежит репозиторий, %d %s" % (days, plural(days, "день", "дня", "дней")),
-                    ("moved_repository",)))
     if not why:
         why.append(("the check could not confirm that it is only text",
                     "проверка не смогла подтвердить, что это только текст"))
@@ -1273,7 +1285,7 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
             elif len(pairs) < most:
                 pairs[en] = (ru[:_MAX_ITEM], told)
     add(why, MAX_WHY)
-    add(_grouped([f for f in findings if category_of(f) in _NEVER_CUT]))
+    add(grouped([f for f in findings if category_of(f) in _NEVER_CUT]))
     # the kinds of danger: what makes it red first, then the rest of medium and above, most severe first
     severe = (red_findings(findings) or orange_findings(findings) if capped else red_findings(findings)
               if colour == "red" else orange_findings(findings) if colour == "orange" else [])
@@ -1287,7 +1299,7 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     for k in wanted:
         if not any(k in told for _ru, told in pairs.values()):
             add(rated(colour != "yellow" and weighty_ratings(findings)) if k == "third_party_rating"
-                else _grouped([f for f in loud if category_of(f) == k])[:1])
+                else grouped([f for f in loud if category_of(f) == k])[:1])
     told = {k for _ru, its in pairs.values() for k in its}
     kinds = list(dict.fromkeys(kind(category_of(f)) for f in loud if category_of(f) in told))
     if len(kinds) < MAX_WHY and (has_code is True or (has_code is None and text_only is False)
@@ -1308,10 +1320,10 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         out["short"] = {"ru": rating[0][1], "en": rating[0][0]}
         backing = [f for f in backing_findings(findings) if f.category != "typosquat"]
         if rating[0][0].endswith("something that backs it") and backing:  # 1.4.2 (pdf-processing-pro): it did not say what
-            en, ru, _told = _grouped(backing)[0]
+            en, ru, _told = grouped(backing)[0]
             out["short"] = {"ru": "%s: %s" % (out["short"]["ru"], ru), "en": "%s: %s" % (out["short"]["en"], en)}
     elif kinds[0] == "unchecked":  # full run of 1.1.2: «Часть скилла не удалось проверить», with no word on which part
-        en, ru, _told = _grouped([f for f in ranked if category_of(f) == "unchecked"])[0]
+        en, ru, _told = grouped([f for f in ranked if category_of(f) == "unchecked"])[0]
         out["short"] = {"ru": "часть содержимого не удалось проверить. " + ru,
                         "en": "part of it could not be checked. " + en}
     return out

@@ -88,6 +88,29 @@ def _unread(warnings) -> dict | None:
             "en": "The risk rating%s of %s could not be read right now." % ("" if len(names) == 1 else "s", ", ".join(names))}
 
 
+# 1.5.2 (full run of 1.5.1): two catalogs had not been asked, and the line under the list told only of a rating
+CATALOG_NAMES = {"github": "GitHub", "skills_sh": "skills.sh", "skillsllm": "SkillsLLM", "skillsmp": "SkillsMP", "skillselion": "skillselion",
+                 "claudepluginhub": "claudepluginhub", "claude_plugins_dev": "claude-plugins.dev", "aitmpl": "aitmpl",
+                 "claudeskills_info": "claudeskills.info", "hol": "hol.org"}
+
+
+def not_asked(missing, warnings) -> dict | None:
+    """The sentence on the catalogs that did not answer or whose requests of the day are spent, in Russian and English:
+    the known ones by name, a marketplace or a curated list only counted. None: all were asked."""
+    ids = list(dict.fromkeys(list(missing or ()) + [w.get("source") for w in warnings or () if isinstance(w, dict)
+                                                    and w.get("code") == "source_budget_exhausted"]))
+    if not ids:
+        return None
+    names = [name for source, name in CATALOG_NAMES.items() if source in ids]
+    n = len(ids) - len(names)
+    small = {"ru": "%d %s" % (n, plural(n, "каталог", "каталога", "каталогов")), "en": "%d%s catalog%s" % (n, " more" if names else "",
+                                                                                                         "" if n == 1 else "s")}
+    said = {"ru": ", ".join(names) + (" и ещё " if names and n else "") + (small["ru"] if n else ""),
+            "en": ", ".join(names) + (" and " if names and n else "") + (small["en"] if n else "")}
+    return {"ru": "Сейчас не удалось спросить: %s. Список может быть неполным." % said["ru"],
+            "en": "Could not be asked right now: %s. The list may be incomplete." % said["en"]}
+
+
 def ratings_note(results) -> dict | None:
     """``_unread`` of a page of ``meta`` results."""
     return _unread([w for r in results if isinstance(r, dict) for w in r.get("warnings") or ()])
@@ -298,8 +321,9 @@ def answer(result: SearchResult, for_apps) -> dict:
         if result.mcp_servers:
             out.update(mcp_servers=[_row(c, rest, own) for c in result.mcp_servers], mcp_note=MCP_NOTE)
         last, unread = closing(result, named=named), _unread(result.warnings)
-        if last and unread:
-            last = {lang: "%s %s" % (unread[lang], last[lang]) for lang in last}
+        lines = [line for line in (not_asked(result.missing_sources, result.warnings), last and unread, last) if line]
+        if lines:
+            last = {lang: " ".join(line[lang] for line in lines) for lang in ("ru", "en")}
         if last:
             out["closing"] = last
         more = {key: closing(result, (key,), named) for key, n in zip(_MORE, (

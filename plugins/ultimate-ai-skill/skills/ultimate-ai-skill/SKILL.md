@@ -133,8 +133,8 @@ Reference paths are relative to the skill folder (see "Running the scripts"). In
 8. **Build commands safely.** A value from outside goes into a command only after two checks, in
    single quotes, on one line:
    - **Shape.** A target is a link (`github.com/...` or `skills.sh/...`, cut at `?` or `#`),
-     `owner/repo`, `name@marketplace`, a package by its name (`npm:<name>`, `pypi:<name>`, or `package:<name>` when its registry is not known; a version as `@<version>`) (all of these in ASCII letters, digits and `. _ - / : @`
-     only), the rebuilt form `owner/repo --skill <name> [--ref <branch>]` (Scenario B), or a
+     `owner/repo`, `name@marketplace`, a package by its name (`npm:<name>`, `pypi:<name>`, or `package:<name>` when its registry is not known; a version as `@<version>`), the rebuilt form
+     `owner/repo --skill <name> [--ref <branch>]` (Scenario B): ASCII letters, digits and `. _ - / : @` only, but a folder in a link or after `--skill` as given: letters of any language, spaces and `%XX` too. Or a
      folder path. Drop a trailing backslash from a folder path: in Windows PowerShell 5.1 it joins
      the next argument to the path. A qid, category id or file path is one the tool printed. Never
      pass a pasted command line or a page's text whole: take the target out of it (Scenario B).

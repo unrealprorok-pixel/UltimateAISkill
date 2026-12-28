@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__, osv, pinning, quarantine
+from .explain import plain_file
 from .http import HttpError, TooLarge
 from .models import Finding, Severity
 from .scanner import inert, instruct, manifests, network, scan, scan_as_text, scan_text
@@ -827,7 +828,7 @@ def _read(root, repo_root, origin, until, alone=False) -> dict:
         report.findings += scan_as_text(full, full.relative_to(root).as_posix())
     files, report.stats["files"] = files + len(pages), report.stats["files"] + len(pages[:_MAX_PAGES])
     return {"findings": report.findings, "files": files, "same": same, "read": report.stats["files"], "network": report.capabilities.network,
-            "runs_programs": report.capabilities.runs_programs}
+            "runs_programs": report.capabilities.runs_programs, "unread": report.stats.get("unread") or []}
 
 
 _IN_TREE = re.compile(r"^[ \t]*(?:backend-path|setup-script|custom-hook)[ \t]*=|\bhooks\.custom\b|^\[tool\.poetry\.build\]", re.M)
@@ -910,6 +911,7 @@ def _of(p, repo_root, qid, origin, until, alone=False) -> dict:
     refused = [rejected_finding(r["name"], r["reason"]) for r in p.get("rejected") or ()]
     got["findings"] = _facts(p, root) + refused + got["findings"]
     got["files"] += len(p.get("rejected") or ())  # not unpacked, but the install command takes them
+    got["unread"] = [r["name"] for r in p.get("rejected") or ()] + got["unread"]
     p["read"] = dict(got, by=__version__)
     return got
 
@@ -998,6 +1000,8 @@ def join(qid, meta, report, origin):
         got = _of(p, repo_root, qid, origin, until, alone)
         full = got["read"] == got["files"] and not got.get("changed")
         row.update(checked="full" if full else "no" if got.get("changed") else "part", files=got["files"], files_read=got["read"])
+        if row["checked"] == "part":
+            row["unread"] = [n for n in got.get("unread") or () if plain_file(n)][:_MAX_UNREAD]
         if got.get("same"):
             row["same_as_repository"] = got["same"]
         if got.get("changed"):
@@ -1070,6 +1074,21 @@ def _say_started(rows, more) -> tuple:
     return ru, en
 
 
+_MAX_UNREAD = 3
+
+
+def _unread_names(names, total=None) -> "tuple[str, str]":
+    """1.5.2 (dbhub): "41 of 42 files were read" did not say which one was not. The first plain names in Russian and
+    English; ``total``: how many there are, the others of them only counted."""
+    total = len(names) if total is None else total
+    names = [n for n in names if plain_file(n)][:_MAX_UNREAD]
+    if not names:
+        return "", ""
+    said, more = ", ".join(names), total - len(names)
+    return (" Не прочитан%s: %s%s." % ("" if total == 1 else "ы", said, " и ещё %d" % more if more > 0 else ""),
+            " Not read: %s%s." % (said, " and %d more" % more if more > 0 else ""))
+
+
 def _say(rows, more, started=(), more_started=0, alone=False) -> dict:
     ru, en = [], []
     full = [r for r in rows if r["checked"] == "full"]
@@ -1110,10 +1129,11 @@ def _say(rows, more, started=(), more_started=0, alone=False) -> dict:
     for r in rows:
         name = r["package"].partition(":")[2]
         if r["checked"] == "part":
+            missed = _unread_names(r.get("unread") or (), r["files"] - r["files_read"])
             ru.append("Пакет %s %s%s проверен не полностью: прочитано файлов %d из %d."
-                      % (name, r["version"], which[0], r["files_read"], r["files"]))
+                      % (name, r["version"], which[0], r["files_read"], r["files"]) + missed[0])
             en.append("The package %s %s%s was not checked in full: %d of %d files were read."
-                      % (name, r["version"], which[1], r["files_read"], r["files"]))
+                      % (name, r["version"], which[1], r["files_read"], r["files"]) + missed[1])
         elif r["checked"] == "no":
             why = WHY.get(r["why"], WHY["network"])
             ru.append("Пакет%s%s не проверен: %s." % (" " + name if name else "", which[0], why[0]))

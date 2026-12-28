@@ -212,8 +212,8 @@ Lines to add under a list when they apply (each at most once):
   компьютере, которые дают агенту новые инструменты. Плагин проверяет их код, а ставит их ваш агент по инструкции
   автора.» An item of the list whose `meta` says `mcp_server` moves there. One chosen for a check gets the deep
   check and its verdict, then `mcp_note` and what `mcp_install` says ("Installing an MCP server").
-- `missing_sources` not empty. RU: «Не ответили: aitmpl, github — список может быть неполным.»
-  EN: "No answer from: aitmpl, github — the list may be incomplete."
+- `missing_sources` not empty: `closing` says it («Сейчас не удалось спросить: GitHub, SkillsMP. Список может быть
+  неполным.»), so no line of your own; `closing` stands alone under an empty list too.
 - Groups (`categories`): `number`, `name` and `hint` (RU) or `name_en` and `hint_en` (EN), then
   RU «Выберите номер или напишите, что ищете.», EN "Pick a number or say what you are looking for."
 
@@ -321,9 +321,15 @@ official catalog of Anthropic". In Claude Code and Codex offer the app's own ins
   ```
 
 "What it can do" comes from `capabilities`, one clause each: `network` (the host names),
-`runs_programs`, `reads_outside_project`, `autorun` (each item: `type`, `name`, `command`, shown as
-«при запуске сам запускает: <type> <name>: <command>» / "starts by itself: <type> <name>:
-<command>"). An empty list is said as "no" / «нет».
+`runs_programs`, `reads_outside_project`, `autorun` (each item: `type`, `name`, `command`), said as
+«при запуске сам запускает: <words> <name> (<command>)» / "starts by itself: <words> <name> (<command>)" with
+these words for `type`, never the raw one:
+`hook` «хук» / "hook", `mcp` «MCP-сервер» / "MCP server", `lsp` «сервер языка» / "language server",
+`monitor` «фоновое наблюдение» / "background monitor", `bin` «программа» / "program", `app` «подключение к
+приложению» / "app connection", `inline_command` «команда» / "command", `sidecar` «фоновая программа» /
+"background program", `unknown` «не удалось прочитать» / "could not be read". `mcp_dependency` and `mcp_remote`
+start nothing here: «подключает MCP-сервер <name>» / "connects the MCP server <name>", the second «в
+интернете» / "on the internet". An empty list is said as "no" / «нет».
 
 ### 🟠 Risky powers
 
@@ -355,7 +361,7 @@ runs them (`cat *`), not in a code comment or a value.
   graph-helper (github.com/someone/graph-helper, версия 5e6f7a8) — 🟠 Опасные возможности
     • .mcp.json:4 — MCP-сервер скачивает пакет без фиксированной версии: автор может подменить код в любой момент
     • скрытого кода, приказов агенту и доступа к паролям и ключам нет
-    Что может делать: при запуске сам запускает: mcp graph: graph-server; файлы вне проекта не читает.
+    Что может делать: при запуске сам запускает: MCP-сервер graph (graph-server); файлы вне проекта не читает.
     Почему 🟠:
     • при запуске скачивает пакет без фиксированной версии: автор может подменить код в любой момент (.mcp.json)
     Простыми словами:
@@ -369,7 +375,7 @@ runs them (`cat *`), not in a code comment or a value.
   graph-helper (github.com/someone/graph-helper, version 5e6f7a8) — 🟠 Risky powers
     • .mcp.json:4 — the MCP server downloads a package without a fixed version: its author can swap the code at any time
     • no hidden code, no orders to the agent, no access to passwords or keys
-    What it can do: starts by itself: mcp graph: graph-server; reads nothing outside the project.
+    What it can do: starts by itself: MCP server graph (graph-server); reads nothing outside the project.
     Why 🟠:
     • downloads a package at start without a fixed version: its author can change the code at any time (.mcp.json)
     In plain words:
