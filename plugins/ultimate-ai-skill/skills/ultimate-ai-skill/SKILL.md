@@ -435,7 +435,7 @@ verdict stands. `not_needed`: an official source. `pin_failed` or `network`: not
    only where to install if that is not known. It is recorded in the install ledger.
 4. A skill's `installed[]` items carry `app`, `scope`, `path`, `hint`, `replaced`, `modified`; a plugin's
    carry `app`, `scope`, `plugin`, `marketplace`, `hint`, `replaced`, and `copy` (`path`, `replaced`,
-   `modified`). First name what was installed: name, version, the circle of its `verdict`, app and folder.
+   `modified`). First name what was installed: name, version, the circle of its `verdict`, app and folder. Say `name_in_skill` too.
    Retell the hint (when it does not show up), name the apps of `also_seen_by`, say each of `warnings[]` and how
    to use it: the task in plain words, or its name (`/<name>` in Claude Code, `$<name>` in Codex).
    `installed_as_skill: true`: a plugin that is one skill at its root, which no

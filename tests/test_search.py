@@ -347,7 +347,7 @@ class RunSearchTest(unittest.TestCase):
 
     def test_bad_subpath_is_dropped(self):
         provs = [Fake("p", [cand("a/b", s, name="n%d" % i) for i, s in enumerate(
-            ["../x", "/abs", "a//b", "a/./b", "a\\b", "x y", "a/b/", "s\u202e"])] + [cand("a/c", "skills/xlsx")])]
+            ["../x", "/abs", "a//b", "a/./b", "a\\b", " x y", "a/b/", "s\u202e"])] + [cand("a/c", "skills/xlsx")])]
         res = run(["x"], provs)
         self.assertEqual([(c.repo, c.subpath) for c in res.candidates], [("a/c", "skills/xlsx")])
 

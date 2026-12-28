@@ -62,8 +62,9 @@ class TargetsTest(unittest.TestCase):
         from uaslib import targets
         for pat, text in ((targets._BARE, "a/b\n"), (targets._GH, "github.com/a/b/x\n"),
                           (targets._SKILLS_SH, "skills.sh/a/b\n"), (targets._PLUGIN, "p@m\n"),
-                          (targets._SUB_OK, "a/b\n"), (targets._REF_OK, "main\n")):
+                          (targets._REF_OK, "main\n")):
             self.assertIsNone(pat.match(text), text)
+        self.assertFalse(targets.sub_ok("a/b\n"))
 
     def test_unicode_lookalike_owner_repo_rejected(self):
         for text in ["github.com/anthropics/sKills", "github.com/аnthropics/skills",

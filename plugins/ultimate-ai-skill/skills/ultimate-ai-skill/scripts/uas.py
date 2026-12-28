@@ -1209,6 +1209,8 @@ def cmd_uninstall(args) -> None:
     # chat; without the code of a preview nothing is removed, so the instruction comes right before the act
     # self-test of 1.0.3: Codex ran both steps in one script; the code works only after the user had time to answer
     _own_records()
+    from uaslib.install_checks import latin_name
+    args.name = latin_name(args.name) or args.name  # what the app shows ("Проверка договоров"): its folder has a Latin name
     key = "uninstall:" + args.name
     try:
         preview = installer.uninstall_preview(args.name, ledger=_ledger())

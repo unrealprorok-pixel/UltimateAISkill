@@ -20,7 +20,7 @@ from typing import Protocol
 from .. import apps
 from ..models import Candidate
 from ..paths import data_dir
-from ..targets import _OWNER, _REPO, _SUB_OK, _safe_path
+from ..targets import _OWNER, _REPO, _safe_path, sub_ok, tree_link
 
 TIERS = ("main", "marketplace", "extra", "curated", "reviews")
 KNOWN_HOSTS = frozenset({"github.com", "www.github.com", "skills.sh"})
@@ -190,7 +190,7 @@ def valid_subpath(value) -> bool:
         return False
     if value == "":
         return True
-    return len(value) <= 200 and _SUB_OK.match(value) is not None and _safe_path(value, _SUB_OK)
+    return len(value) <= 200 and _safe_path(value, sub_ok)
 
 
 def safe_url(url, hosts) -> str:
@@ -283,7 +283,7 @@ def sanitize_candidate(c, extra_hosts=()) -> Candidate | None:
 
     Official status and the quick check are never taken from a provider. An address that is not
     https on a known host (github.com, skills.sh, the source's own host) is replaced by the plain
-    GitHub address of the repository."""
+    GitHub address of the repository; the address of the folder itself may hold the letters of its name."""
     if not isinstance(c, Candidate) or not valid_repo(c.repo) or not valid_subpath(c.subpath):
         return None
     hosts = set(KNOWN_HOSTS) | {h for h in extra_hosts if isinstance(h, str)}
@@ -301,7 +301,7 @@ def sanitize_candidate(c, extra_hosts=()) -> Candidate | None:
         and parse_time(c.updated_at) is not None else None
     return Candidate(
         name=name, kind="plugin" if c.kind == "plugin" else "skill", repo=c.repo, subpath=c.subpath,
-        url=safe_url(c.url, hosts) or "https://github.com/" + c.repo,
+        url=safe_url(c.url, hosts) or (c.url if c.url == tree_link(c.repo, c.subpath) else tree_link(c.repo)),
         description=clean_text(c.description, DESCRIPTION_LIMIT), sources=sources,
         installs=count_or_none(c.installs), stars=count_or_none(c.stars), updated_at=stamp, official=False,
         categories=categories, flags=_flags(c.flags), quick_check=None, matched=clean_matched(c.matched),

@@ -312,8 +312,10 @@ def parse_skillsmp(data, limit: int, source_id: str = "skillsmp", hosts=("skills
         if ref is None:
             continue
         repo, sub = ref
+        folder = sub.rsplit("/", 1)[-1]  # their names keep Latin letters only: a folder named in Russian was "python"
         c = sanitize_candidate(Candidate(
-            name=_str(item.get("name")), kind="skill", repo=repo, subpath=sub, url=_str(item.get("skillUrl")),
+            name=_str(item.get("name")) if folder.isascii() else folder, kind="skill", repo=repo, subpath=sub,
+            url=_str(item.get("skillUrl")),
             description=_str(item.get("description")), sources=[source_id], stars=item.get("stars"),
             updated_at=_unix_to_iso(item.get("updatedAt"))), hosts)
         if c is not None:

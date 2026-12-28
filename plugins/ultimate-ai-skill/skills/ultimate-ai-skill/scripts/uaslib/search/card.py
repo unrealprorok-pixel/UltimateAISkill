@@ -11,6 +11,7 @@ Only an item with a mark has a card: one without a mark gets it from ``meta``.
 from __future__ import annotations
 
 from ..explain import SAFE_SKILL, service_name, service_ru
+from ..targets import tree_link
 from ..why_ru import plural
 
 CIRCLE = {"green": "\U0001f7e2", "yellow": "\U0001f7e1", "orange": "\U0001f7e0", "red": "\U0001f534",
@@ -220,7 +221,7 @@ def of_meta(result: dict) -> "dict | None":
     target = result.get("target") if isinstance(result.get("target"), dict) else {}
     if "://" not in url and target.get("repo") and url.partition(" ")[0] == target["repo"]:
         # full run of 1.4.0 (8.2, 8.3): of "owner/repo --skill name" the card gave these words in place of a link
-        url = "https://github.com/" + target["repo"] + ("/tree/HEAD/" + target["subpath"] if target.get("subpath") else "")
+        url = tree_link(target["repo"], target.get("subpath") or "")
     return _lines(_meta_name(result), reputation, result["mark"], url, {},
                   {"moved_to": result.get("moved_to")}, result.get("explanation"),
                   result.get("proven") is False, rated(result.get("findings")), result.get("official_catalog"))

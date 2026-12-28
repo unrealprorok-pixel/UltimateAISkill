@@ -15,6 +15,7 @@ import urllib.parse
 
 from ..http import HttpError, RateLimited
 from ..models import Candidate
+from ..targets import unquoted_path
 from . import RATE_LIMIT_HINT, matching, merge
 from .registry import (
     clean_text, count_or_none, normalize_repo, register, sanitize_candidate, valid_repo, valid_subpath,
@@ -281,8 +282,8 @@ def _github_ref(value, any_branch: bool = False) -> tuple[str, str] | None:
     if len(segments) > 4 and segments[2] == "tree":
         if not any_branch and not _PLAIN_REF.match(segments[3]):
             return None
-        sub = "/".join(segments[4:])
-        return (repo, sub) if valid_subpath(sub) else None
+        sub = unquoted_path("/".join(segments[4:]))
+        return (repo, sub) if sub is not None and valid_subpath(sub) else None
     return repo, ""
 
 

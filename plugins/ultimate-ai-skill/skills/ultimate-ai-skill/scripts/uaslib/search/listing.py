@@ -10,7 +10,7 @@ from __future__ import annotations
 from .. import apps, jsonout
 from ..models import Candidate, to_jsonable
 from ..why_ru import plural
-from ..targets import parse_target
+from ..targets import parse_target, tree_link
 from . import RELEVANCE, TIERS, SearchResult, card
 from .registry import valid_repo
 
@@ -132,7 +132,7 @@ def _checkable(url: str, repo: str, subpath: str) -> "tuple[str, str]":
     mark), so the row links the candidate's own repository and names the page next to it."""
     if parse_target(url).kind in ("repo", "plugin_ref") or not valid_repo(repo):
         return url, ""
-    own = "https://github.com/%s" % repo + ("/tree/HEAD/%s" % subpath if subpath else "")
+    own = tree_link(repo, subpath)
     return (own, url) if parse_target(own).kind == "repo" else (url, "")
 
 

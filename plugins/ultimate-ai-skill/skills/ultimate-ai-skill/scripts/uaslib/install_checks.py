@@ -12,6 +12,7 @@ Every refusal is an ``InstallError``; nothing here writes or deletes anything.
 import json
 import os
 import re
+import unicodedata
 from pathlib import Path
 
 from . import frontmatter, quarantine
@@ -20,6 +21,7 @@ from .ledger import UNCHECKED, InstallError, is_unchecked, not_checked, valid_na
 from .models import Verdict
 from .safefs import is_link, plain_tree, resolved, same_path
 from .scanner.manifests import EXTENSION, PLUGIN_MANIFESTS
+from .targets import tree_link
 from .verdict import apply_raise
 
 
@@ -252,16 +254,64 @@ def told(verdict: Verdict, reason) -> str:
     return UNCHECKED if is_unchecked(reason) else verdict.value
 
 
-def skill_name(fdir: Path) -> str:
+# Russian letters (and those of Ukrainian and Belarusian) in Latin ones, for the folder of an installed skill
+_LATIN = dict(pair.split(":") for pair in (
+    "а:a б:b в:v г:g д:d е:e ё:e ж:zh з:z и:i й:y к:k л:l м:m н:n о:o п:p р:r с:s т:t у:u ф:f х:kh ц:ts ч:ch ш:sh щ:shch "
+    "ъ: ы:y ь: э:e ю:yu я:ya ґ:g є:ye і:i ї:yi ў:u").split(" "))
+_MAX_SAID = 200
+_TITLE_SIGNS = frozenset(" -_.,:&+()!#\u2013\u2014'\u2019\"\u00ab\u00bb\u2116")  # what may stand between the words of a name
+
+
+def latin_name(text) -> "str | None":
+    """A name of a folder made of what a skill calls itself ("Проверка договоров" -> "proverka-dogovorov"): lower case,
+    Russian letters in Latin ones, a "-" between the words, cut after a word. None when the text is no name: another
+    sign or alphabet in it, a word of mixed alphabets (a look-alike), nothing left, one word that is too long."""
+    if not isinstance(text, str) or len(text) > _MAX_SAID:
+        return None
+    text = unicodedata.normalize("NFC", text).lower()
+    if any(not (c.isalnum() or c in _TITLE_SIGNS) for c in text):
+        return None
+    words = []
+    for word in re.findall(r"[^\W_]+", text):
+        if any(c in _LATIN for c in word):
+            if any(c not in _LATIN and not (c.isascii() and c.isdigit()) for c in word):
+                return None
+            word = "".join(_LATIN.get(c, c) for c in word)
+        else:  # accents of other European languages
+            word = "".join(c for c in unicodedata.normalize("NFKD", word) if unicodedata.category(c) != "Mn")
+        if not word.isascii():
+            return None
+        words.append(word)
+    name = "-".join(w for w in words if w)
+    if len(name) > 64:
+        name = name[:65].rpartition("-")[0]
+    return name if valid_name(name) else None
+
+
+def _east_asian(name) -> bool:
+    """A name in Chinese, Japanese or Korean: no letter of theirs passes for a Latin one."""
+    return isinstance(name, str) and not name.isascii() and all(c.isascii() and c.isalnum() or c in " -_" or unicodedata.name(
+        c, "").startswith(("CJK UNIFIED", "HIRAGANA", "KATAKANA", "HANGUL SYLLABLE")) for c in name)
+
+
+def skill_name(fdir: Path, subpath: str = "") -> tuple:
+    """(the name to install the skill in ``fdir`` under, what its SKILL.md calls it when that is another one). The apps
+    take a skill whose folder and name differ (looked at in Claude Code, Codex and Kilo Code on 2026-12-28), and its files stay
+    as they were checked. A name in Chinese, Japanese or Korean gives way to the name of its folder ``subpath``."""
     try:
         fields_, _body = frontmatter.parse((fdir / "SKILL.md").read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         fields_ = {}
     name = fields_.get("name")
-    if not valid_name(name):  # candidate text is not echoed back
+    if valid_name(name):
+        return name, ""
+    made = latin_name(name)
+    if made is None and _east_asian(name):
+        made = latin_name(subpath.rsplit("/", 1)[-1])
+    if made is None:  # candidate text is not echoed back
         raise InstallError("invalid_name", "The name in SKILL.md is not a valid skill name "
-                           "(1-64 characters: a-z, 0-9 and '-'; not a device name like con or nul)")
-    return name
+                           "(1-64 characters: a-z, 0-9 and '-'; not a device name like con or nul), and none can be made of it")
+    return made, name.strip()
 
 
 # A plugin's manifests, as manifests.detect_kind finds them. Each is small: a larger file is not a manifest.
@@ -332,9 +382,8 @@ def skills_inside(meta, fdir: Path) -> dict:
     skills = sorted(p.parent.relative_to(fdir).as_posix() for p in fdir.rglob("SKILL.md"))[:MAX_SKILLS_NAMED]
     links = []
     if meta.repo is not None and meta.sha:
-        base = "https://github.com/%s/tree/%s" % (meta.repo.full, meta.sha)
-        links = ["/".join(x for x in (base, (meta.subpath or "").strip("/"), s if s != "." else "") if x)
-                 for s in skills]
+        links = [tree_link(meta.repo.full, "/".join(x for x in ((meta.subpath or "").strip("/"), s if s != "." else "") if x),
+                           meta.sha) for s in skills]
     return {"skills": skills, "links": links}
 
 

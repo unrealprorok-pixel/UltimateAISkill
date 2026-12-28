@@ -293,7 +293,7 @@ class InstallSkillTest(_Base):
         self.refused("scan_required", self.install, qid)
 
     def test_invalid_name(self):
-        for name in ("XL", "..", "x" * 65, "xl\n", "my skill", "con", ""):
+        for name in ("..", "x" * 65, "xl\n", "../my skill", "con", "", "сon"):  # the last one: a Russian "с"
             with self.subTest(name=name):
                 qid = self.make_q({"SKILL.md": skill_md(name=json.dumps(name))})
                 self.refused("invalid_name", self.install, qid)

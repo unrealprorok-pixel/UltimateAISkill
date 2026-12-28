@@ -17,6 +17,7 @@ import urllib.parse
 
 from ..http import HttpError
 from ..models import Candidate
+from ..targets import tree_link
 from . import matching
 from .providers_main import _github_ref, _json_or_none, _query_text, _str
 from .registry import normalize_repo, register, sanitize_candidate, valid_repo, valid_subpath
@@ -176,7 +177,7 @@ def _finish(scored: list, limit: int) -> list[Candidate]:
 def _candidate(entry: dict, repo: str, sub: str, kind: str, source_id: str, market: str, flags=None,
                matched=()) -> Candidate | None:
     category = _str(entry.get("category"))
-    where = "https://github.com/%s%s" % (repo, "/tree/HEAD/" + sub if sub else "")
+    where = tree_link(repo, sub)
     return sanitize_candidate(Candidate(
         name=_str(entry.get("name")) or _str(entry.get("displayName")), kind=kind, repo=repo, subpath=sub, url=where,
         description=_str(entry.get("description"))[:2000], sources=[source_id],

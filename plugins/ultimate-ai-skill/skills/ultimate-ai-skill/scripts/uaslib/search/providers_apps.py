@@ -13,6 +13,7 @@ import re
 
 from ..http import HttpError
 from ..models import Candidate
+from ..targets import tree_link
 from . import matching
 from .providers_main import _github_ref, _json_or_none, _query_text, _str
 from .providers_mkt import (MARKETPLACE_MAX_BYTES, MAX_ENTRIES, RAW_HOST, _folder, _plugins, _points,
@@ -30,7 +31,7 @@ MAX_SKILL_FILES = 50
 
 
 def _made(source_id, query, name, kind, repo, sub="", description="", fields=(), keywords=(), formats=(), **known):
-    where = "https://github.com/%s%s" % (repo, "/tree/HEAD/" + sub if sub else "")
+    where = tree_link(repo, sub)
     return sanitize_candidate(Candidate(
         name=name, kind=kind, repo=repo, subpath=sub, url=where, description=_str(description)[:2000],
         sources=[source_id], categories=[k for k in keywords if k], formats=list(formats),

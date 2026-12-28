@@ -27,6 +27,7 @@ from .http import TooLarge
 from .models import Finding, RepoRef, Severity, to_jsonable
 from .official import load_official
 from .paths import uas_home
+from .targets import tree_link
 
 # DOS device names, as Python 3.13's os.path.isreserved lists them (superscript digits included)
 _RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
@@ -648,7 +649,7 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
             author = quick.author_history(third_party_http, owner, name, quick.skills_sh_slug(ref.subpath, sub, called or name),
                                           info.owner_login, quick._age_days(created, datetime.now(timezone.utc)),
                                           info.stars)
-        source = "https://github.com/%s/%s/tree/%s%s" % (owner, name, sha, "/" + sub if sub else "")
+        source = tree_link("%s/%s" % (owner, name), sub, sha)
         meta = QuarantineMeta(
             id=qid, source=source, kind=detect_kind(dest), repo=RepoRef(owner, name, ref.ref, sub),
             sha=sha, subpath=sub, official=official, tree_hash=tree_hash(dest), fetched_at=_now(),

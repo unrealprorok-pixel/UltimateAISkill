@@ -385,7 +385,7 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
     the user's own words came with the command (``need_answer``). ``second_copy``: see ``_plan``."""
     meta, fdir, thash = checked_quarantine(qid, kind, no_check)
     verdict, reason = accepted(meta, override_red)
-    name = skill_name(fdir)
+    name, called = skill_name(fdir, meta.subpath or "")
     old = ledger.get(name)  # reads and checks the whole ledger before anything is written
     previous = check_source(name, old, meta, replace) if old is not None and old.kind == "skill" else None
     skipped: list = []
@@ -428,6 +428,8 @@ def install_skill(qid: str, targets: list, *, replace: bool, override_red: "str 
                              "replaced": s.replaced, "modified": s.modified, **_twice(s.target, steps, name),
                              **_in_project_too(s.target, name, old, thash)}
                             for s in steps]}
+    if called:  # its folder got another name than its SKILL.md says
+        result["name_in_skill"] = called
     if previous is not None:  # it took the place of a copy from another source
         result.update(previous_source=previous, new_source=meta.source)
     if skipped:

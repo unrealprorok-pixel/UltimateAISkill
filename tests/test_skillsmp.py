@@ -103,7 +103,7 @@ class SkillsMPTest(unittest.TestCase):
                                     entry("guide", "A guide", "skills/guide", "novuhq/novu", "next")), 10)
         self.assertEqual([(c.repo, c.subpath) for c in got], [("lobehub/lobehub", ".agents/skills/bot"),
                                                               ("novuhq/novu", "skills/guide")])
-        for folder in ("../x", "%2e%2e/x", "a%5Cb", "%D0%B0/x"):
+        for folder in ("../x", "%2e%2e/x", "a%5Cb", "%D0/x"):
             self.assertEqual(parse_skillsmp(answer(entry("x", "x", folder, branch="next")), 10), [], folder)
 
     def test_a_search_asks_two_phrases_the_second_in_the_other_alphabet(self):

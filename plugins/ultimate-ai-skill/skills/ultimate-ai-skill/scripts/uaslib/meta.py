@@ -462,32 +462,37 @@ def _depth(folder: str) -> int:
     return folder.count("/") + 1 if folder else 0
 
 
+def _spelt(text: str) -> str:
+    """One spelling of a name: macOS may write "\u0439" as two signs."""
+    return unicodedata.normalize("NFC", text)
+
+
 def resolve_skill_subpath(entries, name: str, read_name=None) -> str | None:
     """The folder of the skill ``name``: a folder holding SKILL.md whose own name is ``name`` (case
     folded), else -- when ``read_name(folder)`` is given -- one whose SKILL.md says ``name: <name>``.
     Several matches: the shallowest, then the first in path order (deterministic).  At most
     MAX_NAME_READS SKILL.md files are read, folders whose name is part of ``name`` first."""
-    want = (name or "").strip().lower()
+    want = _spelt(name or "").strip().lower()
     if not want:
         return None
     folders = sorted({e.path[:-len("SKILL.md")].rstrip("/") for e in entries
                       if e.type == "blob" and (e.path == "SKILL.md" or e.path.endswith("/SKILL.md"))},
                      key=lambda d: (_depth(d), d))
     for folder in folders:
-        if folder and folder.rsplit("/", 1)[-1].lower() == want:
+        if folder and _spelt(folder.rsplit("/", 1)[-1]).lower() == want:
             return folder
     if read_name is None:
         return None
 
     def related(folder):
-        seg = folder.rsplit("/", 1)[-1].lower()
+        seg = _spelt(folder.rsplit("/", 1)[-1]).lower()
         return bool(seg) and (seg in want or want in seg)
     for folder in sorted(folders, key=lambda d: (not related(d), _depth(d), d))[:MAX_NAME_READS]:
         try:
             found = read_name(folder)
         except (HttpError, ValueError, UnicodeError):
             continue  # an unreadable SKILL.md only means this folder is not the one
-        if isinstance(found, str) and found.strip().lower() == want:
+        if isinstance(found, str) and _spelt(found).strip().lower() == want:
             return folder
     return None
 
@@ -515,6 +520,12 @@ def locate_subpath(entries, sub: str, read_name=None) -> str:
         return sub
     if sub in blobs:
         return sub.rpartition("/")[0]
+    if not sub.isascii():
+        depth, want = sub.count("/") + 1, _spelt(sub)
+        for p in blobs:
+            names = p.split("/")
+            if _spelt("/".join(names[:depth])) == want:
+                return "/".join(names[:depth if len(names) > depth else depth - 1])
     if "/" not in sub:
         found = resolve_skill_subpath(entries, sub, read_name)
         if found is not None:

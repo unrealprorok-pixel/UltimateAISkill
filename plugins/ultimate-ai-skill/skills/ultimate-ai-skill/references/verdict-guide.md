@@ -696,6 +696,8 @@ caution, not as an attack:
 Retell each `installed[].hint` (it is in Russian) and say each of `warnings[]`. `also_seen_by`: the other apps
 that read the same folder; RU «Скилл увидит и Kilo Code», EN "Kilo Code will see it too". `replaced: true`: the earlier copy was replaced.
 `previous_source` (with `new_source`): the replaced copy came from another source; say so, naming both.
+`name_in_skill`: the skill calls itself so (in Russian, or by a phrase); its folder is named `name`, in Latin letters. Say
+both: apps show the first, `uninstall` takes the second.
 `modified: true` (a skill's `installed[]` item, or a plugin's `copy.modified`): that earlier copy had
 been changed after its install.
 
@@ -809,7 +811,7 @@ user's language. Never retry a command in a loop, never work around a refusal by
 | `shared_folder` | Two apps share one skills folder here. Install for one of them; the other sees it too. |
 | `plugin_not_for_app` | The chosen app does not load this plugin; nothing was installed. Offer the skills inside it: `skills[]` (folders), `links[]` (what to fetch). Each is fetched, scanned and installed by itself. No skill inside: say so and offer a search. |
 | `installed_by_dsh` | A plugin of DeepSeek Harness, an npm package. The user installs it on the Plugins page of DeepSeek Harness (`npm_package`, `version`); say that the app takes the copy on npm, which was not checked. Never install the npm package yourself. `skills[]` and `links[]` as above. |
-| `invalid_name` | The skill's or plugin's name is not a valid name (a-z, 0-9 and '-', up to 64). It cannot be installed as it is; say so. |
+| `invalid_name` | The skill's or plugin's name is not a valid name (a-z, 0-9 and '-', up to 64), and for a skill no such name could be made of it. It cannot be installed as it is; say so. |
 | `bad_scope` | Codex and Antigravity plugins install for the user only; a project install is for Claude Code. Change the scope. |
 | `bad_project_dir` | The project folder does not exist. Ask for the right folder. |
 | `pick_a_plugin` | This is a marketplace. Let the user choose a plugin, then fetch, scan and install that plugin's folder. |

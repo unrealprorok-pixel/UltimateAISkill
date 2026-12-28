@@ -1,5 +1,7 @@
 """Parse free-form user text into a Target. Never raises."""
 import re
+import unicodedata
+import urllib.parse
 from pathlib import Path
 from typing import Optional
 
@@ -16,17 +18,71 @@ _SKILLS_SH = re.compile(rf"^(?:https?://)?(?:www\.)?skills\.sh/({_OWNER})/({_REP
 _PLUGIN = re.compile(r"^([a-z0-9][a-z0-9._-]*)@([a-z0-9][a-z0-9_-]*)\Z", re.I | re.ASCII)
 _VALUE_FLAGS = {"--skill", "-s", "--ref", "--branch", "-b", "--agent", "-a"}
 _MAX_LEN = 2000
-_SUB_OK = re.compile(r"^[A-Za-z0-9._@+/-]+\Z", re.ASCII)
+# A folder inside a repository. Besides these signs only a space inside a name, and the letters, digits and accents of any
+# language that can be seen (owner's request of 2026-12-28: folders with Russian names). A name that hides something, turns
+# the direction of the text or ends a word of a command is no folder we take.
+_SUB_ASCII = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._@+-")
+_UNSEEN = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u3164\uffa0")  # letters and accents that show nothing
+_OPTION = re.compile(r" -\S")  # "a --replace" in a name would be an option of a command
 _REF_OK = re.compile(r"^[A-Za-z0-9._/-]+\Z", re.ASCII)
 _COMMIT = re.compile(r"[0-9A-Fa-f]{40}", re.ASCII)
 
 
-def _safe_path(value: str, pattern) -> bool:
+def _safe_path(value: str, ok) -> bool:
     if value == "":
         return True
-    if not pattern.match(value) or value.startswith(("-", "/")) or value.endswith("/"):
+    if not ok(value) or value.startswith(("-", "/")) or value.endswith("/"):
         return False
     return all(seg not in ("", ".", "..") for seg in value.split("/"))
+
+
+def _seen(ch: str) -> bool:
+    """A letter, digit or accent outside ASCII that is there to be seen."""
+    kind = unicodedata.category(ch)
+    return (kind[0] == "L" or kind in ("Nd", "Mn", "Mc")) and ch not in _UNSEEN and not (
+        "\ufe00" <= ch <= "\ufe0f" or "\U000e0100" <= ch <= "\U000e01ef")  # variation selectors
+
+
+def _name_ok(seg: str) -> bool:
+    """One name of a path; an accent stands after a letter, a space inside the name."""
+    if seg != seg.strip(" ") or _OPTION.search(seg):
+        return False
+    before = ""
+    for ch in seg:
+        if not (ch in _SUB_ASCII or ch == " " or not ch.isascii() and _seen(ch)):
+            return False
+        if unicodedata.category(ch)[0] == "M" and not (before and unicodedata.category(before)[0] in "LM"):
+            return False
+        before = ch
+    return True
+
+
+def sub_ok(value: str) -> bool:
+    return all(_name_ok(seg) for seg in value.split("/"))
+
+
+def unquoted_path(path: str) -> Optional[str]:
+    """``path`` of an address with its %XX read, name by name; None when that is no text, or when a name holds a
+    separator of its own (``a%2F..``). What stays of a "%" is no sign of a folder (``sub_ok``)."""
+    if "%" not in path:
+        return path
+    names = []
+    for seg in path.split("/"):
+        try:
+            name = urllib.parse.unquote(seg, errors="strict")
+        except UnicodeDecodeError:
+            return None
+        if "/" in name or "\\" in name:
+            return None
+        names.append(name)
+    return "/".join(names)
+
+
+def tree_link(repo: str, sub: str = "", ref: str = "") -> str:
+    """The page of a folder of ``owner/repo``, as people read it: letters stay letters, a space is %20 so that the link
+    is one word. ``parse_target`` reads it back."""
+    at = "/tree/" + (ref or "HEAD") if sub or ref else ""
+    return "https://github.com/" + repo + at + ("/" + sub.replace(" ", "%20") if sub else "")
 
 
 def _clean_repo(name: str) -> Optional[str]:
@@ -42,8 +98,9 @@ def _repo_from_token(tok: str) -> Optional[RepoRef]:
     m = _SKILLS_SH.match(tok)
     if m:
         repo = _clean_repo(m.group(2))
-        if repo:
-            return RepoRef(m.group(1), repo, None, m.group(3) or "")
+        sub = unquoted_path(m.group(3) or "")
+        if repo and sub is not None:
+            return RepoRef(m.group(1), repo, None, sub)
         return None
     m = _GH.match(tok)
     if m:
@@ -56,7 +113,9 @@ def _repo_from_token(tok: str) -> Optional[RepoRef]:
             parts = rest.split("/")
             if parts[0] in ("tree", "blob") and len(parts) >= 2:
                 ref = parts[1]
-                sub = "/".join(parts[2:])
+                sub = unquoted_path("/".join(parts[2:]))
+                if sub is None:
+                    return None
             elif parts[0] == "commit" and len(parts) == 2 and _COMMIT.fullmatch(parts[1]):
                 ref = parts[1].lower()  # the commit itself, so an official check sees a fork commit
             else:
@@ -159,7 +218,7 @@ def _parse(text: str) -> Target:
                 r.subpath = skill
             if ref and not r.ref:
                 r.ref = ref
-            if not (_safe_path(r.subpath, _SUB_OK) and _safe_path(r.ref or "", _REF_OK)):
+            if not (_safe_path(r.subpath, sub_ok) and _safe_path(r.ref or "", _REF_OK.match)):
                 return Target(kind="unknown", raw=text)
             return Target(kind="repo", repo=r, raw=text)
     return Target(kind="unknown", raw=text)

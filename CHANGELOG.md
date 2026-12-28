@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.1 (2026-12-28)
+
+- **Skills in folders with Russian names or spaces are found, checked and installed.** A link is read both as the browser copies
+  it (`%D0%92%D0%9A%D0%A0`) and with the letters themselves, and letters of other languages are taken too. Such finds of the
+  catalogs were left out, and a link to one was "not a link to a skill".
+- **A skill that calls itself by a phrase or in Russian can be installed**: it was refused as an invalid name. Its folder gets a
+  name in Latin letters (`proverka-dogovorov`, `my-great-skill`), its files stay as they were checked, and it is removed by
+  either name.
+- What hides something in a path is refused as before: invisible signs, a change of the direction of the text, `..` in any
+  spelling, signs of commands, and a word that mixes Latin and Russian letters in the name of a skill.
+- SkillsMP keeps only the Latin letters of a name ("python" for a folder named in Russian): such a find goes by its folder now.
+- The tests of every change also run on macOS with Intel machines: twice there was no Apple silicon one to be had.
+
 ## 1.5.0 (2026-12-28)
 
 - **SkillsMP is searched too**: a catalog of skills from GitHub, with skills described in Russian and other languages and skills
