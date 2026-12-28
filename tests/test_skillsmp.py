@@ -108,13 +108,37 @@ class SkillsMPTest(unittest.TestCase):
 
     def test_a_search_asks_two_phrases_the_second_in_the_other_alphabet(self):
         for queries, asked in (
-                (["excel report", "spreadsheet", "xlsx", "отчёт excel", "таблица"], ["excel report", "отчёт excel"]),
-                (["презентация", "слайды", "slides"], ["презентация", "slides"]),
+                (["excel report", "spreadsheet", "xlsx", "отчёт excel", "excel график"], ["excel report", "отчёт excel"]),
+                (["презентация", "слайды", "slides"], ["slides", "презентац"]),
+                (["презентация", "слайды"], ["презентац", "слайд"]),
                 (["excel", "xlsx", "csv"], ["excel", "xlsx"]), (["excel"], ["excel"])):
-            http = FakeHttp({skillsmp_url(q): answer() for q in queries})
+            http = FakeHttp({skillsmp_url(q): answer() for q in asked})
             res = run_search(queries, [self.provider(http)], now=NOW)
             self.assertEqual(http.requests, [skillsmp_url(q) for q in asked])
             self.assertEqual((res.missing_sources, res.warnings), ([], []))
+            self.now += timedelta(minutes=2)
+
+    def test_of_a_russian_phrase_its_telling_word_is_asked_by_its_stem(self):
+        # live runs of 2026-12-28: their search takes any one word and orders by stars, so "проверка договоров" gave 50
+        # checkers of anything and 2 of contracts, and Kilo Code said that there is no skill for Russian law
+        for queries, asked in (
+                (["проверка договоров", "russian law", "contract review", "российское право"], ["russian law", "договор"]),
+                (["contract review", "российское право", "анализ договора"], ["contract review", "договор"]),
+                (["оформление диплома", "ГОСТ ВКР", "thesis formatting"], ["thesis formatting", "диплом"]),
+                (["российское право", "гражданский кодекс"], ["российское право", "гражданский кодекс"]),
+                (["проверка договора", "договор", "анализ договоров", "юрист"], ["договор", "юрист"]),
+                (["создание и проверка"], ["создание и проверка"]), (["ГОСТ", "gost"], ["gost", "гост"])):
+            http = FakeHttp({skillsmp_url(q): answer() for q in asked})
+            run_search(queries, [self.provider(http)], now=NOW)
+            self.assertEqual(http.requests, [skillsmp_url(q) for q in asked], queries)
+            self.now += timedelta(minutes=2)
+
+    def test_a_find_by_the_telling_word_is_kept_and_named_by_the_phrase(self):
+        body = answer(entry("ru-gk", "Проверяет договор по ГК РФ", "skills/ru-gk"),
+                      entry("release-check", "Проверка релиза", "skills/release-check"))
+        got = self.provider(FakeHttp({skillsmp_url("договор"): body})).search("проверка договоров", 10)
+        self.assertEqual([(c.name, c.matched) for c in got],
+                         [("ru-gk", [{"query": "проверка договоров", "field": "description"}])])
 
     def test_a_kept_answer_costs_nothing_of_the_daily_budget(self):
         http = CachingHttp({skillsmp_url("excel"): sample()})
@@ -161,6 +185,10 @@ class SkillsMPTest(unittest.TestCase):
         self.refused(403)
         self.assertFalse(self.asked_after(86399))
         self.assertTrue(self.asked_after(86401))
+
+    def test_a_403_with_a_short_retry_after_is_a_stop_all_the_same(self):
+        self.refused(403, retry_after=30)
+        self.assertFalse(self.asked_after(86399))
 
     def test_a_429_pauses_for_as_long_as_they_say(self):
         self.refused(429, retry_after=7200)

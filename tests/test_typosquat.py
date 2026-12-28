@@ -211,6 +211,13 @@ class TyposquatTest(unittest.TestCase):
                 self.assertIn("'%s'" % pop, f.message)
                 self.assertEqual(f.evidence, name)
 
+    def test_a_clause_of_a_contract_is_no_near_copy_of_claude(self):
+        # live run of 1.5.0: AlsKozlov/ru-legal ip-clause-review (terms on intellectual property) was orange for it
+        for name in ("ip-clause-review", "contract-clauses", "clause-library"):
+            self.assertIsNone(check(name, "acme"), name)
+        for name in ("clause", "clause-code", "clause-api-helper", "claudee-tools", "cluade-api", "claud3-skills"):
+            self.assertEqual(check(name, "acme").severity, Severity.HIGH, name)
+
     def test_real_typos_next_to_english_forms_stay_high(self):
         names, brands = load_popular()
         for name in ("writing-plams", "writing-plnas", "theme-factroy", "theme-factorie", "hyperframes-cIi",

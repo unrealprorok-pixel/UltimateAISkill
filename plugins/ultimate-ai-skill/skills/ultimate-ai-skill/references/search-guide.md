@@ -19,7 +19,8 @@ phrases of one to three words each:
 
 Order matters: without a GitHub token only the first three phrases reach GitHub
 (`github_queries_capped` says so), with one all six; every phrase reaches the catalogs, but SkillsMP gets two:
-the first, and the first one in the other alphabet (Russian after English), else the second. More than
+the first English one and a Russian one, else the first two. Its search takes any one word, so of a Russian phrase
+the tool sends the word that names the subject (`договор` of `проверка договоров`): give one with a single such word. More than
 six are cut (`queries_capped`). Put the most telling phrase first and a needed Russian one among
 the first three. Short phrases find more: every word of a phrase must match. Keep personal and
 company data out of them.

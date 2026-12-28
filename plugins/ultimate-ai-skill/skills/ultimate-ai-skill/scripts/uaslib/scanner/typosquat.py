@@ -78,6 +78,11 @@ _Y_ENDINGS = ("ies", "ied", "ier", "iers")
 _STEM_ENDINGS = ("ing", "ings", "ed", "er", "ers")
 _DOUBLED = frozenset("bdgklmnprtz")
 _BRAND_WORDS = {"codex": frozenset(("codes", "coder", "coders", "coded"))}
+# 1.5.0 (live run: "ip-clause-review", terms on intellectual property): the clause of a contract, one letter from "claude".
+# As a whole name, or beside a word of the agents' world ("clause-code"), it stays a near copy.
+_CLAUSE = frozenset(("clause", "clauses"))
+_AGENT_WORDS = frozenset(("code", "agent", "agents", "ai", "api", "app", "cli", "desktop", "hook", "hooks", "mcp", "plugin",
+                          "plugins", "sdk", "skill", "skills", "subagent", "subagents"))
 _WORD_PARTS = re.compile(r"[-_.]+")
 
 
@@ -226,6 +231,8 @@ def check(name: str, owner: str, popular: Optional[dict] = None,
         for text in [folded] + parts:
             n = min(len(text), len(pop))
             if text == pop or n < _MIN_LEN:
+                continue
+            if generic and pop == "claude" and text in _CLAUSE and compound and not _AGENT_WORDS & set(parts):
                 continue
             why = _ENDING if _suffix_variant(text, pop) else None
             if why is None:

@@ -40,7 +40,7 @@ SKILLSMP_DAILY_BUDGET = 45  # the service allows 50 a day without a key; 5 are l
 SKILLSMP_PER_MINUTE = 8  # the service allows 10
 SKILLSMP_MAX_RESULTS = 50  # the most their API gives at once; ordered by stars, so the finds may be far down
 # Seconds without a request to SkillsMP after it refused one, kept for later runs (their letter: honor Retry-After on
-# 429, stop on 403). A Retry-After of theirs is kept as it is, up to a day.
+# 429, stop on 403). The Retry-After of a 429 is kept as it is, up to a day.
 SKILLSMP_PAUSE = {429: 900, 403: 86400}
 CLAUDE_PLUGINS_DEV_PLUGINS = "https://api.claude-plugins.dev/api/search"
 CLAUDE_PLUGINS_DEV_SKILLS = "https://api.claude-plugins.dev/api/skills/search"
@@ -184,6 +184,29 @@ def _cyrillic(phrase: str) -> bool:
     return any("\u0400" <= ch <= "\u04ff" for ch in phrase)
 
 
+# What is done, not with what: a word that says nothing to a search that takes any one word of a phrase
+_DOING = frozenset(matching.stem(w) for w in (
+    "проверка", "проверить", "проверять", "анализ", "анализировать", "разбор", "разобрать", "создание", "создать",
+    "создавать", "разработка", "разработать", "оформление", "оформить", "оформлять", "составление", "составить", "подготовка",
+    "подготовить", "поиск", "найти", "работа", "работать", "обработка", "обработать", "написание", "написать", "писать",
+    "генерация", "генератор", "генерировать", "редактирование", "редактировать", "редактор", "автоматизация",
+    "автоматизировать", "настройка", "настроить", "управление", "управлять", "ведение", "помощь", "помощник", "инструмент",
+    "сделать", "делать"))
+
+
+def _telling(phrase: str) -> str:
+    """The one word of a Russian phrase that names its subject ("договоров" of "проверка договоров"); empty when the
+    phrase is not in Russian, or has none or several such words."""
+    words = [w for w in re.findall(r"[^\W_]+", phrase.lower()) if w not in matching.STOPWORDS]
+    words = [w for w in words if matching.stem(w) not in _DOING] if len(words) > 1 else words
+    return words[0] if len(words) == 1 and _cyrillic(words[0]) else ""
+
+
+def _asked(phrase: str) -> str:
+    """What SkillsMP is asked for a phrase: the stem of the telling word of a Russian one, else the phrase."""
+    return matching.stem(_telling(phrase)) or phrase
+
+
 @register("skillsmp")
 class SkillsMP:
     """``GET https://skillsmp.com/api/v1/skills/search?q=...``: a keyword search that SkillsMP allowed to this
@@ -193,12 +216,13 @@ class SkillsMP:
 
     So a search asks two of its phrases (``phrases``), an answer kept by the HTTP layer costs nothing, at most
     45 requests a day and 8 a minute are made (``uas_home()/cache/skillsmp_budget.json``, per UTC day; past
-    them ``[]`` with a warning), and after HTTP 429 or 403 the source is not asked for as long as they say, else
-    for ``SKILLSMP_PAUSE`` seconds, in later runs too (``skillsmp_stop.json`` beside it).
+    them ``[]`` with a warning), and it is not asked for as long as they say after HTTP 429 (else for
+    ``SKILLSMP_PAUSE[429]`` seconds) and for a day after 403, in later runs too (``skillsmp_stop.json`` beside it).
 
     Their search takes parts of words ("excel" gave logistics-exception-management) and orders by the stars of the
     repository, so a find is kept only when its own name or description holds every word of the phrase, as with
-    SkillsLLM; copies of a skill in one repository (translations, folders of other apps) are one find."""
+    SkillsLLM. It takes any one word of a phrase as well: "проверка договоров" gave 50 checkers of anything, and two of
+    contracts. So of a Russian phrase its telling word is asked, by its stem ("договор": 50 of contracts). Copies of a skill in one repository (translations, folders of other apps) are one find."""
 
     id = "skillsmp"
     hosts = ("skillsmp.com",)
@@ -214,10 +238,13 @@ class SkillsMP:
                            SKILLSMP_DAILY_BUDGET, self._now, SKILLSMP_PER_MINUTE)
 
     def phrases(self, queries: list[str]) -> list[str]:
-        """Two phrases of a search: the first, and the first in the other alphabet (their catalog has Russian
-        skills, which only a Russian phrase finds); with one alphabet the first two."""
-        other = [q for q in queries[1:] if _cyrillic(q) != _cyrillic(queries[0])]
-        return queries[:1] + (other or queries[1:])[:1]
+        """Two phrases of a search: the first in Latin letters and a Russian one (their catalog has Russian skills,
+        which only a Russian phrase finds); with one alphabet the first two. Of the Russian ones those with one
+        telling word go first, and two that would ask the same are one."""
+        russian = {_asked(q): q for q in reversed(sorted(filter(_cyrillic, queries), key=lambda q: not _telling(q)))}
+        russian = list(russian.values())[::-1]
+        latin = [q for q in queries if not _cyrillic(q)]
+        return latin[:1] + russian[:1] if latin and russian else (latin or russian)[:2]
 
     def _answer(self, url: str) -> str | None:
         """Their answer: the one kept for the day, else a request within the limits (None and a warning past them)."""
@@ -238,9 +265,11 @@ class SkillsMP:
         try:
             return self.http.get_text(url)
         except HttpError as e:
-            pause = SKILLSMP_PAUSE.get(getattr(e, "status", None))
-            if pause is not None:
-                self._pause.start(getattr(e, "retry_after", None) or pause)
+            status, asked = getattr(e, "status", None), getattr(e, "retry_after", None)
+            if status == 429:
+                self._pause.start(asked or SKILLSMP_PAUSE[429])
+            elif status == 403:  # "stop on 403": never shorter than our own stop
+                self._pause.start(SKILLSMP_PAUSE[403])
             raise
 
     def search(self, query: str, limit: int) -> list[Candidate]:
@@ -248,14 +277,14 @@ class SkillsMP:
         q = _query_text(query)
         if not q:
             return []
-        url = skillsmp_url(q)
+        url = skillsmp_url(_asked(q))
         text = self._answer(url)
         if text is None:
             return []
         data = _json_or_none(text)
         if _skillsmp_items(data) is None:
             raise HttpError("unexpected response", None, url)
-        prepared, kept = matching.prepare(q), {}
+        prepared, kept = matching.prepare(_telling(q) or q), {}
         for c in parse_skillsmp(data, MAX_ITEMS, self.id, self.hosts):
             name = [c.name, c.subpath.rsplit("/", 1)[-1]] if c.subpath else [c.name]
             _points, fields = matching.match(prepared, {"name": name, "description": c.description})
