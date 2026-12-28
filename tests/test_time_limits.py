@@ -31,6 +31,17 @@ class TimeLimitTest(unittest.TestCase):
         with mock.patch.object(helpers, "best_time", side_effect=AssertionError("measured again")):
             self.assertEqual(helpers.slowness(), first)
 
+    def test_a_short_baseline_does_not_make_a_short_run_slow(self):
+        # 2026-12-28, macOS: 1.86 s against 8 x 0.229 s, for 300 times the work of the baseline
+        def check(took, baseline):
+            with mock.patch.object(helpers, "slowness", lambda: 4.0), \
+                    mock.patch.object(helpers, "best_time", lambda fn, runs=3: took):
+                helpers.check_fast(self, None, baseline)
+        check(1.86, 0.229)
+        for took, baseline in ((4.1, 0.229), (9.0, 1.0), (61.0, 20.0)):
+            with self.assertRaises(AssertionError, msg=str((took, baseline))):
+                check(took, baseline)
+
     def test_no_test_keeps_a_limit_for_a_fast_computer_only(self):
         fixed = []
         for path in sorted((ROOT / "tests").glob("test_*.py")):

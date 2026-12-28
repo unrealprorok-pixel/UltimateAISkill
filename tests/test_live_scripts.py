@@ -127,6 +127,7 @@ class PopularScriptsTest(unittest.TestCase):
                  registry.SourceSpec("mkt_x", "marketplace", "https://github.com/acme/mkt", True, True),
                  registry.SourceSpec("off", "main", "https://example.invalid/", True, False)]
         prov = mock.Mock(repo="acme/mkt")
+        registry._load_builtin()  # a source registered under patch.dict would be gone after it, for every later test
         with mock.patch.object(registry, "load_sources", return_value=specs), \
                 mock.patch.dict(registry.PROVIDER_CLASSES, {"mkt_x": mk.MarketplaceProvider}), \
                 mock.patch.object(sh.SkillsShSitemap, "_load", sh_load), \

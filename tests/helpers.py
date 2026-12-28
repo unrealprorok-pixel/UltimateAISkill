@@ -149,15 +149,16 @@ def time_limit(seconds=15.0):
 
 
 def check_fast(testcase, fn, baseline, label=""):
-    """Assert that ``fn()`` stays within PERF_FACTOR x ``baseline`` and time_limit().
+    """Assert that ``fn()`` stays within PERF_FACTOR x ``baseline`` and time_limit(). A run under a second (of an ordinary
+    computer) is fast whatever the baseline: eight times very little is noise.
 
     One run; only a run over the limit is repeated (twice) to rule out a scheduling hiccup."""
-    limit = min(PERF_FACTOR * baseline, time_limit())
+    limit = min(max(PERF_FACTOR * baseline, time_limit(1.0)), time_limit())
     elapsed = best_time(fn, runs=1)
     if elapsed >= limit:
         elapsed = min(elapsed, best_time(fn, runs=2))
-    testcase.assertLess(elapsed, limit, "%s took %.2f s; limit %.2f s (%d x baseline %.3f s)"
-                        % (label, elapsed, limit, PERF_FACTOR, baseline))
+    testcase.assertLess(elapsed, limit, "%s took %.2f s; limit %.2f s (baseline %.3f s)"
+                        % (label, elapsed, limit, baseline))
 
 
 # Issue #26: a hostile-input timing test that scans dozens of 1 MB samples takes 10-30 s. Such a test is
