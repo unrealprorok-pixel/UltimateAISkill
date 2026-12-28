@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.2 (2026-12-28)
+
+What the full test run of 1.5.1 in Claude Code, Codex and Kilo Code found:
+
+- **The last line under a list names the catalogs that could not be asked** and says that the list may be incomplete. It told
+  only of ratings that could not be read.
+- **The age of the new owner of a repository that moved is always said**, in the same reason as the move. Three heavier reasons
+  could cut it off.
+- A file with a Russian name is named in the reasons, as others are, and not called "a file".
+- What a plugin starts by itself is said in words ("MCP server", "hook"), not by a raw type. A package that was read in part
+  names the files that were not read.
+- The card of a chosen version leads to that version, not to the newest one.
+- `~\cite{...}` in a LaTeX file is no longer taken for a place outside the project.
+- **Large texts are checked faster**: the slowest file of our tests takes 6 seconds, not 10.
+- The time limits of our tests follow the speed of the computer, so that they hold on the slow Macs of GitHub.
+
 ## 1.5.1 (2026-12-28)
 
 - **Skills in folders with Russian names or spaces are found, checked and installed.** A link is read both as the browser copies
