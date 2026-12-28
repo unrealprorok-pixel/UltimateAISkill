@@ -211,8 +211,14 @@ class TestReadmes(unittest.TestCase):
 
     def test_license_and_notice_name_the_holder(self):
         for f in ("LICENSE", "NOTICE"):
-            self.assertIn("Copyright (c) 2026 unrealprorok-pixel", self.text(f), f)
+            self.assertIn("Copyright (c) 2026 Unrealprorok (Tony Shvyikovskiy)", self.text(f), f)
         self.assertIn("Third-party", self.text("NOTICE"))
+
+    def test_the_readme_says_which_version_is_the_official_one(self):  # against a copy with harmful code under this name
+        t = self.text("README.md")
+        part = t[t.index("## The official version"):t.index("## Install")]
+        for words in ("(https://github.com/unrealprorok-pixel/UltimateAISkill)", "Unrealprorok (Tony Shvyikovskiy)", "another name"):
+            self.assertIn(words, part)
 
     def test_security_policy_exists_without_email(self):
         t = self.text("SECURITY.md")

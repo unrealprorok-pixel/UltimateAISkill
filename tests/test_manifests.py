@@ -30,6 +30,7 @@ class ManifestsTest(unittest.TestCase):
 
     def test_plugin_json(self):
         p = json.loads(ROOT.joinpath("plugins/ultimate-ai-skill/.claude-plugin/plugin.json").read_text("utf-8"))
+        self.assertEqual(p["author"], {"name": "Unrealprorok (Tony Shvyikovskiy)", "url": "https://github.com/unrealprorok-pixel"})
         self.assertEqual(p["name"], "ultimate-ai-skill")
         self.assertEqual(p["version"], "1.5.2")
         self.assertEqual(p["license"], "MIT")

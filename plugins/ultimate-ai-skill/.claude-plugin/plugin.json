@@ -2,5 +2,10 @@
   "name": "ultimate-ai-skill",
   "version": "1.5.2",
   "description": "Find, security-scan and install agent skills and plugins, and check MCP servers, for Claude Code, Codex, Kilo Code, DeepSeek Harness and Antigravity.",
+  "author": {
+    "name": "Unrealprorok (Tony Shvyikovskiy)",
+    "url": "https://github.com/unrealprorok-pixel"
+  },
+  "homepage": "https://github.com/unrealprorok-pixel/UltimateAISkill",
   "license": "MIT"
 }

@@ -24,6 +24,7 @@ What the full test run of 1.5.1 in Claude Code, Codex and Kilo Code found:
   the places kept for skills in Russian.
 - A skill in a folder with a general name (`plugin`, `skill`) goes by the name of its repository on its card.
 - The description names "remove all that you installed", so that Kilo Code calls the plugin for it.
+- The author is named in the license and on the plugin's card, and the README says which version is the official one.
 - **Large texts are checked faster**: the slowest file of our tests takes 6 seconds, not 10.
 - The time limits of our tests follow the speed of the computer, so that they hold on the slow Macs of GitHub.
 

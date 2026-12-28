@@ -10,6 +10,12 @@ People install skills and plugins on the advice of a short video: "install this 
 
 The most useful skills are usually written by ordinary people and published on GitHub, Habr and in catalogs, and the risk is there too. UltimateAISkill lets you use them without installing something malicious. Official sources (Anthropic, OpenAI and Google's `google/skills`) are not scanned: the agent installs them the normal way.
 
+## The official version
+
+There is one official version: [unrealprorok-pixel/UltimateAISkill](https://github.com/unrealprorok-pixel/UltimateAISkill), by Unrealprorok (Tony Shvyikovskiy). Updates come only from there; catalogs may list it, but their link must lead there too.
+
+The MIT License lets you change this project and share your version. Please give it another name and say that it was changed: under this name people would take it for the original. If you see a copy that goes by this name, above all one with harmful code, [tell us](https://github.com/unrealprorok-pixel/UltimateAISkill/issues).
+
 ## Install
 
 You need Python 3.10 or newer. No third-party packages: the skill uses only the standard library. The agent first looks for a Python already on your computer, including the one that comes with Codex, and uses it without asking. If there is none, it explains what Python is and why it is needed, asks once and, after your yes, installs it from an official source (winget on Windows, Homebrew on macOS, or on a Mac without Homebrew the signature-checked python.org installer, which you open); on Linux it gives you the command to run.
@@ -247,4 +253,4 @@ Report a vulnerability privately, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT, © 2026 unrealprorok-pixel. Third-party material: [NOTICE](NOTICE).
+MIT, © 2026 Unrealprorok (Tony Shvyikovskiy). Third-party material: [NOTICE](NOTICE).
