@@ -248,10 +248,16 @@ class TestCiWorkflow(unittest.TestCase):
         self.t = (ROOT / ".github" / "workflows" / "test.yml").read_text("utf-8")
 
     def test_matrix_and_command(self):
-        for w in ("ubuntu-latest", "macos-latest", "macos-26-intel", "windows-latest", "'3.10'", "'3.14'", "fail-fast: false",
+        for w in ("ubuntu-latest", "macos-26-intel", "windows-latest", "'3.10'", "'3.14'", "fail-fast: false",
                   "python -B -W error -m unittest discover -s tests -t . -v", "contents: read", "timeout-minutes",
                   "PYTHONDONTWRITEBYTECODE"):
             self.assertIn(w, self.t, w)
+
+    def test_macos_runs_every_part_of_the_tests(self):  # one job of all of them took 36 minutes there
+        self.assertIn("python -B -W error -m tests.part ${{ matrix.part }} -v", self.t)
+        for py in ("3.10", "3.14"):
+            for part in ("1/2", "2/2"):
+                self.assertIn("{os: macos-26-intel, python: '%s', part: '%s'}" % (py, part), self.t)
 
     def test_actions_pinned_by_sha_and_no_secrets(self):
         import re

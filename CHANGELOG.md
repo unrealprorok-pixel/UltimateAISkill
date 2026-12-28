@@ -11,7 +11,7 @@
 - What hides something in a path is refused as before: invisible signs, a change of the direction of the text, `..` in any
   spelling, signs of commands, and a word that mixes Latin and Russian letters in the name of a skill.
 - SkillsMP keeps only the Latin letters of a name ("python" for a folder named in Russian): such a find goes by its folder now.
-- The tests of every change also run on macOS with Intel machines: twice there was no Apple silicon one to be had.
+- The tests of every change run on macOS with Intel machines now: GitHub had no Apple silicon one for 1.5.0, three times.
 
 ## 1.5.0 (2026-12-28)
 

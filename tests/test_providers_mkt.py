@@ -131,7 +131,7 @@ class MarketplaceMappingTest(unittest.TestCase):
 
     def test_hostile_sources_are_dropped(self):
         for source in ("./../x", "./plugins/../../x", "/etc/passwd", ".\\plugins\\x", "./plugins\\x", "./a/./b",
-                       "./a//b", "~/x", "./-x", "C:/x", "./plugins/x y", "./" + "a/" * 150,
+                       "./a//b", "~/x", "./-x", "C:/x", "./plugins/x --y", "./" + "a/" * 150,
                        {"source": "github", "repo": "a/b/c"}, {"source": "github", "repo": "../x"},
                        {"source": "github", "repo": "javascript:alert(1)"},
                        {"source": "github", "repo": "a/b", "path": "../x"},
