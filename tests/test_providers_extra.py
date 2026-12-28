@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc
+from tests.helpers import SCRIPTS, FakeHttp, github_routes, load_cli, run_cli_inproc, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import quarantine, scanner  # noqa: E402
@@ -461,7 +461,7 @@ class AuditTest(unittest.TestCase):
             http = FakeHttp({audit_url("anthropics/skills", ["xlsx"]): body})
             warnings = []
             found = third_party_findings("anthropics/skills", ["xlsx"], http, warnings=warnings)
-            self.assertLess(time.monotonic() - started, 5, body[:40])
+            self.assertLess(time.monotonic() - started, time_limit(5), body[:40])
             self.assertLessEqual(len(found), 20, body[:40])
             for f in found:
                 self.assertIn(f.severity, (Severity.HIGH, Severity.CRITICAL))
@@ -470,7 +470,7 @@ class AuditTest(unittest.TestCase):
         data = {"s%d" % i: {"snyk": {"risk": "high"}} for i in range(100_000)}
         started = time.monotonic()
         ratings = audit_ratings(data)
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.monotonic() - started, time_limit(2))
         self.assertLessEqual(len(ratings), 2000)
 
     def test_a_risk_that_is_not_a_string_is_ignored(self):

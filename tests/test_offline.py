@@ -10,7 +10,7 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.helpers import UAS, make_tree, run_cli
+from tests.helpers import UAS, make_tree, run_cli, time_limit
 
 STUCK = """
 import atexit, importlib.util, sys, threading
@@ -48,8 +48,8 @@ class NoInternet(unittest.TestCase):
 class TheWayOut(unittest.TestCase):
     def leave(self, *how):
         t = time.monotonic()
-        p = subprocess.run([sys.executable, "-B", "-c", STUCK, str(UAS), *how], capture_output=True, timeout=60)
-        self.assertLess(time.monotonic() - t, 30)
+        p = subprocess.run([sys.executable, "-B", "-c", STUCK, str(UAS), *how], capture_output=True, timeout=time_limit(60))
+        self.assertLess(time.monotonic() - t, time_limit(30))
         self.assertEqual(p.stderr, b"")
         self.assertTrue(p.stdout.startswith(b"x" * 200000))
         return p.returncode, b"the slow way out" in p.stdout

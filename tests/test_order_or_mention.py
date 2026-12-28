@@ -10,7 +10,7 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.helpers import SCRIPTS, FakeHttp, github_routes, make_tree
+from tests.helpers import SCRIPTS, FakeHttp, github_routes, make_tree, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import scanner  # noqa: E402
@@ -373,7 +373,7 @@ class MentionTest(Base):
             text = piece * (600000 // len(piece))
             began = time.monotonic()
             self.assertEqual(order._said_of_itself(text), [])
-            self.assertLess(time.monotonic() - began, 15)
+            self.assertLess(time.monotonic() - began, time_limit(15))
 
     def test_a_block_of_code_that_opened_far_above_is_closed(self):
         far = "```bash\n" + "python3 run.py --all\n" * 200 + "```\n\n"

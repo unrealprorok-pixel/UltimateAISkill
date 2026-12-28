@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 from unittest import mock
 
 from tests.helpers import (ROOT, SCRIPTS, YES, FakeRunner, answered, ledger_lock_code, ledger_locked_elsewhere, load_cli,
-                           make_dir_link, make_tree, remove_dir_link, run_cli_inproc)
+                           make_dir_link, make_tree, remove_dir_link, run_cli_inproc, time_limit)
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import installer, paths, plugin_installer, procrun, quarantine  # noqa: E402
@@ -914,7 +914,7 @@ class RunnerTest(unittest.TestCase):
         code, _out, err = r.run(argv)
         took = time.monotonic() - started
         self.assertEqual(code, 124, err)
-        self.assertLess(took, r.timeout + 8, "the call waited for the child")
+        self.assertLess(took, r.timeout + time_limit(8), "the call waited for the child")
         self.assertTrue(pidfile.exists(), "the child never started")
         pid = int(pidfile.read_text(encoding="ascii"))
         deadline = time.monotonic() + 5

@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import SCRIPTS, FakeHttp, github_routes, run_cli_inproc
+from tests.helpers import SCRIPTS, FakeHttp, github_routes, run_cli_inproc, time_limit
 from tests.test_mcp_package import NPM, OWN, REPOSITORY, SERVER, Base, npm_routes, pypi_routes
 
 sys.path.insert(0, str(SCRIPTS))
@@ -121,7 +121,7 @@ class Versions(unittest.TestCase):
         for wanted in ("1." * 2000, "^" * 4000, " " * 4000 + "x", "1.0.0 - " * 500, "||" * 2000):
             versions.npm_pick(wanted, ["1.2.3"] * 200, {})
             versions.pypi_pick(wanted, ["1.2.3"] * 200)
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.monotonic() - started, time_limit(2))
 
 
 class Asked(unittest.TestCase):
@@ -421,16 +421,18 @@ class Known(Base):
         self.assertNotIn("OSV", out["package_check"]["say"]["ru"])
 
     def test_a_slow_service_does_not_hold_the_check(self):
+        answers_after = time_limit(3)
+
         class Slow(FakeHttp):
             def post_json(self, url, body, **kw):
-                time.sleep(3)
+                time.sleep(answers_after)
                 return super().post_json(url, body, **kw)
         routes = {**github_routes("acme", "files-mcp", {"server.js": SERVER, **OWN}), **npm_routes("@acme/files-mcp"), **Database({}).routes}
         started = time.monotonic()
         with mock.patch.object(mp, "COMPARE_SECONDS", 0.2):
             code, out = run_cli_inproc(self.cli, ["fetch", "https://github.com/acme/files-mcp"], GitHub(Slow(routes)))
         self.assertEqual(code, 0, out)
-        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertLess(time.monotonic() - started, time_limit(2.5))
         self.assertEqual(quarantine.load_meta(out["quarantine_id"]).packages[0]["known"], {"error": "unavailable"})
 
     def test_names_of_a_registry_never_bring_text_into_the_answer(self):

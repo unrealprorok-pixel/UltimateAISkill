@@ -1025,7 +1025,7 @@ class ReadingsReviewedAgain(Base):
             start = time.perf_counter()
             evasion.extra_views(text)
             times.append(time.perf_counter() - start)
-        self.assertLess(times[1], 8 * times[0] + 0.5, times)
+        self.assertLess(times[1], 8 * times[0] + time_limit(0.5), times)
 
     def test_each_part_of_a_word_glued_from_two_scripts_is_read_alone(self):
         # a short word of an order with an ending of another script glued on (Kazakh, Russian, Armenian), a Russian
@@ -1583,7 +1583,7 @@ class ReadingsReviewedAgain(Base):
             start = time.perf_counter()
             self.scan_files({"SKILL.md": text.encode()})
             times[word] = time.perf_counter() - start
-        self.assertLess(times["deno"], 3 * times["dino"] + 1.0, times)
+        self.assertLess(times["deno"], 3 * times["dino"] + time_limit(1.0), times)
 
     def test_a_join_after_a_stretch_that_ends_on_a_semicolon_is_still_a_join(self):
         # a stretch that ends in a long line, right before a ";" of a string: the line after it in the view is a

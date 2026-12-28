@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import SCRIPTS, FakeHttp, github_routes, load_cli, make_tar, make_tree, make_zip, run_cli_inproc
+from tests.helpers import SCRIPTS, FakeHttp, github_routes, load_cli, make_tar, make_tree, make_zip, run_cli_inproc, time_limit
 
 sys.path.insert(0, str(SCRIPTS))
 from uaslib import explain, mcp_package as mp, quarantine  # noqa: E402
@@ -413,17 +413,19 @@ class Failures(Base):
         self.assertIn("UAS-SCAN-006", self.rules(out, "npm:"))
 
     def test_a_slow_registry_does_not_hold_the_check(self):
+        answers_after = time_limit(3)
+
         class Slow(FakeHttp):
             def get_bytes(self, url, **kw):
                 if url.startswith(NPM):
-                    time.sleep(3)
+                    time.sleep(answers_after)
                 return super().get_bytes(url, **kw)
         routes = {**github_routes("acme", "files-mcp", {"server.js": SERVER, **OWN}), **npm_routes("@acme/files-mcp")}
         started = time.monotonic()
         with mock.patch.object(mp, "DOWNLOAD_SECONDS", 0.2):
             code, out = run_cli_inproc(self.cli, ["fetch", "https://github.com/acme/files-mcp"], GitHub(Slow(routes)))
         self.assertEqual(code, 0, out)
-        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertLess(time.monotonic() - started, time_limit(2.5))
         self.assertEqual(quarantine.load_meta(out["quarantine_id"]).packages[0]["error"], "slow")
 
     def test_what_time_does_not_allow_is_counted(self):

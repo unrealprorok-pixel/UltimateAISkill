@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import GH_API, GH_SHA, SCRIPTS, github_routes, make_tree
+from tests.helpers import GH_API, GH_SHA, SCRIPTS, github_routes, make_tree, time_limit
 from tests.test_known_malicious import Database, record
 from tests.test_mcp_package import NPM, SERVER, Base, npm_routes, pypi_routes
 
@@ -141,15 +141,15 @@ class Compared(Base):
                 self.assertFalse({"UAS-PKG-025", "UAS-PKG-027"} & set(self.rules(out)))
 
     def test_a_slow_registry_holds_nobody(self):
-        real = mp._ask_npm
+        real, answers_after = mp._ask_npm, time_limit(5)
 
         def slow(n, *a, **kw):
-            time.sleep(5 if n.name == "slow-mcp" else 0)
+            time.sleep(answers_after if n.name == "slow-mcp" else 0)
             return real(n, *a, **kw)
         with mock.patch.object(mp, "COMPARE_SECONDS", 1.5), mock.patch.object(mp, "_ask_npm", slow):
             start = time.monotonic()
             out, check = self.compare(plugin(a="npx slow-mcp", b="npx b-mcp"), Database({}), {**npm_routes("slow-mcp"), **npm_routes("b-mcp")})
-        self.assertLess(time.monotonic() - start, 4.5)
+        self.assertLess(time.monotonic() - start, time_limit(4.5))
         self.assertEqual([p.get("known", {}).get("error") for p in check["packages"]], ["unavailable", None])
 
     def test_a_plugin_in_a_local_folder_too(self):

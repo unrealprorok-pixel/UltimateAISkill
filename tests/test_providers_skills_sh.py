@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.helpers import (
-    RESPONSES, SCRIPTS, SKILLS_SH, FakeHttp, sitemap_xml, skills_sh_site_routes,
+    RESPONSES, SCRIPTS, SKILLS_SH, FakeHttp, sitemap_xml, skills_sh_site_routes, time_limit,
 )
 
 sys.path.insert(0, str(SCRIPTS))
@@ -170,7 +170,7 @@ class HostileSitemapTest(unittest.TestCase):
         t = time.monotonic()
         with self.assertRaises(ValueError):
             parse_skills_sitemap(body)
-        self.assertLess(time.monotonic() - t, 2)
+        self.assertLess(time.monotonic() - t, time_limit(2))
 
     def test_deep_nesting_and_element_floods_are_refused_fast(self):
         # fix round 1 (M1)
@@ -183,7 +183,7 @@ class HostileSitemapTest(unittest.TestCase):
             t = time.monotonic()
             with self.assertRaises(ValueError):
                 parse_skills_sitemap(body)
-            self.assertLess(time.monotonic() - t, 3)
+            self.assertLess(time.monotonic() - t, time_limit(3))
 
     def test_sitemap_extensions_are_skipped_not_refused(self):
         # fix round 2 (NB3): <image:image><image:loc> and other deeper elements are ignored, bounded
@@ -198,7 +198,7 @@ class HostileSitemapTest(unittest.TestCase):
                 '</loc>' + "<x><y>z</y></x>" * 120_000 + "</url></urlset>").encode()
         t = time.monotonic()
         self.assertEqual(parse_skills_sitemap(many), [("a", "b", "c")])
-        self.assertLess(time.monotonic() - t, 5)
+        self.assertLess(time.monotonic() - t, time_limit(5))
 
     def test_more_urls_than_the_cap_within_the_size_cap_are_cut_fast(self):
         n = ps.MAX_URLS_PER_FILE + 10_000
@@ -206,7 +206,7 @@ class HostileSitemapTest(unittest.TestCase):
         self.assertLess(len(body), ps.FILE_MAX_BYTES)
         t = time.monotonic()
         got = parse_skills_sitemap(body)
-        self.assertLess(time.monotonic() - t, 10)
+        self.assertLess(time.monotonic() - t, time_limit(10))
         self.assertEqual(len(got), ps.MAX_URLS_PER_FILE)
 
 
