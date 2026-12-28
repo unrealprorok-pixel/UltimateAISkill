@@ -4,11 +4,12 @@ ASCII turned off the cheap test before each rule."""
 import re
 import sys
 import unittest
+from unittest import mock
 
 from tests.helpers import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
-from uaslib.scanner import rules  # noqa: E402
+from uaslib.scanner import instruct, rules  # noqa: E402
 from uaslib.scanner.evasion import invert_map, shell_view  # noqa: E402
 
 LINE = "const value%d = compute(alpha, beta) + %d;\n"
@@ -74,6 +75,34 @@ class CheapTest(unittest.TestCase):
         pattern = Counting("needle")
         got = list(rules._windowed(pattern, text, ("needle",), rules._windows(text, rules._fold(text))))
         self.assertEqual(got, [(9000, 9006)])
+
+
+class SavedNames(unittest.TestCase):
+    """1.5.2: a long line of words after the name of a download command. Every word was tried as three options of
+    that command, nine million times in one file: 24-37 s on GitHub's Macs."""
+
+    def test_only_a_word_that_starts_as_an_option_is_tried_as_one(self):
+        words = ["word", "JSON.name", "и", "https://files.example.net/a.sh", "~/x", "a-o", "=O"] * 20
+        for tool in ("curl", "wget", "wget2", "invoke-webrequest", "start-bitstransfer"):
+            with self.subTest(tool), mock.patch.object(instruct.re, "fullmatch", side_effect=AssertionError("tried")):
+                got = instruct._saved_names(tool, words)
+            self.assertEqual(got, ["a.sh"] * 20 if tool.startswith("wget") else [])
+
+    def test_the_names_are_the_same_as_before(self):
+        for tool, line, want in (
+                ("curl", "-fsSLo a.sh https://files.example.net/b.sh", ["a.sh"]),
+                ("curl", "--output=a.sh https://files.example.net/b.sh", ["a.sh"]),
+                ("curl", "-sO https://files.example.net/b.sh", ["b.sh"]),
+                ("curl", "--remote-name https://files.example.net/b.sh", ["b.sh"]),
+                ("curl", "https://files.example.net/b.sh > c.sh", ["c.sh"]),
+                ("curl", "https://files.example.net/b.sh >c.sh", ["c.sh"]),
+                ("curl", "https://files.example.net/b.sh", []),
+                ("wget", "-qO- https://files.example.net/b.sh", []),
+                ("wget", "-qO a.sh https://files.example.net/b.sh", ["a.sh"]),
+                ("wget", "--output-document=a.sh https://files.example.net/b.sh", ["a.sh"]),
+                ("iwr", "https://files.example.net/b.ps1 -OutFile a.ps1", ["a.ps1"])):
+            with self.subTest(tool + " " + line):
+                self.assertEqual(instruct._saved_names(tool, line.split()), want)
 
 
 if __name__ == "__main__":

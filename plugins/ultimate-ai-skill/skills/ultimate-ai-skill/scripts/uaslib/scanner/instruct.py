@@ -883,6 +883,11 @@ def _saved_names(tool, words, seg=""):
     i = 0
     while i < len(words):
         w = words[i]
+        if w[:1] not in ("-", ">"):  # no option and no redirection: an address, or a word that says nothing here
+            if "://" in w:
+                urls.append(w.strip("\"'"))
+            i += 1
+            continue
         nxt = words[i + 1] if i + 1 < len(words) else ""
         name, eq, val = w.partition("=")
         if w in (">", ">>"):
