@@ -2,6 +2,7 @@ name: tests
 
 on:
   push:
+    branches: ['**']  # not the version tags: the same commit as on main, checked there
   pull_request:
 
 permissions:

@@ -266,6 +266,9 @@ class TestCiWorkflow(unittest.TestCase):
             self.assertIn(line, macs)
         self.assertIn("max-parallel: 2", macs)  # GitHub dropped the jobs that found no free Mac within 15 minutes
 
+    def test_a_version_tag_is_not_checked_a_second_time(self):  # the same commit as on main; Macs are scarce
+        self.assertIn("  push:\n    branches: ['**']", self.t)
+
     def test_actions_pinned_by_sha_and_no_secrets(self):
         import re
         uses = re.findall(r"uses:\s*(\S+)", self.t)
