@@ -18,7 +18,8 @@ phrases of one to three words each:
   phrases too (`1С`, `выгрузка 1С`): GitHub has Russian repositories, the catalogs hardly any.
 
 Order matters: without a GitHub token only the first three phrases reach GitHub
-(`github_queries_capped` says so), with one all six; every phrase reaches the catalogs. More than
+(`github_queries_capped` says so), with one all six; every phrase reaches the catalogs, but SkillsMP gets two:
+the first, and the first one in the other alphabet (Russian after English), else the second. More than
 six are cut (`queries_capped`). Put the most telling phrase first and a needed Russian one among
 the first three. Short phrases find more: every word of a phrase must match. Keep personal and
 company data out of them.
@@ -34,7 +35,8 @@ The list is already ordered by meaning first: candidates with a hit in the `name
 `description`, then those with a hit only in `keywords` or `repo`, then the rest (`readme`, `source`,
 or nothing known). Inside each group official ones come first, then the more installed, starred, fresh
 or curated. Popularity and official status never lift a candidate over a better match. At most 3 of one
-repository come first in a group; its other ones follow the rest of the group.
+repository come first in a group; its other ones follow the rest of the group. With a Russian phrase in the
+search, two places of each five (the third and the last) go to the best skills that say it in Russian themselves.
 
 The answer is kept short enough to come whole: an empty field is left out, long descriptions are cut ("…"),
 and of the hidden lists (`unproven[]`, `other_app[]`) only the first ones are named, the counts are complete.
@@ -198,6 +200,11 @@ In use:
   for a WARNING or FAILED of SkillsLLM's own check `flags.skillsllm_scan` ("FAILED, 2026-11-11"). Their search
   takes any one word of a phrase, so a find of theirs is kept only when its own name or description holds the
   whole phrase.
+- SkillsMP, whose owners allowed this project to search its catalog of skills from GitHub (two phrases a
+  search; at most 45 requests a day and 8 a minute, which `source_budget_exhausted` and `source_partial` say;
+  after a refusal it is not asked for as long as it says, or a day after HTTP 403). It has skills described in
+  Russian and other languages, and skills deep inside large repositories. Its search takes parts of words, so
+  the same rule holds: the name or description must hold the whole phrase.
 - When the main sources find few: claudepluginhub.com and the HOL registry. claudepluginhub.com is
   also asked about every non-official candidate that is checked (its repository name), for what its
   listing says about it.
@@ -207,7 +214,7 @@ In use:
 Switched off until their owners allow access:
 
 - skills.sh search (permission requested);
-- skillselion.com, claudeskills.info, SkillsMP: their robots.txt disallows automated use of their
+- skillselion.com, claudeskills.info: their robots.txt disallows automated use of their
   API (the old skillsllm.com/api/skills too: SkillsLLM is asked only through its Discover API);
 - vc.ru: its robots.txt and terms disallow it;
 - claude-plugins.dev: the site is down.

@@ -49,6 +49,7 @@ RELEVANCE_CAP = 2.0
 # R36: meaning before popularity. The tier of the best matched field of any phrase; a lower tier always ranks first.
 TIERS = {"name": 1, "description": 1, "keywords": 2, "repo": 2, "readme": 3, "source": 3}
 LAST_TIER = 3  # also for a candidate with no usable matched information
+PAGE = 5  # the agent shows the list in fives
 MAX_PER_REPO = 3  # candidates of one repository that rank before the others of their tier
 # A candidate under this share of the strongest match of the list follows the strong ones of its tier, and only a
 # strong one is put first for being official (DeepSeek Harness test of 0.3.4: code-review-graph matched three
@@ -313,6 +314,35 @@ def _known_first(ranked) -> list:
     return out
 
 
+def _cyrillic(text) -> bool:
+    return isinstance(text, str) and any("\u0400" <= ch <= "\u04ff" for ch in text)
+
+
+def _in_the_users_language(ranked: list) -> list:
+    """1.5.0 (live check of SkillsMP): a phrase in Russian is there for a Russian subject, and a skill whose own text says
+    it in Russian was found by that one phrase, so it stood dozens of places below popular English ones. Of each
+    ``PAGE`` places the third and the last go to the best of these, unless the page has as many already."""
+    def own(c) -> bool:
+        return _cyrillic("%s %s" % (c.name, c.description)) and any(
+            isinstance(m, dict) and m.get("field") in ("name", "description") and _cyrillic(m.get("query"))
+            for m in c.matched or [])
+    waiting = [c for c in ranked if own(c)]
+    if not waiting:
+        return ranked
+    out, left, here = [], list(ranked), 0
+    while left:
+        at = len(out) % PAGE
+        here = 0 if at == 0 else here
+        due = {PAGE // 2: 1, PAGE - 1: 2}.get(at, 0)
+        c = waiting[0] if waiting and here < due else left[0]
+        out.append(c)
+        left = [x for x in left if x is not c]
+        if waiting and any(x is c for x in waiting):
+            waiting = [x for x in waiting if x is not c]
+            here += 1
+    return out
+
+
 # ---- run_search -----------------------------------------------------------------------------------
 def _warning(code: str, message: str, **extra) -> dict:
     out = {"code": code, "message": message}
@@ -409,14 +439,16 @@ def _matched(q: str, prepared, c: Candidate) -> list[dict]:
 
 
 def _collect(queries, providers, limit, missing, warnings) -> list[Candidate]:
-    """Every provider answers every query; a failure ends that provider and lists it as missing."""
+    """Every provider answers every query, or those that its ``phrases`` picks (a source with few requests a
+    day); a failure ends that provider and lists it as missing."""
     found: list[Candidate] = []
     prepared = {q: matching.prepare(q) for q in queries}
     for provider in providers:
         pid = clean_text(getattr(provider, "id", ""), 40) or "unknown"
         hosts = tuple(h for h in (getattr(provider, "hosts", ()) or ()) if isinstance(h, str))
+        pick = getattr(provider, "phrases", None)
         try:
-            for q in queries:
+            for q in pick(queries) if callable(pick) else queries:
                 got = provider.search(q, per_source(limit))
                 _partial(provider, pid, warnings)
                 for c in (got if isinstance(got, list) else [])[:MAX_PER_PROVIDER]:
@@ -718,10 +750,13 @@ def finish(merged: list[Candidate], *, now: datetime, limit: int, quick_check: i
     (the tool's only way to say "not looked at": never a good or a bad sign)."""
     warnings = warnings if warnings is not None else []
     ranked = rank(merged, now, for_apps)
-    order = {id(c): i for i, c in enumerate(ranked)}
     for c in ranked:
         c.formats = apps.formats_of(c.kind, c.formats)
         c.fits = apps.fits(c.kind, c.formats)
+    listed = [c for c in ranked if _fits_apps(c, for_apps) and (not floor or popularity.of_candidate(c) is not False)]
+    ids = {id(c) for c in listed}
+    ranked = _in_the_users_language(listed) + [c for c in ranked if id(c) not in ids]  # the others go to lists of their own
+    order = {id(c): i for i, c in enumerate(ranked)}
     tried, stopped, gone = None, False, set()
     if quick_check_fn is not None and quick_check > 0:
         eligible = [c for c in ranked if _fits_apps(c, for_apps)

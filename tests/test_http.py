@@ -210,6 +210,17 @@ class HttpTest(unittest.TestCase):
         self.assertIn("backing off", str(cm.exception))
         self.assertEqual(self.server.hits.get("/remaining", 0), 0)
 
+    def test_a_refusal_carries_its_retry_after(self):
+        # 1.5.0: a source keeps the pause it was given for its later runs, so up to a day and not only an hour
+        h = self.make()
+        for path, seconds in (("/stop429", 30), ("/stop403ra", 30), ("/stop403", None), ("/missing", None)):
+            h._blocked.clear()
+            with self.assertRaises(HttpError) as cm:
+                h.get_text(self.url(path), use_cache=False)
+            self.assertEqual(cm.exception.retry_after, seconds, path)
+        self.assertEqual(uhttp._retry_after_seconds("7200", 0, 86400), 7200)
+        self.assertEqual(uhttp._retry_after_seconds("9" * 11, 0, 86400), 86400)
+
     def test_429_blocks_a_plain_host_but_not_on_github_without_a_signal(self):
         h = self.make()
         with self.assertRaises(HttpError):

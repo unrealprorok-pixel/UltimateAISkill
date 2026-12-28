@@ -182,12 +182,12 @@
     },
     {
       "id": "skillsmp",
-      "tier": "extra",
+      "tier": "main",
       "url": "https://skillsmp.com/api/v1/skills/search",
       "documented": true,
-      "enabled": false,
+      "enabled": true,
       "min_interval": 2.0,
-      "note": "50 requests a day without a key (we use at most 45, counted per UTC day); at most 21 results. OFF: robots.txt disallows /api/ for every agent it does not name (checked 2026-12-01); turn on only if that changes"
+      "note": "SkillsMP's documented search, allowed to this project by their letter of 2026-12-27 (their robots.txt disallows /api/ in general): searches that a user starts, no key, 10 requests a minute and 50 a day per address (we make at most 8 and 45), a User-Agent with the project address, no bulk downloads, Retry-After kept, a stop of a day after HTTP 403. Two phrases of a search are asked. Enabled by the user's decision on 2026-12-28"
     },
     {
       "id": "claude_plugins_dev",

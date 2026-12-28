@@ -56,6 +56,7 @@ class HttpError(Exception):
         super().__init__(message)
         self.status = status
         self.url = url
+        self.retry_after: float | None = None  # seconds of a Retry-After that came with a 403 or 429, at most a day
 
 
 class TooLarge(HttpError):
@@ -107,17 +108,17 @@ class KeptAnswers:
         raise NotAsked("nothing was asked", None, str(url)[:200])
 
 
-def _retry_after_seconds(value, now: float) -> float:
-    """Seconds to wait from a Retry-After header (a number or an HTTP date), clamped to 1..3600;
+def _retry_after_seconds(value, now: float, most: int = 3600) -> float:
+    """Seconds to wait from a Retry-After header (a number or an HTTP date), clamped to 1..``most``;
     absent or unparseable gives ``BACKOFF_SECONDS``."""
     try:  # a hostile header never raises: whatever fails gives the default
         if not isinstance(value, str) or not value.strip() or len(value) > 200:
             return BACKOFF_SECONDS
         text = value.strip()
         if text.isascii() and text.isdigit():
-            return 3600 if len(text) > 10 else min(max(int(text), 1), 3600)
+            return most if len(text) > 10 else min(max(int(text), 1), most)
         when = email.utils.parsedate_to_datetime(text).timestamp()
-        return min(max(when - now, 1), 3600)
+        return min(max(when - now, 1), most)
     except (TypeError, ValueError, IndexError, OverflowError, OSError, AttributeError):
         return BACKOFF_SECONDS
 
@@ -523,7 +524,10 @@ class Http:
             if e.code == 429 and host != self.github_host or e.code in (403, 429) and retry_after is not None:
                 wait = _retry_after_seconds(retry_after, self._now())
                 self._blocked[host] = (self._monotonic() + wait, e.code)
-            raise HttpError("HTTP %d" % e.code, e.code, url) from None
+            error = HttpError("HTTP %d" % e.code, e.code, url)
+            if e.code in (403, 429) and retry_after is not None:  # a source keeps it for its later runs
+                error.retry_after = _retry_after_seconds(retry_after, self._now(), 86400)
+            raise error from None
 
     def _require_https(self, url: str) -> None:
         if not isinstance(url, str):  # bytes, None, ...: never parsed as an address

@@ -37,7 +37,11 @@ from .registry import (
 
 SKILLSMP_API = "https://skillsmp.com/api/v1/skills/search"
 SKILLSMP_DAILY_BUDGET = 45  # the service allows 50 a day without a key; 5 are left for other uses
-SKILLSMP_MAX_RESULTS = 21
+SKILLSMP_PER_MINUTE = 8  # the service allows 10
+SKILLSMP_MAX_RESULTS = 50  # the most their API gives at once; ordered by stars, so the finds may be far down
+# Seconds without a request to SkillsMP after it refused one, kept for later runs (their letter: honor Retry-After on
+# 429, stop on 403). A Retry-After of theirs is kept as it is, up to a day.
+SKILLSMP_PAUSE = {429: 900, 403: 86400}
 CLAUDE_PLUGINS_DEV_PLUGINS = "https://api.claude-plugins.dev/api/search"
 CLAUDE_PLUGINS_DEV_SKILLS = "https://api.claude-plugins.dev/api/skills/search"
 CLAUDEPLUGINHUB_API = "https://claudepluginhub.com/api/plugins"
@@ -82,11 +86,15 @@ class DailyBudget:
     a new day. A file that cannot be read, is not what we wrote, names a day in the future or counts more
     than the limit means the budget is spent for today: the count is rewritten as spent, so the service's
     limit is never exceeded because of a damaged file. A file that cannot be written also refuses the
-    request (an uncounted request could break the limit). The file is replaced atomically."""
+    request (an uncounted request could break the limit). The file is replaced atomically.
 
-    def __init__(self, path: Path, limit: int, now=None):
-        self.path, self.limit = Path(path), limit
+    With ``per_minute`` the file also keeps the times of the last requests (``"minute": [<unix seconds>]``) and
+    refuses one that would be too many within 60 seconds; ``minute_full`` then says that the day has some left."""
+
+    def __init__(self, path: Path, limit: int, now=None, per_minute: int | None = None):
+        self.path, self.limit, self.per_minute = Path(path), limit, per_minute
         self._now = now or (lambda: datetime.now(timezone.utc))
+        self.minute_full = False
 
     def _read(self, today: str) -> int:
         """Requests already made today; the limit itself when the file is damaged."""
@@ -108,13 +116,22 @@ class DailyBudget:
             return self.limit
         return min(count, self.limit) if day == today else 0
 
-    def _write(self, today: str, count: int) -> bool:
+    def _last_minute(self) -> list[int]:
+        """The requests of the last 60 seconds; what is no time of that minute is left out."""
+        now = self._now().timestamp()
+        try:
+            times = json.loads(self.path.read_bytes().decode("utf-8"))["minute"]
+            return [t for t in times if isinstance(t, int) and not isinstance(t, bool) and now - 60 < t <= now]
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            return []
+
+    def _write(self, today: str, count: int, minute: list[int] | None = None) -> bool:
         tmp = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(prefix=".budget-", suffix=".tmp", dir=str(self.path.parent))
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-                json.dump({"day": today, "count": count}, fh)
+                json.dump({"day": today, "count": count} | ({"minute": minute} if minute else {}), fh)
             os.replace(tmp, self.path)
             return True
         except OSError:
@@ -131,7 +148,11 @@ class DailyBudget:
         if used >= self.limit:
             self._write(today, self.limit)  # a damaged file becomes a valid "spent today"
             return False
-        return self._write(today, used + 1)
+        if self.per_minute is None:
+            return self._write(today, used + 1)
+        minute = self._last_minute()
+        self.minute_full = len(minute) >= self.per_minute
+        return not self.minute_full and self._write(today, used + 1, minute + [int(self._now().timestamp())])
 
     def remaining(self) -> int:
         return max(0, self.limit - self._read(_today(self._now())))
@@ -146,8 +167,8 @@ def _unix_to_iso(value) -> str | None:
         return None
 
 
-def skillsmp_url(query: str, limit: int) -> str:
-    return "%s?%s" % (SKILLSMP_API, urllib.parse.urlencode([("q", query), ("limit", limit)]))
+def skillsmp_url(query: str) -> str:
+    return "%s?%s" % (SKILLSMP_API, urllib.parse.urlencode([("q", query), ("limit", SKILLSMP_MAX_RESULTS)]))
 
 
 def _skillsmp_items(data):
@@ -159,49 +180,106 @@ def _skillsmp_items(data):
     return skills if isinstance(skills, list) else None
 
 
+def _cyrillic(phrase: str) -> bool:
+    return any("\u0400" <= ch <= "\u04ff" for ch in phrase)
+
+
 @register("skillsmp")
 class SkillsMP:
-    """``GET https://skillsmp.com/api/v1/skills/search?q=...`` (50 requests a day without a key; we use
-    at most 45, counted in ``uas_home()/cache/skillsmp_budget.json`` per UTC day). With the budget spent
-    it returns ``[]`` with a ``source_budget_exhausted`` warning and makes no request. OFF in sources.json:
-    robots.txt disallows ``/api/``."""
+    """``GET https://skillsmp.com/api/v1/skills/search?q=...``: a keyword search that SkillsMP allowed to this
+    project by letter on 2026-12-27 (their robots.txt disallows ``/api/`` in general). Their terms: only searches
+    that a user starts, no key, 10 requests a minute and 50 a day per address, a User-Agent with the project
+    address, no bulk downloads, Retry-After kept, a stop on HTTP 403.
+
+    So a search asks two of its phrases (``phrases``), an answer kept by the HTTP layer costs nothing, at most
+    45 requests a day and 8 a minute are made (``uas_home()/cache/skillsmp_budget.json``, per UTC day; past
+    them ``[]`` with a warning), and after HTTP 429 or 403 the source is not asked for as long as they say, else
+    for ``SKILLSMP_PAUSE`` seconds, in later runs too (``skillsmp_stop.json`` beside it).
+
+    Their search takes parts of words ("excel" gave logistics-exception-management) and orders by the stars of the
+    repository, so a find is kept only when its own name or description holds every word of the phrase, as with
+    SkillsLLM; copies of a skill in one repository (translations, folders of other apps) are one find."""
 
     id = "skillsmp"
     hosts = ("skillsmp.com",)
 
-    def __init__(self, spec, http, gh, budget_path: Path | None = None, now=None):
+    def __init__(self, spec, http, gh, budget_path: Path | None = None, now=None, stop_path: Path | None = None):
         self.spec, self.http = spec, http
         self.warnings: list[dict] = []
         self._budget_path, self._now = budget_path, now
+        self._pause = PauseMark(stop_path or uas_home() / "cache" / "skillsmp_stop.json", now, SKILLSMP_PAUSE)
 
     def budget(self) -> DailyBudget:
         return DailyBudget(self._budget_path or uas_home() / "cache" / "skillsmp_budget.json",
-                           SKILLSMP_DAILY_BUDGET, self._now)
+                           SKILLSMP_DAILY_BUDGET, self._now, SKILLSMP_PER_MINUTE)
+
+    def phrases(self, queries: list[str]) -> list[str]:
+        """Two phrases of a search: the first, and the first in the other alphabet (their catalog has Russian
+        skills, which only a Russian phrase finds); with one alphabet the first two."""
+        other = [q for q in queries[1:] if _cyrillic(q) != _cyrillic(queries[0])]
+        return queries[:1] + (other or queries[1:])[:1]
+
+    def _answer(self, url: str) -> str | None:
+        """Their answer: the one kept for the day, else a request within the limits (None and a warning past them)."""
+        kept = self.http.cached_text(url) if hasattr(self.http, "cached_text") else None
+        if kept is not None:
+            return kept
+        if self._pause.active():
+            raise HttpError("SkillsMP refused a request a while ago: not asked until the pause is over", None, url)
+        budget = self.budget()
+        if not budget.take():
+            self.warnings.append({"code": "source_partial", "source": self.id, "message": (
+                "skillsmp: %d requests in the last minute are the most we make, this phrase was not asked"
+                % SKILLSMP_PER_MINUTE)} if budget.minute_full else {
+                    "code": "source_budget_exhausted", "source": self.id, "message": (
+                        "skillsmp: the daily budget of %d requests is spent, it is asked again after 00:00 UTC"
+                        % SKILLSMP_DAILY_BUDGET)})
+            return None
+        try:
+            return self.http.get_text(url)
+        except HttpError as e:
+            pause = SKILLSMP_PAUSE.get(getattr(e, "status", None))
+            if pause is not None:
+                self._pause.start(getattr(e, "retry_after", None) or pause)
+            raise
 
     def search(self, query: str, limit: int) -> list[Candidate]:
         self.warnings = []
         q = _query_text(query)
         if not q:
             return []
-        if not self.budget().take():
-            self.warnings.append({"code": "source_budget_exhausted", "source": self.id, "message": (
-                "skillsmp: the daily budget of %d requests is spent, it is asked again after 00:00 UTC"
-                % SKILLSMP_DAILY_BUDGET)})
+        url = skillsmp_url(q)
+        text = self._answer(url)
+        if text is None:
             return []
-        url = skillsmp_url(q, max(1, min(limit, SKILLSMP_MAX_RESULTS)))
-        data = _json_or_none(self.http.get_text(url))
+        data = _json_or_none(text)
         if _skillsmp_items(data) is None:
             raise HttpError("unexpected response", None, url)
-        return parse_skillsmp(data, limit, self.id, self.hosts)
+        prepared, kept = matching.prepare(q), {}
+        for c in parse_skillsmp(data, MAX_ITEMS, self.id, self.hosts):
+            name = [c.name, c.subpath.rsplit("/", 1)[-1]] if c.subpath else [c.name]
+            _points, fields = matching.match(prepared, {"name": name, "description": c.description})
+            if not fields:
+                continue
+            c.matched = [{"query": query, "field": f} for f in fields]
+            key = (c.repo.lower(), c.name.lower())
+            if key not in kept or _depth(c) < _depth(kept[key]):
+                kept[key] = c  # a dict keeps the place of the first one
+        return list(kept.values())[:limit]
+
+
+def _depth(c: Candidate) -> tuple[int, int]:
+    return c.subpath.count("/"), len(c.subpath)
 
 
 def parse_skillsmp(data, limit: int, source_id: str = "skillsmp", hosts=("skillsmp.com",)) -> list[Candidate]:
-    """The pure parser: ``data.skills[]{name, description, githubUrl, skillUrl, stars, updatedAt (unix)}``."""
+    """The pure parser: ``data.skills[]{name, description, githubUrl, skillUrl, stars, updatedAt (unix)}``. Their
+    ``githubUrl`` names the default branch of the repository."""
     out: list[Candidate] = []
     for item in (_skillsmp_items(data) or [])[:MAX_ITEMS]:
         if len(out) >= limit:
             break
-        ref = _github_ref(item.get("githubUrl")) if isinstance(item, dict) else None
+        ref = _github_ref(item.get("githubUrl"), any_branch=True) if isinstance(item, dict) else None
         if ref is None:
             continue
         repo, sub = ref
@@ -372,12 +450,12 @@ def skillsllm_url(query: str, limit: int) -> str:
 
 class PauseMark:
     """A pause kept in a JSON file for later runs: ``{"until": "<ISO time>"}``. A file that cannot be read, is
-    not what we wrote, or names a time further away than the longest pause counts as a pause of
-    ``SKILLSLLM_PAUSE[429]`` from now and is rewritten so: a damaged file neither stops the source for good nor
+    not what we wrote, or names a time further away than the longest of ``pauses`` counts as a pause of
+    ``pauses[429]`` from now and is rewritten so: a damaged file neither stops the source for good nor
     lets a source that refused us be asked at once. The file is replaced atomically."""
 
-    def __init__(self, path: Path, now=None):
-        self.path = Path(path)
+    def __init__(self, path: Path, now=None, pauses: dict[int, int] = SKILLSLLM_PAUSE):
+        self.path, self.pauses = Path(path), pauses
         self._now = now or (lambda: datetime.now(timezone.utc))
 
     def active(self) -> bool:
@@ -393,12 +471,12 @@ class PauseMark:
             until = parse_time(doc.get("until")) if isinstance(doc, dict) else None
         except (ValueError, UnicodeDecodeError, RecursionError):
             until = None
-        if until is None or until - now > timedelta(seconds=max(SKILLSLLM_PAUSE.values()) + 60):
-            self.start(SKILLSLLM_PAUSE[429])
+        if until is None or until - now > timedelta(seconds=max(self.pauses.values()) + 60):
+            self.start(self.pauses[429])
             return True
         return now < until
 
-    def start(self, seconds: int) -> None:
+    def start(self, seconds: float) -> None:
         tmp = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)

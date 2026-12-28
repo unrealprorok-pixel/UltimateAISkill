@@ -1,43 +1,128 @@
 {
- "_synthetic": "built from https://skillsmp.com/openapi.json: robots.txt disallows /api/ for our agent, so the API was not called",
  "success": true,
  "data": {
   "skills": [
    {
-    "id": "s1",
-    "name": "excel-reports",
-    "author": "acme",
-    "description": "Build Excel reports from CSV",
+    "id": "openclaw-openclaw-skills-diagram-maker-skill-md",
+    "name": "diagram-maker",
+    "author": "openclaw",
+    "description": "Create SVG/HTML or Excalidraw diagrams for concepts, architecture, flows, and whiteboards.",
     "contentLanguage": "en",
-    "githubUrl": "https://github.com/acme/excel-reports",
-    "skillUrl": "https://skillsmp.com/skills/acme-excel-reports",
-    "stars": 120,
-    "updatedAt": 1790000000
+    "license": "MIT",
+    "licenseSource": "repository",
+    "githubUrl": "https://github.com/openclaw/openclaw/tree/main/skills/diagram-maker",
+    "skillUrl": "https://skillsmp.com/creators/openclaw/openclaw/skills-diagram-maker",
+    "stars": 396659,
+    "updatedAt": 1779012244
    },
    {
-    "id": "s2",
-    "name": "xlsx",
-    "author": "anthropics",
-    "description": "Spreadsheet skill",
+    "id": "affaan-m-ecc-docs-ja-jp-skills-logistics-exception-management-skill-md",
+    "name": "logistics-exception-management",
+    "author": "affaan-m",
+    "description": "日本語翻訳：このファイルは logistics-exception-management 用の日本語翻訳が必要です",
+    "contentLanguage": "ja",
+    "license": "MIT",
+    "licenseSource": "repository",
+    "githubUrl": "https://github.com/affaan-m/ECC/tree/main/docs/ja-JP/skills/logistics-exception-management",
+    "skillUrl": "https://skillsmp.com/creators/affaan-m/ecc/docs-ja-jp-skills-logistics-exception-management",
+    "stars": 326984,
+    "updatedAt": 1790895041
+   },
+   {
+    "id": "affaan-m-ecc-docs-zh-cn-skills-logistics-exception-management-skill-md",
+    "name": "logistics-exception-management",
+    "author": "affaan-m",
+    "description": "针对货运异常、货物延误、损坏、丢失和承运商纠纷的编码化专业知识，由拥有15年以上运营经验的物流专业人士提供。包括升级协议、承运商特定行为、索赔程序和判断框架。在处理运输异常、货运索赔、交付问题或承运商纠纷时使用。",
+    "contentLanguage": "zh",
+    "license": "Apache-2.0",
+    "licenseSource": "frontmatter",
+    "githubUrl": "https://github.com/affaan-m/ECC/tree/main/docs/zh-CN/skills/logistics-exception-management",
+    "skillUrl": "https://skillsmp.com/creators/affaan-m/ecc/docs-zh-cn-skills-logistics-exception-management",
+    "stars": 326984,
+    "updatedAt": 1790895041
+   },
+   {
+    "id": "affaan-m-ecc-skills-logistics-exception-management-skill-md",
+    "name": "logistics-exception-management",
+    "author": "affaan-m",
+    "description": "Codified freight-exception handling expertise for shipment delays, damages, losses, shortages, and carrier disputes, with escalation protocols, carrier-specific behaviors by mode, claims procedures, and eat-the-cost vs fight-the-claim judgment frameworks. Use when handling shipping exceptions, freight claims, delivery issues, or carrier disputes.",
     "contentLanguage": "en",
-    "githubUrl": "https://github.com/anthropics/skills/tree/main/skills/xlsx",
-    "skillUrl": "https://skillsmp.com/skills/anthropics-skills-xlsx",
-    "stars": 9000,
-    "updatedAt": 1790100000
+    "license": "Apache-2.0",
+    "licenseSource": "frontmatter",
+    "githubUrl": "https://github.com/affaan-m/ECC/tree/main/skills/logistics-exception-management",
+    "skillUrl": "https://skillsmp.com/creators/affaan-m/ecc/skills-logistics-exception-management",
+    "stars": 326984,
+    "updatedAt": 1790895041
+   },
+   {
+    "id": "deepseek-ai-deepseek-harness-packages-skill-skill-office-assets-office-skill-md",
+    "name": "office",
+    "author": "deepseek-ai",
+    "description": "Create, read, edit, and validate Word, PowerPoint, and Excel files; render Office files and PDFs; convert or recalculate. Load first to enable document_render, document_convert, document_recalculate.",
+    "contentLanguage": "en",
+    "license": "MIT",
+    "licenseSource": "repository",
+    "githubUrl": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/skill/skill-office/assets/office",
+    "skillUrl": "https://skillsmp.com/creators/deepseek-ai/deepseek-harness/packages-skill-skill-office-assets-office",
+    "stars": 299299,
+    "updatedAt": 1795497425
+   },
+   {
+    "id": "nousresearch-hermes-agent-optional-skills-finance-excel-author-skill-md",
+    "name": "excel-author",
+    "author": "NousResearch",
+    "description": "Build auditable financial workbooks headless via openpyxl.",
+    "contentLanguage": "en",
+    "license": "Apache-2.0",
+    "licenseSource": "frontmatter",
+    "githubUrl": "https://github.com/NousResearch/hermes-agent/tree/main/optional-skills/finance/excel-author",
+    "skillUrl": "https://skillsmp.com/creators/nousresearch/hermes-agent/optional-skills-finance-excel-author",
+    "stars": 270385,
+    "updatedAt": 1793736389
+   },
+   {
+    "id": "nousresearch-hermes-agent-skills-productivity-microsoft-office-skill-md",
+    "name": "microsoft-office",
+    "author": "NousResearch",
+    "description": "Create, read, and edit Word, PowerPoint, and Excel files.",
+    "contentLanguage": "en",
+    "license": "MIT",
+    "licenseSource": "frontmatter",
+    "githubUrl": "https://github.com/NousResearch/hermes-agent/tree/main/skills/productivity/microsoft-office",
+    "skillUrl": "https://skillsmp.com/creators/nousresearch/hermes-agent/skills-productivity-microsoft-office",
+    "stars": 270385,
+    "updatedAt": 1793736389
+   },
+   {
+    "id": "anomalyco-opencode-opencode-skills-unit-tests-skill-md",
+    "name": "unit-tests",
+    "author": "anomalyco",
+    "description": "Use when writing, reviewing, speeding up, or fixing a flaky `bun test` unit test in any TypeScript package (core, cli, server, ai, codemode, util, client, sdk, plugin, plugin-browser, http-recorder, merman, ui, latex, ...), except OpenTUI renderer tests (see tui-tests). Also use when a test \"timed out after 5000ms\" on Windows CI, fails only on Windows, when the unit job is slow, when adding cli subprocess or service tests, or when adding a package's test task to turbo.json. Covers controlling time instead of sleeping, per-test timeouts, process and git spawn cost on Windows, Windows-only failures, temp dirs and process state, leaks between files, and reading CI timeouts.",
+    "contentLanguage": "en",
+    "license": "MIT",
+    "licenseSource": "repository",
+    "githubUrl": "https://github.com/anomalyco/opencode/tree/dev/.opencode/skills/unit-tests",
+    "skillUrl": "https://skillsmp.com/creators/anomalyco/opencode/opencode-skills-unit-tests",
+    "stars": 235764,
+    "updatedAt": 1797158381
    }
   ],
   "pagination": {
    "page": 1,
    "limit": 20,
-   "total": 2,
-   "totalPages": 1,
-   "hasNext": false,
+   "total": 21,
+   "totalPages": 2,
+   "hasNext": true,
    "hasPrev": false,
-   "totalIsExact": true
+   "totalIsExact": false
+  },
+  "filters": {
+   "search": "excel",
+   "sortBy": "stars"
   }
  },
  "meta": {
-  "requestId": "r1",
-  "responseTimeMs": 12
+  "requestId": "6ed6eac3-1d89-4190-abf8-40fe4cdf4308",
+  "responseTimeMs": 473
  }
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0 (2026-12-28)
+
+- **SkillsMP is searched too**: a catalog of skills from GitHub, with skills described in Russian and other languages and skills
+  deep inside large repositories. Its owners allowed this project to use its public search on 2026-12-27. Two phrases of a
+  search are asked: the first, and the first one in the other alphabet.
+- Its terms are kept: only searches that you start, at most 45 requests a day and 8 a minute from one computer, an answer is kept
+  for a day, the pause that it asks for is kept in later runs too, and after a refusal it is not asked for a day.
+- Its search takes parts of words ("excel" gave "logistics-exception-management"), so a find is listed only when its own name or
+  description holds the whole phrase. Copies of one skill inside a repository (translations, folders of other apps) are one find.
+- **A search with a Russian phrase shows skills in Russian among the first ones**: two places of each five go to the best skills
+  whose own text holds that phrase. They stood dozens of places below popular English ones.
+
 ## 1.4.2 (2026-12-26)
 
 What the full test run of 1.4.1 in Claude Code, Codex and Kilo Code found:

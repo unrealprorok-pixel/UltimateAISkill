@@ -28,7 +28,7 @@ DAY = 86400
 # Owner decision 2026-12-05: every fetch first removes the downloads not used for this many days.
 AUTO_CLEAN_DAYS = 1
 # Not a cache of answers: the count of requests already made today to a service with a daily limit.
-KEEP_IN_CACHE = frozenset(("skillsmp_budget.json", "skillsllm_stop.json"))  # a budget and a pause of a source
+KEEP_IN_CACHE = frozenset(("skillsmp_budget.json", "skillsmp_stop.json", "skillsllm_stop.json"))  # a budget, two pauses
 
 
 class CleanError(Exception):

@@ -83,12 +83,12 @@ class ParserTest(unittest.TestCase):
             if not c.flags.get("repository_mismatch"):
                 self.assertNotIn("third_party_risk", c.flags)
 
-    def test_skillsmp_parser_synthetic_sample(self):
-        data = sample("skillsmp_excel.json")
-        self.assertIn("_synthetic", data)
-        got = parse_skillsmp(data, 10)
+    def test_skillsmp_parser_real_sample(self):
+        got = parse_skillsmp(sample("skillsmp_excel.json"), 10)
         check_candidates(self, got, "skillsmp", ("skill",))
-        self.assertEqual((got[1].repo, got[1].subpath), ("anthropics/skills", "skills/xlsx"))
+        self.assertEqual(len(got), 8)
+        self.assertEqual((got[5].repo, got[5].subpath, got[5].stars),
+                         ("NousResearch/hermes-agent", "optional-skills/finance/excel-author", 270385))
         self.assertTrue(got[0].updated_at.startswith("2026-"))
 
     def test_skillsllm_parser_real_discover_sample(self):
@@ -167,21 +167,21 @@ class ProviderTest(unittest.TestCase):
         # skillsllm: on by their own offer (2026-12-14), a main source, so that its popular entries are always asked
         self.assertEqual(SPECS["skillsllm"].tier, "main")
         self.assertIn("skillsllm", {p.id for p in build_providers(load_sources(), FakeHttp({}), None, tiers={"main"})})
-        every = {p.id for p in build_providers(enabled("skillsmp", "hol", "claude_plugins_dev"), FakeHttp({}), None,
+        every = {p.id for p in build_providers(enabled("hol", "claude_plugins_dev"), FakeHttp({}), None,
                                                tiers={"extra"})}
-        self.assertEqual(every, {"skillsmp", "claude_plugins_dev", "claudepluginhub", "hol"})
+        self.assertEqual(every, {"claude_plugins_dev", "claudepluginhub", "hol"})
 
     def test_robots_checked_sources_are_off(self):
-        self.assertFalse(SPECS["skillsmp"].enabled)
         self.assertFalse(SPECS["claude_plugins_dev"].enabled)  # site down since 2026-12-01
         # skillsllm: their Discover API, offered to us by SkillsLLM (2026-12-14); the old /api/skills stays unused
-        for sid in ("claudepluginhub", "skills_sh_audit", "hol", "skillsllm"):  # hol: robots allows, enabled by user decision 2026-12-01
+        # skillsmp: closed by robots.txt, allowed to us by their letter of 2026-12-27
+        for sid in ("claudepluginhub", "skills_sh_audit", "hol", "skillsllm", "skillsmp"):  # hol: robots allows, enabled by user decision 2026-12-01
             self.assertTrue(SPECS[sid].enabled, sid)
 
     def test_a_disabled_source_makes_no_request(self):
         http = FakeHttp({})
         providers = build_providers(load_sources(), http, None, tiers={"extra"})
-        providers = [p for p in providers if p.id in ("skillsmp", "claude_plugins_dev")]
+        providers = [p for p in providers if p.id == "claude_plugins_dev"]
         self.assertEqual(providers, [])
         self.assertEqual(http.requests, [])
 
@@ -306,10 +306,15 @@ class BudgetTest(unittest.TestCase):
         self.now = NOW
 
     def provider(self, http):
-        return SkillsMP(SPECS["skillsmp"], http, None, budget_path=self.path, now=lambda: self.now)
+        return SkillsMP(SPECS["skillsmp"], http, None, budget_path=self.path, now=lambda: self.now,
+                        stop_path=self.tmp / "skillsmp_stop.json")
 
     def http(self):
-        return FakeHttp({skillsmp_url("excel", 10): sample("skillsmp_excel.json")})
+        return FakeHttp({skillsmp_url("excel"): sample("skillsmp_excel.json")})
+
+    def file(self):
+        doc = json.loads(self.path.read_text("utf-8"))
+        return {k: doc[k] for k in ("day", "count")}
 
     def test_skillsmp_budget_stops_at_45(self):
         http = self.http()
@@ -317,11 +322,12 @@ class BudgetTest(unittest.TestCase):
         for i in range(SKILLSMP_DAILY_BUDGET):
             self.assertTrue(p.search("excel", 10), i)
             self.assertEqual(p.warnings, [])
+            self.now += timedelta(minutes=1)  # the limit of a minute has its own test (test_skillsmp)
         self.assertEqual(len(http.requests), 45)
         self.assertEqual(p.search("excel", 10), [])
         self.assertEqual([w["code"] for w in p.warnings], ["source_budget_exhausted"])
         self.assertEqual(len(http.requests), 45)  # no 46th request
-        self.assertEqual(json.loads(self.path.read_text("utf-8")), {"day": "2026-12-01", "count": 45})
+        self.assertEqual(self.file(), {"day": "2026-12-01", "count": 45})
         res = run_search(["excel"], [], extra_providers=[p], now=NOW)
         self.assertIn("source_budget_exhausted", [w["code"] for w in res.warnings])
         self.assertEqual(len(http.requests), 45)
@@ -330,12 +336,13 @@ class BudgetTest(unittest.TestCase):
         p = self.provider(self.http())
         for _ in range(45):
             p.search("excel", 10)
+            self.now += timedelta(minutes=1)
         self.assertEqual(p.search("excel", 10), [])
         self.now = datetime(2026, 12, 1, 23, 59, 59, tzinfo=timezone.utc)
         self.assertEqual(p.search("excel", 10), [])  # still the same UTC day
         self.now = datetime(2026, 12, 2, 0, 0, 1, tzinfo=timezone.utc)
         self.assertTrue(p.search("excel", 10))
-        self.assertEqual(json.loads(self.path.read_text("utf-8")), {"day": "2026-12-02", "count": 1})
+        self.assertEqual(self.file(), {"day": "2026-12-02", "count": 1})
 
     def test_the_day_is_utc_not_local(self):
         from datetime import timedelta
@@ -374,7 +381,8 @@ class BudgetTest(unittest.TestCase):
         blocker = self.tmp / "blocker"
         blocker.write_text("a file, not a folder", encoding="utf-8")
         http = self.http()
-        p = SkillsMP(SPECS["skillsmp"], http, None, budget_path=blocker / "budget.json", now=lambda: NOW)
+        p = SkillsMP(SPECS["skillsmp"], http, None, budget_path=blocker / "budget.json", now=lambda: NOW,
+                     stop_path=self.tmp / "skillsmp_stop.json")
         self.assertEqual(p.search("excel", 10), [])
         self.assertEqual(http.requests, [])
 

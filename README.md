@@ -116,6 +116,7 @@ Skills and plugins from the official repositories of Anthropic, OpenAI and Googl
 | [claudepluginhub](https://claudepluginhub.com) | its catalog of plugins |
 | [HOL](https://hol.org) | its registry; it holds few skills so far |
 | [SkillsLLM](https://skillsllm.com) | its catalog, through the Discover API that SkillsLLM opened to this project; each result links to its SkillsLLM page, and a warning of their own check is shown as "SkillsLLM catalog scan" with its date |
+| [SkillsMP](https://skillsmp.com) | its catalog of skills from GitHub, with Russian and other non-English ones among them, through its public API, which SkillsMP allowed this project to search; two phrases of each search are asked |
 
 ### For one app only
 
@@ -166,14 +167,13 @@ Support for these sources is written and tested, but they stay off until the sit
 |---|---|---|
 | skills.sh search | fast search with install counts | the site's robots.txt closes its API; we asked the maintainers for access. The skills.sh catalog is still used through the sitemap |
 | skillselion.com | catalog with risk levels and trust scores | robots.txt closes the API; access requested |
-| skillsmp.com | catalog search | robots.txt closes the API; access requested |
 | claudeskills.info | search of skills and plugins | robots.txt opens the API only to a few named search bots; access requested |
 | claude-plugins.dev | catalog search | the site has been down since 2026-12-01 |
 | vc.ru | reviews and mentions in Russian | the site's terms forbid automated access |
 
 ### Source policy
 
-Only sites whose robots.txt and terms allow it are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand between 2026-12-01 and 2026-12-25, as recorded in `data/sources.json`. The package registries npm and PyPI are no source of finds: they are asked only about the package being checked and what it depends on, at the addresses that installers use. PyPI's robots.txt keeps robots away from those addresses, so there the plugin opens only the pages of the package itself and of a dependency that OSV.dev has a record of. SkillsLLM opened its Discover API to this project itself, on 2026-12-14, and its terms are kept: at most 30 requests a minute, a day of cache, a pause after a refusal. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
+Only sites whose robots.txt and terms allow it, or whose owners have allowed it to this project, are used. For skills.sh the robots.txt is read live before every run, for the catalog and for the audit alike; for the other sources it was checked by hand between 2026-12-01 and 2026-12-25, as recorded in `data/sources.json`. The package registries npm and PyPI are no source of finds: they are asked only about the package being checked and what it depends on, at the addresses that installers use. PyPI's robots.txt keeps robots away from those addresses, so there the plugin opens only the pages of the package itself and of a dependency that OSV.dev has a record of. SkillsLLM opened its Discover API to this project itself, on 2026-12-14, and its terms are kept: at most 30 requests a minute, a day of cache, a pause after a refusal. SkillsMP, whose robots.txt closes its API in general, allowed this project to search it by letter on 2026-12-27, and its terms are kept too: only searches that you start, at most 45 requests a day and 8 a minute from your computer, no bulk downloads, the pause it asks for, and a stop of a day after a refusal. Requests carry an honest User-Agent, `UltimateAISkill/<version> (+link to this repository)`, are spaced out, and answers are cached for a day. Any source can be down: the search works with the ones that answered and says which were missing.
 
 ## Privacy
 

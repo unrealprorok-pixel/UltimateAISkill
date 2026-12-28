@@ -246,14 +246,15 @@ def _items(data, depth: int = 0):
 _PLAIN_REF = re.compile(r"(?:main|master|HEAD|trunk|develop|dev|[0-9a-f]{7,40}|v?\d[\w.]*)\Z", re.ASCII)
 
 
-def _github_ref(value) -> tuple[str, str] | None:
+def _github_ref(value, any_branch: bool = False) -> tuple[str, str] | None:
     """``(owner/repo, subpath)`` from ``owner/repo``, a github.com address or an object holding one.
 
     A subpath comes only from ``https://github.com/o/r/tree/<ref>/<folder>`` and only when ``<ref>`` is
     one segment of an unambiguous kind (main, master, HEAD, trunk, develop, dev, a commit hash or a
     version tag): GitHub's address does not say where a branch name ends, so ``tree/feature/x/skills``
     could mean branch ``feature`` or ``feature/x``, and such an address is rejected (None) rather than
-    guessed. A ``blob`` address points at one file, not at a folder, so it is rejected as well. Other
+    guessed. ``any_branch``: the source names the default branch only, which is one segment whatever it is
+    called (``canary``, ``next``). A ``blob`` address points at one file, not at a folder, so it is rejected as well. Other
     repository pages (issues, releases, ...) and a ``tree`` address without a folder mean the whole
     repository. The subpath must pass ``valid_subpath``; otherwise the result is None."""
     if isinstance(value, dict):
@@ -278,7 +279,7 @@ def _github_ref(value) -> tuple[str, str] | None:
     if len(segments) > 2 and segments[2] == "blob":
         return None
     if len(segments) > 4 and segments[2] == "tree":
-        if not _PLAIN_REF.match(segments[3]):
+        if not any_branch and not _PLAIN_REF.match(segments[3]):
             return None
         sub = "/".join(segments[4:])
         return (repo, sub) if valid_subpath(sub) else None
