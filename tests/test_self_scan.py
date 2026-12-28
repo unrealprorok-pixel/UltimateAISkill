@@ -255,9 +255,10 @@ class TestCiWorkflow(unittest.TestCase):
 
     def test_macos_runs_every_part_of_the_tests(self):  # one job of all of them took 36 minutes there
         self.assertIn("python -B -W error -m tests.part ${{ matrix.part }} -v", self.t)
-        for py in ("3.10", "3.14"):
-            for part in ("1/2", "2/2"):
-                self.assertIn("{os: macos-26-intel, python: '%s', part: '%s'}" % (py, part), self.t)
+        macs = self.t[self.t.index("\n  macos:\n"):]
+        for line in ("os: [macos-26-intel]", "python: ['3.10', '3.14']", "part: ['1/2', '2/2']"):
+            self.assertIn(line, macs)
+        self.assertIn("max-parallel: 2", macs)  # GitHub dropped the jobs that found no free Mac within 15 minutes
 
     def test_actions_pinned_by_sha_and_no_secrets(self):
         import re
