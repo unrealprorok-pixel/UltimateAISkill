@@ -1,5 +1,5 @@
 """The time limits of the hostile-input tests: the same as ever on an ordinary computer, longer in proportion on
-a slower one (GitHub's Macs with Intel do the same work three times slower, and not evenly)."""
+a slower one (GitHub's Macs with Intel do the same work two to five times slower)."""
 import re
 import unittest
 from unittest import mock
@@ -24,7 +24,7 @@ class TimeLimitTest(unittest.TestCase):
 
     def test_the_limit_has_an_end(self):  # a scanner that hangs is still found
         self.assertEqual(self.limit(1000.0), 15.0 * helpers.MAX_SLOWNESS)
-        self.assertLessEqual(helpers.MAX_SLOWNESS, 4)
+        self.assertLessEqual(helpers.MAX_SLOWNESS, 6)
 
     def test_the_speed_is_measured_once(self):
         first = helpers.slowness()

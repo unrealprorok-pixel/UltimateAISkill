@@ -110,21 +110,25 @@ def benign_megabyte():
 PERF_FACTOR = 8
 
 # The time limits of the tests were set on a computer that does _fixed_work() in FIXED_WORK_SECONDS. A slower one gets
-# time in proportion, up to MAX_SLOWNESS times: GitHub's Macs with Intel took 2.5-3.5 times as long for the same
-# texts, and now and then as long again.
-FIXED_WORK_SECONDS = 0.15
-MAX_SLOWNESS = 4.0
+# time in proportion, up to MAX_SLOWNESS times: GitHub's Macs with Intel take 2-5 times as long as its Linux machines
+# for the same texts, one Mac twice as long as the next. Measured there with Python 3.10 and 3.14 on 2026-12-28: this
+# work slows down as the scanner does; one long pattern over one text did not (1.6 times for 2.6).
+FIXED_WORK_SECONDS = 0.065
+MAX_SLOWNESS = 6.0
 
 
 def _fixed_work():
-    """Work that the scanner has no part in, so a scanner that got slower does not get more time for it."""
+    """What the scanner spends its time on, patterns over a text and small calls for each word, but none of its own
+    code: a scanner that got slower does not get more time for it."""
     import re
-    text, seen, n = "".join("word%d = 'value %d'  # note\n" % (i, i * 7) for i in range(80_000)), {}, 0
-    for m in re.finditer(r"(\w+)\s*=\s*'([^']*)'", text):
-        n += len(m[1]) + len(m[2].lower().split())
-    for i, line in enumerate(text.splitlines()):
-        seen[line[:12]] = i
-        n += line.count("e")
+    text, n = benign_megabyte()[:400_000], 0
+    for pattern in (r"(?i)\b(?:alpha|bravo|charlie|delta|echo-foxtrot)\b[^\n|]{0,200}\|\s*(?:golf\s+)?(?:ho|in|ju)?li\b",
+                    r"(?i)(?<![\w.-])(?:kilo|lima|mike)\s+(?:all\s+|any\s+)?(?:november|oscar)\s+(?:papa|quebec)",
+                    r"(?im)^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*(?:romeo|run|sierra|write|save)\b[^\n]{0,120}?\btango\.md\b",
+                    r"(?i)(?:~|\$uniform|%victor%)[/\\]\.(?:whiskey|xray|yankee|zulu)\b"):
+        n += sum(1 for _ in re.finditer(pattern, text))
+    for word in text.split()[:60_000]:
+        n += bool(re.fullmatch(r"-[a-zA-Z]*o", word)) + len(word.partition("=")[0].strip("\"'").lower())
     return n
 
 
