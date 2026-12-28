@@ -1363,10 +1363,9 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         kinds.append("has_code")
     if (unread or inventory_runs(inventory)) and not kinds:
         kinds.append("not_read_yet")
-    said_first = [k for k in kinds if k not in ("mcp_config", "has_code")]
-    if said_first and kinds[0] == "mcp_config":  # 1.5.2 (openqodex): "sets up an MCP server" was the one line of an orange
-        kinds = said_first + [k for k in kinds if k not in said_first]
     kinds = clean_categories(kinds)
+    # 1.5.2 (openqodex): "sets up an MCP server" was the one line of an orange, whose cause came second
+    lead = next((k for k in kinds if k not in ("mcp_config", "has_code")), kinds[0]) if kinds[0] == "mcp_config" else kinds[0]
     out = {"why": list(pairs), "why_ru": [ru for ru, _told in pairs.values()], "categories": kinds,
            "warning": warning(colour, kinds), "plain": plain(kinds, colour)}
     # 1.1.2 (full run of 1.1.1): the one line of a list said only the fixed phrase of the first kind. Whose project it
@@ -1375,7 +1374,7 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     if capped and len(pairs) > 1:
         (en, ru), (found, (found_ru, _told)) = _known(known), list(pairs.items())[1]
         out["short"] = {"ru": "%s. Найдено: %s" % (ru, found_ru), "en": "%s. Found: %s" % (en, found)}
-    elif kinds[0] == "third_party_rating" and rating:
+    elif lead == "third_party_rating" and rating:
         out["short"] = {"ru": rating[0][1], "en": rating[0][0]}
     elif kinds[0] == "unusual_code" and len(kinds) == 1:  # 1.5.2: «есть необычные места», with no word on which
         en, ru, _told = grouped([f for f in ranked if category_of(f) == "unusual_code"])[0]
@@ -1384,4 +1383,6 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         en, ru, _told = grouped([f for f in ranked if category_of(f) == "unchecked"])[0]
         out["short"] = {"ru": "часть содержимого не удалось проверить. " + ru,
                         "en": "part of it could not be checked. " + en}
+    elif lead != kinds[0]:
+        out["short"] = {lang: PLAIN[lead][lang][0] for lang in ("ru", "en")}
     return out

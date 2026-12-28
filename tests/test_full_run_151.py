@@ -221,8 +221,10 @@ class KiloTest(unittest.TestCase):
         own = f("UAS-PKG-019", H, "packages", "SKILL.md")
         config = f("UAS-SETTINGS-003", Severity.CRITICAL, "agent_settings", "a/.mcp.json", message="Contains a ready MCP server configuration, "
                    "which an app may offer to switch on")
-        self.assertEqual(explain.explanation("orange", [config, own], has_code=True)["categories"], ["swappable_installer", "mcp_config", "has_code"])
-        self.assertEqual(explain.explanation("yellow", [config], has_code=True)["categories"], ["mcp_config", "has_code"])
+        got = explain.explanation("orange", [config, own], has_code=True)
+        self.assertEqual(got["short"]["en"], explain.PLAIN["swappable_installer"]["en"][0])
+        self.assertEqual(got["categories"], ["mcp_config", "swappable_installer", "has_code"])  # the order of "why"
+        self.assertNotIn("short", explain.explanation("yellow", [config], has_code=True))
 
     def test_addresses_of_tests_and_documentation_are_not_where_it_goes(self):  # 4.21: «ходит в сеть на ... evil.com»
         with temp_uas_home() as home:

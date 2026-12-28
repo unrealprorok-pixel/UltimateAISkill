@@ -5,12 +5,12 @@ description: >
   like «найди скилл для…», «подбери плагин», «найди MCP-сервер», "find a skill for…", "what should I
   install for…" («что установить для…»), even when an installed skill already covers the task: they want
   what catalogs offer. Use it first to check, install or remove a skill or
-  plugin, or run its script («проверь скилл», «проверь пакет», «проверь https://github.com/…», «безопасен ли плагин», «установи скилл», «удали скилл», «удали всё, что ставил»,
+  plugin or run its script («проверь скилл», «проверь пакет», «проверь https://github.com/…», «безопасен ли плагин», «установи скилл», «удали скилл», «удали всё, что ставил»,
   «запусти его скрипт», "check this skill", "is this safe"), even without a check («поставь без проверки»,
-  «я доверяю автору», "install without a check"), be it a folder, link, package name or install command: the
-  point is whether it is safe, not how well it is written, so scan it before another skill
-  opens or copies it. Also skill categories («категории скиллов»), installed ones. For
-  Claude Code, Codex, Kilo Code, DeepSeek Harness, Antigravity. Installs only what the user confirmed.
+  «я доверяю автору», "install without a check"), be it a folder, link, a package name or install command: the
+  point is whether it is safe, not how well it is written: scan it before other skills
+  open or copy it. Also categories («категории скиллов») and installed ones. For
+  Claude Code, Codex, Kilo Code, DeepSeek Harness, Antigravity. Installs only what the user saw and confirmed.
 allowed-tools:
   - Read(${CLAUDE_SKILL_DIR}/**)
   - Bash(sh ${CLAUDE_SKILL_DIR}/scripts/find_python.sh)
