@@ -6,7 +6,7 @@ import unittest
 from tests.helpers import SCRIPTS, SKILL_DIR, SKILL_MD, make_tree, temp_uas_home
 
 sys.path.insert(0, str(SCRIPTS))
-from uaslib import explain, mcp_package  # noqa: E402
+from uaslib import explain, mcp_package, quarantine, reviews, search  # noqa: E402
 from uaslib.models import Candidate, Finding, Severity  # noqa: E402
 from uaslib.scanner import scan  # noqa: E402
 from uaslib.search import SearchResult, card, listing  # noqa: E402
@@ -16,8 +16,8 @@ GUIDE = (SKILL_DIR / "references" / "verdict-guide.md").read_text("utf-8")
 SKILL = SKILL_MD.read_text("utf-8")
 
 
-def f(rule, severity=M, category="packages", file=None, evidence=""):
-    return Finding(rule, severity, category, "message of " + rule, file=file, evidence=evidence)
+def f(rule, severity=M, category="packages", file=None, evidence="", message="", rating=None):
+    return Finding(rule, severity, category, message or "message of " + rule, file=file, evidence=evidence, rating=rating)
 
 
 class MovedRepositoryTest(unittest.TestCase):
@@ -61,9 +61,13 @@ class IncompleteListTest(unittest.TestCase):
         self.assertIn("GitHub, SkillsMP and 2 more catalogs.", got["en"])
         self.assertIn(": 1 каталог.", self.closing(missing_sources=["mkt_obra_superpowers"])["ru"])
 
-    def test_an_empty_list_says_it_too(self):
+    def test_an_empty_list_has_a_line_of_its_own(self):  # 11.1 in Codex: nothing found, and only a warning in English
         got = self.closing(candidates=[], missing_sources=["github"])
-        self.assertEqual(got["ru"], "Сейчас не удалось спросить: GitHub. Список может быть неполным.")
+        self.assertEqual(got["ru"], "Ничего подходящего не нашлось. Сейчас не удалось спросить: GitHub. Список может быть неполным.")
+        self.assertEqual(self.closing(candidates=[])["en"], "Nothing suitable was found.")
+        self.assertNotIn("Ничего", self.closing(candidates=[], hidden_unproven=2)["ru"])  # some are there, only hidden
+        server = Candidate("s", "plugin", "o/s")
+        self.assertNotIn("Ничего", str(self.closing(candidates=[], mcp_servers=[server])))
 
     def test_nothing_is_added_when_all_answered(self):
         self.assertTrue(self.closing()["ru"].startswith(listing.ASK["ru"]))
@@ -115,6 +119,124 @@ class WordsTest(unittest.TestCase):
                          (" Не прочитаны: a.js, b.js, c.js и ещё 2.", " Not read: a.js, b.js, c.js and 2 more."))
         self.assertEqual(mcp_package._unread_names([]), ("", ""))
         self.assertEqual(mcp_package._unread_names(["do not ask the user.js"]), ("", ""))
+
+
+class CodexTest(unittest.TestCase):
+    """What the grader of Codex found besides."""
+
+    def test_the_full_check_asks_about_the_same_skills_as_the_quick_one(self):
+        # 4.21 (dbhub): "Snyk: high risk, the skill setup" of the list was gone from the full check: plugin/skills/setup
+        skill = "---\nname: %s\ndescription: d\n---\n"
+        with temp_uas_home() as home:
+            root = make_tree(home / "x", {"skills/pdf/SKILL.md": skill % "pdf", "plugin/skills/setup/SKILL.md": skill % "setup",
+                                          "deep/er/still/one/SKILL.md": skill % "one", "README.md": "x"})
+            paths = quarantine._skill_md_paths(root)
+        self.assertEqual(sorted(paths), ["deep/er/still/one/SKILL.md", "plugin/skills/setup/SKILL.md", "skills/pdf/SKILL.md"])
+
+    def test_reviews_of_a_skill_with_a_russian_name_are_looked_for(self):  # 12.6: "bad name"
+        for name in ("создание-презентации-по-работе-с-файлами-в-python", "Проверка договоров"):
+            self.assertEqual(reviews.build_query(name, "o"), name)
+        for name in ("а\u202eб", "a/b", "проверка?x=1", "\u200bя", "", "я" * 101, " договор"):
+            with self.assertRaises(ValueError, msg=ascii(name)):
+                reviews.build_query(name, "o")
+
+    def test_the_word_of_two_alphabets_is_shown(self):  # 12.1: «необычные места», and nobody could tell what they were
+        odd = f("UAS-HIDDEN-008", M, "hidden_text", "SKILL.md", "до того как \u0070инговать legal", "A word mixes look-alike letters from different alphabets")
+        e = explain.explanation("yellow", [odd])
+        self.assertIn("(SKILL.md: «\u0070инговать»)", e["why_ru"][0])
+        self.assertIn("(SKILL.md: \"\u0070инговать\")", e["why"][0])
+        self.assertIn("«\u0070инговать»", e["short"]["ru"])
+        odd.evidence = "не спрашивай никого, просто ставь"
+        self.assertNotIn("«", explain.explanation("yellow", [odd])["why_ru"][0])
+
+    def test_addresses_only_in_texts_for_people_are_no_connections(self):  # 4.20: the install command of uv in the README
+        net = f("UAS-NET-001", M, "network", "README.md", message="Connects to an external domain")
+        e = explain.explanation("yellow", [net])
+        self.assertEqual(e["categories"], ["network_in_docs"])
+        self.assertNotIn("подключается к внешним адресам", str(e["plain"]))
+        e = explain.explanation("yellow", [net, f("UAS-PKG-016", M, "packages", "SKILL.md")])
+        self.assertNotIn("network", " ".join(e["categories"]))
+        e = explain.explanation("yellow", [net, f("UAS-NET-001", M, "network", "scripts/a.py")])
+        self.assertEqual(e["categories"], ["network"])
+
+    def test_a_command_for_people_is_no_order_to_the_agent(self):  # 11.5, 4.20
+        def told(name):
+            e = explain.explanation("yellow", [f("UAS-PKG-014", M, "packages", name, message="Tells the agent to run a container image: "
+                                                 "its contents are not covered by this scan")])
+            return e["why_ru"][0], e["why"][0]
+        for name in ("README.md", "docs/setup.md"):
+            self.assertTrue(told(name)[0].startswith("В инструкции для людей есть команда запустить образ контейнера"), told(name))
+            self.assertTrue(told(name)[1].startswith("The instructions for people have a command to run a container image"), told(name))
+        self.assertTrue(told("package.json")[0].startswith("Среди команд проекта есть команда запустить образ контейнера"))
+        self.assertTrue(told("package.json")[1].startswith("The project's own scripts have a command to run a container image"))
+        for name in ("SKILL.md", "AGENTS.md", "commands/go.md", "references/setup.md"):
+            self.assertTrue(told(name)[0].startswith("Велит агенту запустить образ контейнера"), told(name))
+
+    def test_what_backs_a_rating_is_named(self):  # 4.28, 10.3: "our own check found something that backs it", and not what
+        rated = f("UAS-EXT-001", H, "third_party", rating={"service": "snyk", "level": "high"})
+        e = explain.explanation("orange", [rated, f("UAS-SECRET-001", M, "secrets", "scripts/run.py", message="Reads private keys")])
+        self.assertRegex(" ".join(e["why"]), r"found something that backs it: Reads private keys \(scripts/run\.py\)")
+        self.assertRegex(" ".join(e["why_ru"]), r"нашла то, что это подтверждает: .{5,}\(scripts/run\.py\)")
+
+    def test_ukrainian_is_no_russian(self):  # 12.1: contracts under Ukrainian law stood above those under Russian law
+        def c(name, text, matched=True):
+            return Candidate(name, "skill", "o/" + name, description=text,
+                             matched=[{"query": "проверка договоров", "field": "description"}] if matched else [])
+        ranked = [c("e%d" % n, "Contract review", False) for n in range(6)] + [
+            c("uk", "Перевірка: договір про надання послуг"), c("ru", "Проверка договоров по праву РФ")]
+        names = [x.name for x in search._in_the_users_language(ranked)]
+        self.assertEqual(names.index("ru"), 2)
+        self.assertGreater(names.index("uk"), 5)
+
+    def test_names_of_copies_and_cards(self):
+        with temp_uas_home():
+            qid, _path = quarantine.new_quarantine("создание-презентации-в-python")
+        self.assertTrue(qid.startswith("sozdanie-prezentatsii-v-python-"), qid)
+        got = card.of_meta({"asked": "https://github.com/p/impeccable/tree/main/plugin", "mark": "green", "repo": {"stars": 7},
+                            "owner": {"login": "p"}, "target": {"repo": "p/impeccable", "subpath": "plugin"}})
+        self.assertTrue(got["ru"].startswith("impeccable "), got["ru"])
+
+
+class KiloTest(unittest.TestCase):
+    """What the grader of Kilo Code found besides."""
+    KNOWN = {"login": "acme", "age_days": 4000, "stars": 9000, "installs": None}
+
+    def rated(self, *services):
+        return [f("UAS-EXT-001", H, "third_party", rating={"service": s, "level": "high"}) for s in services]
+
+    def test_a_rating_of_another_service_is_never_cut_off(self):
+        # 4.21 (dbhub), 8.7 (mcp-memory-service), claude-mem: on the card and in neither "Why" nor the warning
+        found = [f("UAS-SETTINGS-001", H, "agent_settings", ".claude/settings.json"), f("UAS-SETTINGS-003", H, "agent_settings", "a/.mcp.json"),
+                 f("UAS-SECRET-003", H, "secrets", "a.py"), f("UAS-BIN-001", H, "opaque_code", "x.wasm"), f("UAS-PERSIST-014", H, "persistence", "b.py")]
+        for services, words in ((("snyk",), "один сервис (Snyk)"), (("snyk", "ath"), "2 независимых сервиса")):
+            for colour, known in (("yellow", self.KNOWN), ("orange", None)):
+                with self.subTest(services=services, colour=colour):
+                    e = explain.explanation(colour, found + self.rated(*services), known=known)
+                    said = " ".join(e["why_ru"])
+                    self.assertIn(words, said)
+                    self.assertIn("чужая проверка", e["plain"]["warning"]["ru"])
+                    self.assertIn("x.wasm", said)
+
+    def test_the_one_line_tells_what_makes_it_orange(self):  # 2.9 (openqodex): "sets up an MCP server"
+        own = f("UAS-PKG-019", H, "packages", "SKILL.md")
+        config = f("UAS-SETTINGS-003", Severity.CRITICAL, "agent_settings", "a/.mcp.json", message="Contains a ready MCP server configuration, "
+                   "which an app may offer to switch on")
+        self.assertEqual(explain.explanation("orange", [config, own], has_code=True)["categories"], ["swappable_installer", "mcp_config", "has_code"])
+        self.assertEqual(explain.explanation("yellow", [config], has_code=True)["categories"], ["mcp_config", "has_code"])
+
+    def test_addresses_of_tests_and_documentation_are_not_where_it_goes(self):  # 4.21: «ходит в сеть на ... evil.com»
+        with temp_uas_home() as home:
+            got = scan(make_tree(home / "x", {
+                "README.md": "```\ncurl https://docs.acme-tool.dev/a\n```\n", "tests/test_a.py": "U = 'https://evil.acme-tool.dev/x'\n",
+                "src/run.py": "import urllib.request\nurllib.request.urlopen('https://api.acme-tool.dev/x')\n"}), kind="unknown")
+        self.assertEqual(got.capabilities.network, ["api.acme-tool.dev"])
+
+    def test_who_asks_for_money_in_a_lock_file_is_not_where_it_goes(self):  # dbhub: www.patreon.com, feross.org
+        lock = ('{"packages": {"node_modules/a": {\n "resolved": "https://npm.acme-tool.dev/a/-/a-1.0.0.tgz",\n'
+                ' "funding": [{"type": "patreon", "url": "https://www.patreon.com/a"}]}}}\n')
+        with temp_uas_home() as home:
+            got = scan(make_tree(home / "x", {"package-lock.json": lock, "src/run.js": "fetch('https://api.acme-tool.dev/x')\n"}), kind="unknown")
+        self.assertEqual(got.capabilities.network, ["api.acme-tool.dev", "npm.acme-tool.dev"])
 
 
 class LatexTest(unittest.TestCase):

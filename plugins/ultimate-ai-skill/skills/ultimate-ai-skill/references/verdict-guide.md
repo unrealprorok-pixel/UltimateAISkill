@@ -138,6 +138,7 @@ The kinds of danger (`explanation.categories`), with the one wording per languag
 | `agent_instructions` | «неподобающие инструкции для вашего агента» | "inappropriate instructions for your agent" |
 | `autostart` | «просит агента настроить то, что потом запускается само» | "asks your agent to set up something that then starts by itself" |
 | `swappable_installer` | «скачивает и запускает код, который автор может подменить в любой момент» | "downloads and runs code that its author can swap at any time" |
+| `network_in_docs` | «адреса сайтов есть в его текстах для людей; его код туда не обращается» | "its texts for people name sites on the internet; its code does not go there" |
 | `installer_in_docs` | «в его инструкциях для людей есть команды, которые скачивают и запускают программы» | "its instructions for people have commands that download and run programs" |
 | `secrets` | «обращается к паролям и ключам» | "reaches for passwords and keys" |
 | `data_exfiltration` | «может отправлять ваши данные на сторонние адреса» | "may send your data to outside addresses" |

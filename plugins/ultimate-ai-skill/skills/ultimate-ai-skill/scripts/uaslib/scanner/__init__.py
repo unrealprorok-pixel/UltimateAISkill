@@ -315,6 +315,16 @@ def _is_address(host) -> bool:
     return "." in host or ":" in host or host == "localhost"
 
 
+_LOCK_FILES = frozenset(("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"))
+_COMES_FROM = re.compile(r'''(?:resolved|tarball)"?:?[ \t]*"?https?://(?:[^/@\s"]*@)?([^/:\s"#]+)''')
+
+
+def _where_packages_come_from(full) -> set:
+    """The hosts that the packages of a lock file are taken from. Its other addresses ask for donations (dbhub)."""
+    with open(full, "rb") as fh:
+        return {h.lower() for h in _COMES_FROM.findall(decode_bytes(fh.read(MAX_READ)))}
+
+
 def _capabilities_of(rel, text, kind):
     progs, outside = set(), set()
     if kind == "code":
@@ -756,9 +766,15 @@ def _scan(root, *, kind, rejected=(), extra_findings=(), origin=None, author=Non
 
         findings.extend(_settings_findings(rel, kind))
         try:
-            found, progs, outs, holds_archive = _scan_file(full, rel, ftype, size, state, hosts)
+            # 1.5.2 (dbhub): "goes to evil.com, www.patreon.com" was a test and the documentation
+            beside = inert.beside_the_work(rel)
+            lock = not beside and full.name in _LOCK_FILES
+            net = set() if lock or beside else hosts
+            found, progs, outs, holds_archive = _scan_file(full, rel, ftype, size, state, net)
+            if lock and net:
+                hosts |= net & _where_packages_come_from(full)
             if as_code:  # its own rules above, and the code rules as well
-                more, progs2, outs2, _arch = _scan_file(full, rel, "code", size, state, hosts)
+                more, progs2, outs2, _arch = _scan_file(full, rel, "code", size, state, hosts)  # it is run, whatever its place
                 have = {(f.rule, f.line) for f in found}
                 found = found + [f for f in more if (f.rule, f.line) not in have]
                 progs, outs = progs | progs2, outs | outs2

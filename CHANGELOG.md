@@ -13,6 +13,17 @@ What the full test run of 1.5.1 in Claude Code, Codex and Kilo Code found:
   names the files that were not read.
 - The card of a chosen version leads to that version, not to the newest one.
 - `~\cite{...}` in a LaTeX file is no longer taken for a place outside the project.
+- **The rating of another service is always among the reasons.** Heavier findings could push it out of them, and the full check
+  of a repository with several skills could lose a rating that the quick check had shown. The reason names what backs it.
+- **A command or an address in a text for people is said to be that**: "the instructions for people have a command ...", not
+  "tells the agent to ...". Addresses that only the documentation, the tests or the donation links of a lock file name are no
+  longer listed as places the skill connects to.
+- A word that mixes Latin and Russian letters is shown, so that a typing mistake can be told from a trick.
+- Reviews are found for skills with Russian names too: such a name was refused.
+- **A search that finds nothing says so** in one line. Texts in Ukrainian and other languages with Cyrillic letters no longer take
+  the places kept for skills in Russian.
+- A skill in a folder with a general name (`plugin`, `skill`) goes by the name of its repository on its card.
+- The description names "remove all that you installed", so that Kilo Code calls the plugin for it.
 - **Large texts are checked faster**: the slowest file of our tests takes 6 seconds, not 10.
 - The time limits of our tests follow the speed of the computer, so that they hold on the slow Macs of GitHub.
 

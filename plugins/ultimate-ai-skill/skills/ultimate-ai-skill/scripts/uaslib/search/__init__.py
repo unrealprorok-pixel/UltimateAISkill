@@ -318,14 +318,19 @@ def _cyrillic(text) -> bool:
     return isinstance(text, str) and any("\u0400" <= ch <= "\u04ff" for ch in text)
 
 
+_NOT_RUSSIAN = frozenset("іїєґўђћљњџјќѓѕ")  # letters of Ukrainian, Belarusian, Serbian and Macedonian
+
+
 def _in_the_users_language(ranked: list) -> list:
     """1.5.0 (live check of SkillsMP): a phrase in Russian is there for a Russian subject, and a skill whose own text says
     it in Russian was found by that one phrase, so it stood dozens of places below popular English ones. Of each
     ``PAGE`` places the third and the last go to the best of these, unless the page has as many already."""
     def own(c) -> bool:
-        return _cyrillic("%s %s" % (c.name, c.description)) and any(
-            isinstance(m, dict) and m.get("field") in ("name", "description") and _cyrillic(m.get("query"))
-            for m in c.matched or [])
+        text = "%s %s" % (c.name, c.description)
+        asked = [m["query"] for m in c.matched or [] if isinstance(m, dict) and m.get("field") in ("name", "description")
+                 and _cyrillic(m.get("query"))]
+        # 1.5.2: contracts under Ukrainian law stood above those under Russian law
+        return bool(asked) and _cyrillic(text) and (not _NOT_RUSSIAN & set(text.lower()) or bool(_NOT_RUSSIAN & set("".join(asked).lower())))
     waiting = [c for c in ranked if own(c)]
     if not waiting:
         return ranked

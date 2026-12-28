@@ -86,8 +86,8 @@ class ClosingTest(unittest.TestCase):
         self.assertTrue(out["closing"]["ru"].endswith("«другие приложения» — 1 для Claude Code, Kilo Code и Antigravity."))
         self.assertTrue(out["closing"]["en"].endswith('"other apps" for 1 made for Claude Code, Kilo Code and Antigravity.'))
 
-    def test_nothing_at_all_no_closing(self):
-        self.assertNotIn("closing", answer(shown=0))
+    def test_nothing_at_all_is_said(self):  # 1.5.2: there was no line at all
+        self.assertEqual(answer(shown=0)["closing"], {"ru": "Ничего подходящего не нашлось.", "en": "Nothing suitable was found."})
 
     def test_the_answer_says_to_end_with_it_and_to_show_the_list(self):
         out = answer()

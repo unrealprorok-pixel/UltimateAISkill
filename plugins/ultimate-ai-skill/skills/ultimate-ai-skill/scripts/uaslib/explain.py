@@ -58,6 +58,7 @@ REASONS = {
     "popular_but_updates": "popular, from a well-known author, but its tool is downloaded fresh on every launch",
     "unencrypted": "connects to an address without encryption",  # 1.4.2 (arxiv-mcp-server): it was "may send your data"
     "network": "connects to outside addresses",
+    "network_in_docs": "its texts for people name sites on the internet; its code does not go there",
     "unchecked": "part of it could not be checked",
     "too_big": "it is too big to check in full; the unchecked files will not be installed",
     "has_code": "contains code that runs on your computer",
@@ -102,6 +103,7 @@ REASONS_RU = {  # the same kinds in Russian (verdict-guide, "Why and the warning
     "popular_but_updates": "популярный, от известного автора, но его инструмент скачивается заново при каждом запуске",
     "unencrypted": "обращается к адресу без шифрования",
     "network": "обращается к сторонним адресам",
+    "network_in_docs": "адреса сайтов есть в его текстах для людей; его код туда не обращается",
     "unchecked": "часть содержимого не удалось проверить",
     "too_big": "слишком большой для полной проверки; непроверенные файлы не будут установлены",
     "has_code": "содержит код, который запускается на вашем компьютере",
@@ -661,6 +663,14 @@ PLAIN = {
                "The skill connects to outside addresses on the internet.",
                "Usually its work needs this, but the same way can carry your data out."),
     },
+    "network_in_docs": {
+        "ru": ("Адреса сайтов есть только в его текстах для людей.",
+               "Адреса сайтов мы нашли только в текстах для людей и в тестах (README, справка), а не в коде.",
+               "Сам скилл туда не обращается. Обратиться можете вы или ИИ-агент, если выполните команду из такого текста."),
+        "en": ("Only its texts for people name sites on the internet.",
+               "We found addresses of sites only in texts for people and in tests (README, documentation), not in its code.",
+               "The skill itself does not go there. You or your AI agent do if you run a command from such a text."),
+    },
     "unchecked": {
         "ru": ("Часть скилла не удалось проверить.",
                "Некоторые файлы мы не смогли прочитать или разобрать: например, файлы необычного типа, ссылки или "
@@ -810,7 +820,8 @@ def plain(categories, colour=None) -> dict:
 MAX_WHY = 3
 # 1.1.4 (full run of 1.1.3, Understand-Anything): three heavier reasons cut off the compiled programs inside, which no
 # check can read, and the repository's move. Both are said after the three.
-MAX_WHY_ALL = 5
+# 1.5.2 (dbhub, mcp-memory-service, claude-mem): and a rating of another service, which the list had shown
+MAX_WHY_ALL = 6
 # 1.4.1 (seoskill.dev): and a server on the internet, where the data goes
 _NEVER_CUT = ("opaque_code", "moved_repository", "remote_server")
 _MAX_ITEM = 240
@@ -841,11 +852,28 @@ def _rule_id(finding) -> str:
     return finding.rule if isinstance(finding.rule, str) and re.fullmatch(r"UAS-[A-Z]+-\d{3}", finding.rule) else "?"
 
 
+_ORDER_EN, _ORDER_RU = "Tells the agent to ", "Велит агенту "
+
+
+def _said_to_people(finding) -> "tuple[str, str] | None":
+    """1.5.2 (playwright-mcp, postgres-mcp): "Tells the agent to run a container image" was said of a script of package.json
+    and of a README. What stands there in place of ``_ORDER_EN`` and ``_ORDER_RU``; None: a text that the agent works by."""
+    name = finding.file if isinstance(finding.file, str) else ""
+    if name.rsplit("/", 1)[-1] == "package.json":
+        return "The project's own scripts have a command to ", "Среди команд проекта есть команда "
+    if for_people(name) and beside_the_work(name):
+        return "The instructions for people have a command to ", "В инструкции для людей есть команда "
+    return None
+
+
 def message(finding) -> str:
-    """The rule's own message; anything that does not look like one of ours gives the rule id instead."""
+    """The rule's own message (of a command for people in the words of ``_said_to_people``); anything that does not look like
+    one of ours gives the rule id instead."""
     msg = finding.message if isinstance(finding.message, str) else ""
     if not msg or not msg.isascii() or not msg.isprintable() or len(msg) > 200:
         return "a finding of rule %s" % _rule_id(finding)
+    if msg.startswith(_ORDER_EN) and _said_to_people(finding):
+        msg = _said_to_people(finding)[0] + msg[len(_ORDER_EN):]
     return msg.rstrip(". ")
 
 
@@ -861,6 +889,8 @@ def message_ru(finding) -> str:
         return "находка правила %s: %s" % (rule, REASONS_RU[category_of(finding)])
     notes = ((NOTE_TESTS, NOTE_TESTS_RU), (NOTE_DOCS, NOTE_DOCS_RU), (NOTE_CI, NOTE_CI_RU), (NOTE_ERROR, NOTE_ERROR_RU),
              (NOTE_MENTION, NOTE_MENTION_RU))
+    if text.startswith(_ORDER_RU) and _said_to_people(finding):
+        text = _said_to_people(finding)[1] + text[len(_ORDER_RU):]
     return text + next((ru for note, ru in notes if msg.endswith(note)), "")
 
 
@@ -915,6 +945,18 @@ def plain_evidence(finding) -> str:
 
 
 _MOVED_TO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?!\.{1,2}\Z)[A-Za-z0-9._-]{1,100}\Z")
+
+
+_LETTERS = re.compile(r"[^\W\d_]{2,30}")
+
+
+def _odd_word(finding) -> str:
+    """The word of UAS-HIDDEN-008 that mixes Latin and other letters, "" when it is not found (1.5.2: «необычные места» in
+    a skill for contracts were «pинговать» with a Latin p, and nobody could tell)."""
+    if finding.rule != "UAS-HIDDEN-008" or not isinstance(finding.evidence, str):
+        return ""
+    return next((w for w in _LETTERS.findall(finding.evidence) if not w.isascii() and any(ch.isascii() for ch in w)
+                 and sub_ok(w)), "")
 
 
 def moved_to(finding) -> str:
@@ -1002,6 +1044,9 @@ def _grouped(findings, days=None) -> list:
             place = (place[:-1] + ", %d places in all)" % n) if place else " (%d places)" % n
             word = plural(n, "место", "места", "мест")
             place_ru = (place_ru[:-1] + ", всего %d %s)" % (n, word)) if place_ru else " (%d %s)" % (n, word)
+        odd = _odd_word(first)
+        if odd and place:
+            place, place_ru = "%s: \"%s\")" % (place[:-1], odd), "%s: «%s»)" % (place_ru[:-1], odd)
         new = moved_to(g[0])
         if new:  # 1.1.3: where the repository is now
             # 1.4.2 (Understand-Anything): "the account is 11 days old" was a note in English; 1.5.2: as a reason of its own
@@ -1070,10 +1115,13 @@ def _rating_lines(findings, red: bool) -> list:
                  "один сервис (%s) оценивает риск как %s%s, а имя похоже на известный скилл"
                  % (service_ru(service), _LEVEL_RU[level], of_ru))]
     if red:
-        return [("one service (%s) rates its risk as %s%s, and our own check found something that backs it"
-                 % (service, LEVEL_EN[level], of),
-                 "один сервис (%s) оценивает риск как %s%s, и наша проверка нашла то, что это подтверждает"
-                 % (service_ru(service), _LEVEL_RU[level], of_ru))]
+        # 1.4.2 (pdf-processing-pro): the line of a list did not say what; 1.5.2 (seo): neither did the full check
+        named = _grouped([f for f in backing if f.category != "typosquat"])[:1]
+        what, what_ru = (": " + named[0][0], ": " + named[0][1]) if named else ("", "")
+        return [("one service (%s) rates its risk as %s%s, and our own check found something that backs it%s"
+                 % (service, LEVEL_EN[level], of, what),
+                 "один сервис (%s) оценивает риск как %s%s, и наша проверка нашла то, что это подтверждает%s"
+                 % (service_ru(service), _LEVEL_RU[level], of_ru, what_ru))]
     return [("only one service (%s) rates its risk as %s%s; our own check found nothing that confirms it"
              % (service, LEVEL_EN[level], of),
              "только один сервис (%s) оценивает риск как %s%s; наша проверка ничего подтверждающего не нашла"
@@ -1219,9 +1267,14 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     brought = [f for f in findings if category_of(f) == "swappable_installer" and _ORDER[severity_of(f)] >= 1]
     in_docs = all(_quiet(f) or isinstance(f.file, str) and beside_the_work(f.file) for f in brought)
 
+    calls = [f for f in findings if category_of(f) == "network" and _ORDER[severity_of(f)] >= 1]
+    calls_in_docs = all(isinstance(f.file, str) and beside_the_work(f.file) for f in calls)
+
     def kind(k):  # under the yellow of a well-known project a sign of harm is an unusual spot, never "malicious";
         if k == "swappable_installer" and brought and in_docs:
             return "installer_in_docs"
+        if k == "network" and calls and calls_in_docs:  # 1.5.2: "connects to outside addresses", of a command in a README
+            return "network_in_docs"
         if k != "malicious_code" or not (capped or colour == "orange"):  # 1.1.4: under orange one that we cannot tell
             return k
         return "unusual_code" if capped else "doubtful_code"
@@ -1285,6 +1338,8 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
             elif len(pairs) < most:
                 pairs[en] = (ru[:_MAX_ITEM], told)
     add(why, MAX_WHY)
+    if any(is_rating(f) for f in findings):
+        add(rated((capped or colour != "yellow") and weighty_ratings(findings)))
     add(grouped([f for f in findings if category_of(f) in _NEVER_CUT]))
     # the kinds of danger: what makes it red first, then the rest of medium and above, most severe first
     severe = (red_findings(findings) or orange_findings(findings) if capped else red_findings(findings)
@@ -1294,7 +1349,8 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
     # 1.1.4 (full run): the warning and "Why" tell of the same. The three heaviest kinds each get their reason (what is
     # only in tests or a mention is none of them, unless there is nothing else); one with no room for it is not named;
     # a kind told in "Why" is named too
-    loud = [f for f in ranked if not _quiet(f) and (f in severe or not _in_tests(f))] or ranked
+    loud = [f for f in ranked if not _quiet(f) and (f in severe or not _in_tests(f))
+            and not (calls_in_docs and category_of(f) == "network")] or ranked
     wanted = list(dict.fromkeys(category_of(f) for f in loud))[:MAX_WHY]
     for k in wanted:
         if not any(k in told for _ru, told in pairs.values()):
@@ -1307,6 +1363,9 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         kinds.append("has_code")
     if (unread or inventory_runs(inventory)) and not kinds:
         kinds.append("not_read_yet")
+    said_first = [k for k in kinds if k not in ("mcp_config", "has_code")]
+    if said_first and kinds[0] == "mcp_config":  # 1.5.2 (openqodex): "sets up an MCP server" was the one line of an orange
+        kinds = said_first + [k for k in kinds if k not in said_first]
     kinds = clean_categories(kinds)
     out = {"why": list(pairs), "why_ru": [ru for ru, _told in pairs.values()], "categories": kinds,
            "warning": warning(colour, kinds), "plain": plain(kinds, colour)}
@@ -1318,10 +1377,9 @@ def explanation(colour, findings, *, text_only=None, inventory=None, unread=Fals
         out["short"] = {"ru": "%s. Найдено: %s" % (ru, found_ru), "en": "%s. Found: %s" % (en, found)}
     elif kinds[0] == "third_party_rating" and rating:
         out["short"] = {"ru": rating[0][1], "en": rating[0][0]}
-        backing = [f for f in backing_findings(findings) if f.category != "typosquat"]
-        if rating[0][0].endswith("something that backs it") and backing:  # 1.4.2 (pdf-processing-pro): it did not say what
-            en, ru, _told = grouped(backing)[0]
-            out["short"] = {"ru": "%s: %s" % (out["short"]["ru"], ru), "en": "%s: %s" % (out["short"]["en"], en)}
+    elif kinds[0] == "unusual_code" and len(kinds) == 1:  # 1.5.2: «есть необычные места», with no word on which
+        en, ru, _told = grouped([f for f in ranked if category_of(f) == "unusual_code"])[0]
+        out["short"] = {"ru": "необычное место: " + ru, "en": "an unusual spot: " + en}
     elif kinds[0] == "unchecked":  # full run of 1.1.2: «Часть скилла не удалось проверить», with no word on which part
         en, ru, _told = grouped([f for f in ranked if category_of(f) == "unchecked"])[0]
         out["short"] = {"ru": "часть содержимого не удалось проверить. " + ru,

@@ -60,6 +60,7 @@ NONE_POPULAR = {"ru": "Скиллов с заметной популярност
                 "en": "No skill with noticeable popularity was found. You can say: "}
 NONE_HERE = {"ru": "Для этого приложения подходящего не нашлось. Можно написать: ",
              "en": "Nothing found fits this app. You can say: "}
+NOTHING = {"ru": "Ничего подходящего не нашлось.", "en": "Nothing suitable was found."}  # 1.5.2: only a warning in English was left
 AND = {"ru": "и", "en": "and"}
 # 0.4.0: under the MCP servers of a list (owner, 2026-12-15: in plain words, what one is); 1.0 (owner, 2026-12-17):
 # the agent installs one the way its author says, after our check and the user's yes (explain.MCP_INSTALL)
@@ -321,7 +322,8 @@ def answer(result: SearchResult, for_apps) -> dict:
         if result.mcp_servers:
             out.update(mcp_servers=[_row(c, rest, own) for c in result.mcp_servers], mcp_note=MCP_NOTE)
         last, unread = closing(result, named=named), _unread(result.warnings)
-        lines = [line for line in (not_asked(result.missing_sources, result.warnings), last and unread, last) if line]
+        nothing = NOTHING if last is None and not result.mcp_servers else None
+        lines = [line for line in (nothing, not_asked(result.missing_sources, result.warnings), last and unread, last) if line]
         if lines:
             last = {lang: " ".join(line[lang] for line in lines) for lang in ("ru", "en")}
         if last:

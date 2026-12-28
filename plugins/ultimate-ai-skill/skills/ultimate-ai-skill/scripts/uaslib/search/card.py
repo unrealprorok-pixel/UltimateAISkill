@@ -195,6 +195,10 @@ def _not_in_flags(ratings, flags: dict) -> list:
     return [tuple(r) for r in ratings or () if r[0] not in said]
 
 
+# 1.5.2 (impeccable): the card was named "plugin", after the folder of the plugin in its repository
+_NO_NAMES = frozenset(("plugin", "plugins", "skill", "skills", "src", "claude-plugin", ".claude-plugin"))
+
+
 def _meta_name(result: dict) -> str:
     target = result.get("target") or {}
     if isinstance(target.get("plugin"), str) and target["plugin"]:  # a skill inside a plugin: {"folder", "marketplace"}
@@ -202,7 +206,7 @@ def _meta_name(result: dict) -> str:
     if isinstance(target.get("skill"), str) and target["skill"]:  # 1.4.2: the skill at the top of the repository (name_at_top)
         return target["skill"]
     sub = (target.get("subpath") or "").strip("/")
-    if sub:
+    if sub and sub.lower() not in _NO_NAMES:
         return sub.rsplit("/", 1)[-1]
     repo = target.get("repo") or (result.get("repo") or {}).get("full_name") or result.get("asked") or ""
     return repo.rsplit("/", 1)[-1]

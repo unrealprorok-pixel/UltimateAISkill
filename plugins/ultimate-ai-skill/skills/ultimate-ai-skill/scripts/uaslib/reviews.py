@@ -23,6 +23,7 @@ from .http import RateLimited
 from .scanner import evasion
 from .search import RATE_LIMIT_HINT
 from .search.registry import clean_text, count_or_none, load_sources, safe_url, valid_repo
+from .targets import sub_ok
 
 REVIEW_TEXT_LIMIT = 500
 TITLE_LIMIT = 200
@@ -67,7 +68,8 @@ def _count(value) -> int:
 # ---- queries and addresses ------------------------------------------------------------------------
 def build_query(name: str, owner: str) -> str:
     """The search words: the name, plus the owner when the name is generic (shorter than 6)."""
-    if not isinstance(name, str) or _NAME_RE.match(name) is None:
+    if not isinstance(name, str) or _NAME_RE.match(name) is None and not (  # 1.5.2: letters of other languages too
+            not name.isascii() and len(name) <= 100 and "/" not in name and sub_ok(name)):
         raise ValueError("bad name: %r" % (name,))
     if not valid_repo("%s/x" % owner if isinstance(owner, str) else ""):
         raise ValueError("bad owner: %r" % (owner,))

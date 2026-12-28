@@ -439,7 +439,8 @@ def files_dir(qid: str) -> Path:
 
 
 def new_quarantine(label: str) -> tuple:
-    clean = re.sub(r"[^a-z0-9]+", "-", str(label).lower())[:40].strip("-") or "q"
+    from .install_checks import latin_name  # 1.5.2: of a Russian name only "python" was left
+    clean = re.sub(r"[^a-z0-9]+", "-", (latin_name(label) or str(label)).lower())[:40].strip("-") or "q"
     qid = "%s-%s" % (clean, secrets.token_hex(4))
     path = files_dir(qid)
     path.mkdir(parents=True, exist_ok=False)
@@ -634,10 +635,11 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
             findings += quick.fetched_name_findings(dest, owner=owner, repo=name, subpath=sub,
                                                     official_list=lst, popular=popular)
             if third_party_http is not None:
-                from .search.providers_extra import clean_skill_names
-                findings += quick.third_party_lookup(third_party_http, "%s/%s" % (owner, name),
-                                                     clean_skill_names(quick.local_skill_names(dest, sub, name)), warnings,
-                                                     quick.skill_folders(_skill_md_paths(dest)))
+                from .search.providers_extra import clean_skill_names, skill_names_from_paths
+                inside = _skill_md_paths(dest)
+                names = skill_names_from_paths(inside, sub, "" if sub else name) + quick.local_skill_names(dest, sub, name)
+                findings += quick.third_party_lookup(third_party_http, "%s/%s" % (owner, name), clean_skill_names(names), warnings,
+                                                     quick.skill_folders(inside))
         author = None
         if not official:  # R40: one account lookup (the quick check asks the same address, so it is cached)
             try:
@@ -662,18 +664,18 @@ def fetch_github(gh, ref: RepoRef, *, official: bool, official_list=None, popula
     return qid, meta
 
 
+MAX_SKILL_FOLDERS = 5000  # folders of a copy looked at for skills
+
+
 def _skill_md_paths(dest: Path) -> list:
-    """The relative paths of the SKILL.md files of the skills that quick.local_skill_names names (skills/<name> and
-    <name> at the top), for tying a rating of one skill of a set to its folder (1.0.2)."""
+    """The relative paths of the SKILL.md files of a copy, at any depth, in the order of the quick check: the skills that
+    ratings are asked for, and the folder that a rating of one skill of a set is tied to (1.0.2). 1.5.2 (dbhub): only
+    skills/<name> and <name> were looked at, so a rating of plugin/skills/setup that the list had shown was gone."""
     out = []
-    for base, prefix in ((dest / "skills", "skills/"), (dest, "")):
-        try:
-            if base.is_dir():
-                for n, child in enumerate(sorted(base.iterdir())):
-                    if n >= 200:
-                        break
-                    if child.is_dir() and not child.is_symlink() and (child / "SKILL.md").is_file():
-                        out.append(prefix + child.name + "/SKILL.md")
-        except OSError:
-            pass
-    return out
+    for n, (folder, dirs, files) in enumerate(os.walk(dest)):  # links are not followed
+        if n >= MAX_SKILL_FOLDERS:
+            break
+        dirs.sort()
+        if "SKILL.md" in files:
+            out.append((Path(folder) / "SKILL.md").relative_to(dest).as_posix())
+    return sorted(out)
